@@ -3145,8 +3145,7 @@ export default function ChatView(props: ChatViewProps) {
       "chat.find": ({ event }) => {
         if (event.target instanceof Element && event.target.closest("[data-file-find-scope]"))
           return false;
-        if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
-          return false;
+        if (!threadFindEnabled || activeThreadKey === null) return false;
         openThreadFind(activeThreadKey);
       },
       "composer.cycleHost": ({ event }) => {

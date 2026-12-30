@@ -286,7 +286,7 @@ function BookmarkToggles({
           disabled={!canWrite}
           onClick={() => toggle("bookmark")}
         >
-          <BookmarkIcon className={cn("size-3", bookmarked && "fill-current text-warning")} />
+          <BookmarkIcon className={cn("size-3", bookmarked && "fill-current text-primary")} />
         </IconToggle>
       ) : null}
       <IconToggle
@@ -298,7 +298,7 @@ function BookmarkToggles({
         <FlagIcon
           className={cn(
             "size-3",
-            todo && (done ? "text-muted-foreground/60" : "fill-current text-warning"),
+            todo && (done ? "text-muted-foreground/60" : "fill-current text-primary"),
           )}
         />
       </IconToggle>
@@ -347,7 +347,7 @@ function BookmarkNoteButton({
           }
         >
           <StickyNoteIcon
-            className={cn("size-3", bookmark.note !== undefined && "fill-current text-warning")}
+            className={cn("size-3", bookmark.note !== undefined && "fill-current text-primary")}
           />
         </TooltipTrigger>
         <TooltipPopup side="top">{label}</TooltipPopup>
@@ -370,7 +370,7 @@ function BookmarkNoteText({ note, className }: { note: string; className?: strin
   return (
     <p
       className={cn(
-        "line-clamp-4 border-l-2 border-warning/60 pl-1.5 whitespace-pre-wrap wrap-anywhere text-foreground/90",
+        "line-clamp-4 border-l-2 border-primary/60 pl-1.5 whitespace-pre-wrap wrap-anywhere text-foreground/90",
         className,
       )}
     >
@@ -485,7 +485,7 @@ export function MessageBookmarkMarker({
           aria-hidden
           className={cn(
             "size-3",
-            doneOnly ? "text-muted-foreground/60" : "fill-current text-warning",
+            doneOnly ? "text-muted-foreground/60" : "fill-current text-primary",
           )}
         />
       </MenuTrigger>
@@ -983,7 +983,7 @@ function ComposerMarkRow({
       data-waiting-row
       className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-accent"
     >
-      <FlagIcon aria-hidden className="size-3.5 shrink-0 fill-current text-warning" />
+      <FlagIcon aria-hidden className="size-3.5 shrink-0 fill-current text-primary" />
       {item.sourceGone ? (
         <div className="min-w-0 flex-1">
           <SourceGone text={text} />

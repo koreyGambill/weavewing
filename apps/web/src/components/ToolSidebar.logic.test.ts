@@ -289,7 +289,8 @@ describe("side area", () => {
   it("keeps 320 px of content beside a wide saved width in a narrow workspace", () => {
     expect(resolveSideAreaWidth(640, 544)).toBe(280);
     expect(resolveSideAreaWidth(640, 924)).toBe(604);
-    expect(resolveSideAreaWidth(640, 1280)).toBe(640);
+    expect(resolveSideAreaWidth(1200, 1280)).toBe(960);
+    expect(resolveSideAreaWidth(1200, 2560)).toBe(1200);
     expect(resolveSideAreaWidth(300, 1024)).toBe(300);
   });
 
@@ -448,13 +449,12 @@ describe("side area", () => {
     expect(run(maximized, { type: "dismiss" })).toMatchObject({ open: false, maximized: false });
   });
 
-  it("restores stored state with a bounded width and without maximize", () => {
+  it("restores stored state with its width and without maximize", () => {
     const stored = { open: true, view: "links", width: 900, pinned: true, locked: threadA };
     expect(restoreSideArea({ ...stored, maximized: true })).toEqual({
       ...stored,
       stripVisible: true,
       stripExpanded: false,
-      width: 640,
       takesRoom: false,
       maximized: false,
       floating: false,
@@ -476,7 +476,7 @@ describe("side area", () => {
     // The removed Status view reopens on the inbox instead of resetting the panel.
     expect(restoreSideArea({ ...stored, view: "status" })).toMatchObject({
       view: "inbox",
-      width: 640,
+      width: 900,
       pinned: true,
     });
     expect(restoreSideArea({ ...stored, view: "context" }).view).toBe("details");
@@ -501,7 +501,7 @@ describe("side area", () => {
     ],
     [
       { visible: false, activeTool: "calendar", width: 1000 },
-      { open: false, view: "calendar", width: 640 },
+      { open: false, view: "calendar", width: 1000 },
     ],
     [
       { visible: false, activeTool: "status", width: 10 },

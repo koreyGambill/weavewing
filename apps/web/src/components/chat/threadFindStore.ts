@@ -1,72 +1,140 @@
-import type { OrchestrationV2SearchThreadResult, ScopedThreadRef } from "@weave/contracts";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type {
   PendingThreadFind,
-  ThreadFindPositionReader,
+  ThreadFindMatch,
   ThreadFindStart,
 } from "@weave/client-runtime/state/thread-find";
 import { create } from "zustand";
 
-export interface ThreadFindLocalSelection {
-  readonly base: OrchestrationV2SearchThreadResult;
-  readonly baseNavigationId: number;
-  readonly activeIndex: number;
-  readonly match: NonNullable<OrchestrationV2SearchThreadResult["match"]>;
-  readonly navigationId: number;
+interface MatchPlace {
+  readonly kind: "match";
+  readonly match: ThreadFindMatch;
 }
+
+/**
+ * Where find counts from. `view` is what is on screen. `match` is the one the reader went to.
+ * `seek` waits for the server to name that match.
+ */
+export type ThreadFindPlace =
+  | {
+      readonly kind: "view";
+      /** The first place below what is on screen; undefined at the thread's end. */
+      readonly end: ThreadFindStart | undefined;
+      /** Where the server searches back from: the first message at or after `end`. */
+      readonly start: ThreadFindStart | undefined;
+      /** A match nearer to `end`, asked from once the last answer lay below the view. */
+      readonly nearer?: ThreadFindStart;
+      /** The first and last match on screen. Those folded away between them count as here too. */
+      readonly seen: { readonly first: MatchPlace; readonly last: MatchPlace } | null;
+    }
+  | MatchPlace
+  | {
+      readonly kind: "seek";
+      readonly start?: ThreadFindStart;
+      /** `last` is the last match of the whole thread. */
+      readonly index?: number | "last";
+    };
+
+/** Down or up by one match. */
+export type ThreadFindStep = 1 | -1;
 
 /** Find is open in at most one thread: the one the chat view shows. */
 export interface ThreadFindState {
   readonly threadKey: string | null;
   readonly query: string;
-  readonly offset: number;
-  readonly start: ThreadFindStart | undefined;
+  readonly place: ThreadFindPlace;
+  /** Steps taken before their counts were there, in their order. */
+  readonly queuedSteps: readonly ThreadFindStep[];
+  /** The reader has gone to a match, so find may open folds and scroll. Typing alone never does. */
+  readonly moved: boolean;
+  /** The end the reader stepped against, with how often; any move or other text clears it. */
+  readonly end: { readonly side: "first" | "last"; readonly pushes: number } | null;
   readonly focusRequestId: number;
+  /** Whether taking the keyboard selects the query, so that typing replaces it. */
+  readonly focusSelects: boolean;
+  /** Changes with every match the reader goes to. */
   readonly navigationId: number;
-  readonly requestId: number;
-  readonly localSelection: ThreadFindLocalSelection | null;
+  /** The navigation whose match is on screen. */
+  readonly shownNavigationId: number | null;
   /** The navigation whose match could not be loaded. */
   readonly unopenedNavigationId: number | null;
 }
 
+const THREAD_END: ThreadFindPlace = { kind: "view", end: undefined, start: undefined, seen: null };
+
 export const CLOSED_THREAD_FIND: ThreadFindState = {
   threadKey: null,
   query: "",
-  offset: 0,
-  start: undefined,
+  place: THREAD_END,
+  queuedSteps: [],
+  moved: false,
+  end: null,
   focusRequestId: 0,
+  focusSelects: true,
   navigationId: 0,
-  requestId: 0,
-  localSelection: null,
+  shownNavigationId: null,
   unopenedNavigationId: null,
 };
 
 export const useThreadFindStore = create<ThreadFindState>(() => CLOSED_THREAD_FIND);
 
 /** What find needs from the timeline that shows a thread. */
-interface ThreadFindTimeline {
+export interface ThreadFindTimeline {
   readonly threadKey: string;
-  readonly readPosition: ThreadFindPositionReader;
+  readonly readView: (query: string) => {
+    /** The matches on screen, from the top down. */
+    readonly visible: readonly Pick<ThreadFindMatch, "entryId" | "occurrence">[];
+    /** The first place below what is on screen; undefined at the thread's end. */
+    readonly end: ThreadFindStart | undefined;
+    /** The first message at or after `end`, which the server knows even without a match in it. */
+    readonly start: ThreadFindStart | undefined;
+  };
+  /**
+   * Whether `match` stands at or after `place`. A match in folded work stands at its fold, and one
+   * in history not loaded yet before everything.
+   */
+  readonly isAtOrAfter: (
+    match: ThreadFindStart & Pick<ThreadFindMatch, "runId">,
+    place: ThreadFindStart,
+  ) => boolean;
   /** Opening find is manual navigation: it releases live follow. */
   readonly navigate: () => void;
 }
 
-let attachedTimeline: ThreadFindTimeline | null = null;
+/** The timelines on screen: a side chat can stand beside its main chat. */
+const attachedTimelines = new Map<string, ThreadFindTimeline>();
 
-function timelineFor(threadKey: string): ThreadFindTimeline | null {
-  return attachedTimeline?.threadKey === threadKey ? attachedTimeline : null;
+export function threadFindTimelineFor(threadKey: string | null): ThreadFindTimeline | null {
+  return threadKey === null ? null : (attachedTimelines.get(threadKey) ?? null);
 }
 
 /** Attaches the timeline showing a thread; returns the detach. */
 export function attachThreadFindTimeline(timeline: ThreadFindTimeline): () => void {
-  attachedTimeline = timeline;
+  attachedTimelines.set(timeline.threadKey, timeline);
   return () => {
-    if (attachedTimeline === timeline) attachedTimeline = null;
+    if (attachedTimelines.get(timeline.threadKey) === timeline)
+      attachedTimelines.delete(timeline.threadKey);
   };
 }
 
-function readThreadFindPosition(threadKey: string, query: string): ThreadFindStart | undefined {
-  return timelineFor(threadKey)?.readPosition(query);
+function viewPlace(threadKey: string, query: string): ThreadFindPlace {
+  const timeline = threadFindTimelineFor(threadKey);
+  if (!timeline || !query.trim()) return THREAD_END;
+  const { visible, end, start } = timeline.readView(query.trim());
+  const [first] = visible;
+  const last = visible.at(-1);
+  const at = (seen: (typeof visible)[number]): MatchPlace => ({
+    kind: "match",
+    // What is on screen needs no run to be found by.
+    match: { ...seen, runId: null },
+  });
+  return {
+    kind: "view",
+    end,
+    start,
+    seen: first && last ? { first: at(first), last: at(last) } : null,
+  };
 }
 
 /**
@@ -76,29 +144,18 @@ function readThreadFindPosition(threadKey: string, query: string): ThreadFindSta
  * it opens on the thread.
  */
 function announceOpening(previous: ThreadFindState, threadKey: string): void {
-  if (previous.threadKey !== threadKey) timelineFor(threadKey)?.navigate();
+  if (previous.threadKey !== threadKey) threadFindTimelineFor(threadKey)?.navigate();
 }
 
-/** Opens find, or refocuses it and restarts its search from the viewport when already open. */
+/** Opens find, or focuses its field again when already open. The thread stays where it is. */
 export function openThreadFind(threadKey: string): void {
   const previous = useThreadFindStore.getState();
-  const current = previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND;
-  const query = current.query.trim();
-  const start = query ? readThreadFindPosition(threadKey, query) : undefined;
   announceOpening(previous, threadKey);
   useThreadFindStore.setState({
-    ...current,
+    ...(previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND),
     threadKey,
     focusRequestId: previous.focusRequestId + 1,
-    ...(query
-      ? {
-          start,
-          offset: 0,
-          localSelection: null,
-          navigationId: current.navigationId + 1,
-          requestId: current.navigationId + 1,
-        }
-      : {}),
+    focusSelects: true,
   });
 }
 
@@ -110,28 +167,69 @@ export function openThreadFindOnQuery(threadKey: string, find: PendingThreadFind
   const previous = useThreadFindStore.getState();
   announceOpening(previous, threadKey);
   useThreadFindStore.setState({
-    ...(previous.threadKey === threadKey ? previous : CLOSED_THREAD_FIND),
+    ...CLOSED_THREAD_FIND,
     threadKey,
     query: find.query,
-    offset: 0,
-    start: find.start,
-    localSelection: null,
+    place: find.start ? { kind: "seek", start: find.start } : viewPlace(threadKey, find.query),
+    moved: find.start !== undefined,
     focusRequestId: previous.focusRequestId + 1,
+    focusSelects: false,
     navigationId: previous.navigationId + 1,
-    requestId: previous.navigationId + 1,
   });
 }
 
 export function setThreadFindQuery(threadKey: string, query: string): void {
-  const start = readThreadFindPosition(threadKey, query.trim());
-  useThreadFindStore.setState((previous) => ({
+  useThreadFindStore.setState({
     query,
-    offset: 0,
-    start,
-    localSelection: null,
-    navigationId: previous.navigationId + 1,
-    requestId: previous.navigationId + 1,
-  }));
+    place: viewPlace(threadKey, query),
+    queuedSteps: [],
+    end: null,
+  });
+}
+
+/**
+ * Counts from what is on screen once the reader has scrolled away from the match they were at.
+ * A match still on its way there stays the one to go to.
+ */
+export function followThreadFindView(threadKey: string): void {
+  const find = useThreadFindStore.getState();
+  const timeline = threadFindTimelineFor(threadKey);
+  if (find.threadKey !== threadKey || !find.query.trim() || !timeline) return;
+  if (find.place.kind === "seek") return;
+  if (
+    find.place.kind === "match" &&
+    (find.shownNavigationId !== find.navigationId ||
+      isOnScreen(timeline, find.query.trim(), find.place.match))
+  )
+    return;
+  const place = viewPlace(threadKey, find.query);
+  if (sameView(place, find.place)) return;
+  useThreadFindStore.setState({ place, end: null });
+}
+
+function isOnScreen(
+  timeline: ThreadFindTimeline,
+  query: string,
+  match: Pick<ThreadFindMatch, "entryId" | "occurrence">,
+) {
+  return timeline
+    .readView(query)
+    .visible.some((seen) => seen.entryId === match.entryId && seen.occurrence === match.occurrence);
+}
+
+function sameView(a: ThreadFindPlace, b: ThreadFindPlace) {
+  return (
+    a.kind === "view" &&
+    b.kind === "view" &&
+    sameSpot(a.end, b.end) &&
+    sameSpot(a.start, b.start) &&
+    sameSpot(a.seen?.first.match, b.seen?.first.match) &&
+    sameSpot(a.seen?.last.match, b.seen?.last.match)
+  );
+}
+
+function sameSpot(a: ThreadFindStart | undefined, b: ThreadFindStart | undefined) {
+  return a?.entryId === b?.entryId && a?.occurrence === b?.occurrence;
 }
 
 export function closeThreadFind(): void {

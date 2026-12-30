@@ -13,6 +13,8 @@ const TIMELINE_VIEWPORT_SELECTOR = "[data-assistant-citation-viewport]";
 interface ThreadFindRange {
   readonly rowId: string;
   readonly occurrence: number;
+  /** A step counts as one match, however often its text has the word. */
+  readonly work: boolean;
   readonly range: Range;
 }
 
@@ -108,14 +110,14 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
   for (const scope of container.querySelectorAll(THREAD_FIND_TEXT_SELECTOR)) {
     if (scope.closest(TIMELINE_VIEWPORT_SELECTOR) !== viewport) continue;
     if (scope.parentElement?.closest(THREAD_FIND_TEXT_SELECTOR)) continue;
+    const workId = scope.closest(WORK_ENTRY_SELECTOR)?.getAttribute("data-work-entry-id");
     const rowId =
-      scope.closest(WORK_ENTRY_SELECTOR)?.getAttribute("data-work-entry-id") ??
-      scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
+      workId ?? scope.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id");
     if (!rowId) continue;
 
     for (const range of collectFindRanges(scope, query)) {
       const occurrence = occurrenceByRowId.get(rowId) ?? 0;
-      ranges.push({ rowId, occurrence, range });
+      ranges.push({ rowId, occurrence, work: workId != null, range });
       occurrenceByRowId.set(rowId, occurrence + 1);
     }
   }

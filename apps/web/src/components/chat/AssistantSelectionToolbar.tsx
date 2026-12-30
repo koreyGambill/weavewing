@@ -408,7 +408,7 @@ export function AssistantSelectionToolbar({
               aria-pressed
               onClick={() => applyBookmark(false, false)}
             >
-              <BookmarkIcon aria-hidden="true" className="size-3.5 fill-current text-warning" />
+              <BookmarkIcon aria-hidden="true" className="size-3.5 fill-current text-primary" />
               Remove bookmark
             </Button>
           ) : (
@@ -420,7 +420,7 @@ export function AssistantSelectionToolbar({
                 disabled={tooLong}
                 onClick={() => applyBookmark(false, true)}
               >
-                <BookmarkIcon aria-hidden="true" className="size-3.5 text-warning" />
+                <BookmarkIcon aria-hidden="true" className="size-3.5 text-primary" />
                 Bookmark
               </Button>
               <Button
@@ -430,7 +430,7 @@ export function AssistantSelectionToolbar({
                 disabled={tooLong}
                 onClick={() => applyBookmark(true, true)}
               >
-                <FlagIcon aria-hidden="true" className="size-3.5 text-warning" />
+                <FlagIcon aria-hidden="true" className="size-3.5 text-primary" />
                 Flag
               </Button>
             </>

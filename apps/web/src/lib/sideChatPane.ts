@@ -81,8 +81,8 @@ export interface InlineSideChatExpansion {
 export const RelatedThreadWorkspaceContext = createContext<ScopedThreadRef | null>(null);
 
 /**
- * The chat's own thread opener, so a thread chip in its messages opens where its timeline rows do,
- * in the tile the link setting names. Outside a chat, chips navigate.
+ * The chat's own thread opener, so a thread chip in its messages opens where its timeline rows do.
+ * `beside` opens any thread in the tile the link setting names. Outside a chat, chips navigate.
  */
 export const ThreadOpenerContext = createContext<
   | ((
@@ -90,6 +90,7 @@ export const ThreadOpenerContext = createContext<
       environmentId: EnvironmentId,
       relation?: "subagent",
       title?: string,
+      beside?: boolean,
     ) => void)
   | null
 >(null);

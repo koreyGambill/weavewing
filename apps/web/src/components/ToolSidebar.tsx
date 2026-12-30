@@ -148,7 +148,6 @@ import {
   type ViewId,
   type ViewTab,
   type WorkTab,
-  SIDE_AREA_MAX_WIDTH,
   SIDE_AREA_MIN_WIDTH,
 } from "./ToolSidebar.logic";
 import { HeaderToggle } from "./HeaderToggle";
@@ -190,6 +189,8 @@ const DOCKED_TOOL_CLEARANCE = "--docked-tool-clearance";
 /** The strip's width with icons only, and with each view's name beside its icon. */
 const STRIP_WIDTH_PX = 34;
 const EXPANDED_STRIP_WIDTH_PX = 176;
+/** As a sheet over a narrow window, the panel stays a column rather than filling it. */
+const SHEET_MAX_WIDTH_PX = 640;
 // Popups and dialogs portal outside the side area, and the drop-down terminal sits beside it;
 // using any of them is not a click outside it.
 const LAYER_SELECTOR =
@@ -328,7 +329,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
     ? resolveSideAreaWidth(width, availableWidth - panelStripWidth)
     : availableWidth < 640
       ? availableWidth
-      : Math.min(width, availableWidth);
+      : Math.min(width, availableWidth, SHEET_MAX_WIDTH_PX);
   const routeThreadKey = useRouterState({
     select: (state) => threadKey(resolveThreadRouteRef(state.matches.at(-1)?.params ?? {})),
   });
@@ -771,7 +772,7 @@ function SideArea({
     const pane = event.currentTarget.parentElement;
     if (!pane || maximized || !wide) return null;
     motion.animation.current?.cancel();
-    const max = resolveSideAreaWidth(SIDE_AREA_MAX_WIDTH, fullWidth);
+    const max = resolveSideAreaWidth(Infinity, fullWidth);
     return {
       width: pane.getBoundingClientRect().width,
       edge: "left",
@@ -780,8 +781,9 @@ function SideArea({
         pane.style.width = `${nextWidth}px`;
         return nextWidth;
       },
-      finish(nextWidth) {
-        dispatch({ type: "resize", width: nextWidth });
+      finish(nextWidth, moved) {
+        // A mere click keeps a wider stored width that this window has no room for.
+        if (moved) dispatch({ type: "resize", width: nextWidth });
       },
       cleanup() {
         pane.style.width = `${width}px`;
@@ -854,7 +856,8 @@ function SideArea({
           onKeyDown={(event) => {
             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
             event.preventDefault();
-            dispatch({ type: "resize", width: width + (event.key === "ArrowLeft" ? 20 : -20) });
+            const next = width + (event.key === "ArrowLeft" ? 20 : -20);
+            dispatch({ type: "resize", width: resolveSideAreaWidth(next, fullWidth) });
           }}
           onDoubleClick={() => dispatch({ type: "resize", width: 300 })}
         />

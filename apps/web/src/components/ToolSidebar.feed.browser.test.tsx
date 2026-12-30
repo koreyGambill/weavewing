@@ -3,7 +3,6 @@ import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   MAX_CHANNEL_BODY_BYTES,
-  ThreadId,
   WS_METHODS,
   type Channel,
   type ChannelPost,
@@ -35,8 +34,6 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { mountApp, channelTimestamp, alertChannel, alertPost } from "./ToolSidebar.testkit";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -192,14 +189,7 @@ it("copies a report and opens its link and source thread", async () => {
   await confirmation.getByRole("button", { name: "Open" }).click();
   expect(open).toHaveBeenCalledWith("https://example.com/report", "_blank", "noopener,noreferrer");
   await action("Open thread");
-  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("channel"));
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
-  ).toMatchObject({
-    kind: "related-thread",
-    threadRef: scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("channel-source")),
-  });
-  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel`);
+  await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel-source`);
 });
 
 it("keeps a snoozed or dismissed alert in the list until it is deleted", async () => {

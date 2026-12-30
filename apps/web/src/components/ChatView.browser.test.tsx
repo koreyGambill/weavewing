@@ -316,7 +316,9 @@ it.each([
     await router.load();
     await using _app = await render(<AppRoot router={router} />, { router: false });
 
-    await page.getByRole("link", { name: `Thread, ${child.title}` }).click();
+    // A plain click puts only the chat's own helpers beside it.
+    const link = page.getByRole("link", { name: `Thread, ${child.title}` });
+    await link.click(relation === "subagent" ? {} : { modifiers: ["Alt"] });
 
     const tabId = `related-thread:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id))}`;
     await vi.waitFor(() => {
