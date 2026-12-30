@@ -469,19 +469,7 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
 
 export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
-  const { isCompacting, isPreparingWorktree, liveAnswerPreview, providerStartingLabel } =
-    use(TimelineRowActivityCtx);
-  if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
-  // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
-  const live = ctx.pendingApprovals.size === 0;
-  const activity = (
-    <LiveActivityRow
-      label={providerStartingLabel ?? row.label ?? liveAnswerPreview ?? "Thinking"}
-      icon={workLogIcons.brain}
-      active={live}
-      shimmer={live}
-    />
-  );
+  const activity = <ThinkingLine label={row.label} />;
   const { groupId } = row;
   if (groupId === undefined) return activity;
   return (
@@ -493,6 +481,23 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     >
       {activity}
     </button>
+  );
+}
+
+function ThinkingLine({ label }: { label?: string | undefined }) {
+  const ctx = use(TimelineRowCtx);
+  const { isCompacting, isPreparingWorktree, liveAnswerPreview, providerStartingLabel } =
+    use(TimelineRowActivityCtx);
+  if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
+  // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
+  const live = ctx.pendingApprovals.size === 0;
+  return (
+    <LiveActivityRow
+      label={providerStartingLabel ?? label ?? liveAnswerPreview ?? "Thinking"}
+      icon={workLogIcons.brain}
+      active={live}
+      shimmer={live}
+    />
   );
 }
 
@@ -676,37 +681,55 @@ export function LiveWorkEntryTimelineRow({
           wrapLabel
         />
       ) : null}
-      <LiveActivityRow
-        label={
-          thoughtIsStatus ? (
-            row.active ? (
-              "Thinking"
-            ) : (
-              "Thought"
-            )
-          ) : row.entry.itemType === "reasoning" ? (
-            <ChatMarkdown
-              inline
-              text={(row.entry.detail ?? label).slice(0, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH)}
-              cwd={ctx.markdownCwd}
-              parseRawHtml={false}
-              extraRemarkPlugins={row.active ? THINKING_PREVIEW_PLUGINS : THOUGHT_PREVIEW_PLUGINS}
-            />
-          ) : threadLabel ? (
-            <ThreadReadLabel
-              label={threadLabel}
-              environmentId={ctx.activeThreadEnvironmentId}
-              linked={false}
-            />
-          ) : (
-            label
-          )
-        }
-        icon={workEntryIconPresentation(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
-        failed={failed}
-        active={row.active && !row.awaitingApproval}
-      />
+      <span className="grid max-w-full *:col-start-1 *:row-start-1">
+        <span
+          aria-hidden={row.thinking}
+          className={cn(
+            "min-w-0",
+            row.thinking &&
+              "opacity-0 transition-opacity delay-600 duration-200 starting:opacity-100",
+          )}
+        >
+          <LiveActivityRow
+            label={
+              thoughtIsStatus ? (
+                row.active ? (
+                  "Thinking"
+                ) : (
+                  "Thought"
+                )
+              ) : row.entry.itemType === "reasoning" ? (
+                <ChatMarkdown
+                  inline
+                  text={(row.entry.detail ?? label).slice(0, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH)}
+                  cwd={ctx.markdownCwd}
+                  parseRawHtml={false}
+                  extraRemarkPlugins={
+                    row.active ? THINKING_PREVIEW_PLUGINS : THOUGHT_PREVIEW_PLUGINS
+                  }
+                />
+              ) : threadLabel ? (
+                <ThreadReadLabel
+                  label={threadLabel}
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  linked={false}
+                />
+              ) : (
+                label
+              )
+            }
+            icon={workEntryIconPresentation(row.entry)}
+            toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+            failed={failed}
+            active={row.active && !row.awaitingApproval}
+          />
+        </span>
+        {row.thinking ? (
+          <span className="transition-opacity delay-600 duration-200 starting:opacity-0">
+            <ThinkingLine />
+          </span>
+        ) : null}
+      </span>
     </button>
   );
 }

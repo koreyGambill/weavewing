@@ -584,6 +584,8 @@ type MessagesTimelineRowContent =
       active: boolean;
       /** The call has not started: its approval is still open. */
       awaitingApproval?: true;
+      /** The last call is over and the agent goes on, which the line says after a moment. */
+      thinking?: true;
       thought?: WorkLogEntry;
     }
   | {
@@ -2821,12 +2823,18 @@ export function deriveMessagesTimelineRows(input: {
         unsettledRunId === null
           ? 0
           : runningSubagentsAtRunTail(input.timelineEntries, unsettledRunId);
-      nextRows.push({
-        kind: "thinking",
-        id: LIVE_ACTIVITY_ROW_ID,
-        createdAt: input.activeTurnStartedAt ?? null,
-        ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn) } : {}),
-      });
+      const last = nextRows.at(-1);
+      if (last?.kind === "work-live" && waitingOn === 0) {
+        // A line of its own would come and go between any two calls, and move the chat each time.
+        nextRows[nextRows.length - 1] = { ...last, id: LIVE_ACTIVITY_ROW_ID, thinking: true };
+      } else {
+        nextRows.push({
+          kind: "thinking",
+          id: LIVE_ACTIVITY_ROW_ID,
+          createdAt: input.activeTurnStartedAt ?? null,
+          ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn) } : {}),
+        });
+      }
     }
   }
 
@@ -3490,6 +3498,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.expanded === bw.expanded &&
         a.active === bw.active &&
         a.awaitingApproval === bw.awaitingApproval &&
+        a.thinking === bw.thinking &&
         Equal.equals(a.entry, bw.entry) &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
       );

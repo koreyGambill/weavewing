@@ -3518,8 +3518,13 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(initialActivityRow).toMatchObject({ kind: "thinking" });
     expect(runningActivityRow).toMatchObject({ kind: "work-live", active: true });
-    expect(completedRows.find((row) => row.kind === "work-live")).toMatchObject({ active: false });
-    expect(completedActivityRow).toMatchObject({ kind: "thinking" });
+    // The finished call's line goes on to say "Thinking", so no line comes and goes between calls.
+    expect(completedActivityRow).toMatchObject({
+      kind: "work-live",
+      active: false,
+      thinking: true,
+    });
+    expect(completedRows).toHaveLength(runningRows.length);
     expect(failedRows.some((row) => row.kind === "work-live")).toBe(false);
     expect(failedRows.at(-1)).toMatchObject({ kind: "thinking", id: "live-activity-row" });
     const failedThinkingRow = failedRows.at(-1);
@@ -3535,8 +3540,12 @@ describe("deriveMessagesTimelineRows", () => {
         groupedEntries: [{ id: "latest-command" }],
       },
     ]);
-    expect(declinedRows.find((row) => row.kind === "work-live")).toMatchObject({ active: false });
-    expect(declinedRows.at(-1)).toMatchObject({ kind: "thinking", id: "live-activity-row" });
+    expect(declinedRows.at(-1)).toMatchObject({
+      kind: "work-live",
+      id: "live-activity-row",
+      active: false,
+      thinking: true,
+    });
     expect(initialRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
     expect(runningRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
     expect(completedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
