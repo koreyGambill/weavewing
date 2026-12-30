@@ -3782,12 +3782,12 @@ it.effect("an agent can neither see nor drive a drop-down tab, nor open its prof
         ["close", {}],
       ] as const)
         expect(
-          yield* broker.invoke({ scope, tabId, operation, input }).pipe(Effect.flip),
+          yield* broker.invoke<void>({ scope, tabId, operation, input }).pipe(Effect.flip),
           operation,
         ).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
       expect(
         yield* broker
-          .invoke({
+          .invoke<void>({
             scope,
             operation: "open",
             input: {
