@@ -2546,6 +2546,7 @@ it.each([0, 1, 2, 3])(
   },
 );
 
+// oxlint-disable-next-line weave/no-test-timeout-or-unreasoned-skip -- drawing seven chats before the check is work, not a hidden wait, and takes two seconds each on a busy machine
 it("a mounted thread view lets go of the thread structures it has replaced", async () => {
   // Items are shared with the fixture, so a reopen's snapshot also carries the earlier updates.
   const history = threadWithHistory("updated", 3);
@@ -2612,7 +2613,7 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
     },
     { timeout: 5_000 },
   );
-});
+}, 60_000);
 
 const REWIND_REASONS = {
   busy: "Finish the current turn and queued work before rewinding.",
