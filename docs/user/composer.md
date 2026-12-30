@@ -165,7 +165,7 @@ agent is told that the text is from that page and not your words. Pages shown be
 HTML files and channel posts can't be quoted this way.
 
 On mobile, tap a quote's chip in a draft to read its source, text and comment, or to remove it.
-Mobile can't quote question cards or HTML pages, add a comment to a quote, or go to its source.
+Mobile can't quote code blocks, question cards or HTML pages, add a comment to a quote, or go to its source.
 
 ## Recall a sent prompt
 
