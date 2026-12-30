@@ -121,8 +121,8 @@ it("creates an empty channel and shows typed creation failures and list-only def
   await expect.element(panel.getByRole("textbox", { name: "Message # New feed" })).toBeVisible();
   const dialogForFeed = await settings();
   await expect
-    .element(dialogForFeed.getByRole("combobox", { name: "Unread messages show" }))
-    .toHaveTextContent("List only");
+    .element(dialogForFeed.getByRole("radio", { name: /^Only what is for me/ }))
+    .toBeChecked();
   await expect
     .element(dialogForFeed.getByRole("spinbutton", { name: "Messages per hour" }))
     .toHaveValue(100);
@@ -262,6 +262,7 @@ it("rejects multiline and oversized guidance and shows saved guidance in the cha
     channelId: channel.id,
     settings: { ...channel.settings, guidance },
     keepUnreadDot: true,
+    keepNotify: true,
   });
 });
 
@@ -300,6 +301,7 @@ it("validates the Alerts posting limit and keeps acknowledgment required", async
     channelId: alertChannel.id,
     settings: { ...alertChannel.settings, postsPerHour: 42, mustAcknowledge: true },
     keepUnreadDot: true,
+    keepNotify: true,
   });
 });
 

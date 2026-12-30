@@ -240,6 +240,7 @@ const channelsFor = (
       "seenPosts",
       "unreadPosts",
       "newPostCount",
+      "newIssueCount",
       "marksRevision",
       // It rises with a mark on a post, too.
       "postsRevision",

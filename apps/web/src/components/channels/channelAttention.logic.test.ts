@@ -33,7 +33,7 @@ it("counts raised feeds and obeys the bell and mute settings for Alerts", () => 
       { ...routine, settings: { ...routine.settings, unreadDot: "list-only" } },
       { ...feed, settings: { ...feed.settings, unreadDot: "muted" } },
     ]),
-  ).toEqual({ alerts: 0, pendingPosts: 4, unreadPosts: 6 });
+  ).toEqual({ alerts: 0, pendingPosts: 4, unreadPosts: 7 });
   expect(channelBellAttention([alerts])).toEqual({ alerts: 3, pendingPosts: 0, unreadPosts: 0 });
   expect(
     channelBellAttention([
@@ -45,9 +45,31 @@ it("counts raised feeds and obeys the bell and mute settings for Alerts", () => 
   ).toEqual({ alerts: 0, pendingPosts: 0, unreadPosts: 3 });
 });
 
+it("counts what must be acknowledged whatever an older version stored for the bell", () => {
+  const settings = {
+    ...alerts.settings,
+    raiseBell: false,
+    unreadDot: "list-only" as const,
+    dotWhenUnmuted: "list-only" as const,
+  };
+  const feed: Channel = {
+    ...alerts,
+    kind: "feed",
+    unacknowledgedCount: 4,
+    // Their automation has used up its notifications, so they do not pop up.
+    unacknowledgedAttentionCount: 0,
+    newIssueCount: 0,
+    settings,
+  };
+  expect(channelBellAttention([feed]).pendingPosts).toBe(4);
+  const muted = { ...feed, settings: { ...settings, unreadDot: "muted" as const } };
+  expect(channelBellAttention([muted]).pendingPosts).toBe(0);
+});
+
 it("counts new answers to the user in a channel whose posts show only in the list", () => {
   const quiet = {
     ...alerts,
+    unreadHasIssues: false,
     kind: "feed" as const,
     unreadAnswers: { count: 2, postId: 7, answerId: 9 },
     settings: {

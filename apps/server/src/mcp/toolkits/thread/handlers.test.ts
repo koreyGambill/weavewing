@@ -399,7 +399,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       );
     const agentCli = Invocation.localCliIdentity(callerId);
     const personal =
-      /"(flagged":true|mark|unreadPosts|seenPosts|newPostCount|marksRevision|postsRevision|readThroughPostId|unreadAnswers|newAnswersFrom)/;
+      /"(flagged":true|mark|unreadPosts|seenPosts|newPostCount|newIssueCount|marksRevision|postsRevision|readThroughPostId|unreadAnswers|newAnswersFrom)/;
     const told = (result: { readonly structuredContent?: unknown }) =>
       Object.values(result.structuredContent as Record<string, string>).join();
     for (const args of [{}, { name: "reports" }, { name: "reports", postId: 1 }]) {

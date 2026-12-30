@@ -66,13 +66,3 @@ export const mutedText = (
     : channel.mutedUntil === undefined || channel.mutedUntil === "forever"
       ? "Muted"
       : `Muted until ${formatTime(channel.mutedUntil)}`;
-
-/**
- * What a settings form saves for "Unread dot". Left alone, it is the channel's own by now, so a mute
- * that began or ended while the form was open stays as it is.
- */
-export const savedUnreadDot = (
-  opened: Channel["settings"]["unreadDot"],
-  chosen: Channel["settings"]["unreadDot"],
-  current: Channel["settings"]["unreadDot"],
-) => (chosen === opened ? current : chosen);

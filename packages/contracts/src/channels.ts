@@ -101,6 +101,12 @@ export type ChannelBanner = typeof ChannelBanner.Type;
 const ChannelSettings = Schema.Struct({
   unreadDot: Schema.Literals(["bell-and-list", "list-only", "muted"]),
   notify: Schema.Literals(["never", "every-post", "failures-and-warnings"]),
+  /**
+   * What `unreadDot` is behind a mute, or the same as it. A server that knows it leaves it out only
+   * for a mute from before it kept that. In a change it counts where `unreadDot` does not say it:
+   * when that is `muted`, or with `keepUnreadDot`.
+   */
+  dotWhenUnmuted: Schema.optionalKey(Schema.Literals(["bell-and-list", "list-only"])),
   historyDays: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3650 })),
   raiseBell: Schema.Boolean,
   mustAcknowledge: Schema.Boolean,
@@ -230,6 +236,8 @@ export const Channel = Schema.Struct({
    * clients: what waits in Alerts, and elsewhere only posts after the position.
    */
   newPostCount: Schema.optionalKey(NonNegativeInt),
+  /** How many of those are failures or warnings. */
+  newIssueCount: Schema.optionalKey(NonNegativeInt),
   /** Rises with each change of a mark on a post, so that an open list of marks loads them again. */
   marksRevision: Schema.optionalKey(NonNegativeInt),
   postsRevision: Schema.optionalKey(NonNegativeInt),
@@ -526,6 +534,8 @@ export const ChannelDispatchInput = Schema.Union([
     settings: ChannelSettings,
     /** The user left "Unread dot" alone, so it and any mute stay whatever `unreadDot` says. */
     keepUnreadDot: Schema.optionalKey(Schema.Boolean),
+    /** The user left the notification choice alone, so `notify`, `unreadDot` and any mute stay. */
+    keepNotify: Schema.optionalKey(Schema.Boolean),
   }),
   /** Mutes the channel for that long by the server's clock, or ends its mute with null. Needs `channelMute`. */
   Schema.Struct({

@@ -444,6 +444,20 @@ sent by itself.
 The gear opens the settings: every channel at the left, and what the chosen one can do at the right.
 Choose **New channel** there or in the **…** menu to add one where you have permission.
 
+A channel's settings say what counts at the Channels button:
+
+- **All messages**: every new message.
+- **Only what is for me**: answers to you, failures and warnings. Other messages show in the list.
+
+**Desktop notifications** adds a pop-up for whatever counts. In a channel with **Must acknowledge**,
+messages that wait for you always count too, unless you mute it. Alerts has its own two settings:
+**Raise the bell** for the button, and which alerts pop up.
+
+In a channel you set up before this choice, everything that counted still counts. One that showed
+messages only in the list now counts failures and warnings too, or all messages if it notified for
+every one. One that notified for failures and warnings now also notifies you of answers to you.
+Messages that must be acknowledged count even where **Raise the bell** was off.
+
 To silence a channel, open **Mute** in its settings, right-click the channel, or search the command
 palette for "mute". On the phone, touch and hold the channel, or open its **…** menu. A muted channel
 shows no number at the Channels button, for new answers either. An urgent alert that is still open
@@ -455,10 +469,10 @@ in the conversation at its own time, with a line of what it answers. A message c
 alerts take none. An answer reaches an agent only through a thread that listens to the channel.
 
 When someone else answers a message you wrote or answered, the channel's number and the Channels
-button show it as new, also when the channel's posts show only in the list. A muted channel stays
+button show it as new, whatever counts there otherwise. A muted channel stays
 silent. The answer stops being new, on all your devices, once it was on your screen or you chose
-**Mark all as read**. On desktop you also get a notification if the channel notifies for every message
-and the answered one is among its ten newest.
+**Mark all as read**. On desktop you also get a notification if the channel's **Desktop notifications** are
+on and the answered message is among its ten newest.
 
 To have a thread listen, open the channel's settings and choose one under **Who listens here?**. A channel
 has at most one, on the same machine. Then choose what it hears:

@@ -16,6 +16,7 @@ import {
   type NotificationSource,
   type NotificationStreamEvent,
 } from "@weave/contracts";
+import { savedNotifySettings, withNotifyChoice } from "@weave/shared/channelNotify";
 import { channelReadState, isPostRead } from "@weave/shared/feedPostState";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -649,6 +650,7 @@ it.effect(
       if (!created) return yield* Effect.die("Expected the new channel in the next snapshot");
       assert.deepStrictEqual(created.settings, {
         ...settings,
+        dotWhenUnmuted: "list-only",
         postsPerHour: 100,
         banner: { size: "off", color: "neutral", priority: "normal" },
       });
@@ -2170,6 +2172,77 @@ it.effect("mutes a channel for a time, and brings back what showed before", () =
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.effect("keeps one notification choice behind a mute, and follows older apps", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    const owner = { kind: "user", id: "owner" } as const;
+    const tracker = { kind: "agent", id: "tracker" } as const;
+    const { channelId } = yield* service.postChannel(
+      { name: "Reports", title: "Fine", outcome: "ok" },
+      tracker,
+    );
+    yield* service.postChannel({ name: "Reports", title: "Late", outcome: "warn" }, tracker);
+    const last = yield* service.postChannel(
+      { name: "Reports", title: "Broken", outcome: "fail" },
+      tracker,
+    );
+    const channel = service
+      .listChannels()
+      .pipe(Effect.map((channels) => channels.find(({ id }) => id === channelId)!));
+    const mute = (forMinutes: "forever" | null) =>
+      service.dispatchChannel({ type: "channel.mute", channelId, forMinutes }, owner);
+    const save = (settings: Channel["settings"]) =>
+      service.dispatchChannel({ type: "channel.set-settings", channelId, settings }, owner);
+    const choice = channel.pipe(
+      Effect.map(({ settings }) => [settings.unreadDot, settings.dotWhenUnmuted, settings.notify]),
+    );
+
+    assert.strictEqual((yield* channel).newIssueCount, 2);
+    yield* service.dispatchChannel(
+      { type: "channel.mark-seen", channelId, posts: [{ postId: last.id }] },
+      owner,
+    );
+    assert.strictEqual((yield* channel).newIssueCount, 1);
+
+    yield* mute("forever");
+    yield* save(withNotifyChoice((yield* channel).settings, { about: "me", popUps: false }));
+    assert.deepStrictEqual(yield* choice, ["muted", "list-only", "never"]);
+    yield* mute(null);
+    assert.deepStrictEqual(yield* choice, ["list-only", "list-only", "never"]);
+
+    // An older app knows the two settings alone.
+    const { dotWhenUnmuted: _unknown, ...shown } = (yield* channel).settings;
+    yield* save({ ...shown, unreadDot: "bell-and-list" });
+    assert.deepStrictEqual(yield* choice, ["bell-and-list", "bell-and-list", "never"]);
+
+    // A choice made while another device mutes leaves the mute.
+    const opened = (yield* channel).settings;
+    yield* mute("forever");
+    const { settings, keepUnreadDot } = savedNotifySettings(
+      opened,
+      withNotifyChoice(opened, { about: "me", popUps: true }),
+      opened,
+    );
+    yield* service.dispatchChannel(
+      { type: "channel.set-settings", channelId, settings, keepUnreadDot },
+      owner,
+    );
+    assert.deepStrictEqual(yield* choice, ["muted", "list-only", "failures-and-warnings"]);
+
+    // Another setting saved on a device that has not heard of that choice or the mute leaves both.
+    const stale = savedNotifySettings(opened, { ...opened, historyDays: 7 }, opened);
+    yield* service.dispatchChannel({ type: "channel.set-settings", channelId, ...stale }, owner);
+    assert.deepStrictEqual(yield* choice, ["muted", "list-only", "failures-and-warnings"]);
+    assert.strictEqual((yield* channel).settings.historyDays, 7);
+
+    // One muted before there was an end stays muted when it gets a choice.
+    yield* sql`UPDATE channels SET unread_dot = 'muted' WHERE id = ${channelId}`;
+    yield* save(withNotifyChoice((yield* channel).settings, { about: "me", popUps: false }));
+    assert.deepStrictEqual(yield* choice, ["muted", "list-only", "never"]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("says until when Alerts was muted, so what came in then does not pop up", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
@@ -2215,6 +2288,7 @@ it.effect("creates Progress once on the first finished goal and posts it about t
     assert.deepStrictEqual(progress.settings, {
       ...eventSettings,
       unreadDot: "bell-and-list",
+      dotWhenUnmuted: "bell-and-list",
       postsPerHour: 100,
       subscriptions: [{ event: "goal-finished" }],
       banner: { size: "off", color: "neutral", priority: "normal" },

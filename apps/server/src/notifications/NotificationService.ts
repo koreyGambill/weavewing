@@ -1478,6 +1478,7 @@ const make = Effect.gen(function* () {
       SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       CASE WHEN ${mutedChannel} THEN 'muted' ELSE c.unread_dot END AS unread_dot,
+      nullif(c.unread_dot, 'muted') AS dot_when_unmuted,
       c.muted_until, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
       c.subscriptions_json, c.banner_json, c.listener_messages, c.listener_outside_thread_id,
       ${threadMessages(sql, sql`c.id`)} AS thread_messages,
@@ -1492,6 +1493,8 @@ const make = Effect.gen(function* () {
       END) AS unreadCount,
       count(CASE WHEN n.channel_notify_suppressed = 0 AND ${awake(now, sql`n.snoozed_until`)}
         AND ${reading.isNew} THEN n.id END) AS newPostCount,
+      count(CASE WHEN n.channel_notify_suppressed = 0 AND ${awake(now, sql`n.snoozed_until`)}
+        AND ${reading.isNew} AND n.outcome IN ('warn', 'fail') THEN n.id END) AS newIssueCount,
       count(CASE WHEN n.channel_notify_suppressed = 0 AND c.slug <> 'alerts' AND n.channel_sequence > c.read_through
         AND n.seen IS NOT 1 AND n.outcome IN ('warn', 'fail') THEN n.id END) AS unreadIssues,
       count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)}
@@ -1539,6 +1542,7 @@ const make = Effect.gen(function* () {
             settings: {
               ...(subscriptions === undefined ? {} : { subscriptions }),
               unreadDot: row.unread_dot,
+              ...(row.dot_when_unmuted === null ? {} : { dotWhenUnmuted: row.dot_when_unmuted }),
               notify: row.notify,
               historyDays: row.history_days,
               raiseBell: row.raise_bell === 1,
@@ -2386,16 +2390,26 @@ const make = Effect.gen(function* () {
           }
           const subscriptions = yield* subscriptionsColumn(settings.subscriptions);
           const now = DateTime.formatIso(yield* DateTime.now);
-          const keep = input.keepUnreadDot === true;
+          const keepNotify = input.keepNotify === true;
+          const keep = keepNotify || input.keepUnreadDot === true;
           const muted = settings.unreadDot === "muted";
+          // Null leaves what showed before.
+          const dot = keepNotify
+            ? null
+            : keep || muted
+              ? (settings.dotWhenUnmuted ?? null)
+              : settings.unreadDot;
           yield* sql.withTransaction(
             Effect.gen(function* () {
               // "Muted" keeps what showed before. A client that only saw it saves it back.
               yield* sql`UPDATE channels SET
-          muted_until = CASE WHEN ${keep} THEN muted_until WHEN ${!muted} THEN NULL
-            WHEN unread_dot = 'muted' THEN muted_until ELSE coalesce(muted_until, 'forever') END,
-          unread_dot = CASE WHEN ${keep || muted} THEN unread_dot ELSE ${settings.unreadDot} END,
-          notify = ${settings.notify}, history_days = ${settings.historyDays},
+          muted_until = CASE WHEN ${!keep && !muted} THEN NULL
+            WHEN unread_dot = 'muted' AND ${dot === null} THEN muted_until
+            WHEN unread_dot = 'muted' OR ${!keep} THEN coalesce(muted_until, 'forever')
+            ELSE muted_until END,
+          unread_dot = coalesce(${dot}, unread_dot),
+          notify = CASE WHEN ${keepNotify} THEN notify ELSE ${settings.notify} END,
+          history_days = ${settings.historyDays},
           posts_revision = posts_revision + CASE WHEN history_days < ${settings.historyDays}
             OR (must_acknowledge = 0 AND ${settings.mustAcknowledge}) THEN 1 ELSE 0 END,
           raise_bell = ${settings.raiseBell}, must_acknowledge = ${settings.mustAcknowledge},
