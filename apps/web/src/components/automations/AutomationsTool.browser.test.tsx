@@ -128,6 +128,7 @@ import {
   usePanelThreadScopes,
 } from "../../panelThreadScope";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { AutomationsTool } from "./AutomationsTool";
@@ -601,3 +602,14 @@ it.each([
     expect(name.element().nextElementSibling?.textContent).toBe(says);
   },
 );
+
+it("lists runs on the clock chosen in Settings", async () => {
+  using _now = setup();
+  const previous = getClientSettings();
+  using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
+  __setClientSettingsForTests({ ...previous, timestampFormat: "24-hour" });
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  const run = screen.getByText(/ \d\d:\d\d$/);
+  await expect.element(run).toBeInTheDocument();
+});

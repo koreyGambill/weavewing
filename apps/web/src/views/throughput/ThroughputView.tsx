@@ -1,3 +1,5 @@
+import { useClientSettings } from "~/hooks/useSettings";
+import { formatShortTimestamp } from "~/timestampFormat";
 import { ExactTime } from "~/components/ExactTime";
 import { useAtomValue } from "@effect/atom-react";
 import type { ThroughputBucket, ThroughputNotMeasured, ThroughputSummary } from "@weave/contracts";
@@ -167,6 +169,7 @@ function ThroughputSections({
 }) {
   const { machine, scheduler, cpuShare, gates, landings, controllerCpu, dispatch } = summary;
   const at = summary.generatedAt;
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const tileGrid = cn("grid gap-2", full ? "grid-cols-3" : "grid-cols-2");
   return (
     <>
@@ -279,10 +282,7 @@ function ThroughputSections({
               first="24 h ago"
               last="now"
               periodLabel={(bucket) =>
-                new Date(bucket.startAt).toLocaleTimeString([], {
-                  hour: "numeric",
-                  minute: "2-digit",
-                })
+                formatShortTimestamp(new Date(bucket.startAt).toISOString(), timestampFormat)
               }
             />
             <p className="text-sm">
