@@ -1046,6 +1046,30 @@ it("asks whose Library to show, and Escape leads back to the areas", async () =>
   expect(tabsIn(ref)).toEqual(["terminal:term-1", tab]);
 });
 
+it("goes on looking in all threads when its Library moves to the side panel", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using stack = new AsyncDisposableStack();
+  const side = useToolSidebarStore.getState();
+  stack.defer(() => {
+    useToolSidebarStore.setState(side, true);
+  });
+  stack.defer(() => resetLibrarySearchForTests());
+  stack.use(await renderOpenTerminal());
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("l");
+  const field = dropdownTerminal().getByRole("searchbox", { name: "Search the Library" });
+  await expect.element(field).toHaveAttribute("placeholder", "Search all threads");
+  await userEvent.fill(field, "release");
+
+  await dropdownTerminal()
+    .getByRole("toolbar", { name: /^Move tile:.*Library/ })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to side panel" }).click();
+  await expect.element(field).not.toBeInTheDocument();
+  expect(librarySearchOf(null).store.getState()).toMatchObject({ text: "release", scope: "all" });
+});
+
 it("keeps its areas after closing and a reload, and its session while one is open", async () => {
   using _environment = installFakeEnvironment([]);
   const { local } = setup();

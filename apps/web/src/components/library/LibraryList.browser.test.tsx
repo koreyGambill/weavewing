@@ -938,6 +938,34 @@ it("limits the list to a time range, says so, and takes custom days", async () =
   await expect.element(range).not.toBeInTheDocument();
 });
 
+it("counts the last day back from a later search, not from when it was chosen", async () => {
+  const asked: LibrarySearchInput[] = [];
+  const { panel, field, fixtures } = await mountSearch((input) => {
+    asked.push(input);
+    return Effect.succeed(page1([plan(0)]));
+  });
+  await using _app = fixtures;
+  const chosenAt = Date.UTC(2026, 11, 9, 12);
+  using clock = vi.spyOn(Date, "now").mockReturnValue(chosenAt);
+  await userEvent.click(panel.getByRole("button", { name: "Library options" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Last day" }));
+  await userEvent.keyboard("{Escape}");
+  const day = 86_400_000;
+  const askedDaysBack = (now: number) =>
+    Math.round((now - Date.parse(asked.at(-1)!.since ?? "")) / day);
+  await vi.waitFor(() => expect(askedDaysBack(chosenAt)).toBe(1));
+  const { since } = asked.at(-1)!;
+  // A moment later the pages still belong to the same search.
+  await userEvent.fill(field, "plan");
+  await vi.waitFor(() => expect(asked.at(-1)).toMatchObject({ query: "plan", since }));
+
+  const later = chosenAt + 3 * day;
+  clock.mockReturnValue(later);
+  await userEvent.fill(field, "plans");
+  await vi.waitFor(() => expect(asked.at(-1)!.query).toBe("plans"));
+  expect(askedDaysBack(later)).toBe(1);
+});
+
 it("looks again when a run ends, and moves no row", async () => {
   const link: LibraryEntry = {
     ...here,
