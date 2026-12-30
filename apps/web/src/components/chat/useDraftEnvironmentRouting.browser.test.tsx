@@ -209,6 +209,17 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
 });
 
+it("balances only between the machines that the open profile can use", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const logicalProjectEnvironments = input.logicalProjectEnvironments.map((option) =>
+    option.environmentId === b ? { ...option, onlyIn: "Work" } : option,
+  );
+  await using screen = await render(<Harness input={{ ...input, logicalProjectEnvironments }} />);
+  await screen.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => resources.refreshSelection.mock.calls).toEqual([[[a]]]);
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+});
+
 it("keeps the draft on its machine when the pending send is cancelled", async () => {
   const { a, draftId, input, store } = setup();
   const onPrepared = vi.fn();

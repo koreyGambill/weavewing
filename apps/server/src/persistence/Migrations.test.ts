@@ -334,7 +334,10 @@ it.effect.each([
     });
     const opened = yield* indexes.pipe(Effect.provide(SqlitePersistence.layerFromPath(restored)));
     assert.lengthOf(opened, 2);
-    assert.deepEqual(opened, yield* indexes.pipe(Effect.provide(SqlitePersistence.layerMemory)));
+    assert.deepEqual(
+      opened,
+      yield* indexes.pipe(Effect.provide(SqlitePersistence.layerMemoryMigrated)),
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

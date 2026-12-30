@@ -43,6 +43,7 @@ import {
 } from "../observability/Metrics.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { codexExactCommand, CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { actingFor } from "../profiles/callerHome.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -52,6 +53,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { historicalMessage } from "@weave/provider-core/server/handoffBudget";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -2082,6 +2084,34 @@ it.effect("wakes the parent once when its delegated task asks a question", () =>
       taskIds: [followup.delegatedTaskId],
       childThreadId: task.childThreadId!,
     });
+
+    // Once the user moved the helper away, its lead hears of no further question.
+    const heard = Effect.map(
+      projections.getThreadRecords(parentThreadId, ["messages"]),
+      ({ messages }) => messages.length,
+    );
+    const ask = Effect.fnUntraced(function* (name: string) {
+      const next = requestEvent(
+        `event:${name}`,
+        `request:${name}`,
+        "message",
+        "user_input",
+        followup,
+      );
+      yield* eventSink.write({ events: [next] });
+      yield* reactor.handle(next).pipe(actingFor({ threadId: parentThreadId }));
+    });
+    const before = yield* heard;
+    yield* ask("still-here");
+    assert.equal(yield* heard, before + 1);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = ${task.childThreadId}`;
+    yield* ask("moved-away");
+    assert.equal(yield* heard, before + 1);
   }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
 );
 
@@ -2225,27 +2255,29 @@ it.effect.each([false, true])(
         yield* eventSink.write({ events: [delayedQuestion] });
         yield* reactor.handle(delayedQuestion);
         // A stale delivery is accepted without starting work, not rejected.
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId: CommandId.make("stale-question-redelivery"),
-          threadId: parentThreadId,
-          messageId: MessageId.make("message:stale-question-redelivery"),
-          text: "Answer the delegated question",
-          notification: {
-            source: {
-              kind: "delegated_task",
-              taskIds: [task.id],
-              childThreadId: task.childThreadId!,
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId: CommandId.make("stale-question-redelivery"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:stale-question-redelivery"),
+            text: "Answer the delegated question",
+            notification: {
+              source: {
+                kind: "delegated_task",
+                taskIds: [task.id],
+                childThreadId: task.childThreadId!,
+              },
+              outcome: "updated",
+              summary: "Delegated task has a question",
             },
-            outcome: "updated",
-            summary: "Delegated task has a question",
-          },
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-        });
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          }),
+        );
         assert.equal(
           (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs.length,
           before,
@@ -3186,18 +3218,20 @@ it.effect("admits idle check-ins only for an idle main with at most one working 
             createdBy: "agent",
             creationSource: "server",
           });
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: { kind: "user" as const },
-            commandId: CommandId.make(`seed:${childThreadId}`),
-            threadId: childThreadId,
-            messageId: MessageId.make(`seed:${childThreadId}`),
-            text: "Work",
-            attachments: [],
-            dispatchMode: { type: "defer_start" },
-            createdBy: "agent",
-            creationSource: "server",
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin: { kind: "user" as const },
+              commandId: CommandId.make(`seed:${childThreadId}`),
+              threadId: childThreadId,
+              messageId: MessageId.make(`seed:${childThreadId}`),
+              text: "Work",
+              attachments: [],
+              dispatchMode: { type: "defer_start" },
+              createdBy: "agent",
+              creationSource: "server",
+            }),
+          );
         }
         yield* projections.apply({
           id: EventId.make(`worker:${threadId}:${index}`),
@@ -3367,7 +3401,7 @@ it.effect("admits idle check-ins only for an idle main with at most one working 
         createdBy: "agent" as const,
         creationSource: "server" as const,
       };
-      const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
+      const result = yield* orchestrator.dispatch(unattributed(command)).pipe(Effect.result);
       assert.equal(
         Result.isSuccess(result),
         scenario.admitted,
@@ -3398,7 +3432,7 @@ it.effect("admits idle check-ins only for an idle main with at most one working 
             payload: { ...task, status: "completed", completedAt: now },
           });
         }
-        yield* orchestrator.dispatch(command);
+        yield* orchestrator.dispatch(unattributed(command));
         assert.equal(
           (yield* projections.getThreadRecords(threadId, ["messages"])).messages.length,
           before.messages.length + 1,
@@ -3506,19 +3540,21 @@ it.effect("records a message for an open thread only while the thread is open", 
       orchestrator.dispatch({ type, commandId: CommandId.make(`${type}:only-if-open`), threadId });
     const send = (attempt: string) =>
       orchestrator
-        .dispatch({
-          type: "message.dispatch",
-          origin: { kind: "system", event: "collected replies" },
-          commandId: CommandId.make(`send:${attempt}`),
-          threadId,
-          messageId: MessageId.make("message:only-if-open"),
-          text: "Replies",
-          attachments: [],
-          onlyIfOpen: true,
-          dispatchMode: { type: "defer_start" },
-          createdBy: "agent",
-          creationSource: "server",
-        })
+        .dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "system", event: "collected replies" },
+            commandId: CommandId.make(`send:${attempt}`),
+            threadId,
+            messageId: MessageId.make("message:only-if-open"),
+            text: "Replies",
+            attachments: [],
+            onlyIfOpen: true,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "agent",
+            creationSource: "server",
+          }),
+        )
         .pipe(Effect.result, Effect.map(Result.isSuccess));
     const messages = projections
       .getThreadRecords(threadId, ["messages"])
@@ -3664,7 +3700,7 @@ it.effect("refuses advisory steering when a turn became idle or requires interru
         createdBy: "system" as const,
         creationSource: "server" as const,
       };
-      const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
+      const result = yield* orchestrator.dispatch(unattributed(command)).pipe(Effect.result);
       assert.isTrue(Result.isFailure(result));
       if (Result.isFailure(result))
         assert.equal(result.failure._tag, "OrchestratorAdvisorySkippedError");
@@ -3722,18 +3758,20 @@ it.effect("a user message dispatched first stays run 1 when its lineage read is 
       creationSource: "web",
     });
     const message = (id: string, createdBy: "user" | "agent") =>
-      orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make(id),
-        threadId,
-        messageId: MessageId.make(id),
-        text: id,
-        attachments: [],
-        dispatchMode: { type: "defer_start" },
-        createdBy,
-        creationSource: createdBy === "user" ? "web" : "server",
-      });
+      orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make(id),
+          threadId,
+          messageId: MessageId.make(id),
+          text: id,
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy,
+          creationSource: createdBy === "user" ? "web" : "server",
+        }),
+      );
 
     gateArmed = true;
     const user = yield* message("message:user-first", "user").pipe(Effect.forkChild);

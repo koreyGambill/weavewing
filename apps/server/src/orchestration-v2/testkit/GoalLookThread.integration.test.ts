@@ -25,6 +25,7 @@ import * as Orchestrator from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import { CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { unattributed } from "../../profiles/wordsOf.testkit.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
 
 const goalId = "00000000-0000-4000-8000-000000000001";
@@ -91,19 +92,21 @@ it.live("a look's agent is told its task and nothing an agent wrote", () =>
         questionId: "Q1",
       });
       yield* decisions.confirm({ id: decision.id });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("goal-look:start"),
-        threadId,
-        messageId: goalLookMessageId(lookId),
-        text: "Look.",
-        attachments: [],
-        modelSelection: CODEX_MODEL_SELECTION,
-        origin: { kind: "system", event: "look at a finished goal" },
-        createdBy: "system",
-        creationSource: "server",
-        dispatchMode: { type: "start_immediately" },
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          commandId: CommandId.make("goal-look:start"),
+          threadId,
+          messageId: goalLookMessageId(lookId),
+          text: "Look.",
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          origin: { kind: "system", event: "look at a finished goal" },
+          createdBy: "system",
+          creationSource: "server",
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
       yield* waitForIdle(threadId);
       assert.deepEqual(
         (yield* Ref.get(capturedTurns)).map(({ text }) => text),
@@ -204,19 +207,21 @@ it.live.each([
         createdBy: "system",
         creationSource: "server",
       });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("goal-look:start"),
-        threadId,
-        messageId: goalLookMessageId(lookId),
-        text: "Look.",
-        attachments: [],
-        modelSelection: CODEX_MODEL_SELECTION,
-        origin: { kind: "system", event: "look at a finished goal" },
-        createdBy: "system",
-        creationSource: "server",
-        dispatchMode: { type: "start_immediately" },
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          commandId: CommandId.make("goal-look:start"),
+          threadId,
+          messageId: goalLookMessageId(lookId),
+          text: "Look.",
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          origin: { kind: "system", event: "look at a finished goal" },
+          createdBy: "system",
+          creationSource: "server",
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
       const { runs } = yield* waitForIdle(threadId);
       assert.deepEqual(
         runs.map(({ status }) => status),

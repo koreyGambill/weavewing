@@ -20,6 +20,7 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   RunId,
+  type RuntimeMode,
   ThreadId,
   TurnItemId,
   GroupId,
@@ -41,6 +42,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
+import { actingFor, theUser } from "../profiles/callerHome.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -491,6 +493,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly threadCompactionChanged?: ProviderAdapter.ProviderAdapterV2SessionRuntime["threadCompactionChanged"];
+    readonly holdsWiderAccess?: ProviderAdapter.ProviderAdapterV2SessionRuntime["holdsWiderAccess"];
     readonly openedCompactionSettings?: (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<string>;
@@ -629,6 +632,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 threadCompactionChanged: options.threadCompactionChanged,
               }),
+          ...(options.holdsWiderAccess === undefined
+            ? {}
+            : { holdsWiderAccess: options.holdsWiderAccess }),
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
@@ -700,6 +706,7 @@ function layerTest(input: {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly threadCompactionChanged?: ProviderAdapter.ProviderAdapterV2SessionRuntime["threadCompactionChanged"];
+  readonly holdsWiderAccess?: ProviderAdapter.ProviderAdapterV2SessionRuntime["holdsWiderAccess"];
   readonly openedCompactionSettings?: (
     input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
   ) => Effect.Effect<string>;
@@ -765,6 +772,7 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
+      ...(input.holdsWiderAccess === undefined ? {} : { holdsWiderAccess: input.holdsWiderAccess }),
       ...(input.backgroundTasksEndWithProcess === undefined
         ? {}
         : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
@@ -2579,193 +2587,208 @@ it.effect("ProviderSessionManagerV2 drains subscribers when the provider stops",
   }),
 );
 
-it.effect("ProviderSessionManagerV2 fails a turn whose provider retry never resumes", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const interrupted = yield* Deferred.make<void>();
-    const effect = Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-provider-session-manager-retry-stall");
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId,
-      });
-      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
-      yield* eventSink.write({
-        events: [
-          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
-          {
-            id: yield* idAllocator.allocate.event({ threadId }),
-            type: "provider-thread.updated",
-            threadId,
-            occurredAt: now,
-            payload: providerThread,
-          },
-        ],
-      });
-      const runtime = yield* manager.open({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const subscription = yield* runtime.subscribeEvents!;
-      const published = yield* Queue.unbounded<void>();
-      // The pump updates the stall watch before it publishes a turn item.
-      const collected = yield* subscription.events.pipe(
-        Stream.tap((event) =>
-          event.type === "turn_item.updated" ? Queue.offer(published, undefined) : Effect.void,
-        ),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
-      assert.isDefined(adapterQueue);
-      const providerTurnId = idAllocator.derive.providerTurn({
-        driver: CODEX_DRIVER,
-        nativeTurnId: "retry-stall-turn",
-      });
-      const failure = makeProviderFailure({
-        message: "Rate limit exceeded",
-        code: "rate_limited",
-        class: "usage_limit",
-        retryable: true,
-      });
-      const retry = { attempt: 2, maxAttempts: 5, retryDelayMs: 60_000 };
-      const retryItem = (status: "running" | "interrupted") =>
-        makeProviderRetryTurnItem({
-          driver: CODEX_DRIVER,
+it.effect.each([false, true])(
+  "ProviderSessionManagerV2 fails a turn whose provider retry never resumes (process opened by another profile: %s)",
+  (otherProfile) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const interrupted = yield* Deferred.make<void>();
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-retry-stall");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
           threadId,
-          runId: null,
-          nodeId: null,
-          providerThreadId: providerThread.id,
-          providerTurnId,
-          itemOrdinal: 3,
-          failure,
-          retry,
-          status,
-          startedAt: now,
-          updatedAt: now,
         });
-      yield* Queue.offer(adapterQueue!, {
-        type: "turn_item.updated",
-        driver: CODEX_DRIVER,
-        turnItem: retryItem("running"),
-      });
-      yield* Queue.take(published);
-      const offerOutput = (outputThreadId: ThreadId) =>
-        Queue.offer(adapterQueue!, {
-          type: "turn_item.updated",
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: now,
+              payload: providerThread,
+            },
+          ],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        if (otherProfile) {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+          yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')`;
+        }
+        const subscription = yield* runtime.subscribeEvents!;
+        const published = yield* Queue.unbounded<void>();
+        // The pump updates the stall watch before it publishes a turn item.
+        const collected = yield* subscription.events.pipe(
+          Stream.tap((event) =>
+            event.type === "turn_item.updated" ? Queue.offer(published, undefined) : Effect.void,
+          ),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        const adapterQueue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(adapterQueue);
+        const providerTurnId = idAllocator.derive.providerTurn({
           driver: CODEX_DRIVER,
-          turnItem: {
-            id: idAllocator.derive.turnItemFromProviderItem({
-              driver: CODEX_DRIVER,
-              nativeItemId: `retry-stall-output-${outputThreadId}`,
-            }),
-            threadId: outputThreadId,
+          nativeTurnId: "retry-stall-turn",
+        });
+        const failure = makeProviderFailure({
+          message: "Rate limit exceeded",
+          code: "rate_limited",
+          class: "usage_limit",
+          retryable: true,
+        });
+        const retry = { attempt: 2, maxAttempts: 5, retryDelayMs: 60_000 };
+        const retryItem = (status: "running" | "interrupted") =>
+          makeProviderRetryTurnItem({
+            driver: CODEX_DRIVER,
+            threadId,
             runId: null,
             nodeId: null,
             providerThreadId: providerThread.id,
             providerTurnId,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 4,
-            type: "compaction",
-            driver: CODEX_DRIVER,
-            status: "running",
-            title: "Compacting context",
+            itemOrdinal: 3,
+            failure,
+            retry,
+            status,
             startedAt: now,
-            completedAt: null,
             updatedAt: now,
+          });
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: retryItem("running"),
+        });
+        yield* Queue.take(published);
+        const offerOutput = (outputThreadId: ThreadId) =>
+          Queue.offer(adapterQueue!, {
+            type: "turn_item.updated",
+            driver: CODEX_DRIVER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_DRIVER,
+                nativeItemId: `retry-stall-output-${outputThreadId}`,
+              }),
+              threadId: outputThreadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: providerThread.id,
+              providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 4,
+              type: "compaction",
+              driver: CODEX_DRIVER,
+              status: "running",
+              title: "Compacting context",
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+            },
+          }).pipe(Effect.andThen(Queue.take(published)));
+        // The stall window is 15 minutes plus the provider's announced retry delay.
+        yield* TestClock.adjust("15 minutes");
+        assert.equal((yield* Ref.get(state)).interruptCount, 0);
+        // Output on the retry's thread proves the provider is alive, so a new window starts.
+        yield* offerOutput(threadId);
+        yield* TestClock.adjust("1 minute");
+        // Another thread's output lets the timer start its next wait and does not count.
+        yield* offerOutput(ThreadId.make("thread-provider-session-manager-retry-stall-other"));
+        yield* TestClock.adjust("15 minutes");
+        assert.equal((yield* Ref.get(state)).interruptCount, 0);
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.await(interrupted);
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn_item.updated",
+          driver: CODEX_DRIVER,
+          turnItem: retryItem("interrupted"),
+        });
+        yield* Queue.offer(adapterQueue!, {
+          type: "provider_turn.updated",
+          driver: CODEX_DRIVER,
+          threadId,
+          providerTurn: {
+            id: providerTurnId,
+            providerThreadId: providerThread.id,
+            nodeId: idAllocator.derive.rootNode({
+              runId: idAllocator.derive.run({ threadId, ordinal: 1 }),
+            }),
+            runAttemptId: null,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "interrupted",
+            startedAt: now,
+            completedAt: now,
           },
-        }).pipe(Effect.andThen(Queue.take(published)));
-      // The stall window is 15 minutes plus the provider's announced retry delay.
-      yield* TestClock.adjust("15 minutes");
-      assert.equal((yield* Ref.get(state)).interruptCount, 0);
-      // Output on the retry's thread proves the provider is alive, so a new window starts.
-      yield* offerOutput(threadId);
-      yield* TestClock.adjust("1 minute");
-      // Another thread's output lets the timer start its next wait and does not count.
-      yield* offerOutput(ThreadId.make("thread-provider-session-manager-retry-stall-other"));
-      yield* TestClock.adjust("15 minutes");
-      assert.equal((yield* Ref.get(state)).interruptCount, 0);
-      yield* TestClock.adjust("1 minute");
-      yield* Deferred.await(interrupted);
-      yield* Queue.offer(adapterQueue!, {
-        type: "turn_item.updated",
-        driver: CODEX_DRIVER,
-        turnItem: retryItem("interrupted"),
-      });
-      yield* Queue.offer(adapterQueue!, {
-        type: "provider_turn.updated",
-        driver: CODEX_DRIVER,
-        threadId,
-        providerTurn: {
-          id: providerTurnId,
+        });
+        yield* Queue.offer(adapterQueue!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
           providerThreadId: providerThread.id,
-          nodeId: idAllocator.derive.rootNode({
-            runId: idAllocator.derive.run({ threadId, ordinal: 1 }),
-          }),
-          runAttemptId: null,
-          nativeTurnRef: null,
-          ordinal: 1,
+          providerTurnId,
+          runOrdinal: 1,
           status: "interrupted",
-          startedAt: now,
-          completedAt: now,
-        },
-      });
-      yield* Queue.offer(adapterQueue!, {
-        type: "turn.terminal",
-        driver: CODEX_DRIVER,
-        providerThreadId: providerThread.id,
-        providerTurnId,
-        runOrdinal: 1,
-        status: "interrupted",
-        failure: null,
-        threadDisposition: "reusable",
-      });
-      yield* Queue.offer(adapterQueue!, {
-        type: "provider_session.updated",
-        driver: CODEX_DRIVER,
-        providerSession: { ...runtime.providerSession, status: "stopped", updatedAt: now },
-      });
-      yield* Queue.end(adapterQueue!);
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Queue.offer(adapterQueue!, {
+          type: "provider_session.updated",
+          driver: CODEX_DRIVER,
+          providerSession: { ...runtime.providerSession, status: "stopped", updatedAt: now },
+        });
+        yield* Queue.end(adapterQueue!);
 
-      const events = Array.from(yield* Fiber.join(collected));
-      const terminal = events.find((event) => event.type === "turn.terminal");
-      const providerTurn = events.find((event) => event.type === "provider_turn.updated");
-      assert.equal(
-        providerTurn?.type === "provider_turn.updated" ? providerTurn.providerTurn.status : null,
-        "failed",
+        const events = Array.from(yield* Fiber.join(collected));
+        const terminal = events.find((event) => event.type === "turn.terminal");
+        const providerTurn = events.find((event) => event.type === "provider_turn.updated");
+        assert.equal(
+          providerTurn?.type === "provider_turn.updated" ? providerTurn.providerTurn.status : null,
+          "failed",
+        );
+        assert.deepEqual(terminal, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId,
+          runOrdinal: 1,
+          failureItemOrdinal: 3,
+          status: "failed",
+          failure: { ...failure, retryable: false },
+          retry,
+          retryStartedAt: now,
+          threadDisposition: "reusable",
+        });
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60 * 60_000,
+            interruptTurn: Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
+          }).pipe(Layer.merge(layerTestDatabase)),
+        ),
+        actingFor(otherProfile ? { homeProfileId: undefined } : theUser),
       );
-      assert.deepEqual(terminal, {
-        type: "turn.terminal",
-        driver: CODEX_DRIVER,
-        providerThreadId: providerThread.id,
-        providerTurnId,
-        runOrdinal: 1,
-        failureItemOrdinal: 3,
-        status: "failed",
-        failure: { ...failure, retryable: false },
-        retry,
-        retryStartedAt: now,
-        threadDisposition: "reusable",
-      });
-    });
-
-    yield* effect.pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          idleTimeoutMs: 60 * 60_000,
-          interruptTurn: Deferred.succeed(interrupted, undefined).pipe(Effect.asVoid),
-        }),
-      ),
-    );
-  }),
+    }),
 );
 
 it("ProviderSessionManagerV2 counts a delegated task as a wake only while its result can be delivered", () => {
@@ -4594,6 +4617,112 @@ it.effect("ProviderSessionManagerV2 marks pending runtime requests non-live on r
     yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1000 })));
   }),
 );
+it.effect("ends a shared process for a thread of another profile too", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const [own, moved] = [ThreadId.make("shared-own"), ThreadId.make("shared-moved")];
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: own,
+      });
+      for (const threadId of [own, moved]) {
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      }
+      const pending = yield* makePendingRuntimeRequestEvents({
+        idAllocator,
+        threadId: moved,
+        providerSessionId,
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId: moved,
+          providerSessionId,
+          now,
+        }),
+        now,
+      });
+      yield* eventSink.write({ events: pending.events });
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal') WHERE thread_id = ${moved}`;
+      yield* manager
+        .release({ providerSessionId, reason: "runtime_error", detail: "process exited" })
+        .pipe(actingFor({ threadId: own }));
+      const { runtimeRequests } = yield* projectionStore.getThreadRecords(moved, [
+        "runtimeRequests",
+      ]);
+      assert.equal(runtimeRequests[0]?.status, "expired");
+    }).pipe(
+      Effect.provide(Layer.merge(layerTest({ state, idleTimeoutMs: 1000 }), layerTestDatabase)),
+    );
+  }),
+);
+
+it.effect("stores what a shared process reports for a thread of another profile", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const [opener, other] = [ThreadId.make("shared-opener"), ThreadId.make("shared-other")];
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId: opener,
+      });
+      for (const threadId of [opener, other])
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+      yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+      yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal') WHERE thread_id = ${other}`;
+      for (const threadId of [opener, other])
+        yield* manager
+          .open({ threadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(actingFor({ threadId }));
+      const { providerEvents, nodeId, requestId } = yield* makePendingRuntimeRequestEvents({
+        idAllocator,
+        threadId: other,
+        providerSessionId,
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId: other,
+          providerSessionId,
+          now,
+        }),
+        now,
+      });
+      const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+      // The last of them is stored only if none before it ended the process.
+      yield* Queue.offerAll(queue, providerEvents);
+      yield* eventSink
+        .stream({ threadId: other, eventType: "turn-item.updated" })
+        .pipe(Stream.runHead, Effect.timeout("5 seconds"), TestClock.withLive);
+      const records = yield* projectionStore.getThreadRecords(other, ["nodes", "runtimeRequests"]);
+      assert.isTrue(records.nodes.some((node) => node.id === nodeId));
+      assert.isTrue(records.runtimeRequests.some((request) => request.id === requestId));
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(Layer.merge(layerTest({ state, idleTimeoutMs: 1000 }), layerTestDatabase)),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 retries release records that failed to persist", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -6026,9 +6155,13 @@ it.effect(
 );
 
 // regression: #48590 a native subagent kept its MCP servers after its parent's idle unload
-it.effect.each([{ childAttached: false }, { childAttached: true }] as const)(
-  "ProviderSessionManagerV2 idle-unloads a parent's unattached native child (child attached: $childAttached)",
-  ({ childAttached }) =>
+it.effect.each([
+  { childAttached: false, otherProfile: false },
+  { childAttached: true, otherProfile: false },
+  { childAttached: false, otherProfile: true },
+] as const)(
+  "ProviderSessionManagerV2 idle-unloads a parent's unattached native child (child attached: $childAttached, process opened by another profile: $otherProfile)",
+  ({ childAttached, otherProfile }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       yield* Effect.gen(function* () {
@@ -6064,6 +6197,13 @@ it.effect.each([{ childAttached: false }, { childAttached: true }] as const)(
           modelSelection,
           runtimePolicy,
         });
+        if (otherProfile) {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+            ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')`;
+        }
         const subscription = yield* runtime.subscribeEvents!;
         yield* Queue.offer((yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!, {
           type: "turn.terminal",
@@ -6087,13 +6227,17 @@ it.effect.each([{ childAttached: false }, { childAttached: true }] as const)(
         );
       }).pipe(
         Effect.provide(
-          layerTest({
-            state,
-            idleTimeoutMs: 1000,
-            // Another thread's work keeps the shared session open past the parent's idle unload.
-            hasPendingBackgroundWork: Effect.succeed(true),
-          }),
+          Layer.merge(
+            layerTestDatabase,
+            layerTest({
+              state,
+              idleTimeoutMs: 1000,
+              // Another thread's work keeps the shared session open past the parent's idle unload.
+              hasPendingBackgroundWork: Effect.succeed(true),
+            }),
+          ),
         ),
+        actingFor(otherProfile ? { homeProfileId: undefined } : theUser),
         Effect.scoped,
       );
     }),
@@ -6114,13 +6258,14 @@ it.effect(
 );
 
 it.effect.each([
-  { keptOpen: true, archive: "succeeds" },
-  { keptOpen: false, archive: "succeeds" },
-  { keptOpen: false, archive: "fails" },
-  { keptOpen: false, archive: "hangs" },
+  { keptOpen: true, archive: "succeeds", otherProfile: false },
+  { keptOpen: true, archive: "succeeds", otherProfile: true },
+  { keptOpen: false, archive: "succeeds", otherProfile: false },
+  { keptOpen: false, archive: "fails", otherProfile: false },
+  { keptOpen: false, archive: "hangs", otherProfile: false },
 ] as const)(
-  "ProviderSessionManagerV2 archives an idle delegated child once its parent has the result (session kept open: $keptOpen, archive $archive)",
-  ({ keptOpen, archive }) =>
+  "ProviderSessionManagerV2 archives an idle delegated child once its parent has the result (session kept open: $keptOpen, archive $archive, process opened by another profile: $otherProfile)",
+  ({ keptOpen, archive, otherProfile }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const unloads = yield* Queue.unbounded<string>();
@@ -6242,6 +6387,13 @@ it.effect.each([
           yield* subscription.events.pipe(Stream.runHead);
         }
 
+        if (otherProfile) {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'now', 'now'),
+            ('personal', 'Personal', 's', 'c', 1, 0, 'now', 'now')`;
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')`;
+        }
         yield* TestClock.adjust("1 second");
         assert.equal(yield* Queue.take(unloads), "archive:native-delivered");
         if (archive !== "succeeds") {
@@ -6270,8 +6422,9 @@ it.effect.each([
                 : {}),
             // Another thread's work keeps the shared session open past the children's idle unloads.
             hasPendingBackgroundWork: Effect.succeed(keptOpen),
-          }),
+          }).pipe(Layer.merge(layerTestDatabase)),
         ),
+        actingFor(otherProfile ? { homeProfileId: undefined } : theUser),
       );
     }),
 );
@@ -6517,6 +6670,109 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("archives a thread that holds wider access before it resumes, or refuses to resume", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pending = yield* Ref.make(true);
+    const archiveFails = yield* Ref.make(true);
+    const unloads = yield* Queue.unbounded<string>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-wider-access-a");
+      const sibling = ThreadId.make("thread-wider-access-b");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+        ],
+      });
+      const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const runtime = yield* manager.open(open);
+      yield* manager.open({ ...open, threadId: sibling });
+      const resume = (
+        id: ThreadId,
+        runtimeMode: RuntimeMode,
+        interactionMode: "default" | "plan" = "default",
+      ) =>
+        runtime.resumeThread({
+          threadId: id,
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId: id,
+            providerSessionId,
+            now,
+            nativeThreadId: `native-${id}`,
+          }),
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, interactionMode, runtimeMode },
+        });
+      yield* resume(threadId, "full-access");
+      yield* resume(sibling, "full-access");
+
+      const plan = yield* Effect.flip(resume(threadId, "full-access", "plan"));
+      assert.equal(plan._tag, "ProviderAdapterThreadInUseError");
+      assert.include(plan.message, "Plan mode cannot start yet");
+      const busy = yield* Effect.flip(resume(threadId, "approval-required"));
+      assert.equal(busy._tag, "ProviderAdapterThreadInUseError");
+      assert.include(busy.message, "previous access level");
+      assert.equal(yield* Queue.size(unloads), 0);
+
+      yield* Ref.set(pending, false);
+      const failed = yield* Effect.flip(resume(threadId, "approval-required"));
+      assert.equal(failed._tag, "ProviderAdapterThreadInUseError");
+      // Nothing runs, so the message must not send the user looking for work to stop.
+      assert.include(failed.message, "could not be reloaded");
+      assert.equal((yield* Ref.get(state)).resumeCount, 2);
+
+      yield* Ref.set(archiveFails, false);
+      yield* resume(threadId, "approval-required");
+      assert.deepEqual(yield* Queue.takeAll(unloads), [
+        `archive:native-${threadId}`,
+        `archive:native-${threadId}`,
+      ]);
+      assert.equal((yield* Ref.get(state)).resumeCount, 3);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      // Plan mode only waits for running work; nothing is reloaded for it.
+      yield* resume(threadId, "full-access", "plan");
+      assert.equal(yield* Queue.size(unloads), 0);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60 * 60_000,
+          unloads,
+          hasPendingBackgroundWorkForThread: Ref.get(pending),
+          holdsWiderAccess: (_thread, policy) =>
+            policy.runtimeMode !== "full-access"
+              ? "until_archived"
+              : policy.interactionMode === "plan"
+                ? "while_working"
+                : false,
+          archive: Ref.get(archiveFails).pipe(
+            Effect.flatMap((fails) =>
+              fails
+                ? Effect.fail(
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CODEX_DRIVER,
+                      detail: "archive failed",
+                    }),
+                  )
+                : Effect.void,
+            ),
+          ),
+        }),
+      ),
+    );
+  }),
 );
 
 it.effect("reuses matching Claude compaction keys and defers a changed key while pending", () =>

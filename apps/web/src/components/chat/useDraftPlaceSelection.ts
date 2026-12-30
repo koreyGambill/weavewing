@@ -1,3 +1,4 @@
+import { refuseComputer } from "../../profiles/otherComputers";
 import type { DraftId } from "~/composerDraftStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
@@ -53,6 +54,7 @@ export function useDraftPlaceSelection(input: {
       void openProjectDraft(projectRef);
       return;
     }
+    if (refuseComputer(project.environmentId)) return;
     setLogicalProjectDraftThreadId(
       deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings),
       projectRef,

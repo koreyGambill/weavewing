@@ -36,6 +36,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { useProjectPresentation } from "~/hooks/useSidebarProjectGroups";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
+import { ThreadLabelsDialog } from "../sidebar/ThreadLabelsDialog";
 import { readLocalApi } from "~/localApi";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -183,10 +184,12 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const [editingLabels, setEditingLabels] = useState(false);
   const { openMenu, closeMenu } = useThreadActionMenu({
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
+    onEditLabels: () => setEditingLabels(true),
     onFind: onFindInThread,
     onOpenChanges,
     onOpenSideChat,
@@ -196,7 +199,7 @@ export const ChatHeader = memo(function ChatHeader({
     const rect = event.currentTarget.getBoundingClientRect();
     openMenu({ x: rect.left, y: rect.bottom + 4 });
   };
-  // A native menu takes the second click, so only the in-page menu lets a double-click reach here.
+  // The first click of a double-click has opened the menu.
   const handleTitleDoubleClick = (event: ReactMouseEvent) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if ((event.target as HTMLElement).closest("[data-thread-title-chevron]") !== null) return;
@@ -234,189 +237,195 @@ export const ChatHeader = memo(function ChatHeader({
     }
   };
   return (
-    <div
-      className={cn(
-        "@container/thread-header docked-tool-clearance flex min-w-0 flex-1 items-center gap-1 min-[380px]:gap-2",
-        !compact && "thread-header-controls-clearance",
-        !compact && !rightPanelOpen && "thread-header-controls-clearance-wide",
-      )}
-      ref={dockedToolClearanceRef}
-      data-docked-tool-clearance
-      onContextMenu={handleHeaderContextMenu}
-    >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={`Reroll ${glyph.colorName.toLowerCase()} ${glyph.name} glyph`}
-              disabled={!isServerThread || !canOperateThread}
-              onClick={async () => {
-                const result = await updateThreadMetadata({
-                  environmentId: activeThreadEnvironmentId,
-                  input: {
-                    threadId: activeThreadId,
-                    glyphSeed: nextThreadGlyphSeed(activeThreadId, glyphSeed),
-                  },
-                });
-                if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                  toastManager.add({ type: "error", title: "Could not reroll glyph" });
-                }
-              }}
-            />
-          }
-        >
-          <ThreadGlyph
-            threadId={activeThreadId}
-            seed={glyphSeed}
-            working={glyphWorking}
-            className="size-6"
-          />
-        </TooltipTrigger>
-        <TooltipPopup>
-          {glyph.colorName} {glyph.name} · Reroll glyph
-        </TooltipPopup>
-      </Tooltip>
-      <EnvironmentAccentMarker environmentId={activeThreadEnvironmentId} />
-      <WorkspaceBreadcrumb
-        ariaLabel="Thread breadcrumb"
+    <>
+      <div
         className={cn(
-          "overflow-clip [overflow-clip-margin:2px] @max-[21rem]/thread-header:flex-1",
-          renamingTitle !== null && "flex-1",
+          "@container/thread-header docked-tool-clearance flex min-w-0 flex-1 items-center gap-1 min-[380px]:gap-2",
+          !compact && "thread-header-controls-clearance",
+          !compact && !rightPanelOpen && "thread-header-controls-clearance-wide",
         )}
+        ref={dockedToolClearanceRef}
+        data-docked-tool-clearance
+        onContextMenu={handleHeaderContextMenu}
       >
-        {activeProject ? (
-          <>
-            <WorkspaceBreadcrumbItem className="shrink @max-[36rem]/thread-header:shrink-0">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`Reroll ${glyph.colorName.toLowerCase()} ${glyph.name} glyph`}
+                disabled={!isServerThread || !canOperateThread}
+                onClick={async () => {
+                  const result = await updateThreadMetadata({
+                    environmentId: activeThreadEnvironmentId,
+                    input: {
+                      threadId: activeThreadId,
+                      glyphSeed: nextThreadGlyphSeed(activeThreadId, glyphSeed),
+                    },
+                  });
+                  if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                    toastManager.add({ type: "error", title: "Could not reroll glyph" });
+                  }
+                }}
+              />
+            }
+          >
+            <ThreadGlyph
+              threadId={activeThreadId}
+              seed={glyphSeed}
+              working={glyphWorking}
+              className="size-6"
+            />
+          </TooltipTrigger>
+          <TooltipPopup>
+            {glyph.colorName} {glyph.name} · Reroll glyph
+          </TooltipPopup>
+        </Tooltip>
+        <EnvironmentAccentMarker environmentId={activeThreadEnvironmentId} />
+        <WorkspaceBreadcrumb
+          ariaLabel="Thread breadcrumb"
+          className={cn(
+            "overflow-clip [overflow-clip-margin:2px] @max-[21rem]/thread-header:flex-1",
+            renamingTitle !== null && "flex-1",
+          )}
+        >
+          {activeProject ? (
+            <>
+              <WorkspaceBreadcrumbItem className="shrink @max-[36rem]/thread-header:shrink-0">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={`New thread in ${activeProjectName}`}
+                        onClick={onNewThreadInProject}
+                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
+                    }
+                  >
+                    <ProjectFavicon
+                      project={activeProjectPresentation?.icon ?? activeProject}
+                      className="size-3.5"
+                    />
+                    <MiddleTruncate
+                      className="@max-[36rem]/thread-header:hidden"
+                      value={activeProjectName ?? ""}
+                      showTitle={false}
+                      variant="cap-aligned"
+                    />
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">New thread in {activeProjectName}</TooltipPopup>
+                </Tooltip>
+              </WorkspaceBreadcrumbItem>
+              <WorkspaceBreadcrumbSeparator className="@max-[12rem]/thread-header:hidden">
+                <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+              </WorkspaceBreadcrumbSeparator>
+            </>
+          ) : null}
+          <WorkspaceBreadcrumbItem current className="min-w-[min(66%,20rem)] flex-1">
+            {renamingTitle !== null ? (
+              <input
+                autoFocus
+                dir="auto"
+                aria-label="Thread title"
+                className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+                defaultValue={renamingTitle}
+                onBlur={(event) => {
+                  if (renameCommittedRef.current) return;
+                  if (
+                    event.relatedTarget instanceof HTMLElement &&
+                    event.relatedTarget.closest("button")
+                  ) {
+                    setRenaming(null);
+                    return;
+                  }
+                  commitRename(event.currentTarget.value);
+                }}
+                onFocus={(event) => event.currentTarget.select()}
+                onKeyDown={handleRenameKeyDown}
+              />
+            ) : isServerThread ? (
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <button
                       type="button"
-                      aria-label={`New thread in ${activeProjectName}`}
-                      onClick={onNewThreadInProject}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      aria-label={`Thread actions for ${activeThreadTitle}`}
+                      aria-haspopup="menu"
+                      onClick={openMenuFromTitle}
+                      onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
+                      className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                 >
-                  <ProjectFavicon
-                    project={activeProjectPresentation?.icon ?? activeProject}
-                    className="size-3.5"
-                  />
-                  <MiddleTruncate
-                    className="@max-[36rem]/thread-header:hidden"
-                    value={activeProjectName ?? ""}
-                    showTitle={false}
-                    variant="cap-aligned"
+                  <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
+                    <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+                  </h2>
+                  <ChevronDownIcon
+                    aria-hidden
+                    data-thread-title-chevron
+                    className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100 @max-[12rem]/thread-header:hidden"
                   />
                 </TooltipTrigger>
-                <TooltipPopup side="top">New thread in {activeProjectName}</TooltipPopup>
+                <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
               </Tooltip>
-            </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator className="@max-[12rem]/thread-header:hidden">
-              <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
-            </WorkspaceBreadcrumbSeparator>
-          </>
-        ) : null}
-        <WorkspaceBreadcrumbItem current className="min-w-[min(66%,20rem)] flex-1">
-          {renamingTitle !== null ? (
-            <input
-              autoFocus
-              dir="auto"
-              aria-label="Thread title"
-              className="min-w-0 flex-1 rounded-sm bg-transparent text-sm font-medium text-foreground outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
-              defaultValue={renamingTitle}
-              onBlur={(event) => {
-                if (renameCommittedRef.current) return;
-                if (
-                  event.relatedTarget instanceof HTMLElement &&
-                  event.relatedTarget.closest("button")
-                ) {
-                  setRenaming(null);
-                  return;
-                }
-                commitRename(event.currentTarget.value);
-              }}
-              onFocus={(event) => event.currentTarget.select()}
-              onKeyDown={handleRenameKeyDown}
-            />
-          ) : isServerThread ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={`Thread actions for ${activeThreadTitle}`}
-                    aria-haspopup="menu"
-                    onClick={openMenuFromTitle}
-                    onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                    className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
-                }
-              >
-                <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <h2
+                      aria-label={activeThreadTitle}
+                      className="min-w-0 flex-1"
+                      dir={textDirection(activeThreadTitle)}
+                    />
+                  }
+                >
                   <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
-                </h2>
-                <ChevronDownIcon
-                  aria-hidden
-                  data-thread-title-chevron
-                  className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100 @max-[12rem]/thread-header:hidden"
-                />
-              </TooltipTrigger>
-              <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
-            </Tooltip>
-          ) : (
+                </TooltipTrigger>
+                <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
+              </Tooltip>
+            )}
+          </WorkspaceBreadcrumbItem>
+        </WorkspaceBreadcrumb>
+        {isServerThread ? <ThreadInitiativeChip thread={activeThreadRef} /> : null}
+        {relationship ? <ThreadRelationshipChip relationship={relationship} /> : null}
+        <div className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
+          {relationship ? <ThreadRelationshipAction relationship={relationship} /> : null}
+          {renamingTitle === null && activeThreadDelegateRole ? (
             <Tooltip>
-              <TooltipTrigger
-                render={
-                  <h2
-                    aria-label={activeThreadTitle}
-                    className="min-w-0 flex-1"
-                    dir={textDirection(activeThreadTitle)}
-                  />
-                }
-              >
-                <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+              <TooltipTrigger render={<span className="inline-flex min-w-0" tabIndex={0} />}>
+                <DelegateRoleChip role={activeThreadDelegateRole} />
               </TooltipTrigger>
-              <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
+              <TooltipPopup side="top">
+                Delegated as the {activeThreadDelegateRole} sub-agent.
+              </TooltipPopup>
             </Tooltip>
-          )}
-        </WorkspaceBreadcrumbItem>
-      </WorkspaceBreadcrumb>
-      {isServerThread ? <ThreadInitiativeChip thread={activeThreadRef} /> : null}
-      {relationship ? <ThreadRelationshipChip relationship={relationship} /> : null}
-      <div className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
-        {relationship ? <ThreadRelationshipAction relationship={relationship} /> : null}
-        {renamingTitle === null && activeThreadDelegateRole ? (
-          <Tooltip>
-            <TooltipTrigger render={<span className="inline-flex min-w-0" tabIndex={0} />}>
-              <DelegateRoleChip role={activeThreadDelegateRole} />
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              Delegated as the {activeThreadDelegateRole} sub-agent.
-            </TooltipPopup>
-          </Tooltip>
-        ) : null}
-        {activeThread?.continuedOn ? (
-          <ThreadHandoffLink thread={activeThread.continuedOn} direction="on" />
-        ) : activeThread?.continuedFrom ? (
-          <ThreadHandoffLink thread={activeThread.continuedFrom} direction="from" />
-        ) : null}
-        {renamingTitle === null && activeThreadLinkOrigin ? (
-          <Tooltip>
-            <TooltipTrigger render={<Badge variant="info" size="sm" />}>
-              <span className="max-w-32 truncate @max-[24rem]/thread-header:max-w-14">
-                From {activeThreadLinkOrigin}
-              </span>
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              Started by an agent on {activeThreadLinkOrigin} through a linked environment.
-            </TooltipPopup>
-          </Tooltip>
-        ) : null}
+          ) : null}
+          {activeThread?.continuedOn ? (
+            <ThreadHandoffLink thread={activeThread.continuedOn} direction="on" />
+          ) : activeThread?.continuedFrom ? (
+            <ThreadHandoffLink thread={activeThread.continuedFrom} direction="from" />
+          ) : null}
+          {renamingTitle === null && activeThreadLinkOrigin ? (
+            <Tooltip>
+              <TooltipTrigger render={<Badge variant="info" size="sm" />}>
+                <span className="max-w-32 truncate @max-[24rem]/thread-header:max-w-14">
+                  From {activeThreadLinkOrigin}
+                </span>
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                Started by an agent on {activeThreadLinkOrigin} through a linked environment.
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+        </div>
       </div>
-    </div>
+      {/* Beside the header, whose right-click menu would open from inside the dialog too. */}
+      {editingLabels && isServerThread ? (
+        <ThreadLabelsDialog threadRef={activeThreadRef} onClose={() => setEditingLabels(false)} />
+      ) : null}
+    </>
   );
 });

@@ -4,7 +4,6 @@ import { openCodeStandingApproval } from "./standingApproval.ts";
 
 const ask = (permission: string, toolInput?: Record<string, unknown>, threadFolder = "/shop") =>
   openCodeStandingApproval({ permission, toolInput, threadFolder });
-const labels = ({ options }: ReturnType<typeof ask>) => options.map(({ label }) => label);
 
 it("offers this command only with the whole command and a folder inside the thread's", () => {
   const plain = ask("bash", { command: "echo a && echo b", description: "Greets" });
@@ -36,11 +35,14 @@ it("offers this command only with the whole command and a folder inside the thre
   ).toBeUndefined();
 });
 
-it("never offers everything of a kind, because the user's own settings may ask about some of it", () => {
+it("offers all commands with a note about the user's own settings, and nothing else of a kind", () => {
   for (const permission of ["bash", "edit", "webfetch", "external_directory", "doom_loop"]) {
-    const standing = ask(permission, { command: "ls" });
-    expect(standing.action.kind).toBeUndefined();
-    expect(labels(standing)).toEqual(["Approve once", "Decline", "Cancel"]);
-    expect(standing.repeat !== undefined).toBe(permission === "bash");
+    const { action, options, repeat } = ask(permission, { command: "ls" });
+    const all = options.find(({ decision }) => decision === "acceptForSession");
+    const command = permission === "bash";
+    expect(action.kind).toBe(command ? "command" : undefined);
+    expect(all?.label).toBe(command ? "Allow all commands" : undefined);
+    if (command) expect(all?.lasts).toContain("commands your own OpenCode settings ask about");
+    expect(repeat !== undefined).toBe(command);
   }
 });

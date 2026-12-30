@@ -39,13 +39,29 @@ export type MessageFollowUp = typeof MessageFollowUp.Type;
 /** What a bookmark marks: a message, or something without one that `messageId` names instead. */
 export type MarkSource =
   | { readonly kind: "message" }
+  | { readonly kind: "channel-post"; readonly channelId: string; readonly postId: number }
   | { readonly kind: "question"; readonly questionId: string };
 
 /** Reads the name `threadQuestionCitationSource` gave a question; anything else is a message. */
 export function markSource(messageId: string): MarkSource {
+  const post = /^channel-post:([^:]+):(\d+)$/.exec(messageId);
+  if (post) return { kind: "channel-post", channelId: post[1]!, postId: Number(post[2]) };
   const questionId = citedThreadQuestion(messageId);
   return questionId === null ? { kind: "message" } : { kind: "question", questionId };
 }
+
+const MARKED_CHANNEL = "channel:";
+/**
+ * What a mark on a channel's post holds instead of a thread and a message. No thread has such an
+ * ID, so ask `markedChannel` before taking a mark's `threadId` for one.
+ */
+export const channelPostMark = (channelId: string, postId: number) => ({
+  threadId: ThreadId.make(`${MARKED_CHANNEL}${channelId}`),
+  messageId: MessageId.make(`channel-post:${channelId}:${postId}`),
+});
+/** The channel whose post is marked, or null where the mark belongs to a thread. */
+export const markedChannel = (threadId: string): string | null =>
+  threadId.startsWith(MARKED_CHANNEL) ? threadId.slice(MARKED_CHANNEL.length) : null;
 
 /**
  * With `bookmarks`, every bookmark: one thread's, or every thread's. Without it, what clients

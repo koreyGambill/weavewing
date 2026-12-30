@@ -1,3 +1,4 @@
+import { ActsFor } from "../profiles/callerHome.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NodeUtil from "node:util";
@@ -806,6 +807,8 @@ const followerLayer = (input: {
   readonly ended: Deferred.Deferred<void>;
   readonly sentMessage: Ref.Ref<string>;
   readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
+  /** As with two profiles, where a thread is only read for somebody. */
+  readonly onlyForSomebody?: true;
 }) =>
   ScheduledTaskService.layer.pipe(
     Layer.provide(
@@ -816,7 +819,12 @@ const followerLayer = (input: {
           input.launch === undefined ? {} : { launch: input.launch },
         ),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadShell: () => Effect.succeed(threadShell(ProjectId.make("project:test"))),
+          getThreadShell: () =>
+            Effect.flatMap(ActsFor, (caller) =>
+              caller === undefined && input.onlyForSomebody === true
+                ? Effect.die("Nobody is named")
+                : Effect.succeed(threadShell(ProjectId.make("project:test"))),
+            ),
           getProjectThreadRecords: () =>
             Effect.map(
               Ref.get(input.sentMessage),
@@ -881,7 +889,7 @@ it.effect("a sent run left open by a previous process is followed to its outcome
         orchestration_run_id: string;
       }>`SELECT orchestration_run_id FROM scheduled_task_runs`;
       assert.equal(bound?.orchestration_run_id, "run:followed");
-    }).pipe(Effect.provide(followerLayer({ ended, sentMessage })));
+    }).pipe(Effect.provide(followerLayer({ ended, sentMessage, onlyForSomebody: true })));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

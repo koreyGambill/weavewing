@@ -48,6 +48,7 @@ import * as ProviderTurnStartService from "../ProviderTurnStartService.ts";
 import { userFacingDispatchErrorMessage } from "../UserFacingErrors.ts";
 import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { unattributed } from "../../profiles/wordsOf.testkit.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
 
 const threadId = ThreadId.make("thread:restart-resend");
@@ -179,7 +180,7 @@ const read = Orchestrator.OrchestratorV2.use((orchestrator) =>
   orchestrator.getThreadProjection(threadId),
 );
 const dispatch = (command: OrchestrationV2Command) =>
-  Orchestrator.OrchestratorV2.use((orchestrator) => orchestrator.dispatch(command));
+  Orchestrator.OrchestratorV2.use((orchestrator) => orchestrator.dispatch(unattributed(command)));
 
 const send = (
   text: string,

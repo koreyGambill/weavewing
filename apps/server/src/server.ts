@@ -1,3 +1,4 @@
+import { layerRequestsAreTheUsers } from "./profiles/requests.ts";
 import * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEventLoggers";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -183,6 +184,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
+import * as Profiles from "./profiles/Profiles.ts";
 import * as DeletedPostPages from "./notifications/DeletedPostPages.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
@@ -824,6 +826,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
       Layer.provide(SecretResolver.layer.pipe(Layer.provide(layerServerSettings))),
     ),
   ),
+  Layer.provideMerge(Profiles.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   Layer.provideMerge(layerResourceDiagnostics),
@@ -967,6 +970,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(layerCommandReadiness),
+  Layer.provide(layerRequestsAreTheUsers),
   Layer.provide(ServerHttp.layerBrowserApiCors),
   Layer.provide(ServerHttp.layerHttpCompression),
   Layer.provide(ServerHttp.layerRequestBodyLimit),

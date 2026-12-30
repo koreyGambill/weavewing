@@ -29,6 +29,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 // A delegated task whose child runs in a linked environment is recorded on
@@ -264,14 +265,16 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
             (task) => !taskIds.includes(task.id),
           )!;
           taskIds.push(task.id);
-          yield* orchestrator.dispatch({
-            type: "delegated_task.remote.complete",
-            commandId: CommandId.make(`command:sealed-result-${name}:${index}`),
-            parentThreadId: parent.threadId,
-            taskId: task.id,
-            status: "completed",
-            result: `Result ${index}`,
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "delegated_task.remote.complete",
+              commandId: CommandId.make(`command:sealed-result-${name}:${index}`),
+              parentThreadId: parent.threadId,
+              taskId: task.id,
+              status: "completed",
+              result: `Result ${index}`,
+            }),
+          );
           yield* worker.drain();
           assert.isEmpty(yield* Queue.clear(offers));
           const held = yield* orchestrator.getThreadProjection(parent.threadId);
@@ -294,23 +297,25 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         const offered = yield* Queue.take(offers);
         assert.equal(offered.delegatedCompletion?.parentRunId, parent.runId);
         const delivery = run.delegatedCompletion!.delivery!;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "system", event: "group complete" },
-          commandId: CommandId.make(`command:deliver-sealed:${name}`),
-          threadId: parent.threadId,
-          messageId: delivery.messageId,
-          text: "Group finished",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-          delegatedCompletion: {
-            parentRunId: parent.runId,
-            generation: delivery.generation,
-            taskIds: delivery.taskIds,
-          },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "system", event: "group complete" },
+            commandId: CommandId.make(`command:deliver-sealed:${name}`),
+            threadId: parent.threadId,
+            messageId: delivery.messageId,
+            text: "Group finished",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: parent.runId,
+              generation: delivery.generation,
+              taskIds: delivery.taskIds,
+            },
+          }),
+        );
         yield* worker.drain();
         const delivered = yield* orchestrator.getThreadProjection(parent.threadId);
         const wakes = delivered.messages.filter(
@@ -386,14 +391,16 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         });
         for (const [index, task] of tasks.entries()) {
           yield* Queue.clear(offers);
-          yield* orchestrator.dispatch({
-            type: "delegated_task.remote.complete",
-            commandId: CommandId.make(`command:group-result-${key}:${task.id}`),
-            parentThreadId: parent.threadId,
-            taskId: task.id,
-            status: index === 0 ? "completed" : status,
-            result: `Result ${index}`,
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "delegated_task.remote.complete",
+              commandId: CommandId.make(`command:group-result-${key}:${task.id}`),
+              parentThreadId: parent.threadId,
+              taskId: task.id,
+              status: index === 0 ? "completed" : status,
+              result: `Result ${index}`,
+            }),
+          );
           yield* worker.drain();
           // Ungrouped, the first result is offered at once; the second joins its undispatched wake.
           const held = grouped && index === 0;
@@ -408,23 +415,25 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           tasks.map((task) => task.id),
         );
         const messageId = delivery.messageId;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "system", event: "group complete" },
-          commandId: CommandId.make(`command:deliver-group:${key}`),
-          threadId: parent.threadId,
-          messageId,
-          text: "Group finished",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-          delegatedCompletion: {
-            parentRunId: parent.runId,
-            generation: delivery.generation,
-            taskIds: delivery.taskIds,
-          },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "system", event: "group complete" },
+            commandId: CommandId.make(`command:deliver-group:${key}`),
+            threadId: parent.threadId,
+            messageId,
+            text: "Group finished",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: parent.runId,
+              generation: delivery.generation,
+              taskIds: delivery.taskIds,
+            },
+          }),
+        );
         yield* worker.drain();
         const delivered = yield* orchestrator.getThreadProjection(parent.threadId);
         const wakes = delivered.messages.filter(
@@ -503,14 +512,16 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       const tasks = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents;
       const second = tasks.find((task) => task.runId === runIds[1])!;
       yield* Queue.clear(offers);
-      yield* orchestrator.dispatch({
-        type: "delegated_task.remote.complete",
-        commandId: CommandId.make("command:separate-result"),
-        parentThreadId: parent.threadId,
-        taskId: second.id,
-        status: "completed",
-        result: "Second group done",
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "delegated_task.remote.complete",
+          commandId: CommandId.make("command:separate-result"),
+          parentThreadId: parent.threadId,
+          taskId: second.id,
+          status: "completed",
+          result: "Second group done",
+        }),
+      );
       const seen = [yield* Queue.take(offers)];
       assert.equal(seen.length, 1);
       assert.equal(seen[0]?.delegatedCompletion?.parentRunId, runIds[1]);
@@ -595,11 +606,13 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         status: "completed" as const,
         result: "Original result.",
       };
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:result:stop-generation"),
-        stoppedThere: "ran-out",
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          ...complete,
+          commandId: CommandId.make("command:result:stop-generation"),
+          stoppedThere: "ran-out",
+        }),
+      );
       for (const count of [1, 2]) {
         yield* orchestrator.dispatch({
           type: "delegated_task.remote.stop",
@@ -611,22 +624,26 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       // Reports from before generation tracking cannot clear a later numbered Stop either.
       for (const stopCount of [undefined, 1]) {
         const rejected = yield* orchestrator
-          .dispatch({
-            ...complete,
-            commandId: CommandId.make(`command:stale-stop:${stopCount}`),
-            stoppedThere: "stopped",
-            ...(stopCount === undefined ? {} : { stopCount }),
-          })
+          .dispatch(
+            unattributed({
+              ...complete,
+              commandId: CommandId.make(`command:stale-stop:${stopCount}`),
+              stoppedThere: "stopped",
+              ...(stopCount === undefined ? {} : { stopCount }),
+            }),
+          )
           .pipe(Effect.flip);
         assert.equal(rejected._tag, "OrchestratorDispatchError");
         assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: task.id }]);
       }
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:current-stop:2"),
-        stoppedThere: "stopped",
-        stopCount: 2,
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          ...complete,
+          commandId: CommandId.make("command:current-stop:2"),
+          stoppedThere: "stopped",
+          stopCount: 2,
+        }),
+      );
       const settled = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
       assert.equal(settled.result, "Original result.");
       assert.equal(settled.status, "completed");
@@ -657,20 +674,24 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         parentThreadId: parent.threadId,
         taskId: task.id,
       };
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:result:stop-after-result"),
-        status: "completed",
-        result: "Done there.",
-        stoppedThere: "ran-out",
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          ...complete,
+          commandId: CommandId.make("command:result:stop-after-result"),
+          status: "completed",
+          result: "Done there.",
+          stoppedThere: "ran-out",
+        }),
+      );
       // The parent's Stop read the task before its result landed.
-      yield* orchestrator.dispatch({
-        ...complete,
-        commandId: CommandId.make("command:parent-stop:stop-after-result"),
-        status: "interrupted",
-        result: "Stopped with its parent.",
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          ...complete,
+          commandId: CommandId.make("command:parent-stop:stop-after-result"),
+          status: "interrupted",
+          result: "Stopped with its parent.",
+        }),
+      );
 
       const stopped = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
       assert.equal(stopped.status, "completed");
@@ -713,15 +734,17 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       const release = yield* Deferred.make<void>();
       heldRead = { threadId: parent.threadId, entered, release };
       const complete = yield* orchestrator
-        .dispatch({
-          type: "delegated_task.remote.complete",
-          commandId: CommandId.make("command:remote-complete:ends-during-result"),
-          parentThreadId: parent.threadId,
-          taskId: taskId!,
-          status: "completed",
-          result: "Done there.",
-          stoppedThere: "ran-out",
-        })
+        .dispatch(
+          unattributed({
+            type: "delegated_task.remote.complete",
+            commandId: CommandId.make("command:remote-complete:ends-during-result"),
+            parentThreadId: parent.threadId,
+            taskId: taskId!,
+            status: "completed",
+            result: "Done there.",
+            stoppedThere: "ran-out",
+          }),
+        )
         .pipe(Effect.forkScoped);
       yield* Deferred.await(entered);
 
@@ -786,15 +809,17 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       const offers = yield* Offers;
       yield* Queue.clear(offers);
       const complete = (result: string) =>
-        orchestrator.dispatch({
-          type: "delegated_task.remote.complete",
-          commandId: CommandId.make(`command:remote-complete:${result}`),
-          parentThreadId: parent.threadId,
-          taskId: taskId!,
-          status: "completed",
-          result,
-          stoppedThere: "ran-out",
-        });
+        orchestrator.dispatch(
+          unattributed({
+            type: "delegated_task.remote.complete",
+            commandId: CommandId.make(`command:remote-complete:${result}`),
+            parentThreadId: parent.threadId,
+            taskId: taskId!,
+            status: "completed",
+            result,
+            stoppedThere: "ran-out",
+          }),
+        );
       yield* complete("All 412 tests pass on the box.");
       yield* worker.drain();
       // A second report is refused, so the first result stands.

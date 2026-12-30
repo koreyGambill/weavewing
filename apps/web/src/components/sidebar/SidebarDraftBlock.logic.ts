@@ -1,3 +1,4 @@
+import { isShownIn, type ProfileView } from "../../profiles/profiles.logic";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -49,16 +50,19 @@ export function needsRouteDraftCapture(
 }
 
 /**
- * Whether a draft passes the sidebar's project and computer filters. The open draft always passes
+ * Whether a draft is the open profile's and passes the sidebar's project and computer filters. The open draft always passes
  * the computer filter, as the open thread does.
  */
 export function isSidebarDraftInScope(input: {
-  readonly session: Pick<DraftSessionState, "environmentId" | "projectId">;
+  readonly session: Pick<DraftSessionState, "environmentId" | "projectId" | "homeProfileId">;
   readonly isOpen: boolean;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly environmentScope: ReadonlySet<string> | null;
+  readonly inProfile: ProfileView;
 }): boolean {
   const { session } = input;
+  const { open, profiles } = input.inProfile;
+  if (open !== null && !isShownIn(session, open, profiles)) return false;
   if (
     input.scopedProjectKeys !== null &&
     !input.scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
@@ -83,6 +87,7 @@ export function selectSidebarDraftRows(input: {
   readonly frozen: FrozenRouteDraftRow;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly environmentScope: ReadonlySet<string> | null;
+  readonly inProfile: ProfileView;
 }): SidebarDraftRowData[] {
   const rows: SidebarDraftRowData[] = [];
   for (const [draftKey, session] of Object.entries(input.sessions)) {
@@ -93,6 +98,7 @@ export function selectSidebarDraftRows(input: {
         isOpen: draftKey === input.routeDraftId,
         scopedProjectKeys: input.scopedProjectKeys,
         environmentScope: input.environmentScope,
+        inProfile: input.inProfile,
       })
     ) {
       continue;

@@ -33,6 +33,7 @@ import { readOwnTurnUsage, storedUsage } from "../usage/sessionUsage.ts";
 import { reportedRequest, type RequestUsage, updatesRequest } from "../usage/turnRequests.ts";
 import type { PricedRecord } from "../usage/usagePricing.ts";
 import * as RunHistory from "./RunHistory.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 /** The automation whose limits a thread runs under. */
 export interface AutomationScope {
@@ -882,6 +883,7 @@ export const layer = Layer.effect(
         Effect.catch((cause) =>
           Effect.logWarning("Automation budget event stream failed", { cause }),
         ),
+        actingFor(theServer("holds the automations of every profile to their limits")),
       ),
     );
 

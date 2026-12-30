@@ -35,6 +35,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import { makeFirstEnds } from "./firstEnds.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 class ThreadPullRequestServiceV2 extends Context.Service<
   ThreadPullRequestServiceV2,
@@ -461,6 +462,7 @@ export const make = Effect.gen(function* () {
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      actingFor(theServer("finds the pull requests of every thread")),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

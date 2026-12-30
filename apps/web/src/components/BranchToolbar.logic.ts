@@ -21,6 +21,8 @@ export interface EnvironmentOption {
   isPrimary: boolean;
   onThisComputer: boolean;
   machine: EnvironmentMachineKind;
+  /** The only profile that can start threads there, when that is not the open one. */
+  onlyIn?: string;
 }
 
 /** "Add to another machine" stays muted until hovered: easy to find, quieter than the machines. */

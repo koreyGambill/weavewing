@@ -21,7 +21,7 @@ export function createChannelNotificationObserver() {
   };
 }
 
-/** Emits answers to the user that arrive after the first page, where every post notifies. */
+/** Emits answers to the user that arrive after the first page, in channels with pop-ups. */
 export function createChannelAnswerObserver() {
   let newest: number | null = null;
   let watched: ReadonlySet<number> = new Set();
@@ -34,7 +34,7 @@ export function createChannelAnswerObserver() {
     const ids = posts.flatMap((post) => post.replies?.map(({ id }) => id) ?? []);
     newest = Math.max(newest ?? 0, ...ids);
     const { notify, unreadDot } = channel.settings;
-    if (previous === null || notify !== "every-post" || unreadDot === "muted") return [];
+    if (previous === null || notify === "never" || unreadDot === "muted") return [];
     const watching = posts.filter(({ id }) => known.has(id) || id > newestPost);
     return watching.flatMap((post) =>
       newAnswers(post.replies, post.newAnswersFrom)

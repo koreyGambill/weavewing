@@ -81,6 +81,8 @@ export function useSeenOnScreen(
   useEffect(() => {
     wanted.current = new Set(JSON.parse(watched) as string[]);
     for (const key of since.current.keys()) if (!wanted.current.has(key)) since.current.delete(key);
+    // Marked as unread, it can be seen once more.
+    for (const key of told.current) if (!wanted.current.has(key)) told.current.delete(key);
     look();
   }, [watched, look]);
 
