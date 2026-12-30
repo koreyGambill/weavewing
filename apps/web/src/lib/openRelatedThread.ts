@@ -24,11 +24,11 @@ export function findSubagent(
   environmentId: EnvironmentId,
   thread: ScopedThreadRef,
 ) {
-  return projection?.subagents.find((candidate) =>
-    thread.environmentId === environmentId
-      ? candidate.childThreadId === thread.threadId
-      : candidate.remoteChild?.environmentId === thread.environmentId &&
-        candidate.remoteChild.threadId === thread.threadId,
+  return projection?.subagents.find(
+    ({ childThreadId, remoteChild }) =>
+      (thread.environmentId === environmentId && childThreadId === thread.threadId) ||
+      (remoteChild?.environmentId === thread.environmentId &&
+        remoteChild.threadId === thread.threadId),
   );
 }
 

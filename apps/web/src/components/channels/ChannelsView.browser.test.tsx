@@ -1762,10 +1762,14 @@ it("opens the goal and the agent's thread from news of a goal's daily check", as
     { ...threadWithHistory("performance-lead", 1), title: "Performance lead" },
   ]);
   await using _app = mounted.stack;
+  // Going to the thread closes a side panel that is not pinned.
+  act(() => useToolSidebarStore.setState({ pinned: true }));
   await expect.element(mounted.feed.getByText("Goal check")).toBeVisible();
   await openMore(mounted.feed, news.title);
   await page.getByRole("menuitem", { name: "Open thread" }).click();
-  await expect.element(page.getByRole("tab", { name: "Performance lead" })).toBeVisible();
+  await vi.waitFor(() =>
+    expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/performance-lead`),
+  );
   await mounted.feed.getByRole("button", { name: "Opening is fast", exact: true }).click();
   await vi.waitFor(() =>
     expect(useToolSidebarStore.getState().arc).toBe(

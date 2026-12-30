@@ -182,11 +182,15 @@ it("lets the later of two clicks win when both threads have to be looked up", as
       delegator: { environmentId: ENVIRONMENT_ID, projection: null },
       go: ({ threadId }) => went.push(threadId),
     });
-  const opened = [open(slow), open(ThreadId.make("later"))];
-  await vi.waitFor(() => expect(answers.size).toBe(2), { timeout: 5_000 });
+  const asked = (id: string) =>
+    vi.waitFor(() => expect(answers.has(id)).toBe(true), { timeout: 5_000 });
+  const first = open(slow);
+  await asked("slow");
+  const second = open(ThreadId.make("later"));
   answers.get("slow")!();
-  await opened[0];
+  await first;
+  await asked("later");
   answers.get("later")!();
-  await opened[1];
+  await second;
   expect(went).toEqual(["later"]);
 });

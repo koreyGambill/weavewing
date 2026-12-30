@@ -851,7 +851,12 @@ export function ThreadRelationshipsPanel(props: {
       });
       return;
     }
-    openThread(mergeTargetThreadId);
+    // Nobody clicked a link, so the merged thread comes beside the chat instead of replacing it.
+    openThreadInWorkspace(
+      workspaceThreadRef,
+      scopeThreadRef(props.environmentId, mergeTargetThreadId),
+      graph.nodes.get(mergeTargetThreadId)?.thread ?? null,
+    );
   };
 
   const detach = async () => {
