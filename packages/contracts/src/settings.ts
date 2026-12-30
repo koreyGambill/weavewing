@@ -581,6 +581,19 @@ export const SidebarFilters = Schema.Struct({
   remoteSubagents: SidebarShowFilter,
   label: Schema.NullOr(Schema.String),
   arc: Schema.NullOr(Schema.String),
+  /** These replace the one label and arc above, which stay for versions that read only those. */
+  labels: Schema.optionalKey(Schema.Array(Schema.String)),
+  arcs: Schema.optionalKey(Schema.Array(Schema.String)),
+  providers: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** What the list leaves out, by kind. */
+  hidden: Schema.optionalKey(
+    Schema.Struct({
+      project: Schema.Array(Schema.String),
+      computer: Schema.Array(Schema.String),
+      provider: Schema.Array(Schema.String),
+      label: Schema.Array(Schema.String),
+    }),
+  ),
 });
 export type SidebarFilters = typeof SidebarFilters.Type;
 
