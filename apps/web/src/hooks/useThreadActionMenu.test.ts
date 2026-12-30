@@ -1,13 +1,8 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ThreadId,
-  type ContextMenuItem,
-} from "@weave/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
+import type { ThreadActionMenuId, ThreadMenuItem } from "../components/threadActionMenu.logic";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -26,7 +21,7 @@ const state = vi.hoisted(() => ({
   completed: deferred<void>(),
   show: vi.fn<
     (
-      items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
+      items: ReadonlyArray<ThreadMenuItem<ThreadActionMenuId>>,
       position: { x: number; y: number },
     ) => Promise<ThreadActionMenuId | null>
   >(),
@@ -88,9 +83,14 @@ vi.mock("../state/use-atom-command", () => ({
     return AsyncResult.success(undefined);
   },
 }));
+vi.mock("../components/ThreadMenu", () => ({
+  showThreadMenu: async (...args: Parameters<typeof state.show>) => {
+    const id = await state.show(...args);
+    return id === null ? null : { id, event: { ctrlKey: false, metaKey: false } };
+  },
+}));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({
-    contextMenu: { show: state.show, close: () => {} },
     dialogs: {
       confirm: async () => {
         recordEffect("confirm");
@@ -132,7 +132,7 @@ vi.mock("./useHandleNewThread", () => ({
 vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
-      confirmThreadDelete: true,
+      confirmThreadDelete: false,
       confirmThreadArchive: true,
       timestampFormat: "12-hour",
     }),
@@ -187,7 +187,7 @@ beforeEach(() => {
 
 describe("thread menu permissions", () => {
   it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
-    "%s rechecks after the native menu closes",
+    "%s rechecks after the menu closes",
     async (action) => {
       state.granted.add("secondary");
       const choice = deferred<ThreadActionMenuId | null>();
@@ -208,11 +208,20 @@ describe("thread menu permissions", () => {
     createMenu({ onFind }).openMenu(position);
     await state.completed.promise;
     const items = state.show.mock.calls[1]![0];
-    expect(items[0]).toMatchObject({ id: "find", label: "Find in thread" });
-    expect(items[0]?.disabled).not.toBe(true);
+    const find = items.find((item) => item.id === "find");
+    expect(find).toMatchObject({ label: "Find in thread" });
+    expect(find?.disabled).not.toBe(true);
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
   });
+});
+
+it("asks before it deletes even where that question is turned off", async () => {
+  state.granted.add("secondary");
+  state.show.mockResolvedValue("delete");
+  createMenu().openMenu(position);
+  await state.completed.promise;
+  expect(state.effects).toEqual(["confirm"]);
 });
 
 describe("settle finished delegates", () => {

@@ -22,6 +22,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { DropdownTerminalHost } from "../components/DropdownTerminal";
 import { AskThreadsDialogHost } from "../components/AskThreadsDialog";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { ThreadMenuHost } from "../components/ThreadMenu";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ApprovalDeclineDialogHost } from "../components/chat/ApprovalDeclineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -225,6 +226,7 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <GoalReviewDialogHost />
       <ApprovalDeclineDialogHost />
+      <ThreadMenuHost />
       <CustomSnoozeDialogHost />
       <AskThreadsDialogHost />
       <ChangeThreadFolderDialogHost />
