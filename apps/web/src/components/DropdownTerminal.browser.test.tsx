@@ -14,6 +14,7 @@ import { installFakeEnvironment } from "../../test/fakeEnvironment";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { act, render } from "../../test/render";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
+import { useDropdownFilesStore } from "../dropdownFilesStore";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
@@ -23,9 +24,16 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import type { EnvironmentPresentation } from "../state/environments";
+import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { registerWorkspaceFocusCommands } from "./AppSidebarLayout";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { DropdownTerminalButton, DropdownTerminalHost } from "./DropdownTerminal";
+// Files loads it on demand, which takes longer than one test may on a cold start.
+import "./files/FilePreviewPanel";
+import {
+  confirmProjectFileQueryData,
+  setProjectFileQueryData,
+} from "./files/projectFilesQueryState";
 import { librarySearchOf, resetLibrarySearchForTests } from "./library/librarySearchStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import "../index.css";
@@ -38,7 +46,12 @@ const fixture = vi.hoisted(() => {
     permitted: new Set<EnvironmentId>(),
     knownSessions: null as KnownTerminalSession[] | null,
     threads: [] as ReadonlyArray<{ id: string; title: string }>,
+    projects: [] as ReadonlyArray<EnvironmentProject>,
+    projectThreads: [] as ReadonlyArray<EnvironmentThreadShell>,
     sent: [] as unknown[],
+    notesOffered: false,
+    /** The only folder that a typed path finds. */
+    folder: "/srv/data",
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -75,8 +88,18 @@ vi.mock("../state/session", async (load) => ({
   readEnvironmentScope: (id: EnvironmentId) => fixture.permitted.has(id),
   useEnvironmentsWithScope: () => fixture.permitted,
 }));
+vi.mock("../state/filesystem", async (load) => ({
+  ...(await load<typeof import("../state/filesystem")>()),
+  useFilesystemReadAccess: (id: EnvironmentId) => ({
+    canReadFiles: fixture.permitted.has(id),
+    isPending: false,
+    error: null,
+  }),
+}));
 vi.mock("../state/entities", async (load) => ({
   ...(await load<typeof import("../state/entities")>()),
+  useProjects: () => fixture.projects,
+  useThreadShells: () => fixture.projectThreads,
   useVisibleThreadShells: () =>
     fixture.threads.map((thread) => ({
       ...thread,
@@ -86,6 +109,27 @@ vi.mock("../state/entities", async (load) => ({
       updatedAt: "2026-01-01T00:00:00.000Z",
     })),
 }));
+vi.mock(import("../state/threadNotes"), async (load) => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const answer =
+    <A,>(value: A) =>
+    () =>
+      Atom.make(AsyncResult.success(value));
+  return {
+    ...(await load()),
+    environmentNotesOfferedAtom: Atom.family(() => Atom.make(() => fixture.notesOffered)) as never,
+    threadNotesSettings: answer({ directory: "/notes" }) as never,
+    threadNoteGet: answer({
+      threadId: null,
+      path: "/notes/Notes.md",
+      text: "Buy milk",
+      revision: "first",
+      includeThreadId: false,
+      resumeCommand: null,
+      resumeExplanation: "",
+    }) as never,
+  };
+});
 vi.mock("../state/terminalSessions", async (load) => {
   const { Atom } = await import("effect/reactivity");
   const { applyTerminalAttachStreamEvent, EMPTY_TERMINAL_SESSION_STATE } =
@@ -125,6 +169,12 @@ vi.mock("../state/terminalSessions", async (load) => {
     ) => sessions(JSON.stringify([input.threadId, input.terminalId, input.cwd, environmentId])),
   };
 });
+vi.mock("../state/use-atom-query-runner", () => ({
+  useAtomQueryRunner: () => async (query: { input: { partialPath?: string } }) =>
+    query.input.partialPath === `${fixture.folder}/`
+      ? { _tag: "Success", value: { parentPath: fixture.folder, entries: [] } }
+      : { _tag: "Failure" },
+}));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async (input: unknown) => {
     fixture.sent.push(input);
@@ -140,6 +190,10 @@ function setup() {
   fixture.knownSessions = null;
   fixture.sent = [];
   fixture.threads = [];
+  fixture.notesOffered = false;
+  fixture.projects = [];
+  fixture.projectThreads = [];
+  useDropdownFilesStore.setState({ last: {}, shown: {} });
   fixture.primary = local;
   fixture.permitted = new Set([local, remote, noFolder]);
   fixture.environments = (
@@ -190,6 +244,16 @@ function setup() {
   useRightPanelStore.setState({ byThreadKey: {} });
   return { local, remote };
 }
+
+const project = (environmentId: EnvironmentId, id: string) =>
+  ({
+    environmentId,
+    id,
+    title: id,
+    workspaceRoot: `/code/${id}`,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  }) as unknown as EnvironmentProject;
 
 const pressMod = (key: string) => {
   const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
@@ -980,6 +1044,32 @@ it("opens the chooser as a tab where the tile is too narrow to split, and holds 
   expect(tabsIn(ref)).toEqual(["terminal:term-1", "terminal:term-2 view:calendar"]);
 });
 
+it("opens the computer's notes with one letter, ready to type", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  fixture.notesOffered = true;
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("n");
+  const notes = dropdownTerminal().getByRole("textbox", { name: "Notes" });
+  await expect.element(notes).toHaveValue("Buy milk");
+  await expect.element(notes).toHaveFocus();
+  expect(tabsIn(dropdownTerminalRef(local)).join(" ")).toContain("view:notes");
+
+  // The terminal needs its computer; the page stays readable without it, cursor included.
+  (notes.element() as HTMLTextAreaElement).setSelectionRange(3, 3);
+  await act(() => {
+    fixture.environments = fixture.environments.filter(
+      ({ environmentId }) => environmentId !== local,
+    );
+    fixture.publish();
+  });
+  await expect.element(dropdownTerminal().getByText("Disconnected")).toBeVisible();
+  await expect.element(notes).toHaveValue("Buy milk");
+  expect((notes.element() as HTMLTextAreaElement).selectionStart).toBe(3);
+  expect(notes.element().closest('[data-dropdown-area="notes"]')).not.toBeNull();
+});
+
 it("picks no area with a key that is still held down", async () => {
   using _environment = installFakeEnvironment([]);
   const { local } = setup();
@@ -1017,6 +1107,81 @@ it("gives the focus back to the area or chooser in use, after the session list a
   await expect.element(dropdownTerminal()).not.toBeInTheDocument();
   await pressMod("j");
   await vi.waitFor(() => expect(keyboardIn()).toBe("chooser"));
+});
+
+it("shows Files in a folder of the session's computer, and starts the next one there", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local, remote } = setup();
+  const ref = dropdownTerminalRef(local);
+  fixture.projects = [project(local, "older"), project(local, "newer"), project(remote, "away")];
+  fixture.projectThreads = [
+    {
+      environmentId: local,
+      projectId: "newer",
+      archivedAt: null,
+      createdAt: "2026-02-01T00:00:00.000Z",
+      updatedAt: "2026-02-01T00:00:00.000Z",
+    } as unknown as EnvironmentThreadShell,
+  ];
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("e");
+  const folders = dropdownTerminal().getByRole("option");
+  await vi.waitFor(() =>
+    expect(folders.elements().map((option) => option.getAttribute("title"))).toEqual([
+      "/home/local",
+      "/code/newer",
+      "/code/older",
+    ]),
+  );
+  await folders.nth(1).click();
+  const folder = dropdownTerminal().getByRole("button", { name: /^Folder: newer/ });
+  await expect.element(folder).toBeVisible();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("files"));
+
+  // Choosing Files again leads to the open one.
+  await chooseArea("e");
+  expect(tabsIn(ref).filter((tab) => tab === "files")).toHaveLength(1);
+
+  await act(() => useRightPanelStore.getState().closeSurface(ref, "files"));
+  await act(() => useDropdownFilesStore.setState({ shown: {} }));
+  await page.elementLocator(areaTile("terminal:term-1")!).click({ position: { x: 40, y: 40 } });
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("e");
+  await expect.element(folder).toBeVisible();
+
+  // An opened file takes the tree's tile and leaves the terminal in view.
+  const tiles = () =>
+    getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref)).map(
+      (group) => group.tabs,
+    );
+  const before = tiles();
+  await act(() => useRightPanelStore.getState().openFile(ref, "README.md"));
+  expect(tiles()).toEqual(
+    before.map((tabs) => tabs.map((tab) => (tab === "files" ? "file:README.md" : tab))),
+  );
+
+  await folder.click();
+  const path = page.getByRole("dialog", { name: "Choose a folder" }).getByRole("combobox");
+  await path.fill("~/nowhere");
+  await page.getByRole("option", { name: "Open ~/nowhere" }).click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("This folder does not exist or cannot be read.");
+  // A file whose edit is not saved yet keeps its folder open.
+  await act(() => setProjectFileQueryData(local, "/code/newer", "README.md", "edited"));
+  await path.fill(fixture.folder);
+  const openFolder = page.getByRole("option", { name: `Open ${fixture.folder}` });
+  await openFolder.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("README.md is not saved yet, so this folder stays open.");
+  expect(tiles().flat()).toContain("file:README.md");
+  await act(() => confirmProjectFileQueryData(local, "/code/newer", "README.md", "edited"));
+  await openFolder.click();
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: /^Folder: data/ }))
+    .toBeVisible();
 });
 
 it("asks whose Library to show, and Escape leads back to the areas", async () => {
@@ -1249,6 +1414,9 @@ it("says what a computer does not offer, and keeps such a tile in its place", as
   const throughput = dropdownTerminal().getByRole("button", { name: "Throughput" });
   await expect.element(throughput).toHaveAttribute("aria-disabled", "true");
   await expect.element(throughput).toHaveAccessibleDescription("Not available on this computer");
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: "Notes" }))
+    .toHaveAttribute("aria-disabled", "true");
   await userEvent.keyboard("c");
   await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
   await act(() => useRightPanelStore.getState().openView(ref, "throughput", null));

@@ -53,6 +53,8 @@ export class ThreadNotes extends Context.Service<
   }
 >()("weave/threadNotes/ThreadNotes") {}
 
+/** The environment's page. A thread's file is `thread-<hash>.md`, so the two never share a name. */
+const ENVIRONMENT_NOTES_FILE = "Notes.md";
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 // Raster formats only: an SVG can carry script, and the preview serves these files to the browser.
@@ -133,12 +135,9 @@ const make = Effect.gen(function* () {
         : "Terminal resume is unavailable until this provider has a supported native session ID (Codex or Claude Code).",
     };
   });
-  const get = Effect.fn("ThreadNotes.get")(function* ({ threadId }: ThreadNotesGetInput) {
-    const info = yield* owner(threadId);
-    const { directory } = yield* settings();
-    const key = digest(threadId);
-    const filePath = path.join(directory, `thread-${key.slice(0, 20)}.md`);
-    const marker = `<!-- weave-thread-note:${key} -->`;
+  const refuseSymbolicLink = Effect.fn("ThreadNotes.refuseSymbolicLink")(function* (
+    filePath: string,
+  ) {
     const fileInfo = yield* fs.lstat(filePath).pipe(
       Effect.catchIf(
         (cause) => cause.reason._tag === "NotFound",
@@ -152,6 +151,53 @@ const make = Effect.gen(function* () {
         message:
           "Notes files cannot be symbolic links. Choose a directory with regular Markdown files.",
       });
+  });
+  /** The whole file is the page, so one that was there before Weave shows as it is. */
+  const getEnvironmentNote = Effect.fn("ThreadNotes.getEnvironmentNote")(function* () {
+    const { directory } = yield* settings();
+    const filePath = path.join(directory, ENVIRONMENT_NOTES_FILE);
+    yield* refuseSymbolicLink(filePath);
+    const bytes = yield* fs.readFile(filePath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+      Effect.mapError(storage),
+    );
+    const raw =
+      bytes === null
+        ? null
+        : yield* Effect.try({
+            try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+            // Saving a lossy reading would destroy the original.
+            catch: (cause) =>
+              new ThreadNotesError({
+                code: "storage",
+                message: `${ENVIRONMENT_NOTES_FILE} is not UTF-8 text. It was not changed.`,
+                cause,
+              }),
+          });
+    return {
+      raw,
+      note: {
+        threadId: null,
+        path: filePath,
+        text: raw?.replace(/\r\n/g, "\n") ?? "",
+        revision: raw === null ? null : digest(raw),
+        includeThreadId: false,
+        resumeCommand: null,
+        resumeExplanation: "",
+      } satisfies ThreadNote,
+    };
+  });
+  const get = Effect.fn("ThreadNotes.get")(function* ({ threadId }: ThreadNotesGetInput) {
+    if (threadId === null) return (yield* getEnvironmentNote()).note;
+    const info = yield* owner(threadId);
+    const { directory } = yield* settings();
+    const key = digest(threadId);
+    const filePath = path.join(directory, `thread-${key.slice(0, 20)}.md`);
+    const marker = `<!-- weave-thread-note:${key} -->`;
+    yield* refuseSymbolicLink(filePath);
     const raw = yield* readOptional(filePath);
     const normalized = raw?.replace(/\r\n/g, "\n") ?? null;
     if (normalized !== null && !normalized.startsWith(`${marker}\n`))
@@ -191,6 +237,15 @@ const make = Effect.gen(function* () {
             message:
               "This note changed outside this editor. Reload the saved note before saving your changes.",
           });
+        if (input.threadId === null) {
+          const { raw } = yield* getEnvironmentNote();
+          // The editor only knows \n; a file from Windows keeps its line endings.
+          yield* write(
+            note.path,
+            raw?.includes("\r\n") ? input.text.replaceAll("\n", "\r\n") : input.text,
+          );
+          return yield* get(input);
+        }
         const info = yield* owner(input.threadId);
         const header = [
           `<!-- weave-thread-note:${digest(input.threadId)} -->`,

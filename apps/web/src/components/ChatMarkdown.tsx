@@ -1734,16 +1734,30 @@ const CHAT_MARKDOWN_COMPONENTS = {
         />
       );
     }
-    if (imageSource._tag === "WorkspaceFile" && threadRef) {
+    // A file that belongs to no thread names the folder its images are in.
+    const imageOwner =
+      threadRef ??
+      (environmentId !== null && imageBaseDir !== undefined
+        ? { environmentId, threadId: null }
+        : null);
+    if (imageSource._tag === "WorkspaceFile" && imageOwner !== null) {
       return (
         <ChatMarkdownAssetImage
-          environmentId={threadRef.environmentId}
-          resource={{
-            _tag: "media-file",
-            threadId: threadRef.threadId,
-            path: imageSource.path,
-            ...(imageSource.relative ? { hostOnly: true as const } : {}),
-          }}
+          environmentId={imageOwner.environmentId}
+          resource={
+            imageOwner.threadId === null
+              ? {
+                  _tag: "draft-workspace-file",
+                  cwd: imageBaseDir ?? "",
+                  path: imageSource.path,
+                }
+              : {
+                  _tag: "media-file",
+                  threadId: imageOwner.threadId,
+                  path: imageSource.path,
+                  ...(imageSource.relative ? { hostOnly: true as const } : {}),
+                }
+          }
           alt={altText}
           kind={kind}
           copyMarkdown={copyMarkdown}
