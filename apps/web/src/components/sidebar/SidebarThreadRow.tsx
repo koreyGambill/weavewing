@@ -1596,7 +1596,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         "flex h-5 shrink-0 items-center justify-end tabular-nums",
         detailText,
         // With no time to cover, what stands at the end makes room for the pill only while it shows.
-        timeText === null && "-ms-1.5 group-data-row-pill/sidebar-row:w-7",
+        timeText === null
+          ? "-ms-1.5 group-data-row-pill/sidebar-row:w-7"
+          : "@max-[11rem]/thread-list:group-data-row-pill/sidebar-row:w-7",
       )}
     >
       {timeText}
