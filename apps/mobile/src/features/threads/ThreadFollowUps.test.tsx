@@ -679,3 +679,74 @@ it("bookmarks a question by its number, and offers nothing on a server that cann
   await show();
   expect(container.innerHTML).toBe("");
 });
+
+async function renderMarks(threadId: ThreadId) {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <ThreadFollowUpsSheet
+        kind="todo"
+        marks
+        environmentId={environmentId}
+        threadId={threadId}
+        onClose={() => {}}
+      />,
+    ),
+  );
+  const button = (label: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  return {
+    text: () => container.textContent,
+    button,
+    press: (label: string) => act(async () => button(label)?.click()),
+    [Symbol.asyncDispose]: () => act(async () => root.unmount()),
+  };
+}
+
+it("offers Undo after a mark is done or snoozed, and brings it back", async () => {
+  const threadId = ThreadId.make("undo-thread");
+  const mark = { ...bookmarkIn(threadId), id: "mark-1", todo: true } satisfies MessageFollowUp;
+  harness.reminders = true;
+  harness.canWrite = true;
+  harness.data = [mark];
+  harness.refresh.mockReset();
+  harness.update.mockReset();
+  harness.update.mockImplementation(
+    ({ input }: { input: { action: string; remindAt?: string } }) => {
+      const kept = harness.data[0]!;
+      if (input.action === "done") harness.data = [{ ...kept, doneAt: "2026-12-01T00:00:00.000Z" }];
+      else if (input.action === "reopen") harness.data = [{ ...kept, doneAt: null }];
+      else harness.data = [input.remindAt ? { ...mark, remindAt: input.remindAt } : mark];
+      return Promise.resolve({ _tag: "Success" });
+    },
+  );
+  harness.pickedAt = "2999-01-01T00:00:00.000Z";
+  await using marks = await renderMarks(threadId);
+  expect(marks.button("Undo")).toBeNull();
+
+  await marks.press("Mark follow-up done");
+  expect(marks.text()).toContain("Done: Read this again");
+  expect(marks.button("Mark follow-up done")).toBeNull();
+  await marks.press("Undo");
+  expect(harness.update.mock.lastCall?.[0].input).toEqual({
+    threadId,
+    messageId: mark.messageId,
+    bookmarkId: "mark-1",
+    action: "reopen",
+  });
+  expect(marks.button("Mark follow-up done")).not.toBeNull();
+  expect(marks.button("Undo")).toBeNull();
+
+  await marks.press("Snooze");
+  await marks.press("Pick for Snooze until");
+  expect(marks.text()).toContain("Snoozed: Read this again");
+  await marks.press("Undo");
+  expect(harness.update.mock.lastCall?.[0].input).toEqual({
+    threadId,
+    messageId: mark.messageId,
+    bookmarkId: "mark-1",
+    action: "remind",
+  });
+  expect(marks.button("Mark follow-up done")).not.toBeNull();
+});
