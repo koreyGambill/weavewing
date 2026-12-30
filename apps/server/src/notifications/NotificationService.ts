@@ -74,7 +74,13 @@ import {
 } from "../scheduledTasks/FeedListeners.ts";
 import { storeChannelWake } from "./ChannelWakes.ts";
 import { ALERTS_ID, belongsTo, partiesJson, storeParties } from "../profiles/channels.ts";
-import { agentHome, groupHome, threadHome, threadsElsewhere } from "../profiles/homes.ts";
+import {
+  agentHome,
+  groupHome,
+  makeStoreReads,
+  threadHome,
+  threadsElsewhere,
+} from "../profiles/homes.ts";
 import { countMove } from "../profiles/moves.ts";
 
 export const ALERTS_POSTS_PER_HOUR = 20;
@@ -2288,7 +2294,7 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return NotificationService.of({
+  const store = NotificationService.of({
     channelGuidance,
     listChannels,
     pageChannel,
@@ -2360,6 +2366,39 @@ const make = Effect.gen(function* () {
           }),
         ),
       ),
+  });
+  return makeStoreReads(
+    sql,
+    channelStorageError,
+    () => new ChannelError({ reason: "channel-not-found" }),
+  ).declareStore(store, {
+    checksItself: {
+      "shows and takes only what belongs to the caller's channels": [
+        "listChannels",
+        "pageChannel",
+        "pageChannelByName",
+        "postChannel",
+        "answerPost",
+      ],
+      "picks the readers by the profile the news comes from": ["postEvent", "raise"],
+      "answers yes or no to an id": ["hasPage"],
+    },
+    forServer: [
+      "subscribeChannels",
+      "dispatchChannel",
+      "subscribeWakes",
+      "update",
+      "markAllRead",
+      "subscribe",
+    ],
+    ofNobody: [
+      "publishChannels",
+      "resetListeners",
+      "markTaken",
+      "taskRunFinished",
+      "reviseFinding",
+      "commitOverrideWrite",
+    ],
   });
 });
 

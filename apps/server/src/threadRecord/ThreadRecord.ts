@@ -53,7 +53,7 @@ import {
   currentUserMessage,
   deliveredUserMessage,
 } from "../orchestration-v2/currentUserMessage.ts";
-import { threadHome } from "../profiles/homes.ts";
+import { makeStoreReads, threadHome } from "../profiles/homes.ts";
 import {
   chooseScope,
   readScopeThread,
@@ -782,7 +782,7 @@ const make = Effect.gen(function* () {
     `;
   }, Effect.mapError(storage));
 
-  return ThreadRecord.of({
+  const store = ThreadRecord.of({
     promptRecord,
     changes: Stream.fromPubSub(written),
     draftThreads: sql<{ thread_id: ThreadId }>`
@@ -1352,6 +1352,21 @@ const make = Effect.gen(function* () {
       },
       (effect) => sql.withTransaction(effect).pipe(Effect.mapError(storage)),
     ),
+  });
+  return makeStoreReads(
+    sql,
+    storage,
+    () => new ThreadRecordError({ code: "not_found" }),
+  ).declareStore(store, {
+    forServer: ["draftThreads"],
+    ofNobody: [
+      "changes",
+      "snapshotFork",
+      "noteRestoreDelivery",
+      "notePromptDelivery",
+      "noteGuidanceDelivery",
+      "resetPromptDelivery",
+    ],
   });
 });
 

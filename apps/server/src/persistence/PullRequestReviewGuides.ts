@@ -13,6 +13,7 @@ import {
   type OrchestrationV2InternalCommand,
 } from "@weave/contracts";
 
+import { makeStoreReads } from "../profiles/homes.ts";
 import {
   PersistenceDecodeError,
   PersistenceSqlError,
@@ -77,7 +78,7 @@ const make = Effect.gen(function* () {
       `,
   });
 
-  return PullRequestReviewGuideRepository.of({
+  const store = PullRequestReviewGuideRepository.of({
     get: Effect.fn("PullRequestReviewGuideRepository.get")(function (key) {
       return findGuide(key).pipe(
         NodeSqliteClient.readOnly,
@@ -108,6 +109,14 @@ const make = Effect.gen(function* () {
         Effect.asVoid,
       );
     }),
+  });
+  return makeStoreReads(
+    sql,
+    (cause) => new PersistenceSqlError({ operation: "readProfiles", cause }),
+  ).declareStore(store, {
+    checksItself: {
+      "a guide belongs to its pull request, which every profile can read": ["get", "put"],
+    },
   });
 });
 

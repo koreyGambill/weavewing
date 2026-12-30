@@ -47,7 +47,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import { ActsFor, actingFor } from "../profiles/callerHome.ts";
-import { threadHome, threadsElsewhere } from "../profiles/homes.ts";
+import { makeStoreReads, threadHome, threadsElsewhere } from "../profiles/homes.ts";
 import { whileUnmoved } from "../profiles/moves.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -1384,7 +1384,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return ThreadReplies.of({
+  const store = ThreadReplies.of({
     sendRemote,
     askThreads,
     followCommitted,
@@ -1393,6 +1393,23 @@ const make = Effect.gen(function* () {
     owes,
     start,
     linkedReplyAcknowledgements,
+  });
+  return makeStoreReads(
+    sql,
+    () =>
+      new OrchestratorMcpFailure({ code: "invalid_request", message: "The thread was not found." }),
+  ).declareStore(store, {
+    checksItself: {
+      "hands nothing over once the two threads are in different profiles": [
+        "sendRemote",
+        "followCommitted",
+        "followCollection",
+        "collects",
+      ],
+    },
+    absent: { owes: false },
+    forServer: ["askThreads"],
+    ofNobody: ["start"],
   });
 });
 

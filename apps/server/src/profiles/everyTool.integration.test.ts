@@ -42,11 +42,13 @@ import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexA
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
+import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import { CalendarService } from "../calendar/CalendarService.ts";
 import * as CommentService from "../comments/CommentService.ts";
 import { DevelopmentEnvironmentCheckouts } from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
 import { DevelopmentEnvironmentHolds } from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
@@ -226,7 +228,6 @@ const doubtOf = (result: string) =>
  */
 const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
   "a service behind it is a stand-in": [
-    "calendar_agenda",
     "delegate_task",
     "device_close",
     "device_list",
@@ -424,6 +425,28 @@ const makeLayer = (root: string) => {
       namedProjectsRoot: "/projects",
       isScratchProject: () => Effect.succeed(false),
     }),
+    Layer.mock(CalendarService)({
+      agenda: ({ startDate, endDate }) =>
+        Effect.succeed({
+          startDate,
+          endDate,
+          timeZone: "UTC",
+          truncated: false,
+          subscriptions: [],
+          events: [
+            {
+              id: "visit",
+              subscriptionId: "office",
+              title: "Office visit",
+              allDay: true,
+              start: startDate,
+              end: endDate,
+              status: "confirmed",
+              recurring: false,
+            },
+          ],
+        }),
+    }),
     projectServiceLayer.pipe(
       Layer.provide(LegacyV1ThreadImporter.layer),
       Layer.provide(IdAllocator.layer),
@@ -445,6 +468,7 @@ const makeLayer = (root: string) => {
       ),
     ),
     records,
+    QuestionTargets.layer.pipe(Layer.provide(base)),
     Decisions.layer.pipe(Layer.provide(Layer.merge(base, records))),
     ThreadWorkspace.layer.pipe(Layer.provide(Layer.merge(base, threads))),
     Groups.layer.pipe(
@@ -934,6 +958,21 @@ it.live("a refusal for the sake of another profile tells only that there is one"
         assert.include(answer, PROJECT_USED_ELSEWHERE, name);
         refusals.push(answer);
       }
+
+      // The calendars are the first profile's until each can have its own.
+      assert.include(yield* callAs(caller, "calendar_agenda", {}), "Office visit");
+      const agenda = yield* callAs(hidden, "calendar_agenda", {});
+      assert.include(agenda, "This thread's profile has no calendars.");
+      assert.notInclude(agenda, "Office visit");
+
+      // A question is tagged with no goal of another profile, and hears nothing of it.
+      const { require } = yield* QuestionTargets.QuestionTargets;
+      const refusedTag = yield* require(hiddenGoal).pipe(
+        actingFor({ threadId: caller }),
+        Effect.flip,
+      );
+      assert.equal(refusedTag.reason, "group-not-found");
+      yield* require(hiddenGoal).pipe(actingFor({ threadId: hidden }));
 
       // The private thread works in this folder, and so does the caller at first.
       const shared = path.join(worktreesDir, "app", SECRET);

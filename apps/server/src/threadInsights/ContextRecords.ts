@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { makeStoreReads } from "../profiles/homes.ts";
 import * as Footprints from "./InstructionFootprints.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { projectLoadEvent } from "./insightProjection.ts";
@@ -41,7 +42,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const footprints = yield* Footprints.InstructionFootprints;
   const settings = yield* ServerSettingsService;
-  return ContextRecords.of({
+  const store = ContextRecords.of({
     get: Effect.fn("ContextRecords.get")(
       function* (input) {
         yield* decodeInput(input).pipe(
@@ -255,5 +256,9 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
     ),
   });
+  return makeStoreReads(
+    sql,
+    (cause) => new ThreadInsightsError({ message: "Thread context is unavailable.", cause }),
+  ).declareStore(store, {});
 });
 export const layer = Layer.effect(ContextRecords, make);

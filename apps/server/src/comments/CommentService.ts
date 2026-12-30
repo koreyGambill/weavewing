@@ -1,5 +1,6 @@
 import { toJsonSchemaObject } from "@weave/provider-core/server/textGenerationUtils";
 import type { SentMessage } from "@weave/provider-core/server/turnOriginText";
+import { makeStoreReads } from "../profiles/homes.ts";
 import { CommentRebuildOutput } from "./commentRebuildOutput.ts";
 import {
   COMMENT_CHECK_MESSAGE_PREFIX,
@@ -1723,7 +1724,7 @@ const make = Effect.gen(function* () {
     yield* forkInService(recover.pipe(actingFor(recovers)));
   });
 
-  return CommentService.of({
+  const store = CommentService.of({
     answerQuickly,
     startChecks,
     warm,
@@ -1732,6 +1733,25 @@ const make = Effect.gen(function* () {
     rebuild,
     post,
     start,
+  });
+  return makeStoreReads(
+    sql,
+    () => new CommentServiceError({ reason: "The commented thread is out of reach." }),
+  ).declareStore(store, {
+    checksItself: {
+      "asks for the calling thread, and for the one whose comment it reads": [
+        "recordVerdict",
+        "read",
+        "post",
+      ],
+    },
+    absent: {
+      answerQuickly: undefined,
+      startChecks: undefined,
+      warm: undefined,
+      rebuild: undefined,
+    },
+    ofNobody: ["start"],
   });
 });
 

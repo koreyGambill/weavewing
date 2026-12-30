@@ -33,6 +33,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
+import { makeStoreReads } from "../profiles/homes.ts";
 import { forkParked } from "../serverActivation.ts";
 import { unreachableRunMessageCondition } from "../orchestration-v2/messageSearchIndex.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -722,7 +723,7 @@ const make = Effect.gen(function* () {
     readSnapshot,
   );
 
-  return LinkIndex.of({
+  const store = LinkIndex.of({
     search,
     occurrences,
     catchUp,
@@ -731,6 +732,10 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
     ),
   });
+  return makeStoreReads(sql, (cause) => new LinksError({ reason: "query", cause })).declareStore(
+    store,
+    { forServer: ["search", "occurrences"], ofNobody: ["catchUp", "isBackfilling"] },
+  );
 });
 
 export const layer = Layer.effect(LinkIndex, make);

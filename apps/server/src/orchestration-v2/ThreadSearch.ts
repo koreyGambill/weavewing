@@ -34,7 +34,7 @@ import {
   type ThreadSearchSubject,
 } from "@weave/shared/paletteSearch";
 import { threadSearchPullRequests } from "@weave/shared/threadPullRequests";
-import { agentHome, threadsElsewhere } from "../profiles/homes.ts";
+import { agentHome, makeStoreReads, threadsElsewhere } from "../profiles/homes.ts";
 import {
   foldedMessageSearchText,
   indexedMessageCondition,
@@ -725,7 +725,14 @@ export const make = Effect.gen(function* () {
     ];
   });
 
-  return ThreadSearch.of({ search, searchThreads, searchOlderSettled });
+  const store = ThreadSearch.of({ search, searchThreads, searchOlderSettled });
+  return makeStoreReads(
+    sql,
+    (cause) => new ThreadSearchError({ operation: "query", cause }),
+  ).declareStore(store, {
+    checksItself: { "leaves out the threads of another profile": ["search", "searchThreads"] },
+    forServer: ["searchOlderSettled"],
+  });
 });
 
 export const layer = Layer.effect(ThreadSearch, make);

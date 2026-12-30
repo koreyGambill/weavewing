@@ -98,6 +98,7 @@ import {
 import {
   agentHome,
   groupsElsewhere,
+  makeStoreReads,
   storedHome,
   threadHome,
   threadsElsewhere,
@@ -1210,7 +1211,7 @@ const make = Effect.gen(function* () {
     return result!;
   }, Effect.mapError(storageError));
 
-  return GroupService.of({
+  const store = GroupService.of({
     withGroupMutationLock: mutations.withPermit,
     scopeThread: Effect.fn("GroupService.scopeThread")((threadId: ThreadId) =>
       Effect.succeed({ threadId, environmentId }),
@@ -1274,7 +1275,7 @@ const make = Effect.gen(function* () {
       );
     }),
     ticketReminder: Effect.fn("GroupService.ticketReminder")(function* (goalId: GroupId) {
-      const keys = ticketsToSettle((yield* list()).groups, goalId);
+      const keys = ticketsToSettle((yield* withinWall(yield* list())).groups, goalId);
       if (keys.length === 0) return "";
       const closed = new Map<string, boolean>();
       const lookups = yield* Effect.forEach(
@@ -1502,6 +1503,32 @@ const make = Effect.gen(function* () {
           );
         }),
       ),
+  });
+  return makeStoreReads(
+    sql,
+    storageError,
+    () => new GroupError({ reason: "thread-not-found" }),
+  ).declareStore(store, {
+    checksItself: {
+      "leaves out what is behind the wall": ["list", "goal", "history", "search", "ticketReminder"],
+      "refuses what names anything of another profile": [
+        "dispatch",
+        "reviews",
+        "takeDueLook",
+        "answerLook",
+        "validateGoalAssignment",
+      ],
+      "is given a goal that the caller could read": ["plannedPhases", "goalStanding"],
+    },
+    absent: { openGoals: [] },
+    forServer: [
+      "importGroups",
+      "ticketStates",
+      "missingDocuments",
+      "subscribe",
+      "subscribeChanges",
+    ],
+    ofNobody: ["scopeThread", "withGroupMutationLock"],
   });
 });
 

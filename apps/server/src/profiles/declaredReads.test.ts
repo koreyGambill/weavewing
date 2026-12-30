@@ -88,10 +88,42 @@ it.effect("lets no agent's work through a read that names no thread", () =>
     // @ts-expect-error -- its input may leave the thread out.
     const nameless = reads.ofThread(read) as typeof read;
     // @ts-expect-error -- a stream has to name one too.
-    reads.ofThreadStream((title: string) => Stream.succeed(title));
+    reads.ofThread((title: string) => Stream.succeed(title));
     const asked = yield* Effect.exit(nameless({}).pipe(actingFor({ threadId: office })));
     assert.equal(asked._tag, "Failure");
     assert.isUndefined(yield* nameless({}).pipe(actingFor(theUser)));
+  }),
+);
+
+it.effect("walls every method of a store that does not say otherwise", () =>
+  Effect.gen(function* () {
+    const { reads } = world();
+    const echo = (threadId: ThreadId): Effect.Effect<string, string> => Effect.succeed(threadId);
+    const store = {
+      title: echo,
+      owes: echo as (threadId: ThreadId) => Effect.Effect<string>,
+      follow: (threadId: ThreadId): Stream.Stream<string, string> => Stream.succeed(threadId),
+      count: Effect.succeed(2),
+      search: (_query: string) => Effect.succeed("own"),
+    };
+    const said = {
+      absent: { owes: "nothing" },
+      forServer: ["count"],
+      checksItself: { "in the query": ["search"] },
+    } as const;
+    const { title, owes, follow, count, search } = reads.declareStore(store, said);
+    const asOffice = actingFor({ threadId: office });
+    assert.equal(yield* title(office).pipe(asOffice), "office");
+    assert.equal(yield* Effect.flip(title(mine).pipe(asOffice)), "no mine");
+    assert.equal(yield* owes(mine).pipe(asOffice), "nothing");
+    assert.equal(yield* Effect.flip(Stream.runCollect(follow(mine)).pipe(asOffice)), "no mine");
+    assert.equal((yield* Effect.exit(count.pipe(asOffice)))._tag, "Failure");
+    assert.equal(yield* count.pipe(actingFor(theUser)), 2);
+    assert.equal(yield* search("any").pipe(asOffice), "own");
+    // @ts-expect-error -- `search` names no thread and says nothing.
+    reads.declareStore(store, { absent: said.absent, forServer: said.forServer });
+    // @ts-expect-error -- `owes` cannot fail, so it has to say what it answers.
+    reads.declareStore(store, { forServer: ["count"], checksItself: said.checksItself });
   }),
 );
 

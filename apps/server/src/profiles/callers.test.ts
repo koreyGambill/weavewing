@@ -54,6 +54,21 @@ it.effect(
   },
 );
 
+/** The product files of the server, by their path from `src`. */
+const serverSources = () => {
+  const root = NodePath.resolve(import.meta.dirname, "..");
+  return NodeFS.readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".ts") && !/\.test(kit)?\.ts$/.test(file))
+    .filter((file) => !/(callerHome|declaredReads)\.ts$/.test(file))
+    .map(
+      (file) =>
+        [
+          file.replaceAll("\\", "/"),
+          NodeFS.readFileSync(NodePath.join(root, file), "utf8"),
+        ] as const,
+    );
+};
+
 /** Where the server reads for itself, with its reason. No profile limits these, so keep them few. */
 const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "comments/CommentService.ts": [
@@ -74,6 +89,7 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   ],
   "git/GitManager.ts": ["a checkout is changed only while no thread works in it"],
   "mcp/OrchestratorMcpService.ts": ["builds rows for a list that holds only the caller's profile"],
+  "notifications/DeletedPostPages.ts": ["removes the files of deleted posts, whoever wrote them"],
   "orchestration-v2/CheckpointRestoreSafety.ts": [
     "files are restored only while no other thread shares them",
   ],
@@ -98,7 +114,10 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "orchestration-v2/PullRequestWatchReactor.ts": [
     "reads pull requests that threads of every profile watch",
   ],
-  "orchestration-v2/ThreadLaunchService.ts": ["a branch is renamed for every thread in its folder"],
+  "orchestration-v2/ThreadLaunchService.ts": [
+    "sees whether another profile works in the folder",
+    "a branch is renamed for every thread in its folder",
+  ],
   "orchestration-v2/ThreadPullRequestService.ts": ["finds the pull requests of every thread"],
   "orchestration-v2/ThreadSettlementService.ts": ["settles the finished threads of every profile"],
   "orchestration-v2/UsageLimitRecoveryWorker.ts": [
@@ -112,7 +131,6 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
     "finds which threads are owed news, for whom all else is read",
   ],
   "peer/RemoteDelegation.ts": ["finds tasks still open elsewhere, each then read for its lead"],
-  "profiles/declaredReads.ts": ["reason"],
   "project/ProjectService.ts": [
     "finds the project of a folder, whichever thread uses it",
     "a project and its threads of every profile change together",
@@ -131,20 +149,183 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "threadWorkspace/QuestionSnoozeWaker.ts": ["reads when each thread's snoozed questions are due"],
 };
 
+/** Methods that no wall covers from outside, with the way each keeps to the caller's profile. */
+const CHECKS_ITSELF: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>> = {
+  "comments/CommentService.ts": {
+    "asks for the calling thread, and for the one whose comment it reads": [
+      "recordVerdict",
+      "read",
+      "post",
+    ],
+  },
+  "monitoring/MonitoringSnapshot.ts": { "leaves out the threads of another profile": ["capture"] },
+  "monitoring/MonitoringStore.ts": {
+    "its caller has found the task, which one profile holds": [
+      "getFinding",
+      "listOpenFindings",
+      "lastReviewAt",
+      "listThreadFindings",
+      "reviewWatermark",
+    ],
+  },
+  "notifications/NotificationService.ts": {
+    "shows and takes only what belongs to the caller's channels": [
+      "listChannels",
+      "pageChannel",
+      "pageChannelByName",
+      "postChannel",
+      "answerPost",
+    ],
+    "picks the readers by the profile the news comes from": ["postEvent", "raise"],
+    "answers yes or no to an id": ["hasPage"],
+  },
+  "orchestration-v2/ThreadReplies.ts": {
+    "hands nothing over once the two threads are in different profiles": [
+      "sendRemote",
+      "followCommitted",
+      "followCollection",
+      "collects",
+    ],
+  },
+  "orchestration-v2/ThreadSearch.ts": {
+    "leaves out the threads of another profile": ["search", "searchThreads"],
+  },
+  "orchestration-v2/groups/GroupService.ts": {
+    "leaves out what is behind the wall": ["list", "goal", "history", "search", "ticketReminder"],
+    "refuses what names anything of another profile": [
+      "dispatch",
+      "reviews",
+      "takeDueLook",
+      "answerLook",
+      "validateGoalAssignment",
+    ],
+    "is given a goal that the caller could read": ["plannedPhases", "goalStanding"],
+  },
+  "persistence/PullRequestReviewGuides.ts": {
+    "a guide belongs to its pull request, which every profile can read": ["get", "put"],
+  },
+  "scheduledTasks/ScheduledTaskService.ts": {
+    "another profile's automation is missing for the caller": [
+      "list",
+      "upsert",
+      "setEnabled",
+      "setThreadEnabled",
+      "delete",
+      "keepsProject",
+      "runNow",
+    ],
+  },
+  "threadWorkspace/ThreadWorkspace.ts": {
+    "reads each thread through the wall first": ["listRead", "asksRead", "userTurnAges"],
+  },
+};
+
+it("names every method that keeps to the caller's profile by itself", () => {
+  const found: Record<string, Record<string, Array<string>>> = {};
+  for (const [file, source] of serverSources()) {
+    const [, block] = source.match(/\bchecksItself: \{([^}]*)\}/) ?? [];
+    if (block === undefined) continue;
+    found[file] = Object.fromEntries(
+      [...block.matchAll(/(?:"([^"]+)"|(\w+)): \[([^\]]*)\]/g)].map(([, how, word, names]) => [
+        how ?? word,
+        [...names!.matchAll(/"(\w+)"/g)].map(([, name]) => name!),
+      ]),
+    );
+  }
+  assert.deepEqual(found, CHECKS_ITSELF);
+});
+
 it("names every place where the server reads for itself", () => {
-  const root = NodePath.resolve(import.meta.dirname, "..");
   const found: Record<string, Array<string>> = {};
-  for (const file of NodeFS.readdirSync(root, { recursive: true, encoding: "utf8" })) {
-    if (!file.endsWith(".ts") || /\.test(kit)?\.ts$/.test(file) || file.endsWith("callerHome.ts"))
-      continue;
-    const source = NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+  for (const [file, source] of serverSources()) {
     for (const [, reason] of source.matchAll(/\btheServer\(\s*"([^"]+)"/g))
-      (found[file.replaceAll("\\", "/")] ??= []).push(reason!);
+      (found[file] ??= []).push(reason!);
     assert.equal(
       source.match(/\btheServer\(/g)?.length ?? 0,
-      found[file.replaceAll("\\", "/")]?.length ?? 0,
+      found[file]?.length ?? 0,
       `${file} gives its reason in words`,
     );
   }
   assert.deepEqual(found, FOR_THE_SERVER);
+});
+
+/**
+ * Queries over what belongs to a profile, outside the stores that declare their methods: how many a
+ * file holds, and why no agent sees another profile through them. One more fails here, so that whoever
+ * adds it says for whom it reads.
+ */
+const OWN_QUERIES: Readonly<Record<string, readonly [number, string]>> = {
+  "background/KeepAwake.ts": [1, "whether anything runs, for the computer to stay awake"],
+  "decisions/scopeOptions.ts": [2, "where a decision can apply; its two stores ask the wall first"],
+  "developmentEnvironments/DevelopmentEnvironmentCheckouts.ts": [
+    1,
+    "whether a folder is an environment's",
+  ],
+  "monitoring/MonitoringRunner.ts": [1, "the project of a thread the task's own review names"],
+  "notifications/ChannelWakes.ts": [4, "wakes of listeners, each then read for its automation"],
+  "notifications/DeletedPostPages.ts": [2, "files of deleted posts"],
+  "orchestration-v2/CompactionReplacement.ts": [1, "only the user's app"],
+  "orchestration-v2/EffectOutbox.ts": [1, "stored work, each run for its own thread"],
+  "orchestration-v2/EventSink.ts": [16, "the writer; it checks homes in its transaction"],
+  "orchestration-v2/MessageSummaryService.ts": [2, "counts attempts"],
+  "orchestration-v2/PendingProviderSwitch.ts": [5, "a thread's own pending switch"],
+  "orchestration-v2/ProjectionMaintenance.ts": [2, "rebuilds and trims, for nobody"],
+  "orchestration-v2/ThreadFind.ts": [4, "behind searchThread of the thread store"],
+  "orchestration-v2/TurnItemPositionStore.ts": [1, "positions"],
+  "orchestration-v2/currentUserMessage.ts": [8, "a part of its callers' queries"],
+  "orchestration-v2/groups/GoalLookRunner.ts": [3, "each look runs for its goal's profile"],
+  "orchestration-v2/groups/GoalUpdateDelivery.ts": [
+    10,
+    "whom news is owed; the words are read for that thread",
+  ],
+  "orchestration-v2/groups/GoalUpdates.ts": [4, "leaves out goals and threads of another profile"],
+  "orchestration-v2/groups/GroupStore.ts": [73, "behind the group services, which ask the wall"],
+  "orchestration-v2/groups/goalReviews.ts": [2, "behind GroupService.reviews and goal news"],
+  "orchestration-v2/legacy/LegacyV1ThreadImporter.ts": [
+    1,
+    "an import at the start, before profiles",
+  ],
+  "orchestration-v2/messageSearchIndex.ts": [
+    10,
+    "the index; ThreadSearch leaves out hidden threads",
+  ],
+  "orchestration-v2/presentedRunSql.ts": [10, "a part of its callers' queries"],
+  "orchestration-v2/userStopTime.ts": [3, "a part of its callers' queries"],
+  "peer/ThreadHandoff.ts": [2, "only the first profile reaches another computer"],
+  "persistence/OrchestrationEventStore.ts": [1, "how far old events are gone"],
+  "provider/AcpRegistrySessions.ts": [2, "only the user's app"],
+  "provider/ProviderOrchestrationAdapterInfrastructure.ts": [1, "ids of old threads, at the start"],
+  "pullRequest/linkedThreads.ts": [1, "only the user's app"],
+  "scheduledTasks/AutomationLimits.ts": [32, "an automation's own runs and helpers"],
+  "scheduledTasks/EventTriggers.ts": [60, "compares the event's profile with each automation's"],
+  "scheduledTasks/FeedListeners.ts": [20, "compares the feed's profiles with each listener's"],
+  "scheduledTasks/RunHistory.ts": [31, "behind ScheduledTaskService and the costs"],
+  "scheduledTasks/WakeState.ts": [
+    8,
+    "what a wake waits for; its run compares the other thread's profile first",
+  ],
+  "scheduledTasks/webhookDedupe.ts": [8, "deliveries already taken"],
+  "storageCleanup.ts": [10, "which folders and files are still needed"],
+  "usage/CodexUsageHistory.ts": [2, "which account paid for a turn"],
+  "usage/appSpend.ts": [2, "only the user's app"],
+  "usage/sessionUsage.ts": [1, "the tokens of a session its caller names"],
+  "usage/threadCost.ts": [3, "only the user's app"],
+  "workMap/WorkMapService.ts": [12, "only the user's app"],
+  "workspace/KnownWorkspaces.ts": [1, "whether a folder belongs to any thread"],
+};
+
+it("names every file with queries of its own over what belongs to a profile", () => {
+  const homed =
+    /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:orchestration_v2_projection_|orchestration_v2_message_search|orchestration_group_|scheduled_task|notifications\b|channel|decisions\b|thread_re|monitoring_|message_|mcp_app_model_context)/g;
+  const found: Record<string, number> = {};
+  for (const [file, source] of serverSources()) {
+    if (/^(persistence\/Migrations|profiles\/)|testkit\/|\/ProjectionStore\.ts$/.test(file))
+      continue;
+    const queries = source.match(homed)?.length ?? 0;
+    if (queries > 0 && !source.includes("declareStore(")) found[file] = queries;
+  }
+  assert.deepEqual(
+    found,
+    Object.fromEntries(Object.entries(OWN_QUERIES).map(([file, [queries]]) => [file, queries])),
+  );
 });

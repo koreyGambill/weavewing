@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
+import { makeStoreReads } from "../profiles/homes.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { messageSearchText } from "../orchestration-v2/messageSearchIndex.ts";
 import { sentMessageFromToolItem } from "@weave/shared/toolOutput";
@@ -332,7 +333,11 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return MessageFollowUpService.of({ list, update });
+  const store = MessageFollowUpService.of({ list, update });
+  return makeStoreReads(
+    sql,
+    () => new MessageFollowUpError({ code: "storage", message: "This thread is out of reach." }),
+  ).declareStore(store, { forServer: ["list"] });
 });
 
 export const layer = Layer.effect(MessageFollowUpService, make);

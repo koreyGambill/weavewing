@@ -1,4 +1,4 @@
-import { agentHome, threadsElsewhere } from "../profiles/homes.ts";
+import { agentHome, makeStoreReads, threadsElsewhere } from "../profiles/homes.ts";
 import * as ContextRecords from "../threadInsights/ContextRecords.ts";
 import {
   MonitoringError,
@@ -205,7 +205,7 @@ const make = Effect.gen(function* () {
     Effect.mapError((cause) => new MonitoringError({ operation: "read turns", cause })),
   );
   const contexts = yield* ContextRecords.ContextRecords;
-  return MonitoringSnapshot.of({
+  const store = MonitoringSnapshot.of({
     capture: Effect.fn("MonitoringSnapshot.capture")(function* (profile, threadId, watermark) {
       if (threadId !== undefined)
         profile = {
@@ -511,6 +511,12 @@ const make = Effect.gen(function* () {
             : `${COVERAGE} Only messages since this thread's last review; priorContext messages were reviewed before and are included for understanding.`,
       };
     }),
+  });
+  return makeStoreReads(
+    sql,
+    (cause) => new MonitoringError({ operation: "select targets", cause }),
+  ).declareStore(store, {
+    checksItself: { "leaves out the threads of another profile": ["capture"] },
   });
 });
 export const layer = Layer.effect(MonitoringSnapshot, make);

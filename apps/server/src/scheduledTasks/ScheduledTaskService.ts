@@ -97,7 +97,13 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import { ActsFor, actingFor, theServer } from "../profiles/callerHome.ts";
 import { belongsTo } from "../profiles/channels.ts";
-import { agentHome, storedHome, threadHome, threadsElsewhere } from "../profiles/homes.ts";
+import {
+  agentHome,
+  makeStoreReads,
+  storedHome,
+  threadHome,
+  threadsElsewhere,
+} from "../profiles/homes.ts";
 import { whileUnmoved } from "../profiles/moves.ts";
 import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1028,7 +1034,7 @@ export const layer = Layer.effect(
     });
     // Subscribed now, so a message stored before the fork starts is still heard. The first pass
     // hears what was stored while the server was down.
-    const channelWakes = yield* notifications.subscribeWakes();
+    const channelWakes = yield* notifications.subscribeWakes().pipe(actingFor(startsAutomations));
     yield* forkParked(
       Stream.concat(Stream.succeed({ tasksChanged: false }), channelWakes).pipe(
         Stream.runForEach(({ tasksChanged }) =>
@@ -4582,7 +4588,7 @@ export const layer = Layer.effect(
       dispatchPending().pipe(actingFor(startsAutomations)),
     );
 
-    return ScheduledTaskService.of({
+    const store = ScheduledTaskService.of({
       list,
       subscribeList,
       subscribeSummaries,
@@ -4599,6 +4605,31 @@ export const layer = Layer.effect(
       getWebhookDelivery,
       admitWebhook,
       triggerWebhook,
+    });
+    return makeStoreReads(sql, (cause) =>
+      taskError("Could not read who asks.", { cause }),
+    ).declareStore(store, {
+      checksItself: {
+        "another profile's automation is missing for the caller": [
+          "list",
+          "upsert",
+          "setEnabled",
+          "setThreadEnabled",
+          "delete",
+          "keepsProject",
+          "runNow",
+        ],
+      },
+      forServer: [
+        "subscribeList",
+        "subscribeSummaries",
+        "rotateWebhookToken",
+        "listRuns",
+        "listWebhookDeliveries",
+        "getWebhookDelivery",
+        "admitWebhook",
+        "triggerWebhook",
+      ],
     });
   }),
 ).pipe(Layer.provide(NotificationService.layer));

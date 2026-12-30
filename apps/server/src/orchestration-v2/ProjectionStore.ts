@@ -11857,7 +11857,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       (...args: Args): Effect.Effect<A, E, R> =>
         method(...args).pipe(NodeSqliteClient.readOnly);
 
-    const { ofThread, ofOwner, ofThreadStream, ofThreads, forServer, ofNobody } = makeReads({
+    const { ofThread, ofOwner, ofThreads, forServer, ofNobody } = makeReads({
       getHome: getThreadHome,
       hasProfiles,
       elsewhere: (home) =>
@@ -11970,7 +11970,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getRepliesBefore: ofThread(readOnReader(getRepliesBefore)),
       getThreadHistoryPage: ofThread(readOnReader(getThreadHistoryPage)),
       searchThread: ofThread(readOnReader(searchThread)),
-      searchThreadStream: ofThreadStream(searchThreadStream),
+      searchThreadStream: ofThread(searchThreadStream),
       getThreadAttachmentIds: ofThread(readOnReader(getThreadAttachmentIds)),
       getRemovableAttachmentIds: ofThread(readOnReader(getRemovableAttachmentIds)),
     } satisfies DeclaredReads<ProjectionStoreV2Shape>;

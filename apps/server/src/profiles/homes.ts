@@ -9,8 +9,10 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 
 import { callerHome } from "./callerHome.ts";
+import { makeReads } from "./declaredReads.ts";
 
 type Homes = Pick<OrchestrationV2AppThread, "homeProfileId" | "shownInProfileIds">;
 
@@ -109,6 +111,20 @@ export const threadsElsewhere = Effect.fn("profiles.threadsElsewhere")(function*
   `;
   return new Set(rows.map(({ thread_id }) => thread_id));
 });
+
+/** The kinds of `declaredReads.ts` for a store that has queries of its own. */
+export const makeStoreReads = <E>(
+  sql: SqlClient.SqlClient,
+  failed: (cause: SqlError | Schema.SchemaError | string) => E,
+  /** A store without `ofThread` needs none. */
+  notFound: () => E = () => failed("The thread is out of reach."),
+) =>
+  makeReads({
+    getHome: (threadId) => Effect.mapError(readThreadHome(sql, threadId), failed),
+    hasProfiles: Effect.mapError(hasProfiles(sql), failed),
+    elsewhere: (home) => Effect.mapError(threadsElsewhere(sql, home), failed),
+    notFound,
+  });
 
 /** The stored home in `payload`, read only once a second profile exists. */
 const homeIn = (sql: SqlClient.SqlClient, payload: string) =>

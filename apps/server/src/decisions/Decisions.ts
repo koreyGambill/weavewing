@@ -39,7 +39,7 @@ import {
   currentUserMessage,
   deliveredUserMessage,
 } from "../orchestration-v2/currentUserMessage.ts";
-import { threadHome } from "../profiles/homes.ts";
+import { makeStoreReads, threadHome } from "../profiles/homes.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 
@@ -470,7 +470,7 @@ const make = Effect.gen(function* () {
     }));
   });
 
-  return Decisions.of({
+  const store = Decisions.of({
     create: Effect.fn("Decisions.create")(
       function* (input) {
         const { nowMs, now } = yield* clock;
@@ -907,6 +907,18 @@ const make = Effect.gen(function* () {
       Effect.mapError(storage),
       Effect.withSpan("Decisions.awaitingThreads"),
     ),
+  });
+  return makeStoreReads(sql, storage, () => failure("not_found")).declareStore(store, {
+    forServer: [
+      "awaitingThreads",
+      "confirm",
+      "correct",
+      "discard",
+      "withdraw",
+      "restore",
+      "rescope",
+    ],
+    ofNobody: ["changes", "notePromptDelivery", "resetPromptDelivery"],
   });
 });
 

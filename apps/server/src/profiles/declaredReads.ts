@@ -18,6 +18,36 @@ type OfThread<Read extends Method> = Parameters<Read>[0] extends
   | { readonly threadId: ThreadId }
   ? Read
   : never;
+/** The methods that cannot be `ofThread`: they name no thread, or cannot fail as the wall does. */
+type Others<Shape, E> = {
+  [Name in keyof Shape]: Shape[Name] extends Method
+    ? [OfThread<Shape[Name]>] extends [never]
+      ? Name
+      : ReturnType<Shape[Name]> extends
+            | Effect.Effect<unknown, infer F, unknown>
+            | Stream.Stream<unknown, infer F, unknown>
+        ? [E] extends [F]
+          ? never
+          : Name
+        : Name
+    : Name;
+}[keyof Shape];
+/** What a store says of its methods. Those it does not name are `ofThread`. */
+interface Said<Shape> {
+  /** They keep to the caller's profile inside, each in the way given. `callers.test.ts` lists them. */
+  readonly checksItself?: { readonly [how: string]: ReadonlyArray<keyof Shape> };
+  readonly forServer?: ReadonlyArray<keyof Shape>;
+  readonly ofNobody?: ReadonlyArray<keyof Shape>;
+  /** `ofThread`, with what each answers behind the wall. */
+  readonly absent?: { readonly [Name in keyof Shape]?: unknown };
+}
+type Named<S> =
+  | (S extends { readonly checksItself: infer How }
+      ? Extract<How[keyof How], ReadonlyArray<unknown>>[number]
+      : never)
+  | (S extends { readonly forServer: ReadonlyArray<infer Name> } ? Name : never)
+  | (S extends { readonly ofNobody: ReadonlyArray<infer Name> } ? Name : never)
+  | (S extends { readonly absent: infer Absent } ? keyof Absent : never);
 interface Homed {
   readonly homeProfileId?: ProfileId;
 }
@@ -47,22 +77,34 @@ export const makeReads = <E>(wall: {
     const thread = yield* wall.getHome(threadId);
     return thread === null || thread.homeProfileId === caller.homeProfileId;
   });
+  /** The read, once the check has let it pass. */
+  const behind = (check: Effect.Effect<void, E>, read: unknown) =>
+    Stream.isStream(read)
+      ? Stream.unwrap(Effect.as(check, read))
+      : Effect.andThen(check, read as Anything);
+  const ofThread = <Read extends Method>(
+    read: OfThread<Read> & Read,
+    ...absent: ReadonlyArray<Result<Read>>
+  ) =>
+    ((...args) => {
+      const threadId = named(args[0]);
+      if (absent.length > 0)
+        return Effect.flatMap(admits(threadId), (admitted) =>
+          admitted ? (read(...args) as Anything) : Effect.succeed(absent[0]),
+        );
+      const check = Effect.flatMap(admits(threadId), (admitted) =>
+        admitted ? Effect.void : Effect.fail(wall.notFound(threadId!)),
+      );
+      return behind(check, read(...args));
+    }) as Read as Declared<Read>;
+  const refused = refuseCaller(wall.hasProfiles);
+  const forServer = <Read>(read: Read) =>
+    (typeof read === "function"
+      ? (...args: ReadonlyArray<unknown>) => behind(refused, read(...args))
+      : behind(refused, read)) as Read as Declared<Read>;
   return {
     /** Of one thread. Behind the wall it is as unknown as one that does not exist. */
-    ofThread: <Read extends Method>(
-      read: OfThread<Read> & Read,
-      ...absent: ReadonlyArray<Result<Read>>
-    ) =>
-      ((...args) => {
-        const threadId = named(args[0]);
-        return Effect.flatMap(admits(threadId), (admitted) =>
-          admitted
-            ? (read(...args) as Anything)
-            : absent.length > 0
-              ? Effect.succeed(absent[0])
-              : Effect.fail(wall.notFound(threadId!)),
-        );
-      }) as Read as Declared<Read>,
+    ofThread,
     /** Of the thread that the result names, whatever the read was asked by. */
     ofOwner: <Read extends Method>(
       read: Read,
@@ -75,16 +117,6 @@ export const makeReads = <E>(wall: {
             : Effect.map(admits(owner(found as NonNullable<Result<Read>>)), (admitted) =>
                 admitted ? found : null,
               ),
-        )) as Read as Declared<Read>,
-    /** `ofThread` for a stream. */
-    ofThreadStream: <Read extends Method>(read: OfThread<Read> & Read) =>
-      ((...args) =>
-        Stream.unwrap(
-          Effect.flatMap(admits(named(args[0])), (admitted) =>
-            admitted
-              ? Effect.succeed(read(...args) as Stream.Stream<unknown, E>)
-              : Effect.fail(wall.notFound(named(args[0])!)),
-          ),
         )) as Read as Declared<Read>,
     /** Of several threads. `within` leaves out those that `isKnown` does not let the caller know. */
     ofThreads: <Read extends Method>(
@@ -99,16 +131,37 @@ export const makeReads = <E>(wall: {
           const hidden = yield* wall.elsewhere(caller.homeProfileId);
           return within(result, (threadId) => !hidden.has(threadId));
         })) as Read as Declared<Read>,
-    /** Of every profile. An agent's work gets it only inside `actingFor(theServer("reason"))`. */
-    forServer: <Read extends Method | Effect.Effect<unknown, E>>(read: Read) =>
-      (typeof read === "function"
-        ? (...args: ReadonlyArray<never>) =>
-            Effect.andThen(refuseCaller(wall.hasProfiles), read(...args) as Anything)
-        : Effect.andThen(
-            refuseCaller(wall.hasProfiles),
-            read as Anything,
-          )) as Read as Declared<Read>,
+    /** Of every profile, for the user. Other work has to say `theServer("reason")`. */
+    forServer,
     /** What the wall itself is made of, and writes. It tells nobody's words. */
     ofNobody: <Read>(read: Read) => read as Declared<Read>,
+    /** A whole store. It does not compile while a method that names no thread is not named here. */
+    declareStore: <Shape extends object, const S extends Said<Shape>>(
+      store: Shape,
+      said: S &
+        ([Exclude<Others<Shape, E>, Named<S>>] extends [never]
+          ? unknown
+          : { readonly undeclared: Exclude<Others<Shape, E>, Named<S>> }),
+    ) => {
+      const {
+        checksItself = {},
+        forServer: served = [],
+        ofNobody = [],
+        absent = {},
+      }: Said<Shape> = said;
+      const asIs = new Set<PropertyKey>([...ofNobody, ...Object.values(checksItself).flat()]);
+      const declare = (name: string, read: unknown) =>
+        asIs.has(name)
+          ? read
+          : new Set<PropertyKey>(served).has(name)
+            ? forServer(read)
+            : ofThread(
+                read as never,
+                ...(name in absent ? [absent[name as keyof Shape] as never] : []),
+              );
+      return Object.fromEntries(
+        Object.entries(store).map(([name, read]) => [name, declare(name, read)]),
+      ) as DeclaredReads<Shape>;
+    },
   };
 };
