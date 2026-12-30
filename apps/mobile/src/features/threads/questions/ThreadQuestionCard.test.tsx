@@ -47,7 +47,15 @@ vi.mock("../chatFormField", () => ({
 vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ fontScale: 1 }),
   Keyboard: { dismiss: harness.dismissKeyboard },
-  Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  Pressable: (props: {
+    children: ReactNode;
+    accessibilityLabel?: string;
+    onPress?: () => void;
+  }) => (
+    <div aria-label={props.accessibilityLabel} onClick={props.onPress}>
+      {props.children}
+    </div>
+  ),
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("@effect/atom-react", async () => {
@@ -753,6 +761,14 @@ it.each(["open", "answered", "withdrawn"] as const)(
       ...(questionState === "answered" ? { answer: noteOnly } : {}),
     });
     await using card = await renderCard();
-    expect(card.container.querySelectorAll('[aria-label="Bookmark Q1"]')).toHaveLength(1);
+    const marks = () => card.container.querySelectorAll('[aria-label="Bookmark Q1"]').length;
+    if (questionState === "answered") {
+      // One line has no room for them beside Reopen.
+      expect(marks()).toBe(0);
+      await act(async () =>
+        card.container.querySelector<HTMLElement>('div[aria-label^="Q1: "]')?.click(),
+      );
+    }
+    expect(marks()).toBe(1);
   },
 );
