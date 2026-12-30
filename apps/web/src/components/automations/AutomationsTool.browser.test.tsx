@@ -7,7 +7,7 @@ import {
   type ScheduledTaskRun,
 } from "@weave/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
@@ -114,10 +114,11 @@ vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
   )) as never,
 }));
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { usePanelThreadScopes } from "../../panelThreadScope";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { useSideToolPreferences } from "../SideToolFrame";
 import { AutomationsTool } from "./AutomationsTool";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
@@ -330,6 +331,21 @@ it("keeps the automation chosen under Runs, on the computer it was opened for fi
   await click(screen.getByRole("tab", { name: /^Rules/ }));
   await click(screen.getByRole("tab", { name: "Runs" }));
   await expect.element(filters.first()).toHaveTextContent("Nightly gate");
+});
+
+it("shows when runs started in UTC once that is chosen", async () => {
+  using _now = setup();
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  await click(screen.getByRole("button", { name: "All runs" }));
+  const inUtc = screen.getByText("9 Dec 11:30", { exact: true });
+  await expect.element(screen.getByText(/Every hour/)).toBeVisible();
+  await expect.element(inUtc).not.toBeInTheDocument();
+  await act(() => useSideToolPreferences.setState({ utc: true }));
+  onTestFinished(() => {
+    useSideToolPreferences.setState({ utc: false });
+  });
+  await expect.element(inUtc).toBeVisible();
 });
 
 it("says in a rule's detail when its cost limit can't be checked for certain", async () => {
