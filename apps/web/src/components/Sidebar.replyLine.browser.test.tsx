@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { AuthStandardClientScopes, IsoDateTime, RuntimeRequestId } from "@weave/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { AuthStandardClientScopes, RuntimeRequestId } from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type SidebarList } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
@@ -55,6 +55,11 @@ const opened = (thread: FakeThread): FakeThread => {
   return { ...thread, shell: { ...shell, lastVisitedAt: at("12:00") } };
 };
 
+/** Turns on the lines that say what a thread needs or replied. */
+const WITH_LINES = {
+  ...DEFAULT_SIDEBAR_LIST,
+  changes: { compact: { need: true, reply: true }, detailed: {} },
+} as const;
 const WITH_LABELS = {
   ...DEFAULT_SIDEBAR_LIST,
   density: "detailed",
@@ -64,7 +69,7 @@ const WITH_LABELS = {
 async function mountList(
   stack: AsyncDisposableStack,
   threads: ReadonlyArray<FakeThread>,
-  sidebarList?: typeof WITH_LABELS,
+  sidebarList: SidebarList = WITH_LINES,
 ) {
   await page.viewport(1440, 900);
   const chat = threadWithHistory("chat", 1);
@@ -77,7 +82,7 @@ async function mountList(
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    ...(sidebarList && { sidebarList }),
+    sidebarList,
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${chat.id}`] }),
@@ -207,32 +212,27 @@ it("keeps a row's labels on one line and counts those that do not fit", async ()
   expect(read()).toMatchObject({ total: tags.length, oneLine: true, fits: true });
 });
 
-it("marks a new reply beside an old question, and shows its line until it is read", async () => {
+it("says on its signs, not on a line, what a thread asks and replied", async () => {
   await using stack = new AsyncDisposableStack();
+  const question = (key: string, title: string) =>
+    ({ kind: "question", ref: key, key, title, state: "open" }) as const;
   const asked = finished("asked", "All five texts are done.", {
-    latestRunStartedAt: at("10:30"),
-    waiting: [
-      {
-        kind: "question",
-        ref: "Q1",
-        key: "Q1",
-        title: "Which price?",
-        state: "open",
-        since: IsoDateTime.make("2026-01-01T08:00:00.000Z"),
-      },
-    ],
+    waiting: [question("Q1", "Which price?"), question("Q2", "Who signs?")],
     waitingCounts: { question: 2, task: 0 },
   });
-  await mountList(stack, [asked]);
-  await expect.element(row("asked").getByText("All five texts are done.")).toBeVisible();
+  await mountList(stack, [asked, opened(finished("quiet", ""))], DEFAULT_SIDEBAR_LIST);
   const sign = row("asked").getByRole("img", { name: "Needs you: 2 questions for you" });
   const dot = row("asked").getByRole("img", { name: "New reply" });
   await expect.element(sign).toBeVisible();
-  expect(sign.element().getBoundingClientRect().right).toBeLessThan(
-    dot.element().getBoundingClientRect().left,
-  );
+  await expect.element(row("asked")).toHaveAccessibleDescription("Which price?");
+  const box = (locator: typeof sign) => locator.element().getBoundingClientRect();
+  expect(box(sign).right).toBeLessThan(box(dot).left);
+  expect(box(row("asked")).height).toBe(box(row("quiet")).height);
 
-  await act(() => emitThreadShell(opened(asked)));
-  await expect.element(row("asked").getByText("Which price?")).toBeVisible();
-  await expect.element(dot).not.toBeInTheDocument();
+  await userEvent.hover(sign);
+  await expect.element(page.getByText("Who signs?")).toBeVisible();
+  // The row's own card stays away while a sign has the pointer.
+  expect(document.querySelectorAll('[data-slot="tooltip-popup"]')).toHaveLength(1);
+  await userEvent.hover(dot);
+  await expect.element(page.getByText("New reply: All five texts are done.")).toBeVisible();
 });

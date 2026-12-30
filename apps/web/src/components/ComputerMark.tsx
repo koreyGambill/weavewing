@@ -24,37 +24,39 @@ export function ComputerArrow({
   );
 }
 
-/**
- * Where something runs: the machine's symbol, then an arrow in for this computer or out for another.
- * Either can be left out. Its width depends only on which of them it has, so marks line up in a list.
- */
+/** A machine's symbol, in the color that says whether it is this computer. */
+export function ComputerSymbol({
+  machine,
+  onThisComputer,
+}: {
+  readonly machine: EnvironmentMachineKind;
+  /** Null where it is not known, as in a browser. */
+  readonly onThisComputer: boolean | null;
+}) {
+  return (
+    <EnvironmentMachineIcon
+      aria-hidden
+      kind={machine}
+      className={cn("size-3.5 shrink-0", computerLocalityClass(onThisComputer ?? false))}
+    />
+  );
+}
+
+/** Where something runs: the machine's symbol, then an arrow in for this computer or out for another. */
 export function ComputerMark({
   machine,
   onThisComputer,
-  arrow = true,
 }: {
-  readonly machine: EnvironmentMachineKind | null;
-  /** Null where it is not known, as in a browser. */
-  readonly onThisComputer: boolean | null;
-  readonly arrow?: boolean;
+  readonly machine: EnvironmentMachineKind;
+  readonly onThisComputer: boolean;
 }) {
   return (
-    <span className="inline-flex shrink-0 items-center gap-0.5">
-      {machine ? (
-        <EnvironmentMachineIcon
-          aria-hidden
-          kind={machine}
-          data-locality={
-            onThisComputer === null
-              ? undefined
-              : onThisComputer
-                ? "this-computer"
-                : "another-machine"
-          }
-          className={cn("size-3.5 shrink-0", computerLocalityClass(onThisComputer ?? false))}
-        />
-      ) : null}
-      {arrow && onThisComputer !== null ? <ComputerArrow onThisComputer={onThisComputer} /> : null}
+    <span
+      data-locality={onThisComputer ? "this-computer" : "another-machine"}
+      className="inline-flex shrink-0 items-center gap-0.5"
+    >
+      <ComputerSymbol machine={machine} onThisComputer={onThisComputer} />
+      <ComputerArrow onThisComputer={onThisComputer} />
     </span>
   );
 }

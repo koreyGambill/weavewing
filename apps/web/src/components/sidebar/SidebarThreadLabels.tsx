@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { observeResize } from "../../lib/observeResize";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { RowSymbol } from "./RowSymbol";
 import { ThreadLabelMark, useThreadLabelStyle } from "./threadLabelAccent";
 
 function ThreadLabelChip({ label }: { readonly label: string }) {
@@ -63,7 +64,10 @@ export function ThreadLabelLine({ labels }: { readonly labels: readonly string[]
   }, [names]);
   const rest = labels.slice(shown);
   return (
-    <span ref={lineRef} className="relative flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+    <span
+      ref={lineRef}
+      className="relative flex h-5 min-w-0 flex-1 items-center gap-1 overflow-hidden"
+    >
       {labels.map((label, index) => (
         <span
           key={label}
@@ -77,7 +81,9 @@ export function ThreadLabelLine({ labels }: { readonly labels: readonly string[]
               : "invisible absolute max-w-[calc(100%-1.5rem)]"
           }
         >
-          <ThreadLabelChip label={label} />
+          <RowSymbol name={`Label: ${label}`} className="max-w-full">
+            <ThreadLabelChip label={label} />
+          </RowSymbol>
         </span>
       ))}
       {rest.length > 0 ? (
@@ -102,38 +108,27 @@ export function ThreadLabelLine({ labels }: { readonly labels: readonly string[]
   );
 }
 
-/** Labels by color alone, where a row has no line for their names; hover or focus names them. */
-export function ThreadLabelMarks({
-  labels,
-  text,
-}: {
-  readonly labels: readonly string[];
-  readonly text: string;
-}) {
+const MARKS_SHOWN = 2;
+
+/** Labels by color alone, where a row has no line for their names; each says its own on hover. */
+export function ThreadLabelMarks({ labels }: { readonly labels: readonly string[] }) {
+  const rest = labels.slice(MARKS_SHOWN);
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="img"
-            aria-label={text}
-            // In a narrow list the title needs the room more.
-            className="inline-flex shrink-0 items-center gap-0.5 @max-[14rem]/thread-list:hidden"
-          />
-        }
-      >
-        {labels.slice(0, 2).map((label) => (
-          <ThreadLabelMark key={label} label={label} />
-        ))}
-        {labels.length > 2 ? (
-          <span className="text-2xs text-sidebar-muted-foreground tabular-nums">
-            +{labels.length - 2}
-          </span>
-        ) : null}
-      </TooltipTrigger>
-      <TooltipPopup side="top" className="max-w-64 break-words">
-        {text}
-      </TooltipPopup>
-    </Tooltip>
+    // In a narrow list the title needs the room more.
+    <span className="inline-flex shrink-0 items-center gap-0.5 @max-[14rem]/thread-list:hidden">
+      {labels.slice(0, MARKS_SHOWN).map((label) => (
+        <RowSymbol key={label} name={`Label: ${label}`}>
+          <ThreadLabelMark label={label} />
+        </RowSymbol>
+      ))}
+      {rest.length > 0 ? (
+        <RowSymbol
+          name={`Also labeled ${rest.join(", ")}`}
+          className="text-2xs text-sidebar-muted-foreground tabular-nums"
+        >
+          +{rest.length}
+        </RowSymbol>
+      ) : null}
+    </span>
   );
 }

@@ -70,7 +70,6 @@ function listFromOlderSwitches(
     }),
   );
   const shown: { readonly [Id in SidebarFieldId]?: boolean | undefined } = {
-    need: items.waiting,
     time: items.activityTime,
     project: items.project,
     branch: items.branch,

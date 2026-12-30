@@ -257,7 +257,6 @@ export interface FakeThread {
       | "pendingRuntimeRequest"
       | "tags"
       | "settledOverride"
-      | "latestRunStartedAt"
       | "latestRunCompletedAt"
       | "lastError"
       | "lastErrorClass"

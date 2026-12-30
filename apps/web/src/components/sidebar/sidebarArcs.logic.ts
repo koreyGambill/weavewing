@@ -863,24 +863,6 @@ export function sidebarNeedKinds(
 }
 
 /**
- * Whether a reply is news beside the questions a thread waits on: its run began after the last of
- * them was asked. A question asked during that run is as new as the reply, and says more.
- */
-export function replyFollowsQuestions(
-  thread: Pick<EnvironmentThreadShell, "latestRun" | "pendingUserInputAt" | "waiting">,
-): boolean {
-  const began = Date.parse(thread.latestRun?.startedAt ?? thread.latestRun?.requestedAt ?? "");
-  const asked = [
-    ...(thread.pendingUserInputAt == null ? [] : [thread.pendingUserInputAt]),
-    ...(thread.waiting ?? []).flatMap((item) =>
-      item.state === "open" && item.sent !== true ? [item.since ?? ""] : [],
-    ),
-  ].map((at) => Date.parse(at));
-  // An older server gives a question no time; it then counts as new.
-  return asked.length > 0 && asked.every((at) => at < began);
-}
-
-/**
  * The next of `keys` in list order that `needs` the user, starting over at the end. The current
  * one comes last, so it is the answer only when nothing else needs them.
  */
