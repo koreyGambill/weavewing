@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopNextEventAction,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -132,6 +133,13 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
+  },
+  setNextEvents: (input) => ipcRenderer.invoke(IpcChannels.SET_NEXT_EVENTS_CHANNEL, input),
+  onNextEventAction: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: DesktopNextEventAction) =>
+      listener(action);
+    ipcRenderer.on(IpcChannels.NEXT_EVENT_ACTION_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.NEXT_EVENT_ACTION_CHANNEL, handler);
   },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();

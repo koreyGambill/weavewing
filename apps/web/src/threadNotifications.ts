@@ -100,6 +100,20 @@ function loadNotificationBuffer(context: AudioContext, url: string): Promise<Aud
   return buffer;
 }
 
+let inputSound: Promise<string> | undefined;
+
+/** The sound of something that needs the user, for the desktop app to play by itself. */
+export function inputSoundDataUrl(): Promise<string> {
+  inputSound ??= fetch(inputUrl)
+    .then((response) => response.arrayBuffer())
+    .then((data) => `data:audio/mpeg;base64,${btoa(String.fromCharCode(...new Uint8Array(data)))}`)
+    .catch((error: unknown) => {
+      inputSound = undefined;
+      throw error;
+    });
+  return inputSound;
+}
+
 /** Called from a gesture so browsers allow later background playback. */
 export function unlockNotificationAudio() {
   const firstUnlock = audioContext === undefined;

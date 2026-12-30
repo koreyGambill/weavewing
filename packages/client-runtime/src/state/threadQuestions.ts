@@ -457,7 +457,7 @@ function chipText(text: string, max: number): string {
 /**
  * A question chip's label: id, short title and the chosen options' text, such as `Q1 · Merge
  * checks · Lint, Unit tests`, the same in the composer and in a sent message. `note` says to show
- * the note glyph beside it, where the text does not already say there is only a note. Without
+ * the note glyph beside it, where the note is not itself the answer the text shows. Without
  * the question, such as in a sent message, the options are named by the text the record carries.
  */
 export function threadQuestionChipLabel(
@@ -490,11 +490,15 @@ export function threadQuestionChipParts(
     answer: said,
     note: notes.trim() !== "",
   });
+  const noteAlone = (notes: string) => {
+    const words = threadQuestionNoteWithoutImageMarkers(record.questionId, notes);
+    return parts(words.trim() === "" ? "note only" : chipText(words, room.answer));
+  };
   if (isQuestionComment(record)) return parts("discuss", record.note);
   if (answer === null || answer.status === "unknown") {
     if (record.choice.trim() !== "")
       return parts(chipText(record.choice, room.answer), record.note);
-    return parts(record.note.trim() !== "" ? "note only" : null);
+    return record.note.trim() === "" ? parts(null) : noteAlone(record.note);
   }
   if (answer.status === "closed") return parts("no longer waiting");
   const asked = answer.question;
@@ -505,7 +509,7 @@ export function threadQuestionChipParts(
   const picks = asked.options.filter((option) => chosen.includes(option.id));
   if (picks.length > 0)
     return parts(chipText(picks.map((option) => option.label).join(", "), room.answer), notes);
-  return parts(notes.trim() !== "" ? "note only" : "no answer yet");
+  return notes.trim() === "" ? parts("no answer yet") : noteAlone(notes);
 }
 
 /** The questions of `threadId` the composer answers, whose drafts Send saves first. */

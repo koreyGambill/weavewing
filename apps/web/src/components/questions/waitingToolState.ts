@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
 import {
   threadRequest,
@@ -130,11 +130,15 @@ export function registerWaitingToolOpenRow(read: () => ScopedThreadRef | null): 
   };
 }
 
-/** Whether a click lands in a composer while the open row's answer waits there to be sent. */
+/**
+ * Whether a click lands in a composer while an answer waits there to be sent: the open row's, or
+ * with none open any of that composer's own thread.
+ */
 export function isSendingWaitingAnswer(target: EventTarget | null): boolean {
-  if (!(target instanceof Element) || !target.closest('[data-chat-composer-stack="true"]'))
-    return false;
-  const thread = openRowThread?.() ?? null;
+  if (!(target instanceof Element) || openRowThread === null) return false;
+  const composer = target.closest<HTMLElement>('[data-chat-composer-stack="true"]');
+  if (composer === null) return false;
+  const thread = openRowThread() ?? parseScopedThreadKey(composer.dataset.chatComposerThread ?? "");
   return thread !== null && composerHoldsQuestionResponse(thread);
 }
 

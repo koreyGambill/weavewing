@@ -258,6 +258,21 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "show-next-event",
+    title: "Show the next event",
+    to: "/settings/calendar",
+    scope: "environment",
+    searchTerms: ["calendar upcoming meeting invite countdown title bar menu bar mac join"],
+  },
+  {
+    id: "remind-meeting-start",
+    title: "Remind me loudly when a meeting starts",
+    to: "/settings/calendar",
+    scope: "environment",
+    desktopOnly: true,
+    searchTerms: ["calendar reminder alarm popup sound join snooze silenced events"],
+  },
+  {
     id: "storage-delete-now",
     title: "Delete now",
     to: "/settings/maintenance",

@@ -9,6 +9,7 @@ import {
   refreshLibraryPages,
   type ScopedLibraryEntry,
 } from "@weave/client-runtime/state/library";
+import { linkDateBounds } from "@weave/client-runtime/state/links";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import type {
   EnvironmentId,
@@ -110,6 +111,9 @@ const ASK_AGAIN_MS = [400, 800, 1_600, 5_000];
 const ROWS_WITHIN_MS = 300;
 /** How long later rows go to their places by themselves after the first ones, in an untouched list. */
 const SORT_IN_MS = 2_000;
+
+/** How long a range like "Last day" keeps its start. */
+const RANGE_KEPT_MS = 60 * 60_000;
 
 /** A search while a view shows it. */
 interface Run {
@@ -437,6 +441,16 @@ export function createLibrarySearch(startKinds: ReadonlyArray<ShownKind> = []) {
     store.setState(state.scope === "thread" ? { ...start, thread, opened: null } : { thread });
   }
 
+  /** Counts "Last day" and the like back from now, for a search that starts anew. */
+  function renewRange() {
+    const { choice, bounds } = store.getState().range;
+    if (choice === "all" || choice === "custom") return;
+    const renewed = linkDateBounds(choice, Date.now());
+    // Within an hour it is the same search, whose rows and place are kept.
+    if (Date.parse(renewed.since!) - Date.parse(bounds.since!) < RANGE_KEPT_MS) return;
+    store.setState({ range: { choice, bounds: renewed } });
+  }
+
   /** Shows this thread's things of a kind, or a document of any thread over them. */
   function openAt(section: LibrarySection, opened: OpenedArtifact | null) {
     store.setState({ ...NO_FILTERS, scope: "thread", kinds: SECTION_KINDS[section], opened });
@@ -453,6 +467,7 @@ export function createLibrarySearch(startKinds: ReadonlyArray<ShownKind> = []) {
     hold,
     showLate,
     visit,
+    renewRange,
     openAt,
     clear: () => store.setState(NO_FILTERS),
     reset: () => {
@@ -474,9 +489,15 @@ export function tileShowsPanelSearch(tile: string, startsAt: LibraryTile): boole
   return shown(librarySearchOf(tile, startsAt)) === shown(librarySearchOf(null));
 }
 
-/** Gives one view's search to another, which asks for it anew. Null is the side panel's. */
-export const carryLibrarySearch = (from: string | null, to: string | null) =>
-  librarySearchOf(to).store.setState(chosenIn(librarySearchOf(from)));
+/**
+ * Gives one view's search to another, which asks for it anew. Null is the side panel's.
+ * `everyThread` is for a view that looks in all threads, whatever its search says.
+ */
+export const carryLibrarySearch = (from: string | null, to: string | null, everyThread = false) =>
+  librarySearchOf(to).store.setState({
+    ...chosenIn(librarySearchOf(from)),
+    ...(everyThread ? { scope: "all" } : {}),
+  });
 
 const SECTION_KINDS: { readonly [Section in LibrarySection]: ReadonlyArray<ShownKind> } = {
   "links:everything": [],

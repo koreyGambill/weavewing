@@ -1,3 +1,4 @@
+import type { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import {
   BanIcon,
@@ -30,6 +31,8 @@ export function usePanelPin(panel: "filters" | "options", setOpen: (open: boolea
     Schema.Boolean,
   );
   const pressedInside = useRef(false);
+  const openList = useRef<Element | null>(null);
+  const listEscape = useRef<Event | null>(null);
   return {
     pinned,
     togglePin: () => setPinned(!pinned),
@@ -41,8 +44,23 @@ export function usePanelPin(panel: "filters" | "options", setOpen: (open: boolea
       };
       document.addEventListener("pointerdown", release, { capture: true, once: true });
     },
+    /** For a list in the panel, which Base UI does not tell the panel about: its button while open. */
+    onListOpenChange: (
+      button: Element | null,
+      { reason, event }: ComboboxPrimitive.Root.ChangeEventDetails,
+    ) => {
+      openList.current = button;
+      if (button === null && reason === "escape-key") listEscape.current = event;
+    },
     onOpenChange: (open: boolean, details: PopoverPrimitive.Root.ChangeEventDetails) => {
       const { reason, event } = details;
+      // Both hear the same Escape, in either order, and it closes only the list.
+      const isForList = openList.current?.isConnected || listEscape.current === event;
+      if (reason === "escape-key" && isForList) {
+        details.cancel();
+        details.allowPropagation();
+        return;
+      }
       // A drag out of the panel ends in a click outside it. A keyboard's click has no press.
       const isDragOut = pressedInside.current && "detail" in event && event.detail > 0;
       if (

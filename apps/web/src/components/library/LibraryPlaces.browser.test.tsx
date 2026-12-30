@@ -279,10 +279,20 @@ it("opens the tickets from a brief's sources", async () => {
     .toBeVisible();
 });
 
-it("opens the pull requests from the composer's list of work", async () => {
+it("opens the pull requests from the composer's PRs button", async () => {
   const { screen, panel, fixtures } = await mountPlaces();
   await using _app = fixtures;
-  await userEvent.click(screen.getByRole("button", { name: "Work", exact: true }).first());
+  const button = screen
+    .getByRole("button", { name: "Pull requests and environments", exact: true })
+    .first();
+  await expect.element(button).toHaveTextContent("PRs");
+  await userEvent.hover(button);
+  await expect
+    .element(page.getByText("Pull requests and environments", { exact: true }))
+    .toBeVisible();
+  await userEvent.click(button);
+  const quickLook = page.getByRole("region", { name: "Pull requests and environments" });
+  await expect.element(quickLook.getByText("PRs", { exact: true }).first()).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Browse pull requests" }));
   await expect.element(panel.getByRole("button", kinds("Pull requests"))).toBeVisible();
 });

@@ -7,7 +7,7 @@ import {
   type ScheduledTaskRun,
 } from "@weave/contracts";
 import { page, userEvent } from "vite-plus/test/browser";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
@@ -114,10 +114,15 @@ vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
   )) as never,
 }));
 
-import { render } from "../../../test/render";
-import { usePanelThreadScopes } from "../../panelThreadScope";
+import { act, render } from "../../../test/render";
+import {
+  ALL_THREADS_SCOPE,
+  setPanelThreadScope,
+  usePanelThreadScopes,
+} from "../../panelThreadScope";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { useSideToolPreferences } from "../SideToolFrame";
 import { AutomationsTool } from "./AutomationsTool";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
@@ -312,6 +317,56 @@ it("opens a rule's detail, returns on Escape, and opens its runs", async () => {
   await click(runsFilter);
   await expect.element(page.getByRole("option", { name: "Nightly gate" })).toBeVisible();
   expect(page.getByRole("option", { name: "Wake after landing" }).elements()).toHaveLength(0);
+});
+
+it("keeps the automation chosen under Runs, on the computer it was opened for first", async () => {
+  using _now = setup();
+  state.connected = ["copy", "local"].map((id) => EnvironmentId.make(id));
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  await click(screen.getByRole("button", { name: "All runs" }));
+  const filters = screen.getByRole("combobox", { name: "Filter runs by automation" });
+  await expect.element(filters.first()).toHaveTextContent("Idle check-in");
+  await expect.element(filters.nth(1)).toHaveTextContent("Select automation");
+
+  await click(filters.first());
+  await click(page.getByRole("option", { name: "Nightly gate" }));
+  await expect.element(filters.first()).toHaveTextContent("Nightly gate");
+  await click(screen.getByRole("tab", { name: /^Rules/ }));
+  await click(screen.getByRole("tab", { name: "Runs" }));
+  await expect.element(filters.first()).toHaveTextContent("Nightly gate");
+});
+
+it("shows when runs started in UTC once that is chosen", async () => {
+  using _now = setup();
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  await click(screen.getByRole("button", { name: "All runs" }));
+  const inUtc = screen.getByText("9 Dec 11:30", { exact: true });
+  await expect.element(screen.getByText(/Every hour/)).toBeVisible();
+  await expect.element(inUtc).not.toBeInTheDocument();
+  await act(() => useSideToolPreferences.setState({ utc: true }));
+  onTestFinished(() => {
+    useSideToolPreferences.setState({ utc: false });
+  });
+  await expect.element(inUtc).toBeVisible();
+});
+
+it.each([
+  ["local", 1],
+  ["copy", 0],
+])("offers a rule's switch for the open thread only where both are on %s", async (id, offers) => {
+  using _now = setup();
+  state.connected = ["copy", "local"].map((name) => EnvironmentId.make(name));
+  setPanelThreadScope("automations", ALL_THREADS_SCOPE);
+  const threadRef = { environmentId: EnvironmentId.make(id), threadId: ThreadId.make("thread:x") };
+  await using screen = await render(<AutomationsTool threadRef={threadRef} />);
+  await click(screen.getByRole("button", { name: /^Name new threads/ }));
+  await click(screen.getByRole("button", { name: "Actions for Name new threads" }));
+  await expect.element(page.getByRole("menuitem", { name: "Delete" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Off for this thread" }).elements()).toHaveLength(
+    offers,
+  );
 });
 
 it("says in a rule's detail when its cost limit can't be checked for certain", async () => {

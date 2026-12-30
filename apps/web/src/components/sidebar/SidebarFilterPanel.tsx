@@ -43,6 +43,7 @@ type Thread = EnvironmentThreadShell;
 interface FilterUse {
   readonly choices: SidebarFilterChoices;
   readonly onToggle: (kind: SidebarFilterKindId, id: string, mode: SidebarFilterMode) => void;
+  readonly onListOpenChange: ReturnType<typeof usePanelPin>["onListOpenChange"];
 }
 
 interface SidebarFilterValue {
@@ -102,6 +103,7 @@ function AllValues({
   unlisted,
   choices,
   onToggle,
+  onListOpenChange,
 }: FilterUse & { kind: SidebarFilterKind; unlisted: number }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const highlightedId = useRef<string | null>(null);
@@ -124,7 +126,8 @@ function AllValues({
       itemToStringLabel={({ label }) => label}
       isItemEqualToValue={(a, b) => a.id === b.id}
       open={open}
-      onOpenChange={(next) => {
+      onOpenChange={(next, details) => {
+        onListOpenChange(next ? triggerRef.current : null, details);
         setOpen(next);
         if (!next) setQuery("");
       }}
@@ -251,7 +254,10 @@ export function SidebarFilterPanel(props: {
 }) {
   const { count, filters, isFiltered, onFilters, open, onOpenChange: setOpen } = props;
   const { triggerRef, anchorRef, label, icon, kinds, threads, onClear, choices, onToggle } = props;
-  const { pinned, togglePin, onOpenChange, onPointerDownCapture } = usePanelPin("filters", setOpen);
+  const { pinned, togglePin, onOpenChange, onListOpenChange, onPointerDownCapture } = usePanelPin(
+    "filters",
+    setOpen,
+  );
   const closeRef = useRef<HTMLButtonElement>(null);
   const copies = useSavedSidebarFilters({ filters, onApply: onFilters });
   // With every filter taken off one by one, nothing of the saved one is left to update.
@@ -333,6 +339,7 @@ export function SidebarFilterPanel(props: {
                 threads={threads}
                 choices={choices}
                 onToggle={onToggle}
+                onListOpenChange={onListOpenChange}
               />
             ))}
           <p className="text-xs text-muted-foreground">{HIDE_CLICK_LABEL} hides instead.</p>

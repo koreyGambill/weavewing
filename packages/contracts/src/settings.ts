@@ -725,6 +725,12 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  showNextEvent: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  remindMeetingStart: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Events that never remind, each named for all its occurrences. */
+  silencedMeetings: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   threadGlyphAlertsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   cacheFightEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   diffColorScheme: DiffColorScheme.pipe(
@@ -2951,6 +2957,9 @@ export function requiredScopesForProjectMutation(
 export const ClientSettingsPatch = Schema.Struct({
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
+  showNextEvent: Schema.optionalKey(Schema.Boolean),
+  remindMeetingStart: Schema.optionalKey(Schema.Boolean),
+  silencedMeetings: Schema.optionalKey(Schema.Array(Schema.String)),
   threadGlyphAlertsEnabled: Schema.optionalKey(Schema.Boolean),
   cacheFightEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
