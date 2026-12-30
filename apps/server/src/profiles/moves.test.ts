@@ -409,6 +409,8 @@ const HOMES: Readonly<Record<string, string>> = {
   "channel_profiles.party_id": "the one writer of a channel's settings",
   "notifications.author_profile_id": "never changes, it is the profile of the day",
   "channel_replies.author_profile_id": "never changes, it is the profile of the day",
+  "incidents.author_profile_id":
+    "follows the newest words of its alert, whose sender's move counts",
 };
 
 it.effect("knows every column that names a profile, and what counts its changes", () =>
