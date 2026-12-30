@@ -15,12 +15,14 @@ const EMPTY_TASKS: ReadonlyArray<ScheduledTask> = [];
 export function EnvironmentAutomationHistory({
   environmentId,
   grouped,
-  initialTaskId,
+  chosen,
+  onChoose,
 }: {
   environmentId: EnvironmentId;
   grouped: boolean;
-  /** The automation whose runs to show first; omitted shows every automation's. */
-  initialTaskId?: string | undefined;
+  /** The automation whose runs to show; null shows every automation's. */
+  chosen: string | null;
+  onChoose: (taskId: string | null) => void;
 }) {
   const environment = useEnvironment(environmentId);
   const canListAll =
@@ -29,11 +31,10 @@ export function EnvironmentAutomationHistory({
   const inventory = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
-  const [selection, setSelection] = useState<string | null>(initialTaskId ?? null);
   const tasks = inventory.data?.tasks ?? EMPTY_TASKS;
   // The live list keeps every row, so its updates still refresh runs; the choices are automations.
   const automations = tasks.filter(listsAsAutomation);
-  const taskId = automations.find((task) => task.id === selection)?.id;
+  const taskId = automations.find((task) => task.id === chosen)?.id;
   const items = [
     ...(canListAll ? [{ value: "", label: "All automations" }] : []),
     ...automations
@@ -79,7 +80,7 @@ export function EnvironmentAutomationHistory({
           items={items}
           value={taskId ?? (canListAll ? "" : null)}
           onValueChange={(value) => {
-            setSelection(value);
+            onChoose(value);
             setCursors([]);
             history.current?.scrollIntoView({ block: "start" });
           }}

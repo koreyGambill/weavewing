@@ -1,6 +1,6 @@
 import {
   MessageId,
-  type RunId,
+  RunId,
   ScheduledTaskId,
   type ScheduledTaskListRunsResult,
   type ScheduledTaskRun,
@@ -287,14 +287,16 @@ export const openRuns = Effect.fn("ScheduledTaskRunHistory.openRuns")(function* 
     started_at: string;
     thread_id: string | null;
     message_id: string | null;
-  }>`SELECT id, task_id, started_at, thread_id, message_id FROM scheduled_task_runs
-    WHERE ended_at IS NULL`;
+    orchestration_run_id: string | null;
+  }>`SELECT id, task_id, started_at, thread_id, message_id, orchestration_run_id
+    FROM scheduled_task_runs WHERE ended_at IS NULL`;
   return rows.map((row) => ({
     id: ScheduledTaskRunId.make(row.id),
     taskId: ScheduledTaskId.make(row.task_id),
     startedAt: row.started_at,
     threadId: row.thread_id === null ? null : ThreadId.make(row.thread_id),
     messageId: row.message_id === null ? null : MessageId.make(row.message_id),
+    runId: row.orchestration_run_id === null ? null : RunId.make(row.orchestration_run_id),
   }));
 });
 

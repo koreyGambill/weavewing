@@ -226,7 +226,10 @@ export function LibraryList({
   const { copy } = useSideToolCopy();
   const here = scopedThreadKey(threadRef);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the search outlives this view, so it learns here that another thread is shown
-  useLayoutEffect(() => search.visit(here), [search, here]);
+  useLayoutEffect(() => {
+    search.visit(here);
+    search.renewRange();
+  }, [search, here]);
   // Held while the app is still on its way to the thread it was asked for.
   const requested = useToolSidebarStore((state) =>
     tile === null && state.view === "links" && state.arrival === null
@@ -506,7 +509,10 @@ function LibraryBody({
               aria-label="Search the Library"
               placeholder={inThread ? "Search this thread" : "Search all threads"}
               value={text}
-              onChange={(event) => store.setState({ text: event.currentTarget.value })}
+              onChange={(event) => {
+                search.renewRange();
+                store.setState({ text: event.currentTarget.value });
+              }}
               // The panel around it closes on the next one.
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || text === "") return;
@@ -583,6 +589,7 @@ function LibraryBody({
               </MenuItem>
               <MenuItem
                 onClick={() => {
+                  search.renewRange();
                   search.askAgain();
                   ownRows.refresh();
                 }}
@@ -620,7 +627,10 @@ function LibraryBody({
               .map(({ environmentId }) => environmentId)
               .join("\n")}
             own={own}
-            onChange={(next) => store.setState({ kinds: next, unanswered: false })}
+            onChange={(next) => {
+              search.renewRange();
+              store.setState({ kinds: next, unanswered: false });
+            }}
           />
         </div>
       </div>
