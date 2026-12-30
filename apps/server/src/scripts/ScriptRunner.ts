@@ -25,6 +25,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { makeStoreReads } from "../profiles/homes.ts";
 import { legacyOwnerStartTimeCommand } from "../legacyServerOwner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -438,7 +439,10 @@ const make = Effect.gen(function* () {
     { concurrency: "unbounded", discard: true },
   ).pipe(Effect.forkScoped);
 
-  return ScriptRunner.of({ start, stop, output });
+  const store = ScriptRunner.of({ start, stop, output });
+  return makeStoreReads(sql, storageError).declareStore(store, {
+    forServer: ["start", "stop", "output"],
+  });
 });
 
 export const layer = Layer.effect(ScriptRunner, make);

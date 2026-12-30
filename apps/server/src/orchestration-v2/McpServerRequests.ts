@@ -4,7 +4,6 @@ import {
   CommandId,
   MessageId,
   onRequestMcpServerNames,
-  type OrchestrationV2Command,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type RunId,
@@ -218,7 +217,7 @@ const make = Effect.gen(function* () {
   ) {
     const id = yield* Effect.sync(() => SecureRandom.uuidV4Unsafe());
     const messageId = MessageId.make(`message:mcp-server-enabled:${id}`);
-    const command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> = {
+    yield* threads.dispatch({
       type: "message.dispatch",
       origin: MCP_SERVER_ENABLED_ORIGIN,
       commandId: CommandId.make(`command:${messageId}`),
@@ -231,8 +230,8 @@ const make = Effect.gen(function* () {
       dispatchMode: { type: "queue_after_active" },
       createdBy: "agent",
       creationSource: "server",
-    };
-    yield* threads.dispatch(command);
+      wordsOf: { by: "mcp server enabled", threadId },
+    });
   });
 
   /** Applies the batch once the asking turn is idle; lapses if a new turn or user message arrived. */

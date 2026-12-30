@@ -162,6 +162,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.scheduledTasksListRuns]: AuthOrchestrationReadScope,
+  [WS_METHODS.profilesSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.calendarSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.mcpSignInSubscribe]: AuthOrchestrationReadScope,
   // Reading may fetch a stale feed; the links themselves never leave the server.

@@ -12,7 +12,8 @@ import {
 import { getTileGroups } from "~/threadTileLayout";
 import { openUrlInPreview, type OpenPreviewMutation } from "./openFileInPreview";
 
-vi.mock("./browserDefaults", () => ({
+vi.mock("./browserDefaults", async (load) => ({
+  ...(await load<typeof import("./browserDefaults")>()),
   resolveBrowserDefaults: async () => ({
     viewport: { _tag: "fill" },
     profileId: "work",

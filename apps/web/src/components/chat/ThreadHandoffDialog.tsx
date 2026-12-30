@@ -1,3 +1,6 @@
+import { OnlyIn } from "../../profiles/OnlyIn";
+import { useProfiles } from "../../profiles/profiles";
+import { homeOf, onlyProfileOn } from "../../profiles/profiles.logic";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
@@ -103,6 +106,9 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
   const carriesSessions = carriesFiles && capabilities?.threadHandoffNativeSessions !== undefined;
   const carriesMoves = capabilities?.contextCarryMoves === true;
   const summaryAvailable = capabilities?.contextCarrySummary === true;
+  // The thread's own profile counts, which a visiting thread does not share with the open one.
+  const { profiles } = useProfiles();
+  const home = shell === null ? undefined : homeOf(shell, profiles);
   const [carrySession, setCarrySession] = useState(true);
   const [contextCarry, setContextCarry] = useState<OrchestrationV2ContextCarry>({ mode: "whole" });
   const effectiveContextCarry =
@@ -280,17 +286,22 @@ function ThreadHandoffDialog({ thread }: { readonly thread: ScopedThreadRef }) {
                   const carryNote = carriesMoves
                     ? linkContextCarryNote(link, effectiveContextCarry)
                     : null;
+                  const onlyIn = onlyProfileOn(link.environmentId, thread.environmentId, {
+                    profiles,
+                    open: home ?? null,
+                  });
                   return (
                     <div key={link.environmentId} className="grid gap-1">
                       <Button
                         variant="outline"
-                        disabled={pending !== null || queued}
+                        disabled={pending !== null || queued || onlyIn !== null}
                         onClick={() => void submit(link.environmentId, link.label, reason !== null)}
                       >
                         {pending === link.environmentId
                           ? `${stopFirst ? "Stopping and moving" : "Moving"} to ${link.label}…`
                           : `${stopFirst ? "Stop and continue" : "Continue"} on ${link.label}${reason === null ? "" : ", conversation only"}`}
                       </Button>
+                      <OnlyIn profileName={onlyIn} />
                       {reason && <p className="text-xs text-muted-foreground">{reason}</p>}
                       {carryNote && <p className="text-xs text-muted-foreground">{carryNote}</p>}
                       {pending === link.environmentId && link.access === "full-access" && (

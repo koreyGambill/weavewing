@@ -54,10 +54,9 @@ export function assertOpenCode2PermissionOutput(
     ],
   );
   const [first] = approvals;
-  // Nothing for all commands: OpenCode never says which requests the user's own settings asked for.
   assert.deepEqual(
     first?.options?.map((option) => option.label),
-    ["Approve once", "Decline", "Cancel"],
+    ["Approve once", "Decline", "Allow all commands", "Cancel"],
   );
   assert.equal(first?.repeat?.label, "Always allow this command");
 

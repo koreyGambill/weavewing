@@ -643,6 +643,46 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
+  it.each([
+    ["", "ask"],
+    ["--permission-mode acceptEdits", undefined],
+    ["--permission-mode dontAsk", "deny"],
+    ["--dangerously-skip-permissions", undefined],
+  ])(
+    "holds subagents to the mode Claude really starts in, with %s",
+    async (launchArgs, expected) => {
+      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-subagent-mode",
+        resume: false,
+        cwd: "/workspace",
+        permissionMode: "default",
+        threadMode: "default",
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
+      });
+      const hook = options.hooks?.PreToolUse?.[0]?.hooks[0];
+      const output = await hook?.(
+        {
+          hook_event_name: "PreToolUse",
+          session_id: "session",
+          transcript_path: "",
+          cwd: "/workspace",
+          tool_name: "Write",
+          tool_input: { file_path: "notes.txt" },
+          tool_use_id: "call",
+          agent_id: "helper",
+          permission_mode: "acceptEdits",
+        },
+        "call",
+        { signal: new AbortController().signal },
+      );
+      assert.equal(
+        /"permissionDecision":"(\w+)"/.exec(JSON.stringify(output ?? {}))?.[1],
+        expected,
+      );
+    },
+  );
+
   it("holds a looks-only Claude thread to reading whatever its settings and launch arguments say", () => {
     const weave = { type: "http", url: "http://127.0.0.1:43123/mcp" } as const;
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -7657,7 +7697,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* answer(other, { decision: "decline" });
         }
 
-        /** File changes have a choice for all of them, which commands do not. */
         const edit = Effect.fn("askForEdit")(function* (toolUseID: string, agentID?: string) {
           const permission = yield* requestWrite(
             turn,
@@ -7679,6 +7718,110 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           const other = yield* edit(`other-${agentID}`, agentID);
           assert.equal(other.request.status, "pending");
           yield* answer(other, { decision: "decline" });
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect.each([
+      ["approval-required", "ask"],
+      ["auto-accept-edits", "ask"],
+      ["auto", undefined],
+      ["full-access", undefined],
+    ] as const)("watches for subagents that ask less than a %s thread", ([runtimeMode, expected]) =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn(runtimeMode);
+        const outputs = yield* Effect.promise(() =>
+          Promise.all(
+            (turn.getOpenedOptions()?.hooks?.PreToolUse ?? [])
+              .filter(({ matcher }) => matcher === undefined)
+              .flatMap(({ hooks }) => hooks)
+              .map((hook) =>
+                hook(
+                  {
+                    hook_event_name: "PreToolUse",
+                    session_id: "session",
+                    transcript_path: "",
+                    cwd: "/workspace",
+                    tool_name: "Bash",
+                    tool_input: { command: "rm notes.txt" },
+                    tool_use_id: "call",
+                    agent_id: "helper",
+                    permission_mode: "auto",
+                  },
+                  "call",
+                  { signal: new AbortController().signal },
+                ),
+              ),
+          ),
+        );
+        assert.equal(outputs.length, expected === undefined ? 0 : 1);
+        if (expected !== undefined)
+          assert.deepNestedInclude(outputs[0], {
+            "hookSpecificOutput.permissionDecision": expected,
+          });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("allows all commands of one agent, except where a rule is or may be the reason", () =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn("auto");
+        const run = Effect.fn("runCommand")(function* (
+          toolUseID: string,
+          options: { agentID?: string; decisionReasonType?: string } = {},
+        ) {
+          const permission = yield* requestWrite(
+            turn,
+            "Bash",
+            { command: `make ${toolUseID}` },
+            { toolUseID, decisionReasonType: "other", ...options },
+          );
+          const recorded =
+            permission.first.type === "request"
+              ? permission.first.event
+              : yield* Queue.take(turn.runtimeRequestReceipts);
+          return { request: recorded.runtimeRequest, decision: permission.decision };
+        });
+        const respond = (
+          asked: Effect.Success<ReturnType<typeof run>>,
+          decision: "acceptForSession" | "decline",
+        ) =>
+          turn.runtime
+            .respondToRuntimeRequest({ requestId: asked.request.id, decision })
+            .pipe(Effect.andThen(Fiber.join(asked.decision)));
+
+        const first = yield* run("first");
+        yield* respond(first, "acceptForSession");
+        const covered = yield* run("covered");
+        assert.equal(covered.request.allowedBy, first.request.id);
+        for (const [id, options] of [
+          ["ruled", { decisionReasonType: "rule" }],
+          ["parts", { decisionReasonType: "subcommandResults" }],
+          ["unknown", { decisionReasonType: "inventedLater" }],
+          ["helper", { agentID: "helper" }],
+        ] as const) {
+          const asked = yield* run(id, options);
+          assert.equal(asked.request.status, "pending", id);
+          yield* respond(asked, "decline");
         }
       }).pipe(
         Effect.scoped,

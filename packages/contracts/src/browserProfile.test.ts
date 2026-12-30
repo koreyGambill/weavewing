@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
+  DROPDOWN_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
   type BrowserProfile,
@@ -33,5 +34,14 @@ describe("resolveBrowserProfiles normalization", () => {
       name: "Throwaway",
       kind: "persistent",
     });
+  });
+
+  it("never lists the drop-down's own profile, so no agent can choose it", () => {
+    const claimed: BrowserProfile = {
+      id: DROPDOWN_BROWSER_PROFILE_ID,
+      name: "Claimed",
+      kind: "persistent",
+    };
+    expect(resolveBrowserProfiles([claimed, work])).toEqual([...BUILT_IN_BROWSER_PROFILES, work]);
   });
 });

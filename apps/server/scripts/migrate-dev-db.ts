@@ -247,6 +247,9 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
+/** Its marks on channel posts name a channel in `thread_id`, and channels are copied whole. */
+const MARKS_TABLE = "message_bookmarks";
+const ON_CHANNEL = "thread_id GLOB 'channel:*'";
 const FTS5_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
 
 // Settled threads stay: they are most of real history, and the UI shows them.
@@ -357,7 +360,7 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (
                 OR aggregate_kind < 'thread' OR aggregate_kind > 'thread'`
             : nullable === undefined || name === PROVIDER_SESSIONS_TABLE
               ? ""
-              : `WHERE thread_id IN (SELECT thread_id FROM copied_threads)${nullable ? " OR thread_id IS NULL" : ""}`;
+              : `WHERE thread_id IN (SELECT thread_id FROM copied_threads)${nullable ? " OR thread_id IS NULL" : ""}${name === MARKS_TABLE ? ` OR ${ON_CHANNEL}` : ""}`;
         const columns = columnLists.get(name);
         yield* sql.unsafe(
           `INSERT INTO main."${name}" (${columns}) SELECT ${columns} FROM src."${name}" ${filter}`,
@@ -747,7 +750,7 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (
           )`;
       for (const { name } of threadTables) {
         yield* sql.unsafe(
-          `DELETE FROM "${name}" WHERE thread_id NOT IN (SELECT thread_id FROM kept_threads)`,
+          `DELETE FROM "${name}" WHERE thread_id NOT IN (SELECT thread_id FROM kept_threads)${name === MARKS_TABLE ? ` AND NOT ${ON_CHANNEL}` : ""}`,
         ).unprepared;
       }
       yield* sql`DELETE FROM orchestration_v2_projection_context_transfers

@@ -1,3 +1,4 @@
+import { learnHome, livesElsewhere } from "../profiles/profiles";
 import type { ThreadStructure } from "@weave/client-runtime/state/models";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
@@ -10,6 +11,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell, readThreadShells, waitForThreadShell } from "../state/entities";
 import { threadTitlesRead } from "../state/orchestration";
 import { serverEnvironment } from "../state/server";
+import { readThreadRelatives } from "./threadRelatives";
 import { environmentShell } from "../state/shell";
 import { makeRoomBesideSideArea } from "../toolSidebarStore";
 import { openThreadInWorkspace, resolveThreadOpenRoute } from "./sideChatPane";
@@ -46,11 +48,13 @@ export function opensBeside(
   from: ScopedThreadRef,
   target: ScopedThreadRef,
   delegator: Delegator,
+  /** Threads the shell leaves out, such as finished helpers of helpers. */
+  relatives: ReturnType<typeof readThreadShells> = [],
 ): boolean {
   const host = rightPanelHostRef(from);
   if (scopedThreadKey(host) === scopedThreadKey(target)) return true;
   if (findSubagent(delegator.projection, delegator.environmentId, target)) return true;
-  const threads = readThreadShells();
+  const threads = [...readThreadShells(), ...relatives];
   const home = scopedThreadKey(resolveListedAncestorThreadRef(target, threads));
   return (
     home !== scopedThreadKey(target) &&
@@ -109,7 +113,14 @@ export async function openRelatedThread(
     }
   }
   const { delegator } = options;
-  if (!options.beside && !opensBeside(host, target, delegator)) {
+  await learnHome(target);
+  if (!isCurrent()) return;
+  // A thread of another profile never opens beside this one: `go` asks whether to switch.
+  const elsewhere = livesElsewhere(target);
+  const relatives =
+    !elsewhere && shell === null && shellOmitsChildren ? await readThreadRelatives(target) : [];
+  if (!isCurrent()) return;
+  if (elsewhere || (!options.beside && !opensBeside(host, target, delegator, relatives))) {
     makeRoomBesideSideArea();
     options.go(resolveThreadOpenRoute(target, shell));
     return;

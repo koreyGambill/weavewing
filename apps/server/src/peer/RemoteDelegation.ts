@@ -58,6 +58,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { isDeliveryToolName } from "@weave/shared/toolOutput";
+import { ActsFor, actingFor, theServer } from "../profiles/callerHome.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
@@ -658,6 +659,11 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        // A linked computer's words count as the first profile's; a failure is told in our own.
+        wordsOf:
+          status === "failed"
+            ? { by: "linked result", threadId: parentThreadId }
+            : { by: "linked result", homeProfileId: undefined },
       })
       .pipe(
         Effect.catch((error) =>
@@ -1218,6 +1224,7 @@ const make = Effect.gen(function* () {
       const state = { again: false };
       following.set(taskId, state);
       return follow(parentThreadId, taskId).pipe(
+        Effect.provideService(ActsFor, { threadId: parentThreadId }),
         // Checked and released in one step, so a request between them is never lost.
         Effect.repeat({
           while: () => {
@@ -1338,7 +1345,9 @@ const make = Effect.gen(function* () {
           Effect.ignoreCause({ log: true }),
           Effect.forkIn(followers, { startImmediately: true }),
         );
-        const open = yield* projections.getOpenRemoteDelegatedTasks;
+        const open = yield* projections.getOpenRemoteDelegatedTasks.pipe(
+          actingFor(theServer("finds tasks still open elsewhere, each then read for its lead")),
+        );
         yield* Effect.forEach(
           open,
           ({ parentThreadId, taskId }) => followOne(parentThreadId, taskId),

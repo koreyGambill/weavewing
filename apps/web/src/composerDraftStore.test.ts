@@ -25,6 +25,7 @@ import {
   EnvironmentId,
   ComposerContextId,
   GroupId,
+  ProfileId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1943,6 +1944,41 @@ describe("composerDraftStore project draft thread mapping", () => {
       worktreePath: "/tmp/main-worktree",
       envMode: "worktree",
     });
+  });
+
+  it("keeps one entry per profile for a project's draft, also after a reload", () => {
+    const store = useComposerDraftStore.getState();
+    const homeProfileId = ProfileId.make("personal");
+    const key = scopedProjectKey(projectRef);
+    store.setLogicalProjectDraftThreadId(key, projectRef, draftId, {
+      threadId,
+      branch: "prepared",
+    });
+    store.setLogicalProjectDraftThreadId(key, projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      homeProfileId,
+    });
+    const persistApi = useComposerDraftStore.persist as unknown as {
+      getOptions: () => { merge: (persisted: unknown, current: unknown) => typeof store };
+    };
+    const reloaded = persistApi
+      .getOptions()
+      .merge(
+        partializeComposerDraftStoreState(useComposerDraftStore.getState()),
+        useComposerDraftStore.getInitialState(),
+      );
+    for (const state of [useComposerDraftStore.getState(), reloaded]) {
+      // The first profile's key is the one from before profiles.
+      expect(state.logicalProjectDraftThreadKeyByLogicalProjectKey[key]).toBe(draftId);
+      expect(state.draftThreadsByThreadKey[draftId]).toMatchObject({ branch: "prepared" });
+      expect(state.draftThreadsByThreadKey[otherDraftId]).toMatchObject({
+        homeProfileId,
+        logicalProjectKey: key,
+      });
+    }
+    const read = useComposerDraftStore.getState().getDraftSessionByLogicalProjectKey;
+    expect(read(key)?.draftId).toBe(draftId);
+    expect(read(key, homeProfileId)?.draftId).toBe(otherDraftId);
   });
 
   it("clears branch and worktree but keeps env mode when remapping a draft to another environment", () => {

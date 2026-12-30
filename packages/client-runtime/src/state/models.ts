@@ -243,6 +243,8 @@ export interface EnvironmentThreadShell {
   /** Which of the tags agents applied, and who. */
   readonly agentTags?: readonly AgentThreadTag[];
   readonly sidebarGroup?: string | null;
+  readonly homeProfileId?: NonNullable<OrchestrationV2ThreadShell["homeProfileId"]>;
+  readonly shownInProfileIds?: NonNullable<OrchestrationV2ThreadShell["shownInProfileIds"]>;
   /** Claude only: tools switched on, and MCP servers left out, for this thread. */
   readonly toolOverrides?: import("@weave/contracts").ThreadToolOverrides;
   readonly compactionOverrides?: import("@weave/contracts").OrchestrationV2AppThread["compactionOverrides"];
@@ -456,6 +458,10 @@ export function presentThreadShell(
     ...(thread.tags === undefined ? {} : { tags: thread.tags }),
     ...(thread.agentTags === undefined ? {} : { agentTags: thread.agentTags }),
     ...(thread.sidebarGroup === undefined ? {} : { sidebarGroup: thread.sidebarGroup }),
+    ...(thread.homeProfileId === undefined ? {} : { homeProfileId: thread.homeProfileId }),
+    ...(thread.shownInProfileIds === undefined
+      ? {}
+      : { shownInProfileIds: thread.shownInProfileIds }),
     ...(thread.toolOverrides === undefined ? {} : { toolOverrides: thread.toolOverrides }),
     ...(thread.compactionOverrides === undefined
       ? {}

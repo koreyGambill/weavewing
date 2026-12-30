@@ -46,6 +46,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
+import { layerRequestsAreTheUsers } from "../profiles/requests.ts";
 import * as OrchestrationHttp from "./http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -416,7 +417,11 @@ const withHttp = <A>(use: (get: (path: string) => Promise<Response>) => Promise<
       Layer.provide(NodeServices.layer),
     );
     return yield* Effect.acquireUseRelease(
-      Effect.sync(() => HttpRouter.toWebHandler(appLayer, { disableLogger: true })),
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(appLayer.pipe(Layer.provide(layerRequestsAreTheUsers)), {
+          disableLogger: true,
+        }),
+      ),
       ({ handler }) =>
         Effect.promise(() =>
           use((path) =>

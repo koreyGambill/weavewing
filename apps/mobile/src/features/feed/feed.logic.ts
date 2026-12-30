@@ -1,4 +1,6 @@
 import type { Channel, ChannelPost, ChannelPostPage, EnvironmentId } from "@weave/contracts";
+import { postsForButton } from "@weave/shared/channelNotify";
+import { unreadPostCount } from "@weave/shared/feedPostState";
 import { HTML_RENDER_MAX_HEIGHT, htmlRenderFrameHeight } from "@weave/shared/htmlRender";
 
 export function feedAttention(channels: Iterable<Channel>) {
@@ -8,11 +10,13 @@ export function feedAttention(channels: Iterable<Channel>) {
   for (const channel of channels) {
     const { raiseBell, mustAcknowledge, unreadDot } = channel.settings;
     const muted = unreadDot === "muted";
-    const attention = channel.unacknowledgedAttentionCount ?? channel.unacknowledgedCount;
     if (channel.kind === "alerts") {
       if (raiseBell && !muted) {
         urgent += channel.unacknowledgedAlerts?.urgent ?? 0;
-        important += channel.unacknowledgedAlerts?.important ?? attention;
+        important +=
+          channel.unacknowledgedAlerts?.important ??
+          channel.unacknowledgedAttentionCount ??
+          channel.unacknowledgedCount;
       } else {
         important += channel.pendingOverrideCount ?? 0;
       }
@@ -21,8 +25,10 @@ export function feedAttention(channels: Iterable<Channel>) {
     if (muted) continue;
     // An answer to the user is news to them, also where posts show only in the list.
     unread += channel.unreadAnswers?.count ?? 0;
-    if (raiseBell && mustAcknowledge) important += attention;
-    if (unreadDot === "bell-and-list") unread += channel.unreadCount;
+    // What waits for the user always counts, also what may not pop up. `raiseBell` is a choice for
+    // Alerts alone by now.
+    if (mustAcknowledge) important += channel.unacknowledgedCount;
+    unread += postsForButton(channel, unreadPostCount(channel));
   }
   return { urgent, important, unread };
 }
@@ -152,7 +158,7 @@ export function channelNeed(channel: Channel): ChannelNeed {
     ? channel.unacknowledgedCount
     : muted
       ? 0
-      : answers + (channel.settings.mustAcknowledge ? 0 : channel.unreadCount);
+      : answers + (channel.settings.mustAcknowledge ? 0 : unreadPostCount(channel));
   const quiet = muted ? overrides === 0 : count === 0;
   return {
     section: quiet ? "quiet" : acknowledges ? "acknowledge" : "unread",

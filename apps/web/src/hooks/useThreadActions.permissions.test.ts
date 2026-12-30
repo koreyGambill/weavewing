@@ -130,6 +130,7 @@ vi.mock("../state/threads", () => ({
       "snooze",
       "unsnooze",
       "stopSession",
+      "markUnread",
     ].map((action) => [action, action]),
   ),
 }));
@@ -518,4 +519,18 @@ describe("thread action permissions", () => {
       consoleError.mockRestore();
     }
   });
+});
+
+it("says when a thread could not be marked unread", async () => {
+  const environmentId = EnvironmentId.make("secondary");
+  const ref = { environmentId, threadId: ThreadId.make("thread") };
+  state.toasts = [];
+  state.scopes.set(environmentId, new Set());
+  await useThreadActions().markThreadUnread(ref);
+  expect(state.toasts).toEqual(["Failed to mark thread unread"]);
+
+  state.toasts = [];
+  state.scopes.set(environmentId, new Set([AuthOrchestrationOperateScope]));
+  await useThreadActions().markThreadUnread(ref);
+  expect(state.toasts).toEqual([]);
 });

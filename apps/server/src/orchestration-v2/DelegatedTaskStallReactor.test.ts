@@ -375,6 +375,35 @@ it.effect("tells the lead about each approval when it is due, without the comman
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("tells the lead nothing of a helper that the user moved to another profile", () =>
+  Effect.gen(function* () {
+    const { helpers, approval, unread, pass } = yield* setup(["Stays", "Leaves"]);
+    const [stays, moves] = helpers as [Helper, Helper];
+    yield* approval(stays, "request:stays", "git push");
+    yield* approval(moves, "request:moves", "git push");
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = ${moves.threadId}`;
+    yield* pass("30 seconds");
+    yield* pass("30 seconds");
+    const news = yield* unread;
+    assert.lengthOf(news, 1);
+    assert.include(news[0]!.text, '"Stays"');
+    assert.notInclude(JSON.stringify(news), "Leaves");
+    const { subagents } = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(
+      parentThreadId,
+      ["subagents"],
+    );
+    assert.equal(
+      subagents.find(({ id }) => id === moves.task.id)?.result,
+      "This helper was moved to another profile; its reports no longer arrive here.",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("drops an approval answered before the lead reads about it, and keeps the other", () =>
   Effect.gen(function* () {
     const { helpers, approval, unread, pass, finishLeadTurn } = yield* setup(["First", "Second"]);

@@ -1873,3 +1873,69 @@ it.effect("lets an agent change another thread's overrides and lists them for bo
     expect(undone.text).toBe(override(until).text);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("keeps an agent's override in its own profile and brings the user's to every one", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    const record = yield* ThreadRecord.ThreadRecord;
+    const holder = yield* createThread("profile-holder");
+    const beside = yield* createThread("profile-beside");
+    const elsewhere = yield* createThread("profile-elsewhere");
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = '{"homeProfileId":"personal"}' WHERE thread_id = ${elsewhere}`;
+    for (const threadId of [holder, beside, elsewhere])
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES (${`run:${threadId}`}, ${threadId}, 1, 'codex', 'running', '2026-01-01', '{}')`;
+    const until = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+    const override = yield* record.applyOverride(
+      {
+        threadId: holder,
+        override: { label: "Quiet", appliesTo: "Tests", text: "Hold all test runs.", until },
+        scope: "everywhere",
+        reason: "A priority run",
+      } as never,
+      holder,
+      Effect.void,
+    );
+    const inForce = (threadId: ThreadId) =>
+      Effect.map(record.overview(threadId), (all) => all.inForce.map(({ id }) => id));
+    const reached = (entry: Parameters<typeof record.runningThreadsReached>[0]) =>
+      Effect.map(record.runningThreadsReached(entry), (all) => all.map(({ threadId }) => threadId));
+    expect(yield* inForce(beside)).toEqual([override.id]);
+    expect(yield* inForce(elsewhere)).toEqual([]);
+    expect(yield* reached(override)).toEqual([beside, holder]);
+
+    // The same words from the user reach every profile.
+    const { overrideChange: _byAgent, ...byUser } = override;
+    yield* sql`UPDATE thread_record_revisions
+      SET payload_json = json_remove(payload_json, '$.overrideChange')`;
+    expect(yield* inForce(elsewhere)).toEqual([override.id]);
+    expect(yield* reached(byUser)).toEqual([beside, elsewhere, holder]);
+
+    // What they set for a project holds in the profile they set it in, as a decision does.
+    const scope = { kind: "project" as const, projectId: ProjectId.make("project-a"), label: "P" };
+    yield* sql`UPDATE thread_record_revisions
+      SET payload_json = json_set(payload_json, '$.scope', json(${JSON.stringify(scope)}))`;
+    expect(yield* inForce(beside)).toEqual([override.id]);
+    expect(yield* inForce(elsewhere)).toEqual([]);
+    expect(yield* reached({ ...byUser, scope })).toEqual([beside, holder]);
+
+    // The alert about an agent's change belongs to that agent's profile.
+    yield* record.applyOverride(
+      {
+        threadId: elsewhere,
+        override: { label: "Loud", appliesTo: "Tests", text: "Run all tests.", until },
+        scope: "thread",
+        reason: "A priority run",
+      } as never,
+      elsewhere,
+      Effect.void,
+    );
+    const alerts = yield* sql`SELECT author_profile_id AS home FROM notifications
+      WHERE thread_id = ${elsewhere}`;
+    expect(alerts).toEqual([{ home: "personal" }]);
+  }).pipe(Effect.provide(layer)),
+);

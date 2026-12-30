@@ -28,6 +28,7 @@ import * as Workspaces from "../../threadWorkspace/ThreadWorkspace.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
+import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as TicketTracker from "../../ticketTracker/TicketTracker.ts";
 import * as ThreadManagement from "../ThreadManagementService.ts";
@@ -169,6 +170,7 @@ const withServer = <A, E>(
     A,
     E,
     | Orchestrator.OrchestratorV2
+    | ProjectionStoreV2
     | EventSink.EventSinkV2
     | EffectWorker.OrchestrationEffectWorkerV2
     | NodeServices.NodeServices

@@ -18,8 +18,8 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { StrictMode } from "react";
-import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -112,6 +112,8 @@ const question = (id: string, prompt: string): ThreadQuestion => ({
 });
 
 const workspaces = vi.hoisted(() => new Map<string, unknown>());
+/** Shows a saved draft on the open cards, as the app does with the answer to its save. */
+const saved = vi.hoisted(() => ({ show: () => {} }));
 // Turn ages as the server would answer them, by `turnAgeKey`; empty unless a test sets some.
 const turnAges = vi.hoisted(() => ({
   ages: new Map<string, number>(),
@@ -160,6 +162,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
         }),
       };
       workspaces.set(input.threadId, value);
+      saved.show();
       return { _tag: "Success", value };
     }) as never,
 }));
@@ -173,6 +176,9 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
   const actual = await original();
   const enabled = Atom.make<ReadonlyArray<EnvironmentId>>([ENV]).pipe(Atom.keepAlive);
   const knownOff = Atom.make(false).pipe(Atom.keepAlive);
+  const { useAtomValue } = await import("@effect/atom-react");
+  const saves = Atom.make(0).pipe(Atom.keepAlive);
+  saved.show = () => appAtomRegistry.set(saves, appAtomRegistry.get(saves) + 1);
   cards.set = (ids, known = true) => {
     appAtomRegistry.set(enabled, ids);
     appAtomRegistry.set(knownOff, known && ids.length === 0);
@@ -190,6 +196,7 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
       permissionAtom: () => Atom.make(permission.allowed),
     } as never,
     useThreadQuestionsWorkspace: (ref: { threadId: string } | null, enabled: boolean) => {
+      useAtomValue(saves);
       if (enabled && ref) workspaceReads(ref.threadId);
       return {
         workspace: (enabled && ref ? workspaces.get(ref.threadId) : null) as ThreadWorkspace,
@@ -211,6 +218,8 @@ vi.mock(import("../../state/session"), async (original) => {
   };
   return { ...actual, useEnvironmentScope };
 });
+// The projects a row's place is read from; none unless a test sets some.
+const projects = vi.hoisted(() => ({ shown: [] as unknown[] }));
 vi.mock(import("../../state/entities"), async (original) => {
   const actual = await original();
   // Only the other thread is loaded here, so only it has a symbol to show.
@@ -218,7 +227,7 @@ vi.mock(import("../../state/entities"), async (original) => {
     ref?.threadId === elsewhere.threadId
       ? ({ id: elsewhere.threadId, glyphSeed: 7, source: { lineage: {} } } as never)
       : actual.useQuietThreadShell(ref);
-  return { ...actual, useQuietThreadShell };
+  return { ...actual, useQuietThreadShell, useProjects: (() => projects.shown) as never };
 });
 
 vi.mock(import("../flags/FlagDetail"), () => ({
@@ -658,6 +667,27 @@ const deferrals = () =>
   commands.mock.calls.filter(([input]) => (input as { state?: string }).state === "deferred");
 
 /** Closes the open card and waits for its note, as an unsaved one would show in the next test. */
+// Chrome gives a key pressed before the page was opened the time 0. Read here, as fake timers
+// replace the page's own.
+const KEY_CLOCK_START = performance.timeOrigin + 60_000;
+
+/**
+ * Presses the keys of `text` 60 ms apart by their own clock, the first at `from` ms, however long
+ * each takes to arrive. `userEvent` waits for each key's round trip, which a busy computer stretches.
+ */
+const pressKeys = (text: string, from = 0) =>
+  Promise.all(
+    [...text].map((key, index) =>
+      cdp().send("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key,
+        text: key,
+        modifiers: /[A-Z?]/.test(key) ? 8 : 0,
+        timestamp: (KEY_CLOCK_START + from + index * 60) / 1000,
+      }),
+    ),
+  );
+
 async function closeSaved(thread: typeof here, id: string) {
   await userEvent.keyboard("{Escape}");
   const writer = questionDraftWriter(`${thread.environmentId}:${thread.threadId}`);
@@ -752,12 +782,36 @@ it.each(["not yet", "No", "keep both", "just the first", "why?"])(
     await using screen = await renderList();
     await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
     await act(() => (screen.getByRole("radio", { name: /^Yes/ }).element() as HTMLElement).focus());
-    await userEvent.keyboard(words);
+    await pressKeys(words);
     const field = screen.getByRole("textbox", { name: "Note for Q1" });
     await expect.element(field).toHaveValue(words);
     expect(deferrals()).toEqual([]);
     expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q1 /);
     await closeSaved(here, "Q1");
+  },
+);
+
+it.each([
+  { pressed: 120, arrives: 400, question: "Q1", note: "just the first" },
+  { pressed: 250, arrives: 250, question: "Q1", note: "just the first" },
+  { pressed: 900, arrives: 900, question: "Q2", note: "ust the first" },
+])(
+  "puts letters pressed $pressed ms after J, arriving after $arrives ms, into the note of $question",
+  async ({ pressed, arrives, question, note }) => {
+    setup();
+    await using screen = await renderList();
+    await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+    {
+      using _timers = fakeTimers();
+      await pressKeys("j");
+      expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q2 /);
+      vi.advanceTimersByTime(arrives);
+    }
+    await pressKeys("ust the first", pressed);
+    const field = screen.getByRole("textbox", { name: `Note for ${question}` });
+    await expect.element(field).toHaveValue(note);
+    expect(openRow()?.getAttribute("aria-label")?.startsWith(`${question} `)).toBe(true);
+    await closeSaved(here, question);
   },
 );
 
@@ -800,7 +854,7 @@ it.each(["20 per cent", "2 weeks", "nice idea"])(
     await act(() =>
       (screen.getByLabelText("Collaboration").first().element() as HTMLElement).focus(),
     );
-    await userEvent.keyboard(words);
+    await pressKeys(words);
     await expect.element(screen.getByRole("textbox", { name: "Note for Q1" })).toHaveValue(words);
     expect(deferrals()).toEqual([]);
     expect(screen.getByRole("radio", { checked: true }).elements()).toEqual([]);
@@ -1751,4 +1805,59 @@ it("keeps a snoozed full thread's older flags out of every thread's list until S
   act(() => useWaitingToolStore.setState({ showSnoozed: true }));
   await expect.element(screen.getByText("Older flags in Webhook backoff")).toBeVisible();
   expect(workspaceReads).not.toHaveBeenCalled();
+});
+
+const stoppedThread = (thread: typeof here, threadTitle: string, text: string) => ({
+  key: `${thread.threadId}:request`,
+  thread,
+  threadKey: `${thread.environmentId}:${thread.threadId}`,
+  threadTitle,
+  projectId: "project-1" as ProjectId,
+  snoozedUntil: null,
+  request: { kind: "approval" as const, text, more: 0 },
+});
+
+it("labels what blocks a thread only while something in the list does not", async () => {
+  setup();
+  requestRows.set([
+    stoppedThread(here, "Retry toast", "Approve: Run a script"),
+    stoppedThread(elsewhere, "Webhook backoff", "Approve: Delete a branch"),
+  ]);
+  closedRows.set(["G1", "Q1", "Q2", "Q3", "Q4"]);
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(
+    <div style={{ width: 480, height: 600 }}>{registryTool(here)}</div>,
+    { router: "/env-1/thread-a" },
+  );
+  const stopped = screen.getByRole("button", { name: /^Approve: Run a script.*blocks its thread/ });
+  await expect.element(stopped).toBeVisible();
+  const labels = () =>
+    screen
+      .getByText("Blocks thread")
+      .elements()
+      .filter((label) => label.checkVisibility()).length;
+  expect(labels()).toBe(0);
+  await act(() => closedRows.set(["G1", "Q2", "Q3", "Q4"]));
+  await expect.element(screen.getByRole("button", { name: /^Q1 / })).toBeVisible();
+  expect(labels()).toBe(2);
+});
+
+it("leaves a stopped thread's name the line it stands in, in a narrow panel", async () => {
+  setup();
+  const title = "Webhook backoff for slow receivers";
+  requestRows.set([stoppedThread(elsewhere, title, "Approve: Run a script")]);
+  projects.shown = [
+    { id: "project-1", environmentId: ENV, title: "Checkout and payments service" },
+  ];
+  onTestFinished(() => void (projects.shown = []));
+  snoozes.set({});
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(
+    <div style={{ width: 300, height: 600 }}>{registryTool(here)}</div>,
+    { router: "/env-1/thread-a" },
+  );
+  const row = screen.getByRole("button", { name: /^Approve: Run a script/ });
+  await expect.element(row).toBeVisible();
+  const line = row.element().getBoundingClientRect().width;
+  expect(row.getByText(title).element().getBoundingClientRect().width).toBeGreaterThan(line * 0.45);
 });

@@ -132,11 +132,12 @@ export function formatChatTimestampTooltip(
   return `${time}, ${day}${ordinalSuffix(day)} ${month} ${year}`;
 }
 
+/** The chosen clock, for a date format of its own. */
+export const clockOption = (timestampFormat: TimestampFormat): Intl.DateTimeFormatOptions =>
+  timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" };
+
 export function formatFullTimestamp(at: string | number, timestampFormat: TimestampFormat): string {
-  return new Date(at).toLocaleString(
-    undefined,
-    timestampFormat === "locale" ? undefined : { hour12: timestampFormat === "12-hour" },
-  );
+  return new Date(at).toLocaleString(undefined, clockOption(timestampFormat));
 }
 
 export function formatShortTimestamp(isoDate: string, timestampFormat: TimestampFormat): string {

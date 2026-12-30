@@ -46,6 +46,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 
 const sessionId = "automatic-delivery-session";
@@ -310,8 +311,8 @@ it.effect.each(deliveries)(
             creationSource: "server" as const,
             delegatedCompletion: { parentRunId: parent.id, generation: 1, taskIds: [taskId] },
           };
-          yield* orchestrator.dispatch(command);
-          yield* orchestrator.dispatch(command);
+          yield* orchestrator.dispatch(unattributed(command));
+          yield* orchestrator.dispatch(unattributed(command));
           yield* orchestrator.recoverDelegatedTasks;
         } else if (delivery === "scheduled message") {
           yield* Effect.gen(function* () {
@@ -365,27 +366,29 @@ it.effect.each(deliveries)(
           delivery === "another thread's steering" ||
           delivery === "a goal update's steering"
         ) {
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            origin:
-              delivery === "a goal update's steering"
-                ? { kind: "system", event: "goal update" }
-                : {
-                    kind: "thread",
-                    event: "message",
-                    title: "Other",
-                    threadId: ThreadId.make("thread:other"),
-                    environmentId: EnvironmentId.make("environment:other"),
-                  },
-            commandId: CommandId.make("other-steer"),
-            threadId,
-            messageId,
-            text: "One more thing.",
-            attachments: [],
-            dispatchMode: { type: "steer_active", targetRunId: parent.id },
-            createdBy: "agent",
-            creationSource: "server",
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin:
+                delivery === "a goal update's steering"
+                  ? { kind: "system", event: "goal update" }
+                  : {
+                      kind: "thread",
+                      event: "message",
+                      title: "Other",
+                      threadId: ThreadId.make("thread:other"),
+                      environmentId: EnvironmentId.make("environment:other"),
+                    },
+              commandId: CommandId.make("other-steer"),
+              threadId,
+              messageId,
+              text: "One more thing.",
+              attachments: [],
+              dispatchMode: { type: "steer_active", targetRunId: parent.id },
+              createdBy: "agent",
+              creationSource: "server",
+            }),
+          );
         } else if (delivery === "user steering") {
           yield* orchestrator.dispatch({
             type: "message.dispatch",

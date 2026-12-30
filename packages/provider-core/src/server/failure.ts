@@ -179,6 +179,12 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
           };
         }
+        case "ThreadsMovedError":
+          return {
+            known:
+              "A thread moved to another profile while this message was being prepared, so it was not sent. Send it again.",
+            category: categoryMessage(),
+          };
         case "ContextHandoffDeliveryUncertainError":
           return {
             known:

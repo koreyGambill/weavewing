@@ -11,6 +11,7 @@ import {
   postFromText,
   searchWord,
 } from "./channelFlow.ts";
+import { channelReadState } from "./feedPostState.ts";
 
 const at = (minute: number) =>
   DateTime.formatIso(DateTime.makeUnsafe(Date.UTC(2026, 11, 1, 10, minute)));
@@ -57,8 +58,9 @@ it("starts a new group for another sender, an answer and a gap of more than an h
 });
 
 it("leaves the user's own messages read, but not those of a user elsewhere", () => {
+  const state = channelReadState({ readThroughPostId: 4, unreadCount: 1 });
   const unread = (fields: Partial<ChannelPost>) =>
-    channelFlow([post(5, 0, fields)]).map((message) => isUnreadMessage(message, 4));
+    channelFlow([post(5, 0, fields)]).map((message) => isUnreadMessage(message, state));
   const user = { kind: "user", id: "local-user" } as const;
   expect(unread({})).toEqual([true]);
   expect(unread({ author: user })).toEqual([false]);

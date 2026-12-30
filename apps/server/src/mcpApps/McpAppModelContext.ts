@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { makeStoreReads } from "../profiles/homes.ts";
 
 export const MCP_APP_MODEL_CONTEXT_MAX_BYTES = 16 * 1024;
 
@@ -85,7 +86,8 @@ export const layer = Layer.effect(
       `.pipe(NodeSqliteClient.readOnly, Effect.mapError(fail));
     });
 
-    return McpAppModelContext.of({ set, forThread });
+    const store = McpAppModelContext.of({ set, forThread });
+    return makeStoreReads(sql, fail).declareStore(store, {});
   }),
 );
 

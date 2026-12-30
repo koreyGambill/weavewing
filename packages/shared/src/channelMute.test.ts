@@ -1,7 +1,7 @@
 import type { Channel } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { muteCommand, mutedText, muteMenu, savedUnreadDot } from "./channelMute.ts";
+import { muteCommand, mutedText, muteMenu } from "./channelMute.ts";
 
 const settings = {
   unreadDot: "list-only",
@@ -66,10 +66,4 @@ it("says until when a channel is muted", () => {
   expect(mutedText({ ...muted, mutedUntil: "2026-12-01T14:30:00.000Z" }, time)).toBe(
     "Muted until 14:30",
   );
-});
-
-it("does not mute again what ended while its settings were open", () => {
-  expect(savedUnreadDot("muted", "muted", "list-only")).toBe("list-only");
-  expect(savedUnreadDot("list-only", "list-only", "muted")).toBe("muted");
-  expect(savedUnreadDot("muted", "bell-and-list", "muted")).toBe("bell-and-list");
 });

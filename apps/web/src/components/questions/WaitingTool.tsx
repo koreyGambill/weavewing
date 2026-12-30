@@ -210,8 +210,8 @@ const toggleRow = (key: string, open: boolean) =>
 /** What an open question's 1–9 and N keys do, from its card, which holds the full question. */
 type DetailKeys = (key: string) => (() => void) | null;
 
-/** A small letter this soon after J or K makes the two a word: too soon to answer what they opened. */
-const WORD_AFTER_MOVE_MS = 200;
+/** A small letter this soon after J or K makes the two a word: too soon to have read what they opened. */
+const WORD_AFTER_MOVE_MS = 350;
 
 /** So long N waits before it snoozes, and a key that only opened a question can become a word. */
 const WORD_MS = 500;
@@ -292,6 +292,9 @@ export function WaitingTool({
   const hiddenSnoozed = threadKey === null && !showSnoozed ? waitingTabCount(snoozed, tab) : 0;
   const rows = shown[tab];
   const stopped = tab === "questions" ? shown.requests : [];
+  // On every row the label would set none apart.
+  const labelsBlocking =
+    stopped.length + rows.length === 1 || rows.some(({ blocksThread }) => !blocksThread);
   const others = threadKey === null ? 0 : otherWaitingThreads(everyThread, tab, threadKey);
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   // Threads whose shell is full may hold older flags, read only when the user asks.
@@ -478,11 +481,21 @@ export function WaitingTool({
     clearTimeout(held.timer);
     held.settle?.();
   };
-  const holdKey = (key: Omit<HeldKey, "timer">, ms: number) => {
-    heldKeyRef.current = { ...key, timer: setTimeout(settleHeldKey, ms) };
+  const holdKey = (key: Omit<HeldKey, "timer" | "over">) => {
+    const timer = setTimeout(() => {
+      if (key.settle) settleHeldKey();
+      else held.over = true;
+    }, key.ms);
+    const held: HeldKey = { ...key, timer };
+    heldKeyRef.current = held;
   };
-  const wordGoesOn = (letter: string) => {
+  // A busy computer hands keys over late, so the time between the presses counts as well.
+  const readHeldKey = (pressedAt: number) => {
     const held = heldKeyRef.current;
+    return held?.over && pressedAt - held.pressedAt > held.ms ? null : held;
+  };
+  const wordGoesOn = (letter: string, pressedAt: number) => {
+    const held = readHeldKey(pressedAt);
     return held !== null && (held.opened || continuesWord(letter));
   };
   const typeIntoOpenNote = (letter: string): boolean => {
@@ -514,17 +527,18 @@ export function WaitingTool({
       rootRef.current?.focus({ preventScroll: true });
       return;
     }
+    const pressedAt = event.timeStamp;
     // A space presses what has the keyboard, except in "2 weeks" just begun with no question open.
     const letter =
       event.key.length === 1 &&
-      (event.key !== " " || heldKeyRef.current?.opened) &&
+      (event.key !== " " || readHeldKey(pressedAt)?.opened) &&
       !event.nativeEvent.isComposing
         ? event.key
         : null;
     if (event.key !== "Escape" && isEditableFocused(event.target)) {
       // A key has just opened this field. What is typed in it stays, but "keep" belongs to the
       // question it was begun on.
-      if (letter === null || !wordGoesOn(letter)) settleHeldKey();
+      if (letter === null || !wordGoesOn(letter, pressedAt)) settleHeldKey();
       else if (typeIntoOpenNote(letter)) event.preventDefault();
       return;
     }
@@ -551,7 +565,13 @@ export function WaitingTool({
       );
       if (next === null) return;
       showRow({ key: next });
-      if (from) holdKey({ text: event.key, takeBack: () => showRow(from) }, WORD_AFTER_MOVE_MS);
+      if (from)
+        holdKey({
+          text: event.key,
+          pressedAt,
+          ms: WORD_AFTER_MOVE_MS,
+          takeBack: () => showRow(from),
+        });
       return;
     }
     // On another button of the card, such as Dismiss, a letter is no choice among the options.
@@ -561,7 +581,7 @@ export function WaitingTool({
     if (action !== null) {
       event.preventDefault();
       settleHeldKey();
-      if (key === "n") return holdKey({ text: event.key, settle: action }, WORD_MS);
+      if (key === "n") return holdKey({ text: event.key, pressedAt, ms: WORD_MS, settle: action });
       action();
       // Ctrl+Enter adds the answer only from inside the card.
       if (!inDetail(event.target)) useWaitingToolStore.setState({ focusCardKey: openKey });
@@ -574,11 +594,11 @@ export function WaitingTool({
       const next = placeInOrder(keys, placeRef.current, 1) ?? keys.at(-1)!;
       // Answering unread would be a guess, so the first press only opens what the next one answers.
       showRow({ key: next });
-      holdKey({ text: event.key, opened: true }, WORD_MS);
+      holdKey({ text: event.key, pressedAt, ms: WORD_MS, opened: true });
       return;
     }
     if (letter === null) return;
-    if (!wordGoesOn(letter)) settleHeldKey();
+    if (!wordGoesOn(letter, pressedAt)) settleHeldKey();
     if (typeIntoOpenNote(letter)) event.preventDefault();
   };
   // A letter without a meaning goes to the open question's note, else to the message box.
@@ -733,7 +753,9 @@ export function WaitingTool({
         ) : (
           <Tabs.Panel value={tab} data-selection-scroll className="min-h-0 flex-1 overflow-y-auto">
             {past && <PastQuestion key={past.rowKey} {...past} detailKeys={detailKeys} />}
-            {stopped.length > 0 ? <StoppedThreads rows={stopped} places={places} /> : null}
+            {stopped.length > 0 ? (
+              <StoppedThreads rows={stopped} places={places} labelsBlocking={labelsBlocking} />
+            ) : null}
             {rows.length === 0 && undoDismissal ? (
               <div className="border-b border-border">{undoDismissal.line}</div>
             ) : null}
@@ -772,6 +794,7 @@ export function WaitingTool({
                 detailKeys={detailKeys}
                 onDismiss={noteDismissal}
                 undoDismissal={undoDismissal}
+                labelsBlocking={labelsBlocking}
               />
             )}
             {tab === "questions" && shown.deferred.length > 0 ? (
@@ -922,9 +945,11 @@ function BlocksThread({ className }: { readonly className: string }) {
 function StoppedThreads({
   rows,
   places,
+  labelsBlocking,
 }: {
   readonly rows: ReadonlyArray<WaitingRequestRow>;
   readonly places: (row: WaitingRequestRow) => string;
+  readonly labelsBlocking: boolean;
 }) {
   const goTo = useGoToThread();
   return (
@@ -947,14 +972,22 @@ function StoppedThreads({
                   className="size-3.5 shrink-0 self-center text-warning-foreground"
                 />
                 <span className={ROW_TITLE}>{row.request.text}</span>
-                <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
+                {labelsBlocking ? (
+                  <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
+                ) : null}
               </span>
               <span className="flex w-full min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
                 <ThreadTitle thread={row.thread} className="self-center">
                   {row.threadTitle}
                 </ThreadTitle>
-                {place ? <span className="min-w-0 truncate">· {place}</span> : null}
-                <BlocksThread className="ml-auto @min-[400px]/side-tool:hidden" />
+                {place ? (
+                  <span className="hidden min-w-0 truncate @min-[400px]/side-tool:inline">
+                    · {place}
+                  </span>
+                ) : null}
+                {labelsBlocking ? (
+                  <BlocksThread className="ml-auto @min-[400px]/side-tool:hidden" />
+                ) : null}
               </span>
             </button>
           </li>
@@ -974,6 +1007,7 @@ function WaitingRows({
   onFlagChanged,
   onDismiss,
   undoDismissal = null,
+  labelsBlocking = true,
 }: {
   readonly rows: ReadonlyArray<WaitingToolRow>;
   readonly openKey: string | null;
@@ -988,6 +1022,8 @@ function WaitingRows({
   readonly onDismiss?: (row: DetailRow, questionId: string, snoozed?: boolean) => () => void;
   /** Stands above the row `beforeKey` names, or last once that row has gone. */
   readonly undoDismissal?: { readonly beforeKey: string | null; readonly line: ReactNode } | null;
+  /** False while every row blocks its thread. */
+  readonly labelsBlocking?: boolean;
 }) {
   const undoAbove = rows.find((row) => row.key === undoDismissal?.beforeKey)?.key;
   return (
@@ -1003,6 +1039,7 @@ function WaitingRows({
             place={places(row)}
             turns={turnAgeOf(turnAges, row.thread, row.since)}
             setAside={setAside}
+            labelsBlocking={labelsBlocking}
           />
           {row.key === openKey ? (
             <WaitingRowDetail
@@ -1068,6 +1105,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
   place,
   turns,
   setAside,
+  labelsBlocking,
 }: {
   readonly row: WaitingToolRow;
   readonly open: boolean;
@@ -1075,12 +1113,14 @@ const WaitingRowLine = memo(function WaitingRowLine({
   /** How many of the user's turns ago `since` was, or null while unknown. */
   readonly turns: number | null;
   readonly setAside: boolean;
+  readonly labelsBlocking: boolean;
 }) {
   const answer = useRowAnswer(row);
   const status = answer?.status ?? null;
   const Icon = status === null ? TAB_ICON[row.tab] : CircleCheckIcon;
   // An answered question no longer waits for the user, so nothing on its row is amber.
   const blocksThread = row.blocksThread && status === null;
+  const showsBlocking = blocksThread && labelsBlocking;
   // An open row stands right above its card, which says the same.
   const badge = open ? null : status;
   const answerText = open ? "" : (answer?.text ?? "");
@@ -1136,7 +1176,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
           separated={row.since !== null}
           className="hidden @min-[400px]/side-tool:inline"
         />
-        {blocksThread ? (
+        {showsBlocking ? (
           <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
         ) : null}
         {badge === null ? null : (
@@ -1173,7 +1213,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
           <span
             className={cn(
               "min-w-0 truncate",
-              (blocksThread || badge !== null) && "hidden @min-[400px]/side-tool:inline",
+              (showsBlocking || badge !== null) && "hidden @min-[400px]/side-tool:inline",
             )}
           >
             · {place}
@@ -1197,7 +1237,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
             className="ml-auto shrink-0 @min-[400px]/side-tool:hidden"
           />
         )}
-        {blocksThread ? (
+        {showsBlocking ? (
           <BlocksThread
             className={cn(turns === null && "ml-auto", "@min-[400px]/side-tool:hidden")}
           />
@@ -1301,6 +1341,12 @@ interface Dismissal {
 
 interface HeldKey {
   readonly text: string;
+  /** When it was pressed, on the clock of the key events. */
+  readonly pressedAt: number;
+  /** How long after it a letter still makes a word of the two. */
+  readonly ms: number;
+  /** That long has passed here, though a letter pressed in time can still be on its way. */
+  over?: true;
   readonly timer: ReturnType<typeof setTimeout>;
   /** Ends what the key did, as it was the first letter of a word. */
   readonly takeBack?: () => void;

@@ -695,6 +695,10 @@
       "types": "./src/channelMute.ts",
       "import": "./src/channelMute.ts"
     },
+    "./channelNotify": {
+      "types": "./src/channelNotify.ts",
+      "import": "./src/channelNotify.ts"
+    },
     "./channelFlow": {
       "types": "./src/channelFlow.ts",
       "import": "./src/channelFlow.ts"

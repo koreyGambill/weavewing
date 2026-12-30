@@ -36,6 +36,7 @@ import * as ProviderSwitchConsent from "../ProviderSwitchConsent.ts";
 import { projectThreadProjectionForWire } from "../WireProjection.ts";
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { unattributed } from "../../profiles/wordsOf.testkit.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
 
 const RESTART_THREAD_ID = ThreadId.make("thread:switch-restart");
@@ -141,7 +142,7 @@ const program = Effect.gen(function* () {
           creationSource: "web",
         });
         for (const run of [1, 2, 3, 4, 5, 6]) {
-          yield* orchestrator.dispatch(send(`Request ${run}`));
+          yield* orchestrator.dispatch(unattributed(send(`Request ${run}`)));
           yield* settle;
         }
         return {};
@@ -246,12 +247,14 @@ const program = Effect.gen(function* () {
           const before = yield* orchestrator.getThreadProjection(RESTART_THREAD_ID);
           const refused = before.runs.at(-1)!;
           const continued = yield* orchestrator
-            .dispatch({
-              ...send("Switch 1"),
-              commandId: CommandId.make(`switch-restart-continue:${process.pid}`),
-              messageId: MessageId.make(`switch-restart-continue:${process.pid}`),
-              manualContinuationOfRunId: refused.id,
-            })
+            .dispatch(
+              unattributed({
+                ...send("Switch 1"),
+                commandId: CommandId.make(`switch-restart-continue:${process.pid}`),
+                messageId: MessageId.make(`switch-restart-continue:${process.pid}`),
+                manualContinuationOfRunId: refused.id,
+              }),
+            )
             .pipe(Effect.exit);
           if (continued._tag === "Failure") return { codexTurns: [], continueRefused: true };
         }

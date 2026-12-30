@@ -34,9 +34,12 @@ import * as ThreadManagement from "../ThreadManagementService.ts";
 import { opensWeaveData } from "../weaveDataFolders.ts";
 import { goalLookPrompt } from "./goalLookPrompt.ts";
 import { goalLookCommandId, goalLookMessageId, goalLookThreadId } from "./goalLookThread.ts";
+import { groupHome } from "../../profiles/homes.ts";
 import { GroupService } from "./GroupService.ts";
 import { claimCheckingNews, readOwedCheckingNews } from "./GroupStore.ts";
+import { whileUnmoved } from "../../profiles/moves.ts";
 import { checkingClock, plainLine, planLook, type CheckingNews } from "./keepChecking.ts";
+import { actingFor, theServer } from "../../profiles/callerHome.ts";
 
 const CODEX = ProviderDriverKind.make("codex");
 /** How often a watched goal is asked whether a look is due. Nothing runs while none is watched. */
@@ -250,7 +253,8 @@ const make = Effect.gen(function* () {
   });
 
   /** Every id comes from the look, so a second start finds the first one's receipts. */
-  const startLook = Effect.fn("GoalLookRunner.startLook")(function* (
+  const startLookAt = Effect.fn("GoalLookRunner.startLook")(function* (
+    begunAt: number,
     { goalId, projectId, watch }: Watched,
     look: GoalPendingLook,
   ) {
@@ -259,11 +263,13 @@ const make = Effect.gen(function* () {
     const results = yield* resultsPath(watch);
     const logs = yield* logPaths;
     const threadId = goalLookThreadId(look.id);
+    const homeProfileId = yield* groupHome(sql, goalId);
     yield* threads.dispatch({
       type: "thread.create",
       commandId: goalLookCommandId(look.id, "create"),
       threadId,
       projectId,
+      ...(homeProfileId === undefined ? {} : { homeProfileId }),
       title: `A look at “${watch.goalName ?? watch.promise}”`.slice(0, 200),
       modelSelection,
       runtimeMode: "approval-required",
@@ -295,8 +301,12 @@ const make = Effect.gen(function* () {
       createdBy: "system",
       creationSource: "server",
       dispatchMode: { type: "start_immediately" },
+      // The goal can have moved since its look got a thread, which then may not read it.
+      wordsOf: { by: "goal look", homeProfileId, begunAt },
     });
   });
+  const startLook = (goal: Watched, look: GoalPendingLook) =>
+    whileUnmoved(sql)((begunAt) => startLookAt(begunAt, goal, look));
 
   const checkGoal = Effect.fn("GoalLookRunner.checkGoal")(function* (
     goal: Watched,
@@ -441,6 +451,7 @@ const make = Effect.gen(function* () {
       Effect.logWarning("Could not check finished goals", { cause }).pipe(Effect.as(TICK_MS)),
     ),
     Effect.withSpan("GoalLookRunner.sweep"),
+    actingFor(theServer("starts the looks at the finished goals of every profile")),
   );
 
   const start: GoalLookRunner["Service"]["start"] = Effect.fn("GoalLookRunner.start")(function* () {

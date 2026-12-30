@@ -1004,7 +1004,7 @@ it.effect("deleting a project through MCP also discards its clone record", () =>
           delete: (input) => Effect.succeed(deletedProject(input.projectId)),
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          hasFeedListener: () => Effect.succeed(false),
+          keepsProject: () => Effect.succeed(null),
         }),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({
           discard: (projectId) => Effect.sync(() => void discarded.push(projectId)),
@@ -1044,7 +1044,7 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
             }),
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          hasFeedListener: () => Effect.succeed(false),
+          keepsProject: () => Effect.succeed(null),
         }),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ discard: () => Effect.void }),
       ),
@@ -1080,7 +1080,8 @@ it.effect("an agent cannot delete a project whose thread listens to a feed, even
           isScratchProject: () => Effect.succeed(false),
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-          hasFeedListener: (projectId) => Effect.succeed(projectId === harness.projectId),
+          keepsProject: (projectId) =>
+            Effect.succeed(projectId === harness.projectId ? "listens" : null),
         }),
         Layer.mock(Project.ProjectService)({
           delete: (input) =>

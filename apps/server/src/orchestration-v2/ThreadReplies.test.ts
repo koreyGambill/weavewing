@@ -2,7 +2,6 @@ import {
   EnvironmentId,
   MessageId,
   OrchestratorMcpFailure,
-  type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -29,6 +28,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ActsFor } from "../profiles/callerHome.ts";
+import type { DispatchedCommand } from "../profiles/wordsOf.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -40,7 +41,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadReplies from "./ThreadReplies.ts";
 
-type Dispatch = Extract<OrchestrationV2Command, { type: "message.dispatch" }>;
+type Dispatch = Extract<DispatchedCommand, { type: "message.dispatch" }>;
 
 const sender = ThreadId.make("thread:replies:sender");
 const target = ThreadId.make("thread:replies:target");
@@ -81,6 +82,8 @@ interface World {
   deliveryLimit?: { readonly modes: unknown };
   /** The target thread's runs, where a reply reads them. */
   runs?: readonly OrchestrationV2Run[];
+  /** Runs instead of the first dispatch, which then fails. */
+  refuseFirst?: (command: Dispatch) => Effect.Effect<void>;
   /** Replaces the wait for an undelivered steer. */
   awaitSteer?: Effect.Effect<void>;
 }
@@ -173,6 +176,12 @@ const threadsFor = (
       ),
     dispatch: (command) =>
       Effect.gen(function* () {
+        const refuse = world.refuseFirst;
+        if (refuse !== undefined) {
+          delete world.refuseFirst;
+          yield* refuse(command as Dispatch);
+          return yield* new Orchestrator.OrchestratorProjectionError({ threadId: sender });
+        }
         if (world.crashAfterReplyCommit !== undefined) {
           yield* sql`INSERT INTO test_reply_deliveries (message_id) VALUES (${(command as Dispatch).messageId}) ON CONFLICT DO NOTHING`.pipe(
             Effect.orDie,
@@ -235,7 +244,75 @@ const admit = Effect.gen(function* () {
   `;
 });
 
+const twoProfiles = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+    ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+});
+
+/** The stored home of a thread. The rest of the row is what the table asks for. */
+const storeHome = Effect.fn("test.storeHome")(function* (threadId: ThreadId, home: string | null) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO orchestration_v2_projection_threads
+    (thread_id, project_id, title, default_provider, provider_instance_id, runtime_mode,
+      interaction_mode, created_at, updated_at, payload_json)
+    VALUES (${threadId}, ${projectId}, 'Thread', 'codex', 'codex', 'full-access', 'default',
+      '2026-11-07', '2026-11-07', json_object('homeProfileId', ${home}))`;
+});
+
 describe("ThreadReplies", () => {
+  it.effect("tells the asker only that no reply comes once a move put a wall between them", () =>
+    Effect.gen(function* () {
+      yield* twoProfiles;
+      yield* storeHome(sender, null);
+      yield* storeHome(target, "personal");
+      yield* admit;
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "completed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+        answerText: "The private answer",
+      };
+      const sent = yield* serve(world, (replies, delivered) =>
+        replies.followCommitted(request.messageId).pipe(Effect.andThen(Deferred.await(delivered))),
+      );
+      expect(sent.threadId).toBe(sender);
+      expect(sent.text).toContain("No reply will come");
+      const crossed = JSON.stringify(sent);
+      expect(crossed).not.toContain("The private answer");
+      expect(crossed).not.toContain("Builder");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("sends no words that a move overtook while they were written", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* twoProfiles;
+      yield* storeHome(sender, null);
+      yield* storeHome(target, null);
+      yield* admit;
+      const begunAt: Array<unknown> = [];
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "completed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+        answerText: "The private answer",
+        // The write itself refuses, as the store does once the asked thread has moved.
+        refuseFirst: Effect.fnUntraced(function* (command) {
+          begunAt.push(command.wordsOf);
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET payload_json = '{"homeProfileId":"personal"}' WHERE thread_id = ${target}`;
+        }, Effect.orDie),
+      };
+      const sent = yield* serve(world, (replies, delivered) =>
+        replies.followCommitted(request.messageId).pipe(Effect.andThen(Deferred.await(delivered))),
+      );
+      expect(begunAt).toEqual([{ by: "thread reply", begunAt: 0 }]);
+      expect(sent.text).toContain("No reply will come");
+      expect(JSON.stringify(sent)).not.toContain("The private answer");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
   it.effect.each([
     ...[false, true].flatMap((remote) =>
       (
@@ -469,6 +546,48 @@ describe("ThreadReplies", () => {
       );
       expect(accepted.size).toBe(1);
       expect(yield* sql`SELECT message_id FROM test_reply_deliveries`).toHaveLength(1);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("brings no answer of a linked computer to a thread that moved to another profile", () =>
+    Effect.gen(function* () {
+      yield* twoProfiles;
+      yield* storeHome(sender, "personal");
+      const acting: Array<unknown> = [];
+      const world: World = {
+        waits: [],
+        messageRunId: RunId.make("run:remote"),
+        targetDeleted: false,
+        // The link refuses whoever does not belong to the first profile.
+        peerCall: ((call) =>
+          Effect.gen(function* () {
+            acting.push(yield* ActsFor);
+            if (call.tool === "weave_thread_send")
+              return {
+                threadId: target,
+                messageId: request.messageId,
+                runId: RunId.make("run:remote"),
+                status: "running",
+                delivery: "started",
+              };
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Linked computers can't be reached from this profile.",
+            });
+          })) as PeerMcpClient.PeerMcpClient["Service"]["call"],
+      };
+      const sent = yield* serve(world, (replies, delivered) =>
+        replies
+          .sendRemote({
+            senderThreadId: sender,
+            environmentId: EnvironmentId.make("environment:remote"),
+            limits: { runtimeMode: "approval-required", interactionMode: "plan" },
+            input: { threadId: target, message: "do it", clientRequestId: "fwd:moved" },
+          })
+          .pipe(Effect.andThen(Deferred.await(delivered))),
+      );
+      expect(acting.at(-1)).toEqual({ threadId: sender });
+      expect(sent.text).toContain("Unable to receive its reply");
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 

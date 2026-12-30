@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@weave/contracts";
+import type { ProfileView } from "../../profiles/profiles.logic";
+import { EnvironmentId, ProfileId, ProjectId, ThreadId } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -54,6 +55,7 @@ function listed(
   routeDraftId: string | null,
   previous: FrozenRouteDraftRow = { routeDraftId: null, row: null },
   environmentScope: ReadonlySet<string> | null = null,
+  inProfile: ProfileView = { profiles: [], open: null },
 ) {
   const frozen = needsRouteDraftCapture(previous, routeDraftId, sessions)
     ? captureRouteDraftRow(routeDraftId, sessions, composers)
@@ -67,6 +69,7 @@ function listed(
       frozen,
       scopedProjectKeys: null,
       environmentScope,
+      inProfile,
     }).map((row) => row.draftId as string),
   };
 }
@@ -110,8 +113,30 @@ describe("sidebar draft rows", () => {
         isOpen: false,
         scopedProjectKeys: null,
         environmentScope: onEnv,
+        inProfile: { profiles: [], open: null },
       }),
     ).toBe(false);
+  });
+
+  it("lists a draft only in the profile it was started in", () => {
+    const profile = (id: string, first: boolean) => ({
+      id: ProfileId.make(id),
+      name: id,
+      symbol: "home",
+      color: "sky",
+      first,
+    });
+    const profiles = [profile("work", true), profile("personal", false)];
+    const sessions = {
+      a: session("a", "2026-01-01"),
+      b: { ...session("b", "2026-01-02"), homeProfileId: ProfileId.make("personal") },
+    };
+    const typed = { a: composer("fix the build"), b: composer("book the train") };
+    const inside = (index: number) =>
+      listed(sessions, typed, null, undefined, null, { profiles, open: profiles[index]! }).ids;
+    expect(inside(0)).toEqual(["a"]);
+    expect(inside(1)).toEqual(["b"]);
+    expect(listed(sessions, typed, null).ids).toEqual(["b", "a"]);
   });
 
   it("keeps a sent draft out and does not recapture it", () => {

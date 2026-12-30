@@ -24,6 +24,7 @@ import { makeFirstEnds } from "../orchestration-v2/firstEnds.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
@@ -221,7 +222,9 @@ const make = Effect.gen(function* () {
     const active =
       held.length > 0 ? held.every((hold) => hold.environmentStatus === "active") : catalogActive;
     const bindings = active
-      ? yield* projections.listDevelopmentEnvironmentHoldBindings({ xwingEnvironmentId: id })
+      ? yield* projections
+          .listDevelopmentEnvironmentHoldBindings({ xwingEnvironmentId: id })
+          .pipe(actingFor(theServer("every thread's environment is kept from cleanup")))
       : [];
     let wanted = new Set(bindings.map((binding) => holdKey(binding.threadId)));
     // Registering before releasing keeps a thread whose launch key gives way to its own key held.

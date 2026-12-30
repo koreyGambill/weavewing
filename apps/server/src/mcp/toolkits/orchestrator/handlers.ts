@@ -6,7 +6,7 @@ import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { readCaller, requireFirstProfile } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
@@ -287,6 +287,7 @@ const handlers = {
   // environment setting: full access, and never for linked work.
   weave_environment_link: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
+      yield* requireFirstProfile();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const requests = yield* PeerLinkRequests.PeerLinkRequests;
       return yield* requests.request(scope, input);
@@ -294,6 +295,7 @@ const handlers = {
   ),
   weave_environment_unlink: McpToolAccess.writesEnvironment(({ environmentId }) =>
     Effect.gen(function* () {
+      yield* requireFirstProfile();
       const links = yield* PeerLinks.PeerLinks;
       const removed = yield* links
         .unlink(environmentId)
