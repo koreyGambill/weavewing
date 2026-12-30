@@ -106,7 +106,7 @@ function EnvironmentRuns(props: {
                   sidebar.show("automations");
                 }}
               >
-                <span className="w-16 shrink-0 text-muted-foreground tabular-nums">
+                <span className="w-20 shrink-0 text-muted-foreground tabular-nums">
                   {entry.kind === "at" ? TIME.format(entry.at) : intervalLabel(entry.everyMs)}
                 </span>
                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">
