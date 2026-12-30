@@ -52,6 +52,7 @@ import {
   CodexSettings,
   defaultInstanceIdForDriver,
   isOrchestrationV2WorkActive,
+  isRuntimeModeAbove,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
@@ -2647,6 +2648,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         /** What the user allowed each native thread; a Codex helper is a native thread of its own. */
         const standingApprovals = makeStandingApprovals();
         const leadByNativeThread = new Map<string, string>();
+        /**
+         * The widest access level of each native thread's turns since it was loaded. A subagent, or a
+         * command that outlives a stopped turn, keeps the level it started with until Codex archives
+         * the lead.
+         */
+        const widestModeByThread = new Map<string, RuntimeMode>();
+        /** Subagents from before a restart that were given new work, each with the thread that did. */
+        const earlierSubagentsAtWork = new Map<string, string>();
         const endStandingApprovalsOnModeChange = (context: ActiveCodexTurnContext) => {
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
           const { owner } = approvalOwnerCodexTurn(context);
@@ -6077,6 +6086,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             // Child lifecycle notifications outlive the parent's turn context.
             if (payload.item.type === "subAgentActivity" && payload.item.kind !== "started") {
+              const { agentThreadId, kind } = payload.item;
+              if (kind !== "interacted") earlierSubagentsAtWork.delete(agentThreadId);
+              else if (!(yield* Ref.get(subagentThreads)).has(agentThreadId))
+                earlierSubagentsAtWork.set(agentThreadId, payload.threadId);
               yield* registerSubagentActivity({ item: payload.item });
               return;
             }
@@ -7939,6 +7952,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("turn/completed", (payload) =>
           Effect.gen(function* () {
+            earlierSubagentsAtWork.delete(payload.threadId);
             const calls = computerUseCallEnds.get(payload.threadId);
             for (const key of calls?.keys() ?? []) {
               if (key.startsWith(`${payload.turn.id}\u0000`)) calls?.delete(key);
@@ -8474,6 +8488,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(yield* Ref.get(settledTurns)),
               ...(yield* Ref.get(activeTurns)),
             ]);
+            const { runtimeMode } = turnInput.runtimePolicy;
+            const widest = widestModeByThread.get(threadId);
+            if (widest === undefined || isRuntimeModeAbove(runtimeMode, widest))
+              widestModeByThread.set(threadId, runtimeMode);
             const started = yield* client.request("turn/start", turnStartParams);
             const onContextPrepared = turnInput.onContextPrepared;
             if (onContextPrepared) {
@@ -9079,7 +9097,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             return false;
           }),
           // Untraced: the run's event stream calls this once per provider event.
-          hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
+          hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread, options) {
             const contexts = [
               ...(yield* Ref.get(activeTurns)).values(),
               ...(yield* Ref.get(settledTurns)).values(),
@@ -9090,15 +9108,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             for (const context of contexts) {
               if (!roots.some((root) => context === root || isDescendantCodexTurn(context, root)))
                 continue;
+              const active = (yield* Ref.get(activeTurns)).has(context.nativeTurnId);
+              if (context.subagent !== null && active) return true;
+              if (options?.exceptRunningTurn === true && active) continue;
               if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
-              if (
-                context.subagent !== null &&
-                (yield* Ref.get(activeTurns)).has(context.nativeTurnId)
-              )
-                return true;
             }
-            return false;
+            const nativeId = providerThread.nativeThreadRef?.nativeId;
+            return (
+              options?.includeSubagents === true &&
+              nativeId != null &&
+              [...earlierSubagentsAtWork.values()].includes(nativeId)
+            );
           }),
+          workKeepsAccessLevel: true,
+          holdsWiderAccess: (providerThread, runtimePolicy) => {
+            const nativeId = providerThread.nativeThreadRef?.nativeId;
+            const widest = nativeId == null ? undefined : widestModeByThread.get(nativeId);
+            return widest !== undefined && isRuntimeModeAbove(widest, runtimePolicy.runtimeMode);
+          },
           ensureThread: (threadInput) => ensureThread(threadInput, false),
           prepareDetachedHandoffThread: (threadInput) => ensureThread(threadInput, true),
           resumeThread: Effect.fn("CodexAdapterV2.resumeThread")(
@@ -9373,6 +9400,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
+                widestModeByThread.delete(nativeThreadId);
               } else {
                 // A resume may already wait on the pending entry; replacing it would strand that wait.
                 const closing =

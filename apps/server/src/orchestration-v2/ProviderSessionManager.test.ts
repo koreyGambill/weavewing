@@ -20,6 +20,7 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   RunId,
+  type RuntimeMode,
   ThreadId,
   TurnItemId,
   GroupId,
@@ -491,6 +492,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly threadCompactionChanged?: ProviderAdapter.ProviderAdapterV2SessionRuntime["threadCompactionChanged"];
+    readonly holdsWiderAccess?: ProviderAdapter.ProviderAdapterV2SessionRuntime["holdsWiderAccess"];
     readonly openedCompactionSettings?: (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<string>;
@@ -629,6 +631,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             : {
                 threadCompactionChanged: options.threadCompactionChanged,
               }),
+          ...(options.holdsWiderAccess === undefined
+            ? {}
+            : { holdsWiderAccess: options.holdsWiderAccess }),
           ensureThread: () => unimplemented("ensureThread unused in test"),
           resumeThread: (threadInput) =>
             Ref.update(state, (current) => ({
@@ -700,6 +705,7 @@ function layerTest(input: {
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly threadCompactionChanged?: ProviderAdapter.ProviderAdapterV2SessionRuntime["threadCompactionChanged"];
+  readonly holdsWiderAccess?: ProviderAdapter.ProviderAdapterV2SessionRuntime["holdsWiderAccess"];
   readonly openedCompactionSettings?: (
     input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
   ) => Effect.Effect<string>;
@@ -765,6 +771,7 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
+      ...(input.holdsWiderAccess === undefined ? {} : { holdsWiderAccess: input.holdsWiderAccess }),
       ...(input.backgroundTasksEndWithProcess === undefined
         ? {}
         : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
@@ -6517,6 +6524,91 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("archives a thread that holds wider access before it resumes, or refuses to resume", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pending = yield* Ref.make(true);
+    const archiveFails = yield* Ref.make(true);
+    const unloads = yield* Queue.unbounded<string>();
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-wider-access-a");
+      const sibling = ThreadId.make("thread-wider-access-b");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
+        ],
+      });
+      const open = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const runtime = yield* manager.open(open);
+      yield* manager.open({ ...open, threadId: sibling });
+      const resume = (id: ThreadId, runtimeMode: RuntimeMode) =>
+        runtime.resumeThread({
+          threadId: id,
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId: id,
+            providerSessionId,
+            now,
+            nativeThreadId: `native-${id}`,
+          }),
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, runtimeMode },
+        });
+      yield* resume(threadId, "full-access");
+      yield* resume(sibling, "full-access");
+
+      const busy = yield* Effect.flip(resume(threadId, "approval-required"));
+      assert.equal(busy._tag, "ProviderAdapterThreadInUseError");
+      assert.include(busy.message, "previous access level");
+      assert.equal(yield* Queue.size(unloads), 0);
+
+      yield* Ref.set(pending, false);
+      const failed = yield* Effect.flip(resume(threadId, "approval-required"));
+      assert.equal(failed._tag, "ProviderAdapterThreadInUseError");
+      assert.equal((yield* Ref.get(state)).resumeCount, 2);
+
+      yield* Ref.set(archiveFails, false);
+      yield* resume(threadId, "approval-required");
+      assert.deepEqual(yield* Queue.takeAll(unloads), [
+        `archive:native-${threadId}`,
+        `archive:native-${threadId}`,
+      ]);
+      assert.equal((yield* Ref.get(state)).resumeCount, 3);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60 * 60_000,
+          unloads,
+          hasPendingBackgroundWorkForThread: Ref.get(pending),
+          holdsWiderAccess: (_thread, policy) => policy.runtimeMode !== "full-access",
+          archive: Ref.get(archiveFails).pipe(
+            Effect.flatMap((fails) =>
+              fails
+                ? Effect.fail(
+                    new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver: CODEX_DRIVER,
+                      detail: "archive failed",
+                    }),
+                  )
+                : Effect.void,
+            ),
+          ),
+        }),
+      ),
+    );
+  }),
 );
 
 it.effect("reuses matching Claude compaction keys and defers a changed key while pending", () =>

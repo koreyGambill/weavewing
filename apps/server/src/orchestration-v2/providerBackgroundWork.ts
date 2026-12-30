@@ -14,12 +14,15 @@ export const providerSessionHasBackgroundWork = Effect.fn("providerSessionHasBac
     providerSessions: ProviderSessionManagerV2["Service"],
     session: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    /** Asks only about work that would keep a wider access level after a stricter one is set. */
+    onlyIfKeepsAccessLevel = false,
   ) {
     const live = yield* providerSessions
       .get(session.id)
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(live)) return false;
     const runtime = live.value;
+    if (onlyIfKeepsAccessLevel && runtime.workKeepsAccessLevel !== true) return false;
     const probes =
       !session.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
       runtime.hasPendingBackgroundWork !== undefined
@@ -27,7 +30,14 @@ export const providerSessionHasBackgroundWork = Effect.fn("providerSessionHasBac
         : providerThreads.flatMap((providerThread) =>
             providerThread.providerSessionId === session.id &&
             runtime.hasPendingBackgroundWorkForThread !== undefined
-              ? [runtime.hasPendingBackgroundWorkForThread(providerThread)]
+              ? [
+                  runtime.hasPendingBackgroundWorkForThread(
+                    providerThread,
+                    onlyIfKeepsAccessLevel
+                      ? { includeSubagents: true, exceptRunningTurn: true }
+                      : undefined,
+                  ),
+                ]
               : [],
           );
     for (const probe of probes) {

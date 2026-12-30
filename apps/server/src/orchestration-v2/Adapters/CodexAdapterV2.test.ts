@@ -8420,6 +8420,69 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect.each(["runs", "is over"] as const)(
+    "holds wider access until archived, with a command left out only while its turn %s",
+    (turn) =>
+      Effect.gen(function* () {
+        const over = turn === "is over";
+        const commandRuns = yield* Deferred.make<void>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: `codex-wider-access-${over}`,
+            entries: [
+              ...backgroundExecTranscript.entries.slice(0, over ? -1 : -2),
+              {
+                type: "expect_outbound",
+                label: "archive",
+                frame: { id: 4, method: "thread/archive", params: { threadId: BG_NATIVE_THREAD } },
+              },
+              { type: "emit_inbound", label: "archive", frame: { id: 4, result: {} } },
+            ],
+          }),
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === BG_COMMAND_ITEM
+              ? Deferred.succeed(commandRuns, undefined)
+              : Effect.void,
+        );
+        const { runtime, providerThread } = harness;
+        const holds = (runtimeMode: RuntimeMode) =>
+          runtime.holdsWiderAccess!(providerThread, { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode });
+        assert.isFalse(holds("approval-required"));
+        yield* runtime.startTurn({
+          ...makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-codex-wider-access"),
+            text: BG_PROMPT,
+          }),
+          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode: "full-access" },
+        });
+        yield* Deferred.await(commandRuns);
+        if (over) yield* harness.firstTerminal;
+        const pending = runtime.hasPendingBackgroundWorkForThread!;
+        assert.isTrue(yield* pending(providerThread));
+        assert.equal(yield* pending(providerThread, { exceptRunningTurn: true }), over);
+        assert.deepEqual(
+          [holds("full-access"), holds("auto"), holds("approval-required")],
+          [false, true, true],
+        );
+        yield* runtime.unloadThread!({ providerThread, archive: true });
+        assert.isFalse(holds("approval-required"));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   const backgroundStopCases = [true, false, "still_running", "thread_unloaded"] as const;
   const makeBackgroundStopTranscript = (terminated: (typeof backgroundStopCases)[number]) => {
     const stillRunning = terminated === "still_running";
@@ -11318,6 +11381,72 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       rootFinished: entries.slice(rootCompleted - 1, rootCompleted + 1),
     };
   };
+
+  it.effect("counts a subagent from before a restart as work while it has a task", () =>
+    Effect.gen(function* () {
+      const activity = (kind: "interacted" | "completed") =>
+        ({
+          type: "emit_inbound",
+          label: `subagent ${kind}`,
+          frame: {
+            method: "item/completed",
+            params: {
+              item: {
+                type: "subAgentActivity",
+                id: `earlier-subagent-${kind}`,
+                kind,
+                agentThreadId: RESUME_CHILD_THREAD,
+                agentPath: "/root/resume_agent",
+              },
+              threadId: RESUME_NATIVE_THREAD,
+              turnId: RESUME_NATIVE_TURN,
+              completedAtMs: 1782622441000,
+            },
+          },
+        }) satisfies CodexReplay.CodexAppServerReplayEntry;
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-earlier-subagent",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId: RESUME_NATIVE_THREAD,
+              nativeTurnId: RESUME_NATIVE_TURN,
+              prompt: RESUME_PROMPT,
+            }),
+            activity("interacted"),
+            ...lateChildPrefix().rootFinished,
+            { ...activity("completed"), afterMs: 60_000 },
+          ],
+        }),
+      );
+      const works = harness.runtime.hasPendingBackgroundWorkForThread!(harness.providerThread, {
+        includeSubagents: true,
+        exceptRunningTurn: true,
+      });
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-codex-earlier-subagent"),
+          text: RESUME_PROMPT,
+        }),
+      );
+      yield* harness.awaitTerminal(1);
+      assert.isTrue(yield* works);
+      yield* TestClock.adjust("60 seconds");
+      assert.isFalse(yield* works);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   it.effect.each(["starts a turn with other permissions", "is unloaded"] as const)(
     "ends a helper's allowance when its lead %s",

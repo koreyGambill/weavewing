@@ -113,6 +113,14 @@ When Plan mode ends, the thread's own permission mode applies again. That Claude
 and **Auto-accept edits** depends on a setting of Claude Code. A Claude Code too old to have its own check
 (2.1.80, for example) asks in Plan mode with every permission mode.
 
+## Stricter permissions while work continues
+
+A subagent or background command keeps the permissions it started with. While one still runs, Claude and
+Codex threads refuse a stricter permission mode, and Plan mode: wait for the work to finish, or press
+**Stop**, then try again. On Codex you can still choose a wider mode in the meantime; it applies from the
+next turn. Once a stricter mode is set, earlier subagents follow it too when they get new work.
+They keep it when you widen the mode again, so an earlier Codex subagent can still ask.
+
 ## Provider differences
 
 Providers enforce permissions differently. Some read-only actions can proceed in **Supervised**.

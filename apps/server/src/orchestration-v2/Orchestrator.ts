@@ -2412,8 +2412,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+    onlyIfKeepsAccessLevel = false,
   ) {
-    return yield* providerSessionHasBackgroundWork(providerSessions, detaching, providerThreads);
+    return yield* providerSessionHasBackgroundWork(
+      providerSessions,
+      detaching,
+      providerThreads,
+      onlyIfKeepsAccessLevel,
+    );
   });
 
   const checkpointRollbackPending = Effect.fn("Orchestrator.checkpointRollbackPending")(function* (
@@ -6051,9 +6057,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 .map((session) => session.id)
             : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
+    const becomesStricter =
+      (command.type === "thread.runtime-mode.set" &&
+        isRuntimeModeAbove(thread.runtimeMode, command.runtimeMode)) ||
+      (changesPlanMode && command.interactionMode === "plan");
     const liveSessions = (providerContext?.providerSessions ?? []).filter(
       (session) =>
-        detachSessionIds.has(session.id) &&
+        (detachSessionIds.has(session.id) || becomesStricter) &&
         session.status !== "stopped" &&
         session.status !== "error",
     );
@@ -6070,7 +6080,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         })
         .pipe(mapDispatchError(command));
       for (const session of liveSessions) {
-        if (yield* sessionHasBackgroundWork(session, providerThreads)) {
+        if (
+          yield* sessionHasBackgroundWork(
+            session,
+            providerThreads,
+            !detachSessionIds.has(session.id),
+          )
+        ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
