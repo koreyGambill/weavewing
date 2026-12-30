@@ -2312,7 +2312,7 @@ it.effect("Bring back from sibling side chats queues each behind the parent's wo
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 
-const runForkWithFailingNativeSource = (forkFailures: number) => {
+const runForkWithFailingNativeSource = (forkFailures: number, wentOn = false) => {
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
@@ -2484,6 +2484,22 @@ const runForkWithFailingNativeSource = (forkFailures: number) => {
         },
       ],
     });
+    if (wentOn) {
+      const source = yield* orchestrator.getThreadProjection(sourceThreadId);
+      const laterRunId = RunId.make("fork-missing-later-run");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("fork-missing-later-run"),
+            type: "run.created",
+            threadId: sourceThreadId,
+            runId: laterRunId,
+            occurredAt: now,
+            payload: { ...source.runs[0]!, id: laterRunId, ordinal: 2 },
+          },
+        ],
+      });
+    }
     yield* orchestrator.dispatch({
       type: "thread.fork",
       commandId: CommandId.make("fork-missing-fork"),
@@ -2542,6 +2558,15 @@ it.effect("a native fork whose source session is gone starts fresh with the sour
     assert.lengthOf(notices, 1);
     assert.include(notices[0], "Session not found: native-deleted-source");
     assert.notInclude(notices[0], "BearerSyntheticSecret");
+  }),
+);
+
+it.effect("a fork whose source went on takes no native copy when nothing marks where it ends", () =>
+  Effect.gen(function* () {
+    const { projection, turn, forkCalls } = yield* runForkWithFailingNativeSource(0, true);
+    assert.equal(forkCalls, 0);
+    assert.equal(projection.contextTransfers[0]?.status, "resolved_portable");
+    assert.include(JSON.stringify(turn), "FORKED_SOURCE_MARKER");
   }),
 );
 
