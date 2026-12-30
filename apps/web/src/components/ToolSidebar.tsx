@@ -1,4 +1,5 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
+import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { barLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
@@ -314,6 +315,8 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   }, [open, retainedPanel, closing, durationMs]);
   const coversContent = maximized && isWide && open && !dragging;
   const beside = isWide && open && !floating && !maximized;
+  // The drop-down reaches up to the panel, so then the label joins the controls above it.
+  const labelBeside = useDropdownTerminalStore((state) => !state.open) && beside;
   const takesRoom =
     useToolSidebarStore((state) => state.takesRoom) && isWide && open && !floating && !maximized;
   const shownStripWidth = stripExpanded ? EXPANDED_STRIP_WIDTH_PX : STRIP_WIDTH_PX;
@@ -462,7 +465,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           </WorkspaceTitlebarHost>
         </WorkspaceContentVisible>
       </div>
-      {beside ? (
+      {labelBeside ? (
         <div
           ref={barLabelPlace}
           data-incident-label-beside
@@ -478,7 +481,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           mobileSidebarSheetMounted && "hidden",
         )}
       >
-        {beside ? null : (
+        {labelBeside ? null : (
           <div ref={coversContent ? overPanelLabelPlace : barLabelPlace} className="contents" />
         )}
         <Tooltip>

@@ -19,6 +19,10 @@ the last focused control in each area. In Settings,
 dialogs and form popups retain focus; a thread context menu closes when an area command
 moves focus away.
 
+While an [urgent alert](./thread-sidebar.md#feed) shows, `F6` leads from an open window to the
+alert first, and the next press goes on from where you were. A dialog that asks you to confirm
+something blocks this key like every other shortcut.
+
 In a browser, plain `F6` may move to the browser's own toolbar. Use `mod+F6` and
 `mod+Shift+F6` instead (`mod` is Command on macOS and Ctrl elsewhere). **Focus Next
 Workspace Area** and **Focus Previous Workspace Area** are also in the command palette and

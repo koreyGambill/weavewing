@@ -5,10 +5,22 @@ import { createPortal, flushSync } from "react-dom";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+import { dispatchCommandPalette } from "../../commandPaletteStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { channelsAtom, incidentWorkersAtom } from "../../state/channels";
+import { useToolSidebarStore } from "../../toolSidebarStore";
 import { bindSideAreaCover } from "../sideAreaCover";
+import { getAppModalReturnThreadTarget, useCloseAppModal } from "../sidebar/mainAppLocation";
+import {
+  focusInWindow,
+  goBackFromAlert,
+  keepFocusInWindow,
+  leaveAlert,
+  shownAlert,
+  windowStays,
+} from "./alertFocus";
 import { openChannels } from "./channelNavigation";
 import { IncidentAnnouncer, IncidentBanner, IncidentLabel } from "./IncidentBanner";
 import { useIncidentLabelHost } from "./incidentLabelHost";
@@ -28,6 +40,8 @@ export const useHiddenIncidents = create<{
   /** By incident that is over, when someone was here to see its banner. */
   readonly seenOver: Readonly<Record<string, number>>;
 }>()(persist(() => ({ marks: {}, seenOver: {} }), { name: "weave:hidden-incidents" }));
+
+const COVERING_APP_MODAL = '[data-slot="dialog-backdrop"][data-open] ~ * [data-app-modal]';
 
 /** How long the banner keeps its place under a pointer that no longer moves. */
 const HELD_MS = 5000;
@@ -124,7 +138,6 @@ export function IncidentHost() {
   const leftOut = incidentsLeftOut(channels);
   const others = open.filter((incident) => incident !== shown).length + leftOut;
   const away = shown === null ? open[0] : undefined;
-  const labelRef = useRef<HTMLButtonElement>(null);
   const shrink = () => {
     if (shown === null) return;
     setBroughtBack(null);
@@ -132,38 +145,62 @@ export function IncidentHost() {
     putAway(shown, standing, now);
   };
   const shrinkByKeyboard = () => {
+    const back = goBackFromAlert();
     flushSync(shrink);
-    (labelRef.current ?? document.querySelector<HTMLElement>("[data-incident-size]"))?.focus();
+    if (!back) shownAlert()?.focus();
   };
   useSeenElsewhere(shown && `${shown.view.id} ${shown.view.state} ${shown.loudMark}`, shrink);
   const labelHost = useIncidentLabelHost();
+  const closeAppModal = useCloseAppModal();
+  const openFeed = (postId: number | null) => {
+    if (shown === null) return;
+    shrink();
+    openChannels(shown.channelKey, null, null, postId);
+    // The feed opens in the page, behind them.
+    if (windowStays()) return;
+    dispatchCommandPalette({ _tag: "SetOpen", open: false });
+    if (!document.querySelector(COVERING_APP_MODAL)) return;
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    // Arriving at another thread closes the panel unless it was opened for that thread.
+    const back = getAppModalReturnThreadTarget();
+    if (back?.kind === "server")
+      useToolSidebarStore
+        .getState()
+        .dispatch({ type: "show", view: "inbox", thread: back.threadRef, arriving: true });
+    void closeAppModal();
+  };
   const label = away ? (
     <IncidentLabel
       incident={away.view}
       count={open.length + leftOut}
       urgent={open.every(({ view }) => view.color === "red")}
-      buttonRef={labelRef}
       onShow={() => {
         flushSync(() => setBroughtBack(away.view.id));
-        document.querySelector<HTMLElement>("[data-incident-size]")?.focus();
+        if (!focusInWindow()) shownAlert()?.focus();
       }}
     />
   ) : null;
   return (
     <>
       <IncidentAnnouncer incident={shown?.view ?? null} others={others} />
-      {labelHost ? (
-        createPortal(label, labelHost)
-      ) : (
-        <div className="pointer-events-none fixed top-(--workspace-controls-top) right-(--workspace-tools-controls-right) z-50 flex h-(--workspace-topbar-height) items-center">
-          {label}
-        </div>
-      )}
+      {labelHost ? createPortal(label, labelHost) : null}
+      <div
+        // Not hidden from a screen reader while a window is open, like the banner below.
+        aria-live="off"
+        className={cn(
+          "pointer-events-none fixed inset-x-0 top-(--workspace-controls-top) z-[125] flex h-(--workspace-topbar-height) items-center justify-center sm:left-auto sm:right-(--workspace-tools-controls-right)",
+          labelHost && "incident-label-above-window",
+        )}
+      >
+        {label}
+      </div>
       {shown ? (
         <div
           ref={reserveRow}
+          aria-live="off"
+          onMouseDown={keepFocusInWindow}
           onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
+            if (event.key !== "Escape") return leaveAlert(event);
             event.preventDefault();
             event.stopPropagation();
             shrinkByKeyboard();
@@ -175,21 +212,15 @@ export function IncidentHost() {
           }
           onBlur={() => setFocused(null)}
           // Beside a docked side panel, unless that leaves less than 30rem.
-          className="pointer-events-none fixed left-0 right-[min(var(--side-area-cover-right,0px),max(0px,(100vw-var(--side-area-cover-right,0px)-30rem)*1000))] top-(--workspace-topbar-height) z-50 flex justify-center px-2 py-2 transition-[opacity,translate] duration-200 motion-reduce:transition-none sm:px-4 starting:-translate-y-2 starting:opacity-0"
+          className="pointer-events-none fixed left-0 right-[min(var(--side-area-cover-right,0px),max(0px,(100vw-var(--side-area-cover-right,0px)-30rem)*1000))] top-(--workspace-topbar-height) z-[125] flex justify-center px-2 py-2 transition-[opacity,translate] duration-200 motion-reduce:transition-none sm:px-4 starting:-translate-y-2 starting:opacity-0"
         >
           <IncidentBanner
             // New controls for each incident, so a key pressed for one never acts on the next.
             key={shown.view.id}
             incident={shown.view}
             others={others}
-            onOpen={() => {
-              shrink();
-              openChannels(shown.channelKey, null, null, shown.postId);
-            }}
-            onShowAll={() => {
-              shrink();
-              openChannels(shown.channelKey);
-            }}
+            onOpen={() => openFeed(shown.postId)}
+            onShowAll={() => openFeed(null)}
             onHide={(byKeyboard) => (byKeyboard ? shrinkByKeyboard() : shrink())}
           />
         </div>

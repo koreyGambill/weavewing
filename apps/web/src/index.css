@@ -2976,6 +2976,13 @@ code {
   box-shadow: var(--shadow-md);
 }
 
+/* The alert's label sits in the title bar, so a second one shows above a window that covers it. */
+body:not(:has([data-slot$="backdrop"][data-open])) .incident-label-above-window {
+  display: none;
+}
+body:has([data-slot$="backdrop"][data-open]) [data-tool-sidebar-layout] [data-incident-label] {
+  visibility: hidden;
+}
 body:has(> [data-dropdown-terminal]:not([inert]))
   :is([data-sidebar-control], [data-workspace-global-controls], [data-dropdown-terminal-toggle]) {
   z-index: 51;

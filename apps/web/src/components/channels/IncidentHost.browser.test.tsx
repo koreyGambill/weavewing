@@ -48,9 +48,13 @@ import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { channelsAtom as mockedChannelsAtom } from "~/state/channels";
+import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { useToolSidebarStore } from "~/toolSidebarStore";
+import { startMainAppLocationTracking } from "../sidebar/mainAppLocation";
+import { moveToAlert } from "./alertFocus";
 import { useChannelSelection } from "./channelNavigation";
 import { channelBellAttention } from "./channelAttention";
 import { IncidentHost, useHiddenIncidents } from "./IncidentHost";
@@ -244,7 +248,7 @@ it("shrinks once the user has had time to see it and types elsewhere, and stays 
   await expect.element(field).toHaveFocus();
 });
 
-it("counts no time while a dialog lies over it", async () => {
+it("counts no time while something lies over it", async () => {
   await using _screen = await mount([], draft);
   using _timers = fakeTimers();
   const field = page.getByRole("textbox", { name: "Draft" });
@@ -252,7 +256,7 @@ it("counts no time while a dialog lies over it", async () => {
   await setEntries([alertsOn("first", [incident("shop")])]);
   const cover = document.body.appendChild(document.createElement("div"));
   using _cover = { [Symbol.dispose]: () => cover.remove() };
-  cover.style.cssText = "position:fixed;inset:0;z-index:60";
+  cover.style.cssText = "position:fixed;inset:0;z-index:200";
   window.addEventListener("keydown", () => cover.remove(), { once: true });
   vi.advanceTimersByTime(60_000);
   await userEvent.keyboard("{Escape}");
@@ -263,6 +267,127 @@ it("counts no time while a dialog lies over it", async () => {
   vi.advanceTimersByTime(2000);
   await userEvent.keyboard("b");
   await expect.element(label()).toBeVisible();
+});
+
+function Windows({ children }: { children: ReactNode }) {
+  return (
+    <Dialog defaultOpen>
+      <DialogPopup>
+        <DialogTitle>Rename</DialogTitle>
+        <input aria-label="Name" />
+        {children}
+      </DialogPopup>
+    </Dialog>
+  );
+}
+/** As the app's own command does, which belongs to the page and is not part of these tests. */
+const leadsToAlert = () =>
+  registerCommands({ "workspace.focusNext": () => moveToAlert() }, { capture: true });
+const dialog = (name = "Rename") => page.getByRole("dialog", { name });
+
+it("comes up over a dialog, which keeps its text, its focus and its Escape", async () => {
+  await using _screen = await mount([], <Windows>{null}</Windows>);
+  const field = page.getByRole("textbox", { name: "Name" });
+  await userEvent.click(field);
+  await userEvent.keyboard("half");
+  await setEntries([alertsOn("first", [incident("shop")])]);
+  // Found by its role, so a screen reader still gets it beside the open dialog.
+  await expect
+    .element(page.getByRole("status").filter({ hasText: /^Urgent alert\. Deploy of shop/ }))
+    .toBeInTheDocument();
+  await expect.element(field).toHaveFocus();
+  // Visible above the dialog, so typing on there shows after a while that it was seen.
+  await vi.waitFor(
+    async () => {
+      await userEvent.keyboard("-");
+      await expect.element(label(), { timeout: 200 }).toBeVisible();
+    },
+    { timeout: 20_000 },
+  );
+  await expect.element(field).toHaveValue(expect.stringMatching(/^half-{3,}$/));
+  await label().click();
+  await expect.element(banner()).toBeVisible();
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  await expect.element(banner()).not.toBeInTheDocument();
+  await userEvent.keyboard("typed");
+  await expect.element(field).toHaveValue(expect.stringMatching(/^half-+typed$/));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog()).not.toBeInTheDocument();
+  await expect.element(label()).toBeVisible();
+});
+
+it("is reached with F6 from a dialog over another, and leads back to the same place", async () => {
+  const inner = (
+    <Dialog defaultOpen>
+      <DialogPopup>
+        <DialogTitle>Sure?</DialogTitle>
+        <input aria-label="Reason" />
+      </DialogPopup>
+    </Dialog>
+  );
+  await using _screen = await mount(
+    [alertsOn("first", [incident("shop")])],
+    <Windows>{inner}</Windows>,
+  );
+  using stack = new DisposableStack();
+  stack.defer(leadsToAlert());
+  const field = page.getByRole("textbox", { name: "Reason" });
+  await userEvent.click(field);
+  await userEvent.keyboard("{F6}");
+  await expect.element(banner()).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(field).toHaveFocus();
+  await userEvent.keyboard("{F6}{Tab}{Tab}");
+  await expect.element(banner().getByRole("button", { name: "Hide banner" })).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(field).toHaveFocus();
+
+  await userEvent.keyboard("{F6}{Escape}");
+  await expect.element(label()).toBeVisible();
+  await expect.element(field).toHaveFocus();
+  await userEvent.keyboard("{F6}");
+  await expect.element(label()).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).toHaveFocus();
+  await expect.element(dialog("Sure?")).toBeVisible();
+});
+
+it("is reached with F6 also once it has been in view for a while", async () => {
+  const terminal = (
+    <div data-dropdown-terminal>
+      <input aria-label="Terminal input" className="fixed bottom-0" />
+    </div>
+  );
+  await using _screen = await mount([], terminal);
+  using stack = new DisposableStack();
+  stack.defer(leadsToAlert());
+  using _timers = fakeTimers();
+  const field = page.getByRole("textbox", { name: "Terminal input" });
+  await userEvent.click(field);
+  await setEntries([alertsOn("first", [incident("shop")])]);
+  await expect.element(banner()).toBeVisible();
+  vi.advanceTimersByTime(3000);
+  await userEvent.keyboard("{F6}");
+  await expect.element(banner()).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(field).toHaveFocus();
+  await expect.element(label()).toBeVisible();
+});
+
+it("says that the feed opens behind a dialog, and leaves the dialog open", async () => {
+  await using _screen = await mount(
+    [alertsOn("first", [incident("shop")])],
+    <Windows>{null}</Windows>,
+  );
+  const field = page.getByRole("textbox", { name: "Name" });
+  await userEvent.fill(field, "half");
+  await banner().getByRole("button", { name: "Opens behind this window" }).click();
+  expect(useChannelSelection.getState().postId).toBe(7);
+  await expect.element(field).toHaveValue("half");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog()).not.toBeInTheDocument();
+  await label().click();
+  await expect.element(banner().getByRole("button", { name: "Open", exact: true })).toBeVisible();
 });
 
 it("shrinks on Escape from inside, and the keyboard brings it back", async () => {
@@ -404,14 +529,7 @@ it("shows the whole name of the thread that stopped on a phone's width", async (
   expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
 });
 
-it.each([
-  { width: 390, height: 844 },
-  { width: 1440, height: 900 },
-])("moves nothing at $width px, and its label covers no control", async (size) => {
-  const { innerWidth, innerHeight } = window;
-  await using stack = new AsyncDisposableStack();
-  stack.defer(() => page.viewport(innerWidth, innerHeight));
-  await page.viewport(size.width, size.height);
+async function mountApp(stack: AsyncDisposableStack) {
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   useHiddenIncidents.setState({ marks: {}, seenOver: {} });
   appAtomRegistry.set(channelsAtom, []);
@@ -427,24 +545,70 @@ it.each([
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
-  const covered = () => {
-    const shown = label().element();
-    const at = shown.getBoundingClientRect();
-    return [...document.querySelectorAll<HTMLElement>("button, a[href], input, [role=tab]")]
-      .filter((control) => {
-        if (shown.contains(control) || !control.checkVisibility({ visibilityProperty: true }))
-          return false;
-        const box = control.getBoundingClientRect();
-        return (
-          box.width > 1 &&
-          box.left < at.right &&
-          box.right > at.left &&
-          box.top < at.bottom &&
-          box.bottom > at.top
-        );
-      })
-      .map((control) => control.ariaLabel ?? control.textContent);
-  };
+  return router;
+}
+
+it("comes up over Settings, which stays until the feed is opened", async () => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1280, 800);
+  const router = await mountApp(stack);
+  // The app starts this with its window, so that Settings leads back to the thread.
+  stack.defer(startMainAppLocationTracking(router));
+  await act(() => router.navigate({ to: "/settings/general" }));
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toBeVisible();
+  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
+  await expect.element(banner()).toBeVisible();
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  // The title bar is behind Settings, so the label has a place above it.
+  await userEvent.keyboard("{Control>}{F6}{/Control}");
+  const reached = () => document.activeElement!;
+  await vi.waitFor(() => expect(reached().matches("[data-incident-label]")).toBe(true));
+  const { left, top } = reached().getBoundingClientRect();
+  expect(reached().contains(document.elementFromPoint(left + 8, top + 8))).toBe(true);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(settings).toBeVisible();
+  await banner().getByRole("button", { name: "Open", exact: true }).click();
+  await expect.element(settings).not.toBeInTheDocument();
+  // Going back to the thread's page would close a side panel that was not opened for it.
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toContain("settings"));
+  await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
+  await expect.element(label()).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
+});
+
+/** The controls of the page that the label lies on. */
+const covered = () => {
+  const shown = label().element();
+  const at = shown.getBoundingClientRect();
+  return [...document.querySelectorAll<HTMLElement>("button, a[href], input, [role=tab]")]
+    .filter((control) => {
+      if (shown.contains(control) || !control.checkVisibility({ visibilityProperty: true }))
+        return false;
+      const box = control.getBoundingClientRect();
+      return (
+        box.width > 1 &&
+        box.left < at.right &&
+        box.right > at.left &&
+        box.top < at.bottom &&
+        box.bottom > at.top
+      );
+    })
+    .map((control) => control.ariaLabel ?? control.textContent);
+};
+
+it.each([
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
+])("moves nothing at $width px, and its label covers no control", async (size) => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(size.width, size.height);
+  await mountApp(stack);
   const tabTop = () =>
     page.getByRole("tab", { name: "Main chat" }).element().getBoundingClientRect().top;
   const before = tabTop();

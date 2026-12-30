@@ -486,6 +486,12 @@ and so does an old one when you are newly needed or the agent on it stops. A pop
 notification come only when the alert opens, when somebody says that you have to do something, or
 when the agent on it fails, and only within the feed's hourly limit.
 
+The banner and its label show above Settings, dialogs, the command palette and the drop-down terminal.
+What you type there goes on undisturbed. Press `F6` to go from an open window to the alert (`mod+F6`
+in a terminal), and `Escape` to go back; in a dialog that asks you to confirm something, use the
+mouse. **Open** closes Settings, Usage or the command palette to show the feed. Another dialog stays
+open, so nothing you typed is lost, and the feed is there once you close it.
+
 Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12
 hours, the next report counts as a new failure: it gets its own post and calls you again. The same
 goes for a failure that comes back after the last one was over. After a week without news such an

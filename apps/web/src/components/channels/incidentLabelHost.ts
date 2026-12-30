@@ -1,5 +1,7 @@
 import { create } from "zustand";
 
+import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
+
 type Place = "overPanel" | "tile" | "bar";
 
 const useHosts = create<Readonly<Record<Place, HTMLElement | null>>>(() => ({
@@ -23,5 +25,8 @@ export const overPanelLabelPlace = place("overPanel");
 export const tileLabelPlace = place("tile");
 export const barLabelPlace = place("bar");
 
-export const useIncidentLabelHost = () =>
-  useHosts(({ overPanel, tile, bar }) => overPanel ?? tile ?? bar);
+export const useIncidentLabelHost = () => {
+  // The drop-down covers the tiles and leaves the window's own controls free.
+  const covered = useDropdownTerminalStore((state) => state.open);
+  return useHosts(({ overPanel, tile, bar }) => overPanel ?? (covered ? bar : tile) ?? bar ?? tile);
+};

@@ -1214,6 +1214,21 @@ it("says what a computer does not offer, and keeps such a tile in its place", as
   expect(tabsIn(ref).join(" ")).toContain("view:throughput");
 });
 
+it("stays open under an urgent alert that is clicked", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  const alert = document.body.appendChild(document.createElement("button"));
+  using _alert = { [Symbol.dispose]: () => alert.remove() };
+  alert.dataset.incidentSize = "large";
+  alert.style.cssText = "position:fixed;bottom:0;right:0;width:40px;height:40px;z-index:125";
+  await userEvent.click(alert);
+  // The key closes it only if the click did not.
+  await pressMod("j");
+  await expect.element(dropdownTerminal()).not.toBeInTheDocument();
+});
+
 it("keeps an open chooser when the last terminal closes, and ends the session from it", async () => {
   using _environment = installFakeEnvironment([]);
   const { local } = setup();

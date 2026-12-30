@@ -37,6 +37,7 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
+import { moveToAlert } from "./channels/alertFocus";
 import { DropdownTerminalButton, DropdownTerminalOverflowItem } from "./DropdownTerminal";
 import { ToolSidebarLayout } from "./ToolSidebar";
 import { WorkspaceStripControlsHost } from "./WorkspaceTitlebar";
@@ -194,7 +195,7 @@ function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
     // Inside a dialog the move is refused, but the key is still consumed.
     event.preventDefault();
     event.stopPropagation();
-    moveWorkspaceFocus(direction);
+    if (!moveToAlert()) moveWorkspaceFocus(direction);
   };
   const disposers = [
     registerCommands(
