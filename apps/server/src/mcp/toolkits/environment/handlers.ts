@@ -339,6 +339,12 @@ export const layer = McpToolAccess.toLayer(
               message: "Calendars are readable only by agents on their own environment.",
             });
           }
+          // The calendars belong to the first profile until each can have its own.
+          if (caller.caller?.homeProfileId !== undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "This thread's profile has no calendars.",
+            });
           const zone = timeZone ?? defaultTimeZone();
           if (!isKnownTimeZone(zone)) return yield* invalid(`Unknown time zone: ${zone}.`);
           const now = yield* Clock.currentTimeMillis;
