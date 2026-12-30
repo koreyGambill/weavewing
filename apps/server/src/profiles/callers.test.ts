@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- it reads the source of the server.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
@@ -245,79 +246,153 @@ it("names every place where the server reads for itself", () => {
 
 /**
  * Queries over what belongs to a profile, outside the stores that declare their methods: how many a
- * file holds, and why no agent sees another profile through them. One more fails here, so that whoever
- * adds it says for whom it reads.
+ * file holds with a hash of their text, and why no agent sees another profile through them. Any change
+ * to one fails here, so that whoever makes it looks at the reason again. Then copy what the test found.
  */
-const OWN_QUERIES: Readonly<Record<string, readonly [number, string]>> = {
-  "background/KeepAwake.ts": [1, "whether anything runs, for the computer to stay awake"],
-  "decisions/scopeOptions.ts": [2, "where a decision can apply; its two stores ask the wall first"],
+const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
+  "background/KeepAwake.ts": [
+    "1 9b11a69a",
+    "whether anything runs, for the computer to stay awake",
+  ],
+  "decisions/scopeOptions.ts": [
+    "2 27ccf592",
+    "where a decision can apply; its two stores ask the wall first",
+  ],
   "developmentEnvironments/DevelopmentEnvironmentCheckouts.ts": [
-    1,
+    "1 9062ee9f",
     "whether a folder is an environment's",
   ],
-  "monitoring/MonitoringRunner.ts": [1, "the project of a thread the task's own review names"],
-  "notifications/ChannelWakes.ts": [4, "wakes of listeners, each then read for its automation"],
-  "notifications/DeletedPostPages.ts": [2, "files of deleted posts"],
-  "notifications/Incidents.ts": [21, "behind NotificationService, which asks the wall"],
-  "orchestration-v2/CompactionReplacement.ts": [1, "only the user's app"],
-  "orchestration-v2/EffectOutbox.ts": [1, "stored work, each run for its own thread"],
-  "orchestration-v2/EventSink.ts": [16, "the writer; it checks homes in its transaction"],
-  "orchestration-v2/MessageSummaryService.ts": [2, "counts attempts"],
-  "orchestration-v2/PendingProviderSwitch.ts": [5, "a thread's own pending switch"],
-  "orchestration-v2/ProjectionMaintenance.ts": [2, "rebuilds and trims, for nobody"],
-  "orchestration-v2/ThreadFind.ts": [5, "behind searchThread of the thread store"],
-  "orchestration-v2/TurnItemPositionStore.ts": [1, "positions"],
-  "orchestration-v2/currentUserMessage.ts": [8, "a part of its callers' queries"],
-  "orchestration-v2/groups/GoalLookRunner.ts": [3, "each look runs for its goal's profile"],
+  "monitoring/MonitoringRunner.ts": [
+    "1 63eca4ae",
+    "the project of a thread the task's own review names",
+  ],
+  "notifications/ChannelWakes.ts": [
+    "4 4c608865",
+    "wakes of listeners, each then read for its automation",
+  ],
+  "notifications/DeletedPostPages.ts": ["2 f106a9c8", "files of deleted posts"],
+  "notifications/Incidents.ts": ["21 ed0687d1", "behind NotificationService, which asks the wall"],
+  "orchestration-v2/CompactionReplacement.ts": ["1 a0dbf547", "only the user's app"],
+  "orchestration-v2/EffectOutbox.ts": ["1 45d71f83", "stored work, each run for its own thread"],
+  "orchestration-v2/EventSink.ts": [
+    "16 45a662c7",
+    "the writer; it checks homes in its transaction",
+  ],
+  "orchestration-v2/MessageSummaryService.ts": ["2 905bb7b7", "counts attempts"],
+  "orchestration-v2/PendingProviderSwitch.ts": ["5 e9e0eef8", "a thread's own pending switch"],
+  "orchestration-v2/ProjectionMaintenance.ts": ["2 2e8c69bf", "rebuilds and trims, for nobody"],
+  "orchestration-v2/ThreadFind.ts": ["5 be801222", "behind searchThread of the thread store"],
+  "orchestration-v2/TurnItemPositionStore.ts": ["1 47967d04", "positions"],
+  "orchestration-v2/currentUserMessage.ts": ["8 4c11176d", "a part of its callers' queries"],
+  "orchestration-v2/groups/GoalLookRunner.ts": [
+    "3 a105ae67",
+    "each look runs for its goal's profile",
+  ],
   "orchestration-v2/groups/GoalUpdateDelivery.ts": [
-    10,
+    "15 ac579a48",
     "whom news is owed; the words are read for that thread",
   ],
-  "orchestration-v2/groups/GoalUpdates.ts": [4, "leaves out goals and threads of another profile"],
-  "orchestration-v2/groups/GroupStore.ts": [74, "behind the group services, which ask the wall"],
-  "orchestration-v2/groups/goalReviews.ts": [2, "behind GroupService.reviews and goal news"],
+  "orchestration-v2/groups/GoalUpdates.ts": [
+    "11 7e23d04f",
+    "leaves out goals and threads of another profile",
+  ],
+  "orchestration-v2/groups/GroupStore.ts": [
+    "84 5721afa1",
+    "behind the group services, which ask the wall",
+  ],
+  "orchestration-v2/groups/goalReviews.ts": [
+    "2 e59c00ca",
+    "behind GroupService.reviews and goal news",
+  ],
   "orchestration-v2/legacy/LegacyV1ThreadImporter.ts": [
-    1,
+    "1 225cf0c8",
     "an import at the start, before profiles",
   ],
   "orchestration-v2/messageSearchIndex.ts": [
-    10,
+    "10 97436da8",
     "the index; ThreadSearch leaves out hidden threads",
   ],
-  "orchestration-v2/presentedRunSql.ts": [10, "a part of its callers' queries"],
-  "orchestration-v2/userStopTime.ts": [3, "a part of its callers' queries"],
-  "peer/ThreadHandoff.ts": [2, "only the first profile reaches another computer"],
-  "persistence/OrchestrationEventStore.ts": [1, "how far old events are gone"],
-  "provider/AcpRegistrySessions.ts": [2, "only the user's app"],
-  "provider/ProviderOrchestrationAdapterInfrastructure.ts": [1, "ids of old threads, at the start"],
-  "pullRequest/linkedThreads.ts": [1, "only the user's app"],
-  "scheduledTasks/AutomationLimits.ts": [32, "an automation's own runs and helpers"],
-  "scheduledTasks/EventTriggers.ts": [60, "compares the event's profile with each automation's"],
-  "scheduledTasks/FeedListeners.ts": [20, "compares the feed's profiles with each listener's"],
-  "scheduledTasks/RunHistory.ts": [31, "behind ScheduledTaskService and the costs"],
+  "orchestration-v2/presentedRunSql.ts": ["10 2458b2d4", "a part of its callers' queries"],
+  "orchestration-v2/userStopTime.ts": ["3 a796b80f", "a part of its callers' queries"],
+  "peer/ThreadHandoff.ts": ["2 c9708a06", "only the first profile reaches another computer"],
+  "persistence/OrchestrationEventStore.ts": ["1 89e25875", "how far old events are gone"],
+  "provider/AcpRegistrySessions.ts": ["2 24b9e6a6", "only the user's app"],
+  "provider/ProviderOrchestrationAdapterInfrastructure.ts": [
+    "1 2080aedf",
+    "ids of old threads, at the start",
+  ],
+  "pullRequest/linkedThreads.ts": ["1 26f3f8d3", "only the user's app"],
+  "scheduledTasks/AutomationLimits.ts": ["32 73f54a1e", "an automation's own runs and helpers"],
+  "scheduledTasks/EventTriggers.ts": [
+    "62 bfe2b562",
+    "compares the event's profile with each automation's",
+  ],
+  "scheduledTasks/FeedListeners.ts": [
+    "20 bfc15b71",
+    "compares the feed's profiles with each listener's",
+  ],
+  "scheduledTasks/RunHistory.ts": ["31 a26a6eb3", "behind ScheduledTaskService and the costs"],
   "scheduledTasks/WakeState.ts": [
-    8,
+    "8 e24710ad",
     "what a wake waits for; its run compares the other thread's profile first",
   ],
-  "scheduledTasks/webhookDedupe.ts": [8, "deliveries already taken"],
-  "storageCleanup.ts": [10, "which folders and files are still needed"],
-  "usage/CodexUsageHistory.ts": [2, "which account paid for a turn"],
-  "usage/appSpend.ts": [2, "only the user's app"],
-  "usage/sessionUsage.ts": [1, "the tokens of a session its caller names"],
-  "usage/threadCost.ts": [3, "only the user's app"],
-  "workMap/WorkMapService.ts": [12, "only the user's app"],
-  "workspace/KnownWorkspaces.ts": [1, "whether a folder belongs to any thread"],
+  "scheduledTasks/webhookDedupe.ts": ["8 7122a32d", "deliveries already taken"],
+  "storageCleanup.ts": ["10 75fee05b", "which folders and files are still needed"],
+  "usage/CodexUsageHistory.ts": ["2 25756f5e", "which account paid for a turn"],
+  "usage/appSpend.ts": ["2 0365aeae", "only the user's app"],
+  "usage/sessionUsage.ts": ["1 b30cad22", "the tokens of a session its caller names"],
+  "usage/threadCost.ts": ["3 a9ba0a81", "only the user's app"],
+  "workMap/WorkMapService.ts": ["12 f219d20a", "only the user's app"],
+  "workspace/KnownWorkspaces.ts": ["1 fdb69e3a", "whether a folder belongs to any thread"],
+};
+
+/** The text of each SQL template in a source, with the templates nested in it. */
+const sqlTemplates = (source: string) => {
+  const texts: Array<string> = [];
+  let end = 0;
+  for (const { index, 0: opening } of source.matchAll(/\b(?:sql|literal)(?:<[^`]*?>)?\(?\s*`/g)) {
+    if (index < end) continue;
+    const start = index + opening.length;
+    // One entry per open template, or per open `${` with the braces still open in it.
+    const open: Array<"text" | number> = ["text"];
+    for (end = start; open.length > 0; end += 1) {
+      const [char, at] = [source[end], open.length - 1];
+      const inside = open[at]!;
+      if (char === undefined) break;
+      if (char === "\\") end += 1;
+      else if (char === "`") inside === "text" ? open.pop() : open.push("text");
+      else if (inside === "text" && char === "$" && source[end + 1] === "{") {
+        open.push(1);
+        end += 1;
+      } else if (inside !== "text" && char === "{") open[at] = inside + 1;
+      else if (inside !== "text" && char === "}")
+        if (inside === 1) open.pop();
+        else open[at] = inside - 1;
+    }
+    texts.push(source.slice(start, end - 1));
+  }
+  return texts;
 };
 
 it("names every file with queries of its own over what belongs to a profile", () => {
   const homed =
-    /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:orchestration_v2_projection_|orchestration_v2_message_search|orchestration_group_|scheduled_task|notifications\b|channel|decisions\b|thread_re|monitoring_|message_|mcp_app_model_context|incidents\b|script_runs)/g;
-  const found: Record<string, number> = {};
+    /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:orchestration_v2_projection_|orchestration_v2_message_search|orchestration_group_|orchestration_goal_updates|orchestration_initiative_history|scheduled_task|notifications\b|channel|decisions\b|thread_re|monitoring_|message_|mcp_app_model_context|incidents\b|script_runs)/g;
+  const found: Record<string, string> = {};
   for (const [file, source] of serverSources()) {
     if (/^(persistence\/Migrations|profiles\/)|testkit\/|\/ProjectionStore\.ts$/.test(file))
       continue;
-    const queries = source.match(homed)?.length ?? 0;
-    if (queries > 0 && !source.includes("declareStore(")) found[file] = queries;
+    if (source.includes("declareStore(")) continue;
+    const count = source.match(homed)?.length ?? 0;
+    if (count === 0) continue;
+    const queries = sqlTemplates(source).filter((text) => text.search(homed) !== -1);
+    assert.equal(
+      queries.reduce((sum, text) => sum + text.match(homed)!.length, 0),
+      count,
+      `${file} keeps its SQL in templates, whose changes show here`,
+    );
+    const text = queries.join("\n").replace(/\s+/g, " ");
+    found[file] =
+      `${count} ${NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 8)}`;
   }
   assert.deepEqual(
     found,
