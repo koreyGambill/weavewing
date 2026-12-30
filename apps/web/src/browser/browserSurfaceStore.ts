@@ -5,6 +5,8 @@ import { create } from "zustand";
  * so anything that must cover a tile, such as the side panel, layers higher than this.
  */
 export const BROWSER_SURFACE_Z_INDEX = 30;
+/** The drop-down covers the tiles at 50, so a page in one of its own tiles paints above it. */
+export const DROPDOWN_BROWSER_SURFACE_Z_INDEX = 51;
 
 export interface BrowserSurfaceRect {
   readonly x: number;

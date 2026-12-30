@@ -15,6 +15,8 @@ import {
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_BROWSER_PROFILE_ID,
+  DROPDOWN_BROWSER_PROFILE_ID,
+  isDropdownTerminalThreadId,
   INCOGNITO_BROWSER_PROFILE_ID,
   FILL_PREVIEW_VIEWPORT,
   type PreviewAnnotationPayload,
@@ -79,7 +81,11 @@ import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
-import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
+import {
+  browserResponsiveViewportForToggle,
+  newTabProfileId,
+  useBrowserDefaults,
+} from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
@@ -92,7 +98,10 @@ import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import { alternatePreviewRuntime, useRendersServerTabNatively } from "~/browser/previewRuntime";
 import { ServerBrowserSurface, type ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
 import { cn } from "~/lib/utils";
-import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
+import {
+  DROPDOWN_BROWSER_SURFACE_Z_INDEX,
+  useBrowserSurfaceStore,
+} from "~/browser/browserSurfaceStore";
 import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
@@ -132,6 +141,7 @@ function previewProfileName(
   profiles: ReadonlyArray<{ readonly id: string; readonly name: string }>,
   profileId: string,
 ): string {
+  if (profileId === DROPDOWN_BROWSER_PROFILE_ID) return "Drop-down";
   return profiles.find((profile) => profile.id === profileId)?.name ?? "Removed profile";
 }
 
@@ -213,6 +223,7 @@ export function PreviewView({
   const adjust = useAtomCommand(previewEnvironment.adjust, "preview appearance or zoom");
 
   usePreviewSession(threadRef);
+  const inDropdown = isDropdownTerminalThreadId(threadRef.threadId);
 
   const tabId = requestedTabId ?? previewState.activeTabId;
   const runtimeTabId = tabId
@@ -1004,7 +1015,7 @@ export function PreviewView({
           isUnreachable ? "Page didn't load. Pick is unavailable until the page renders" : undefined
         }
         leadingActions={
-          activeProfileId !== browserDefaults.profileId ? (
+          activeProfileId !== newTabProfileId(threadRef.threadId, browserDefaults) ? (
             <Tooltip>
               <TooltipTrigger render={<Badge variant="outline" className="max-w-28 shrink-0" />}>
                 <span className="truncate">{activeProfileName}</span>
@@ -1101,6 +1112,7 @@ export function PreviewView({
               {...(layoutVersion === undefined ? {} : { layoutVersion })}
               visible={visible && !isUnreachable}
               className="absolute inset-0 h-full w-full"
+              {...(inDropdown ? { zIndex: DROPDOWN_BROWSER_SURFACE_Z_INDEX } : {})}
             />
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-center">

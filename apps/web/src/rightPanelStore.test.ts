@@ -1565,6 +1565,31 @@ describe("rightPanelStore", () => {
     ).toBe("files");
   });
 
+  it.each(["the open call", "the session list"])(
+    "opens a browser tab in the tile that waits for it, when %s names it first",
+    (source) => {
+      const store = useRightPanelStore.getState();
+      const groups = () =>
+        getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, refA));
+      store.openTerminal(refA, "term-1");
+      store.applyTileAction(refA, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
+      store.applyTileAction(refA, {
+        type: "new-group",
+        targetGroupId: groups()[0]!.id,
+        axis: "horizontal",
+        side: "after",
+        groupId: "browser-group",
+        splitId: "browser-split",
+      });
+      store.openBrowser(refA, null);
+      expect(groups().map((group) => group.tabs)).toEqual([["terminal:term-1"], ["browser:new"]]);
+
+      if (source === "the open call") store.openBrowser(refA, "tab-1");
+      else store.reconcileBrowserSurfaces(refA, ["tab-1"]);
+      expect(groups().map((group) => group.tabs)).toEqual([["terminal:term-1"], ["browser:tab-1"]]);
+    },
+  );
+
   it("opens a file in the tile of the file tree it replaces, and goes back up there", () => {
     const store = useRightPanelStore.getState();
     const tiles = () =>

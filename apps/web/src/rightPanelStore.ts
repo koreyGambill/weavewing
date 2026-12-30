@@ -1356,8 +1356,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ? current.surfaces.filter((entry) => entry.id !== "browser:new")
               : current.surfaces;
             const fillChooser = !options;
+            const replacesPlaceholder =
+              withoutPlaceholder.length < current.surfaces.length &&
+              !current.surfaces.some((entry) => entry.id === surface.id);
             const next = upsertSurface(
-              { ...current, surfaces: withoutPlaceholder },
+              {
+                ...current,
+                ...(replacesPlaceholder
+                  ? handOverTile(current, "browser:new", surface.id)
+                  : undefined),
+                surfaces: withoutPlaceholder,
+              },
               surface,
               true,
               fillChooser,
@@ -1737,6 +1746,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               .filter((tabId) => !knownIds.has(`browser:${tabId}`) && !hiddenTabIds?.has(tabId))
               .map((tabId) => browserSurface(tabId));
             const surfaces = [...kept, ...added];
+            const opened = added[0];
+            const placeholder = current.surfaces.some((surface) => surface.id === "browser:new");
             const activeStillExists = surfaces.some(
               (surface) => surface.id === current.activeSurfaceId,
             );
@@ -1748,6 +1759,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               current.surfaces.some((surface) => surface.kind === "preview" && surface.resourceId);
             return {
               ...current,
+              ...(placeholder && opened
+                ? handOverTile(current, "browser:new", opened.id)
+                : undefined),
               isOpen: closedLastSessionTab ? false : current.isOpen,
               surfaces,
               activeSurfaceId: activeStillExists

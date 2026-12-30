@@ -9,6 +9,8 @@ import * as HostProcess from "@weave/shared/HostProcess";
 import { it } from "@effect/vitest";
 import {
   type BrowserRecordingFrameRate,
+  DROPDOWN_BROWSER_PROFILE_ID,
+  DROPDOWN_TERMINAL_THREAD_ID,
   EnvironmentId,
   PreviewTabId,
   ProviderInstanceId,
@@ -3748,6 +3750,59 @@ it.effect.each([
         input: {},
       });
       expect(status.tabs).toHaveLength(limit);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("an agent can neither see nor drive a drop-down tab, nor open its profile", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const threadId = ThreadId.make(DROPDOWN_TERMINAL_THREAD_ID);
+      const tab = yield* manager.open({
+        threadId,
+        url: "http://localhost:4000",
+        profileId: DROPDOWN_BROWSER_PROFILE_ID,
+      });
+      const tabId = PreviewTabId.make(tab.tabId);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs?.map((entry) => entry.tabId)).not.toContain(tabId);
+      expect(status.profiles?.map((profile) => profile.id)).not.toContain(
+        DROPDOWN_BROWSER_PROFILE_ID,
+      );
+      for (const [operation, input] of [
+        ["open", { show: false }],
+        ["navigate", { url: "http://localhost:5000" }],
+        ["snapshot", {}],
+        ["close", {}],
+      ] as const)
+        expect(
+          yield* broker.invoke({ scope, tabId, operation, input }).pipe(Effect.flip),
+          operation,
+        ).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
+      expect(
+        yield* broker
+          .invoke({
+            scope,
+            operation: "open",
+            input: {
+              reuseExistingTab: false,
+              show: false,
+              profileId: DROPDOWN_BROWSER_PROFILE_ID,
+            },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({
+        reason: expect.stringContaining(
+          `No browser profile is named "${DROPDOWN_BROWSER_PROFILE_ID}"`,
+        ),
+      });
+      expect((yield* manager.list({ threadId })).sessions).toEqual([tab]);
     }),
   ).pipe(Effect.provide(layer)),
 );

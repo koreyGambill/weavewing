@@ -1361,6 +1361,10 @@ it("says what a computer does not offer, and keeps such a tile in its place", as
   await using _terminal = await renderOpenTerminal();
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
   await chooseArea("p");
+  // Only the desktop app shows a browser.
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: "Browser" }))
+    .toHaveAttribute("aria-disabled", "true");
   // This connection may not read it, so its letter does nothing.
   const throughput = dropdownTerminal().getByRole("button", { name: "Throughput" });
   await expect.element(throughput).toHaveAttribute("aria-disabled", "true");
