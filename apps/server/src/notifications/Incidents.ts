@@ -210,6 +210,7 @@ export const incidentStore = Effect.gen(function* () {
     const [count] = yield* sql<{ open: number }>`SELECT count(*) AS open FROM incidents i
       JOIN notifications n ON n.channel_id = i.channel_id AND n.channel_sequence = i.channel_sequence
       WHERE i.ended_at IS NULL AND instr(i.incident_key, ${sender}) = 1
+        AND i.author_profile_id IS ${input.home}
         AND n.read_at IS NULL AND n.dismissed_at IS NULL`;
     if ((count?.open ?? 0) >= MAX_OPEN_INCIDENTS_PER_SENDER) return;
     yield* sql`INSERT INTO incidents (id, channel_id, channel_sequence, incident_key, title, summary,

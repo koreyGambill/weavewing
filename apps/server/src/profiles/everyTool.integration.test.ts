@@ -819,6 +819,14 @@ it.live("alerts, labels, approvals and kept posts stay in their profile", () =>
       assert.notInclude(yield* asAgent(peer), "Office again");
       assert.include(yield* raises(caller, "Office done", true, crafted), "Office again");
 
+      // Many open alerts of one profile keep none of another's from being one.
+      for (let n = 0; n < 11; n += 1) yield* raises(caller, `Office ${n}`, false, `office-${n}`);
+      yield* raises(hidden, `Tank of ${SECRET}`, false, "tank");
+      const open = (key: string) => sql`SELECT 1 FROM incidents
+        WHERE incident_key LIKE ${`%${key}`} AND ended_at IS NULL`;
+      assert.lengthOf(yield* open("office-10"), 0, "the limit still holds in one profile");
+      assert.lengthOf(yield* open("tank"), 1);
+
       // Labels are words of the threads that have them.
       const label = (threadId: ThreadId, more: object) =>
         callAs(threadId, "weave_thread_update", { action: "add_label", threadId, ...more });
