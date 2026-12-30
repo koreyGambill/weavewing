@@ -10,14 +10,20 @@ const rowsOf = (list: HTMLElement, key: string) =>
  */
 export function createSidebarRowPlace() {
   let space: HTMLElement | null = null;
-  let held: { readonly key: string; readonly top: number } | null = null;
+  let held: { readonly key: string; readonly top: number; readonly byPointer: boolean } | null =
+    null;
+  /** Measuring needs the height at once; giving the space back takes the element's transition. */
+  const setSpace = (node: HTMLElement, height: string, at: "once" | "smoothly") => {
+    node.style.transition = at === "once" ? "none" : "";
+    node.style.height = height;
+  };
   return {
     attachSpace: (node: HTMLElement | null) => {
       space = node;
       const viewport = node?.closest("[data-slot=scroll-area-viewport]");
       if (!node || !viewport) return;
       const release = () => {
-        node.style.height = "";
+        if (node.style.height !== "") setSpace(node, "0px", "smoothly");
       };
       viewport.addEventListener("pointerleave", release);
       return () => {
@@ -29,7 +35,14 @@ export function createSidebarRowPlace() {
     hold: (from: Element | null) => {
       const row = from?.closest<HTMLElement>("[data-thread-item]");
       const key = row?.dataset.threadItem;
-      held = row && key ? { key, top: row.getBoundingClientRect().top } : null;
+      held =
+        from && row && key
+          ? {
+              key,
+              top: row.getBoundingClientRect().top,
+              byPointer: !from.matches(":focus-visible"),
+            }
+          : null;
       return held !== null;
     },
     /** After the change, before paint. False where no row was held or it is no longer listed. */
@@ -38,7 +51,7 @@ export function createSidebarRowPlace() {
       held = null;
       const viewport = list?.closest("[data-slot=scroll-area-viewport]");
       if (!target || !list || !viewport) return false;
-      if (space) space.style.height = "";
+      if (space) setSpace(space, "", "once");
       const offBy = (row: HTMLElement) => row.getBoundingClientRect().top - target.top;
       // A thread in several arcs has a row in each.
       const [row] = rowsOf(list, target.key).toSorted(
@@ -47,9 +60,7 @@ export function createSidebarRowPlace() {
       if (!row) return false;
       viewport.scrollTop += offBy(row);
       const missing = -offBy(row);
-      if (space && missing > 0 && viewport.matches(":hover")) {
-        space.style.height = `${missing}px`;
-      }
+      if (space && missing > 0 && target.byPointer) setSpace(space, `${missing}px`, "once");
       return true;
     },
   };

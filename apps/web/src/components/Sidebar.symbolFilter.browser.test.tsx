@@ -99,7 +99,7 @@ async function openList(stack: AsyncDisposableStack) {
     );
     await router.load();
     const screen = await render(<AppRoot router={router} />, { router: false });
-    await vi.waitFor(() => expect(rowOf(threads[0]!)).not.toBeNull());
+    await vi.waitFor(() => expect(rowOf(threads[1]!)).not.toBeNull());
     return { router, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
   };
   const shown = () => threads.filter((thread) => rowOf(thread) !== null);
@@ -142,6 +142,40 @@ it("gives back the space above the pressed row once the pointer leaves the list"
   await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
   await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
   await vi.waitFor(() => expect(topOf(pressed)).toBeLessThan(top));
+});
+
+it("leaves no empty space for a symbol pressed with the keyboard", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  const [first, ...rest] = of("claudeAgent").toSorted((a, b) => topOf(a) - topOf(b));
+  const pressed = rest.at(-1)!;
+  // Tab makes the focus one that shows, as it is for somebody without a pointer.
+  await userEvent.tab();
+  symbolOf(pressed).focus();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  const list = rowOf(first!)!.closest("ul")!;
+  expect(list.previousElementSibling?.getBoundingClientRect().height ?? 0).toBe(0);
+  await expect.element(symbolOf(pressed)).toHaveFocus();
+});
+
+it("says that nothing is left, and offers to clear the filters", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  await userEvent.click(page.getByRole("button", { name: /^Filter threads/ }));
+  const providersRow = page.getByRole("region", { name: "Providers" });
+  for (const name of ["Claude", "Codex"]) {
+    await userEvent.click(providersRow.getByRole("button", { name }), {
+      modifiers: ["ControlOrMeta"],
+    });
+  }
+  await expect.element(page.getByText("No open threads match the filters")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Clear filters" }));
+  await vi.waitFor(() =>
+    expect(shown()).toHaveLength(of("claudeAgent").length + of("codex").length),
+  );
 });
 
 it("leaves a value out with the modifier, and remembers it", async () => {

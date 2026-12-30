@@ -147,21 +147,26 @@ The filter button, beside the eye, opens a panel that decides which threads the 
 and says how many of your open threads are shown. It closes and pins as the options do, with a pin of
 its own.
 
-- **Projects** and **Computers** can each have several on. **Arcs** and **Labels** have one at a
-  time. With only one
-  project or computer, its row is left out.
+- Click a project, computer, provider, arc or label to show only its threads. Several of one kind
+  add up, and different kinds narrow each other: **Claude**, **shop** and **team** show Claude's
+  threads with either label. A provider stands for all your accounts with it. With only one project,
+  computer or provider, its row is left out.
+- `mod`-click one to hide its threads instead. What you hide stays hidden, whatever else is on. Arcs
+  cannot be hidden. Click it the same way again to take it off.
+- In the desktop app, **This computer** and **Other computers** filter by where a thread runs.
 - Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
   to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
   and open its settings.
 - **Automations** and **Remote agents** are each **Show**, **Hide** or **Only**. Remote agents are
   threads that an agent in another environment started, and are hidden until you show them.
 
-The filters that are on also sit in one line under the search field. Choose one to take it off, or
-the number at the end to see the rest. **Clear** in the panel takes them all off. The filter button
+The filters that are on also sit in one line under the search field. One that hides threads starts
+with **Not**, such as **Not Claude**. Choose one to take it off, or the number at the end to see the
+rest. **Clear** in the panel takes them all off. The filter button
 is green while any filter is on, and threads a filter hides keep their places. When a hidden thread
 needs you, a line there says so; choose it to take the filters off and go to that thread.
 
-Opening a thread from outside the list, such as from a search or a link, takes off a project filter
+Opening a thread from outside the list, such as from a search or a link, takes off the project filters
 that would hide it. Reloading keeps your filters. A chosen project that you archived, or an arc that is done, no longer
 filters anything and is marked as unavailable until you take it off.
 

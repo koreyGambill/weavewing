@@ -2050,13 +2050,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     automationFilter !== "show" ||
     remoteSubagentFilter !== "hide" ||
     chosenArcIds.length > 0 ||
+    hiddenProjects.length > 0 ||
     [filterChoices.only, filterChoices.hide].some(
       ({ computer, provider, label }) => computer.length + provider.length + label.length > 0,
     );
   const isFiltered =
     scopedProjectGroups.length > 0 ||
     isFilteredBeyondProjects ||
-    hiddenProjects.length > 0 ||
     missingProjectKeys.length > 0 ||
     missingArcIds.length > 0;
   const filters = filtersOf(filterChoices, {
@@ -5552,7 +5552,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               openThreadListContextMenu({ x: event.clientX, y: event.clientY });
             }}
           >
-            <div aria-hidden ref={attachSpace} className="shrink-0" />
+            <div
+              aria-hidden
+              ref={attachSpace}
+              className="h-0 shrink-0 transition-[height] duration-200 ease-out motion-reduce:transition-none"
+            />
             {isSearchingThreads ? (
               threadSearchResults.length > 0 ? (
                 <TooltipProvider
