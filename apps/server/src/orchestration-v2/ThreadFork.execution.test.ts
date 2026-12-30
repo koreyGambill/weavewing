@@ -1992,7 +1992,7 @@ const bringBackHarness = (name: string) =>
         createdBy: "user",
         creationSource: "web",
       });
-    const awaitTransfer = (transferId: ContextTransferId, status: "consumed") =>
+    const awaitTransfer = (transferId: ContextTransferId, status: "consumed" | "failed") =>
       Effect.gen(function* () {
         const eventSink = yield* EventSink.EventSinkV2;
         yield* eventSink.stream({ afterSequence: 0, eventType: "context-transfer.updated" }).pipe(
@@ -2087,6 +2087,81 @@ it.effect("Bring back queues behind a busy parent and each request carries its o
     assert.equal(all.run?.status, "starting");
     assert.include(all.summary, "SIDE_ONE");
     assert.include(all.summary, "SIDE_TWO");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+const moveToSecondProfile = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = ${threadId}`;
+  });
+
+it.effect("a queued Bring back carries nothing once the side chat is in another profile", () =>
+  Effect.gen(function* () {
+    const h = yield* bringBackHarness("bring-back-moved");
+    const busyRunId = RunId.make("bring-back-moved-parent-2");
+    yield* h.sideReply(1, "SIDE_ONE");
+    yield* writeParentRun({
+      threadId: h.parentId,
+      runId: busyRunId,
+      ordinal: 2,
+      status: "running",
+      text: "Parent busy",
+      stable: true,
+    });
+    yield* h.bringBack("bring-back-moved-1", 1);
+    const [queued] = yield* h.bringBacks;
+    yield* moveToSecondProfile(h.sideChatId);
+    yield* setRunStatus(h.parentId, busyRunId, "completed");
+    yield* h
+      .awaitTransfer(queued!.transfer.id, "failed")
+      .pipe(Effect.timeout("10 seconds"), TestClock.withLive);
+    const [refused] = yield* h.bringBacks;
+    assert.include(refused!.transfer.error ?? "", "out of reach");
+    assert.equal(refused!.summary, "");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("a Bring back is not delivered once the side chat is in another profile", () =>
+  Effect.gen(function* () {
+    const h = yield* bringBackHarness("bring-back-late-move");
+    yield* h.sideReply(1, "SIDE_ONE");
+    yield* h.bringBack("bring-back-late-move-1", 1);
+    assert.include((yield* h.bringBacks)[0]!.summary, "SIDE_ONE");
+    yield* moveToSecondProfile(h.sideChatId);
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parent = yield* orchestrator.getThreadProjection(h.parentId);
+    assert.equal(parent.runs.at(-1)?.status, "failed");
+    assert.include(JSON.stringify(parent.turnItems.at(-1)), "out of reach");
+  }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("a side chat in another profile hears nothing its parent did since", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    for (const moved of [false, true]) {
+      const parentId = ThreadId.make(`side-chat-moved-${moved}-parent`);
+      const sideChatId = ThreadId.make(`side-chat-moved-${moved}`);
+      yield* createParent(parentId);
+      yield* writeParentRun({
+        threadId: parentId,
+        runId: RunId.make(`side-chat-moved-${moved}-parent-1`),
+        ordinal: 1,
+        status: "running",
+        text: "PARENT_SINCE",
+      });
+      yield* forkSideChat(`side-chat-moved-${moved}-fork`, parentId, sideChatId);
+      if (moved) yield* moveToSecondProfile(sideChatId);
+      yield* askSideChat(sideChatId, `side-chat-moved-${moved}-ask`);
+      const { contextHandoffs } = yield* orchestrator.getThreadProjection(sideChatId);
+      const told = JSON.stringify(contextHandoffs);
+      (moved ? assert.notInclude : assert.include)(told, "PARENT_SINCE");
+    }
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 

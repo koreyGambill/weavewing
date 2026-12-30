@@ -514,6 +514,10 @@ export function makeSideChatContext(input: {
 }
 
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
+/** For handing over from a thread that belongs to another profile now. */
+export const HANDOFF_OUT_OF_REACH =
+  "The other thread is out of reach, so nothing was brought over.";
+
 export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>
   handoff.strategy === "manual_context" && handoff.transferId != null;
 

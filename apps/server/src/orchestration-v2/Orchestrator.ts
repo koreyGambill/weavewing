@@ -158,6 +158,7 @@ import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptSt
 import type { CorrectionPrompt, CurrentUserMessageOptions } from "./currentUserMessage.ts";
 import {
   ContextHandoffServiceV2,
+  HANDOFF_OUT_OF_REACH,
   handoffItemCarry,
   readForkHistoryItems,
   restoreArchivedRunsForFork,
@@ -3167,6 +3168,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             new OrchestratorProjectionError({ threadId: input.transfer.sourceThreadId, cause }),
         ),
       );
+    // Either thread can move while this waits in the queue.
+    if (source.thread.homeProfileId !== input.target.thread.homeProfileId)
+      return yield* fail(HANDOFF_OUT_OF_REACH);
     const sourceRun = source.runs.find((run) => run.id === input.transfer.sourcePoint.runId);
     if (sourceRun === undefined) {
       return yield* fail(`Merge-back transfer ${input.transfer.id} has no resolvable source run.`);
@@ -3279,6 +3283,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : cause;
     const failure = makeProviderFailure({
       cause: failureCause,
+      message: failureCause === HANDOFF_OUT_OF_REACH ? HANDOFF_OUT_OF_REACH : undefined,
       code: handoffUnsupported ? "context_handoff_unsupported" : "queued_start_failed",
       class: handoffUnsupported ? "validation_error" : "unknown",
     });
@@ -11650,7 +11655,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(sideChatWithoutSource && sourceProjection.thread.contextRewind === undefined
               ? yield* readInheritedItems(sourceProjection.thread)
               : []),
-            ...(sideChatParentRunIds.length === 0
+            // The fork point's history is the side chat's own, but not what its parent did later.
+            ...(sideChatParentRunIds.length === 0 ||
+            sourceProjection.thread.homeProfileId !== projection.thread.homeProfileId
               ? []
               : visibleConversationItems(
                   sourceProjection,

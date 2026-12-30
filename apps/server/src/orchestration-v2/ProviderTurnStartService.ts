@@ -1229,6 +1229,58 @@ export const layer: Layer.Layer<
       };
     };
 
+    /**
+     * The handoffs that hold words of a thread in another profile. The history a fork began with is
+     * its own, but not what was brought back to it, nor what a side chat's parent did later.
+     */
+    const handoffsElsewhere = Effect.fn("ProviderTurnStartService.handoffsElsewhere")(function* (
+      { thread, contextTransfers }: TurnStartProjection,
+      handoffs: ReadonlyArray<OrchestrationV2ContextHandoff | undefined>,
+    ) {
+      const found = new Set<OrchestrationV2ContextHandoff>();
+      const borrowed = handoffs.flatMap((handoff) => {
+        if (handoff === undefined) return [];
+        const from = ContextHandoffService.isSideChatContextHandoff(handoff)
+          ? [thread.lineage.parentThreadId]
+          : handoff.strategy === "fork_delta_summary"
+            ? [
+                contextTransfers.find(({ id }) => id === handoff.transferId)?.sourceThreadId,
+                ...(handoff.history?.sources ?? []).map(({ threadId }) => threadId),
+              ]
+            : [];
+        return [...new Set(from)].flatMap((id) => (id == null ? [] : [{ handoff, id }]));
+      });
+      if (borrowed.length === 0 || !(yield* projectionStore.hasProfiles)) return found;
+      const home = (yield* projectionStore.getThreadHome(thread.id))?.homeProfileId;
+      for (const { handoff, id } of borrowed) {
+        const source = yield* projectionStore.getThreadHome(id);
+        if (source === null || source.homeProfileId !== home) found.add(handoff);
+      }
+      return found;
+    });
+
+    const readTurnHandoffInputs = Effect.fn("ProviderTurnStartService.readTurnHandoffInputs")(
+      function* (projection: TurnStartProjection, run: OrchestrationV2Run) {
+        const inputs = turnHandoffInputs(projection, run);
+        const elsewhere = yield* handoffsElsewhere(projection, [
+          ...inputs.handoffs,
+          inputs.sideChatHandoff,
+        ]);
+        return {
+          ...inputs,
+          handoffs: inputs.handoffs.filter((handoff) => !elsewhere.has(handoff)),
+          sideChatHandoff:
+            inputs.sideChatHandoff !== undefined && elsewhere.has(inputs.sideChatHandoff)
+              ? undefined
+              : inputs.sideChatHandoff,
+          /** This turn only brings back what is out of reach now. */
+          outOfReach: inputs.handoffs.some(
+            (handoff) => handoff.targetRunId === run.id && elsewhere.has(handoff),
+          ),
+        };
+      },
+    );
+
     /** The excerpts a queued message brought whose chats still share the thread's profile. */
     const excerptsWithin = Effect.fn("ProviderTurnStartService.excerptsWithin")(function* (
       threadId: ThreadId,
@@ -1700,7 +1752,8 @@ export const layer: Layer.Layer<
         handoffs,
         sideChatHandoff,
         rewindSummaryFor,
-      } = turnHandoffInputs(projection, run);
+        outOfReach,
+      } = yield* readTurnHandoffInputs(projection, run);
       const nativeForkTransfer = projection.contextTransfers.find(
         (transfer) =>
           transfer.type === "fork" &&
@@ -1843,6 +1896,14 @@ export const layer: Layer.Layer<
           });
           return;
         }
+      }
+      if (outOfReach) {
+        yield* settleStartFailure({
+          signal: "handoff-out-of-reach",
+          title: "Nothing was brought back",
+          error: new Error(ContextHandoffService.HANDOFF_OUT_OF_REACH),
+        });
+        return;
       }
       const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
       if (recreateResult._tag === "Failure") {
@@ -3292,6 +3353,11 @@ export const layer: Layer.Layer<
               if (rebuilds >= MAX_PROMPT_REBUILDS) return yield* new ThreadsMovedError();
               rebuilds += 1;
               begunAt = now;
+              // The next try leaves them out, or says why it cannot start.
+              if (
+                (yield* handoffsElsewhere(projection, [...allHandoffs, sideChatHandoff])).size > 0
+              )
+                return yield* new ThreadsMovedError();
               const current = yield* readRefresh;
               refresh = current.explicitRefresh ?? current.automaticRefresh;
               prompts = yield* preparePrompt(promptInput);
@@ -4853,7 +4919,9 @@ export const layer: Layer.Layer<
         );
         const run = projection.runs.find((candidate) => candidate.id === runId);
         if (run === undefined) return yield* failPlan(`Run ${runId} was not planned.`);
-        const inputs = turnHandoffInputs(projection, run);
+        const inputs = yield* readTurnHandoffInputs(projection, run).pipe(
+          Effect.mapError(failPlan),
+        );
         const { attempt, providerThread, message, providerMessage, resume } = inputs;
         if (
           attempt === undefined ||
