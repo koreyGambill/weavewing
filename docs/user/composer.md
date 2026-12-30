@@ -142,7 +142,7 @@ On mobile, tap the provider icon beside Send to change the model or reasoning le
 
 On web and desktop, select text within one assistant response and choose
 **Cite in composer**. You can add a comment about the quote and write instructions
-around it.
+around it. On mobile, select text in a response and choose **Cite** in the text menu.
 
 Select the quote in a draft or sent message to return to its source. If the source
 is unavailable or has changed, the saved quote remains readable.
@@ -164,8 +164,8 @@ on the button beside it. The button shows the text it would quote, and only your
 agent is told that the text is from that page and not your words. Pages shown before this version,
 HTML files and channel posts can't be quoted this way.
 
-Mobile displays saved quotes and comments, but does not create citations or
-navigate to their sources.
+On mobile, tap a quote's chip in a draft to read its source, text and comment, or to remove it.
+Mobile can't quote question cards or HTML pages, add a comment to a quote, or go to its source.
 
 ## Recall a sent prompt
 

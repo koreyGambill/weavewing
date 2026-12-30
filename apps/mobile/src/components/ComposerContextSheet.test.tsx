@@ -60,7 +60,13 @@ vi.mock("../lib/composerImages", () => ({
 }));
 vi.mock("../lib/contextImageGallery", () => ({ contextImageGallery: () => [] }));
 
-import { ComposerContextId, EnvironmentId } from "@weave/contracts";
+import {
+  ComposerContextId,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  threadQuestionCitationSource,
+} from "@weave/contracts";
 
 import { ComposerContextSheet } from "./ComposerContextSheet";
 
@@ -121,4 +127,43 @@ it("hands the viewer one source while an image is open, however often the sheet 
   expect(harness.sources.length).toBeGreaterThan(1);
   expect(new Set(harness.sources).size).toBe(1);
   await act(async () => root.unmount());
+});
+
+it.each([
+  { messageId: MessageId.make("message-1"), from: "From: An agent’s reply" },
+  { messageId: threadQuestionCitationSource("Q3"), from: "From: Question Q3" },
+  { messageId: MessageId.make("html-page:page-1:Cache%20plan"), from: "From: Page “Cache plan”" },
+])("shows a quote's source, text and comment: $from", async ({ messageId, from }) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <ComposerContextSheet
+          label="Quote"
+          onClose={() => undefined}
+          record={undefined}
+          quote={{
+            version: 1,
+            environmentId: EnvironmentId.make("env-1"),
+            threadId: ThreadId.make("thread-1"),
+            messageId,
+            text: "One shared copy",
+            comment: "Is it worth it?",
+            start: 0,
+            end: 15,
+            prefix: "",
+            suffix: "",
+          }}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain(from);
+    expect(container.textContent).toContain("Text: One shared copy");
+    expect(container.textContent).toContain("Comment: Is it worth it?");
+    expect(container.textContent).not.toContain("Context unavailable");
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

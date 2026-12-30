@@ -180,6 +180,7 @@ import { threadDevicePreviews } from "../devices/threadDevicePreviews";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { useThreadServerBrowserTabs } from "../../state/preview";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import { draftWithReplyQuote, type SelectedPassage } from "../../lib/replyCitation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   finishThreadMessageJump,
@@ -1868,15 +1869,33 @@ function ThreadDetailBody(
     }
   };
 
+  const showDraftInComposer = (draft: string) => {
+    props.onChangeDraftMessage(draft);
+    requestAnimationFrame(() => {
+      composerEditorRef.current?.focus();
+      composerEditorRef.current?.setSelection({ start: draft.length, end: draft.length });
+    });
+  };
+
   const handleUseArtifactTemplate = (template: CodexArtifactTemplate) => {
     const draftMessage =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
     const nextDraft = appendCodexArtifactTemplateUsePrompt(draftMessage, template);
-    if (nextDraft !== draftMessage) props.onChangeDraftMessage(nextDraft);
-    requestAnimationFrame(() => {
-      composerEditorRef.current?.focus();
-      composerEditorRef.current?.setSelection({ start: nextDraft.length, end: nextDraft.length });
-    });
+    showDraftInComposer(nextDraft);
+  };
+
+  const handleCiteReply = (messageId: MessageId, passage: SelectedPassage) => {
+    if (props.composerDraftKey === null) return;
+    const quoted = draftWithReplyQuote(
+      getComposerDraftSnapshot(props.composerDraftKey).text,
+      { environmentId: props.environmentId, threadId: props.selectedThread.id, messageId },
+      passage,
+    );
+    if ("refusal" in quoted) {
+      Dialog.alert("Not quoted", quoted.refusal);
+      return;
+    }
+    showDraftInComposer(quoted.draft);
   };
 
   const handleScrollToEnd = () => {
@@ -2051,6 +2070,9 @@ function ThreadDetailBody(
                     }}
                     skills={selectedProviderSkills}
                     onUseArtifactTemplate={handleUseArtifactTemplate}
+                    {...(isProviderSubagent || !props.canOperateThread
+                      ? {}
+                      : { onCiteReply: handleCiteReply })}
                     {...(props.onOpenQuestion === undefined
                       ? {}
                       : { onOpenQuestion: props.onOpenQuestion })}

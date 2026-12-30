@@ -170,3 +170,28 @@ it.each([
   expect(Linking.openURL).toHaveBeenCalledExactlyOnceWith(url);
   await act(async () => root.unmount());
 });
+
+it("offers Cite in the text menu of trusted text only, with the selected passage", async () => {
+  const root = createRoot(document.createElement("div"));
+  const onCiteSelection = vi.fn();
+  const render = (props: { untrusted?: boolean; onCiteSelection?: typeof onCiteSelection }) =>
+    act(async () =>
+      root.render(
+        <MobileEnrichedMarkdownText markdown="One shared copy" textStyle={textStyle} {...props} />,
+      ),
+    );
+  try {
+    await render({ onCiteSelection });
+    const items = bridge.current?.contextMenuItems;
+    expect(items?.map(({ text }) => text)).toEqual(["Cite"]);
+    items![0]!.onPress({ text: "shared", selection: { start: 4, end: 10 } });
+    expect(onCiteSelection.mock.calls).toEqual([[{ text: "shared", start: 4 }]]);
+
+    await render({ onCiteSelection, untrusted: true });
+    expect(bridge.current?.contextMenuItems).toBeUndefined();
+    await render({});
+    expect(bridge.current?.contextMenuItems).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
