@@ -182,7 +182,7 @@ export const ChannelMessage = memo(function ChannelMessage(props: ChannelMessage
           className={cn(
             "absolute end-3 -top-3.5 z-10 flex rounded-lg border bg-popover p-0.5 shadow-md transition-opacity duration-100",
             "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100",
-            "group-has-focus-visible/message:pointer-events-auto group-has-focus-visible/message:opacity-100 group-focus-visible/message:pointer-events-auto group-focus-visible/message:opacity-100",
+            "has-focus-visible:pointer-events-auto has-focus-visible:opacity-100 group-focus-visible/message:pointer-events-auto group-focus-visible/message:opacity-100",
             "pointer-coarse:group-focus-within/message:pointer-events-auto pointer-coarse:group-focus-within/message:opacity-100",
             menuOpen && "pointer-events-auto opacity-100",
           )}
