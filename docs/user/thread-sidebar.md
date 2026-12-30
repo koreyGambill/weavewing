@@ -482,9 +482,10 @@ failed · 6 min**. That happens when you close or open it, acknowledge the alert
 elsewhere after the banner has been in view for two seconds. It never shrinks by itself. The label
 stays until the problem is over; click it to see the banner again. In a narrow window it shows only
 a siren, and several open alerts share one label with their number. A new alert comes up large,
-and so does an old one when you are newly needed or the agent on it stops. A pop-up and a desktop
-notification come only when the alert opens, when somebody says that you have to do something, or
-when the agent on it fails, and only within the feed's hourly limit.
+and so does an old one when you are newly needed or the agent on it stops. A desktop
+notification comes only when the alert opens, when somebody says that you have to do something, or
+when the agent on it fails, and only within the feed's hourly limit. An alert that has a banner
+shows no pop-up in the app beside it.
 
 The banner and its label show above Settings, dialogs, the command palette and the drop-down terminal.
 What you type there goes on undisturbed. Press `F6` to go from an open window to the alert (`mod+F6`
