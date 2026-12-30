@@ -197,22 +197,16 @@ export function composerContextEditorTokens(
   knownSkills: { has(name: string): boolean },
   modelTokens: ReadonlyArray<ComposerModelMentionOccurrence> = [],
 ) {
-  const citations = collectAssistantCitations(text);
-  const quoted = (range: { readonly start: number; readonly end: number }) =>
-    citations.some((quote) => range.start < quote.end && range.end > quote.start);
-  const references = collectComposerContextReferences(text).filter((ref) => !quoted(ref));
+  const references = collectComposerContextReferences(text);
   const inlineTokens = tokens.filter(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || knownSkills.has(token.value)) &&
-      !quoted(token) &&
       !references.some((ref) => token.start < ref.end && token.end > ref.start),
   );
   const taken = [...inlineTokens, ...references, ...composerMathRanges(text)];
   const models = modelTokens.filter(
-    (mention) =>
-      !quoted(mention) &&
-      !taken.some((range) => mention.start < range.end && mention.end > range.start),
+    (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
   );
   return [
     ...inlineTokens,
@@ -221,7 +215,8 @@ export function composerContextEditorTokens(
       value: ref.label,
       ...ref,
     })),
-    ...citations.map(({ citation, source, start, end }) => ({
+    // A quote's link is encoded, so no other token can lie inside it.
+    ...collectAssistantCitations(text).map(({ citation, source, start, end }) => ({
       type: "citation" as const,
       value: assistantCitationLabel(citation),
       source,
