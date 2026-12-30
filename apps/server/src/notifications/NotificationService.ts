@@ -576,6 +576,16 @@ const make = Effect.gen(function* () {
       SELECT 1 FROM channel_replies own WHERE own.notification_id = n.id AND own.id < r.id
         AND ${authorKind(sql`own.source_json`)} = 'user'
     ))`;
+  /**
+   * Moves a channel's read position forward to a post, but never past one that is snoozed, which
+   * would then wake as read. Checked where it is stored, since a device may not know of the snooze.
+   */
+  const readTo = (channelId: string, postId: Statement.Fragment, now: string) =>
+    sql`UPDATE channels SET read_through = max(read_through, min(${postId}, coalesce((
+        SELECT min(n.channel_sequence) - 1 FROM notifications n
+        WHERE n.channel_id = channels.id AND n.channel_sequence > channels.read_through
+          AND NOT ${awake(now, sql`n.snoozed_until`)}
+      ), ${postId}))) WHERE id = ${channelId}`;
   const pruneChannel = Effect.fn("NotificationService.pruneChannel")(function* (
     channelId: string,
     now: string,
@@ -1373,7 +1383,7 @@ const make = Effect.gen(function* () {
           const [row] = yield* sql<{ count: number }>`SELECT changes() AS count`;
           const count = row?.count ?? 0;
           if (count > 0) {
-            yield* sql`UPDATE channels SET read_through = last_sequence WHERE id = ${ALERTS_ID}`;
+            yield* readTo(ALERTS_ID, sql`last_sequence`, now);
           }
           return { count, preview };
         }),
@@ -2664,15 +2674,14 @@ const make = Effect.gen(function* () {
           yield* scheduleWake;
           break;
         }
-        case "channel.mark-read":
-          const touched =
-            yield* sql`UPDATE channels SET read_through = max(read_through, ${input.postId})
-          WHERE id = ${input.channelId} AND EXISTS (
-            SELECT 1 FROM notifications WHERE channel_id = ${input.channelId}
-              AND channel_sequence = ${input.postId}
-          ) RETURNING id`;
-          if (touched.length === 0) return yield* new ChannelError({ reason: "post-not-found" });
+        case "channel.mark-read": {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const post = yield* sql`SELECT 1 FROM notifications
+            WHERE channel_id = ${input.channelId} AND channel_sequence = ${input.postId}`;
+          if (post.length === 0) return yield* new ChannelError({ reason: "post-not-found" });
+          yield* readTo(input.channelId, sql`${input.postId}`, now);
           break;
+        }
         case "channel.mark-answers-read": {
           const posts = sql`SELECT id FROM notifications
             WHERE channel_id = ${input.channelId}

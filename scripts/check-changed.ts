@@ -324,8 +324,9 @@ const TEST_MAX_SECONDS = 3600;
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
-// CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
-const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
+// The .github/scripts and .sparkwing tests use node:test, which vitest either passes when they fail or
+// refuses as a file without tests.
+const NODE_TEST = /^(?:\.github[/\\]scripts|\.sparkwing)[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
   const all = [...tests];
   return {
@@ -349,6 +350,7 @@ const SOURCE_GUARDS: ReadonlyArray<readonly [reads: RegExp, test: string]> = [
     "apps/web/src/weavewingOutbound.test.ts",
   ],
   [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/themeCssHooks.test.ts"],
+  [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/cssHasSelectors.browser.test.ts"],
   [/^apps\/server\/src\/.*\.ts$/, "apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
   [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/dependency-graph.test.ts"],
   [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/features/threads/remoteMediaWiring.test.ts"],

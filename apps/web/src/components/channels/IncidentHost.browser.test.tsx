@@ -143,6 +143,240 @@ async function mount(entries: readonly Entry[], beside?: ReactNode) {
   );
 }
 
+// The tests that start the whole app come first. It looks for its computer every three seconds, and
+// a look that falls into a test with a stopped clock below is lost for good, so an app started
+// after one could stay without a connection.
+async function mountApp(stack: AsyncDisposableStack) {
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  useHiddenIncidents.setState({ marks: {}, seenOver: {} });
+  appAtomRegistry.set(channelsAtom, []);
+  const thread = threadWithHistory("under-the-banner", 1);
+  stack.use(installFakeEnvironment([thread]));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
+  return router;
+}
+
+it.each([
+  { settings: "modal", floating: false },
+  // It lies at the right, over the side panel.
+  { settings: "floating", floating: true },
+])("comes up over $settings Settings, which closes for the feed", async ({ floating }) => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  localStorage.setItem("weave:settings-floating", JSON.stringify(floating));
+  stack.defer(() => localStorage.removeItem("weave:settings-floating"));
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(1280, 800);
+  const router = await mountApp(stack);
+  // The app starts this with its window, so that Settings leads back to the thread.
+  stack.defer(startMainAppLocationTracking(router));
+  await act(() => router.navigate({ to: "/settings/general" }));
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toBeVisible();
+  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
+  await expect.element(banner()).toBeVisible();
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  // Settings covers the title bar unless it floats below it. The label is in reach either way.
+  await userEvent.keyboard("{Control>}{F6}{/Control}");
+  const reached = () => document.activeElement!;
+  await vi.waitFor(() => expect(reached().matches("[data-incident-label]")).toBe(true));
+  const { left, top } = reached().getBoundingClientRect();
+  expect(reached().contains(document.elementFromPoint(left + 8, top + 8))).toBe(true);
+  if (floating) expect(covered()).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(settings).toBeVisible();
+  await banner().getByRole("button", { name: "Open", exact: true }).click();
+  await expect.element(settings).not.toBeInTheDocument();
+  // Going back to the thread's page would close a side panel that was not opened for it.
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toContain("settings"));
+  await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
+  await expect.element(label()).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Channels", exact: true })).toBeVisible();
+  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
+});
+
+/** The controls of the page that the label lies on. */
+const covered = () => {
+  const shown = label().element();
+  const at = shown.getBoundingClientRect();
+  return [...document.querySelectorAll<HTMLElement>("button, a[href], input, [role=tab]")]
+    .filter((control) => {
+      if (shown.contains(control) || !control.checkVisibility({ visibilityProperty: true }))
+        return false;
+      const box = control.getBoundingClientRect();
+      return (
+        box.width > 1 &&
+        box.left < at.right &&
+        box.right > at.left &&
+        box.top < at.bottom &&
+        box.bottom > at.top
+      );
+    })
+    .map((control) => control.ariaLabel ?? control.textContent);
+};
+
+it.each([
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
+])("moves nothing at $width px, and its label covers no control", async (size) => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(size.width, size.height);
+  await mountApp(stack);
+  const tabTop = () =>
+    page.getByRole("tab", { name: "Main chat" }).element().getBoundingClientRect().top;
+  const before = tabTop();
+
+  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
+  await expect.element(banner()).toBeVisible();
+  expect(tabTop()).toBe(before);
+
+  // The pop-up about the same alert comes at the same moment.
+  await act(() => void toastManager.add({ type: "error", title: "Deploy of shop failed (P0)" }));
+  const popUp = page.getByText("Deploy of shop failed (P0)");
+  await expect.element(popUp).toBeVisible();
+  await vi.waitFor(() =>
+    expect(popUp.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      banner().element().getBoundingClientRect().bottom,
+    ),
+  );
+  await act(() => toastManager.close());
+
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  await expect.element(label()).toBeVisible();
+  expect(tabTop()).toBe(before);
+  await vi.waitFor(() => expect(covered()).toEqual([]));
+
+  const panel = (action: { type: "show"; view: "links" } | { type: "maximize" }) =>
+    act(() => useToolSidebarStore.getState().dispatch(action));
+  await panel({ type: "show", view: "links" });
+  await expect.element(page.getByRole("searchbox", { name: "Search the Library" })).toBeVisible();
+  await vi.waitFor(() => expect(covered()).toEqual([]));
+  // Within the panel, which may still slide in.
+  const close = () => {
+    const button = page.getByRole("button", { name: "Close side panel" }).element();
+    const panelLeft = button.closest("[data-side-area]")!.getBoundingClientRect().left;
+    return button.getBoundingClientRect().left - panelLeft;
+  };
+  const withLabel = close();
+  await setEntries([]);
+  await expect.element(label()).not.toBeInTheDocument();
+  expect(close()).toBeCloseTo(withLabel, 1);
+  if (size.width < 1000) return;
+
+  // A large banner leaves the panel's own header free.
+  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("mail")])]);
+  await vi.waitFor(() =>
+    expect(banner().element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      document.querySelector("[data-side-area]")!.getBoundingClientRect().left,
+    ),
+  );
+
+  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
+  await panel({ type: "maximize" });
+  await expect.element(label()).toBeVisible();
+  await vi.waitFor(() => expect(covered()).toEqual([]));
+});
+
+it.each([
+  // Windows and Linux draw the title bar as a strip of its own, with the side panel below it.
+  { titlebar: "wco", moves: false },
+  { titlebar: "electron-macos", moves: true },
+])(
+  "moves its label off the side panel only under a $titlebar title bar that shares its row: $moves",
+  async ({ titlebar, moves }) => {
+    const { innerWidth, innerHeight } = window;
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => page.viewport(innerWidth, innerHeight));
+    await page.viewport(1440, 900);
+    const { classList } = document.documentElement;
+    classList.add(titlebar);
+    stack.defer(() => classList.remove(titlebar));
+    if (titlebar === "wco") {
+      // The window's own buttons, which only a real window reports.
+      const { style } = document.documentElement;
+      style.setProperty("--workspace-native-controls-inset", "146px");
+      style.setProperty("--workspace-tools-controls-wide-right", "142px");
+      stack.defer(() => {
+        style.removeProperty("--workspace-native-controls-inset");
+        style.removeProperty("--workspace-tools-controls-wide-right");
+      });
+    }
+    await mountApp(stack);
+    await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
+    await banner().getByRole("button", { name: "Hide banner" }).click();
+    await expect.element(label()).toBeVisible();
+    const left = () => label().element().getBoundingClientRect().left;
+    const side = (
+      action: Parameters<ReturnType<typeof useToolSidebarStore.getState>["dispatch"]>[0],
+    ) => act(() => useToolSidebarStore.getState().dispatch(action));
+    const panelLeft = () =>
+      document.querySelector("[data-side-area]")!.getBoundingClientRect().left;
+    const closed = left();
+    // A button at the header's end, such as Bring back, keeps clear of the label.
+    const header = document.querySelector(".thread-header-controls-clearance")!;
+    const headerEnd = () =>
+      header.getBoundingClientRect().right -
+      Number.parseFloat(getComputedStyle(header).paddingRight);
+    expect(headerEnd()).toBeLessThanOrEqual(closed);
+
+    await side({ type: "show", view: "links" });
+    await expect.element(page.getByRole("searchbox", { name: "Search the Library" })).toBeVisible();
+    const settled = async (inPlace: boolean) => {
+      await vi.waitFor(() => {
+        if (inPlace) expect(Math.abs(left() - closed)).toBeLessThan(1);
+        else
+          expect(label().element().getBoundingClientRect().right).toBeLessThanOrEqual(panelLeft());
+        expect(covered()).toEqual([]);
+        if (document.querySelector("[data-workspace-content]:not([inert])"))
+          expect(headerEnd()).toBeLessThanOrEqual(left());
+      });
+    };
+    await settled(!moves);
+    // A click beside this panel closes it. The alert lies above it, not beside it.
+    await label().click();
+    await banner().getByRole("button", { name: "Hide banner" }).click();
+    await settled(!moves);
+    const edge = page.getByRole("button", { name: "Resize side panel" }).element();
+    const { left: from, top } = edge.getBoundingClientRect();
+    const drag = (type: string, by: number) =>
+      edge.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          clientX: from - by,
+          clientY: top + 200,
+          isPrimary: true,
+          pointerId: 1,
+        }),
+      );
+    const width = window.innerWidth - panelLeft();
+    drag("pointerdown", 0);
+    drag("pointermove", 150);
+    await vi.waitFor(() => expect(window.innerWidth - panelLeft()).toBeGreaterThan(width + 100));
+    await settled(!moves);
+    drag("pointerup", 150);
+    // The panel takes room from the tiles, which end beside it then.
+    await act(() => useToolSidebarStore.setState({ takesRoom: true }));
+    await settled(!moves);
+    await side({ type: "maximize" });
+    await settled(true);
+    await side({ type: "close" });
+    await settled(true);
+  },
+);
+
 it("keeps what is open in sight while its channel is muted, and rings no bell for it", async () => {
   const muted = alertsOn("first", [incident("shop")], { unreadDot: "muted" });
   const urgent = {
@@ -548,234 +782,3 @@ it("shows the whole name of the thread that stopped on a phone's width", async (
   const name = banner().getByText("An agent").element();
   expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
 });
-
-async function mountApp(stack: AsyncDisposableStack) {
-  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
-  useHiddenIncidents.setState({ marks: {}, seenOver: {} });
-  appAtomRegistry.set(channelsAtom, []);
-  const thread = threadWithHistory("under-the-banner", 1);
-  stack.use(installFakeEnvironment([thread]));
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  stack.use(await render(<AppRoot router={router} />, { router: false }));
-  await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
-  return router;
-}
-
-it.each([
-  { settings: "modal", floating: false },
-  // It lies at the right, over the side panel.
-  { settings: "floating", floating: true },
-])("comes up over $settings Settings, which closes for the feed", async ({ floating }) => {
-  const { innerWidth, innerHeight } = window;
-  await using stack = new AsyncDisposableStack();
-  localStorage.setItem("weave:settings-floating", JSON.stringify(floating));
-  stack.defer(() => localStorage.removeItem("weave:settings-floating"));
-  stack.defer(() => page.viewport(innerWidth, innerHeight));
-  await page.viewport(1280, 800);
-  const router = await mountApp(stack);
-  // The app starts this with its window, so that Settings leads back to the thread.
-  stack.defer(startMainAppLocationTracking(router));
-  await act(() => router.navigate({ to: "/settings/general" }));
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await expect.element(settings).toBeVisible();
-  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
-  await expect.element(banner()).toBeVisible();
-  await banner().getByRole("button", { name: "Hide banner" }).click();
-  // Settings covers the title bar unless it floats below it. The label is in reach either way.
-  await userEvent.keyboard("{Control>}{F6}{/Control}");
-  const reached = () => document.activeElement!;
-  await vi.waitFor(() => expect(reached().matches("[data-incident-label]")).toBe(true));
-  const { left, top } = reached().getBoundingClientRect();
-  expect(reached().contains(document.elementFromPoint(left + 8, top + 8))).toBe(true);
-  if (floating) expect(covered()).toEqual([]);
-  await userEvent.keyboard("{Enter}");
-  await expect.element(settings).toBeVisible();
-  await banner().getByRole("button", { name: "Open", exact: true }).click();
-  await expect.element(settings).not.toBeInTheDocument();
-  // Going back to the thread's page would close a side panel that was not opened for it.
-  await vi.waitFor(() => expect(router.state.location.pathname).not.toContain("settings"));
-  await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
-  await expect.element(label()).toBeVisible();
-  await expect.element(page.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
-  expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
-});
-
-/** The controls of the page that the label lies on. */
-const covered = () => {
-  const shown = label().element();
-  const at = shown.getBoundingClientRect();
-  return [...document.querySelectorAll<HTMLElement>("button, a[href], input, [role=tab]")]
-    .filter((control) => {
-      if (shown.contains(control) || !control.checkVisibility({ visibilityProperty: true }))
-        return false;
-      const box = control.getBoundingClientRect();
-      return (
-        box.width > 1 &&
-        box.left < at.right &&
-        box.right > at.left &&
-        box.top < at.bottom &&
-        box.bottom > at.top
-      );
-    })
-    .map((control) => control.ariaLabel ?? control.textContent);
-};
-
-it.each([
-  { width: 390, height: 844 },
-  { width: 1440, height: 900 },
-])("moves nothing at $width px, and its label covers no control", async (size) => {
-  const { innerWidth, innerHeight } = window;
-  await using stack = new AsyncDisposableStack();
-  stack.defer(() => page.viewport(innerWidth, innerHeight));
-  await page.viewport(size.width, size.height);
-  await mountApp(stack);
-  const tabTop = () =>
-    page.getByRole("tab", { name: "Main chat" }).element().getBoundingClientRect().top;
-  const before = tabTop();
-
-  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
-  await expect.element(banner()).toBeVisible();
-  expect(tabTop()).toBe(before);
-
-  // The pop-up about the same alert comes at the same moment.
-  await act(() => void toastManager.add({ type: "error", title: "Deploy of shop failed (P0)" }));
-  const popUp = page.getByText("Deploy of shop failed (P0)");
-  await expect.element(popUp).toBeVisible();
-  await vi.waitFor(() =>
-    expect(popUp.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      banner().element().getBoundingClientRect().bottom,
-    ),
-  );
-  await act(() => toastManager.close());
-
-  await banner().getByRole("button", { name: "Hide banner" }).click();
-  await expect.element(label()).toBeVisible();
-  expect(tabTop()).toBe(before);
-  await vi.waitFor(() => expect(covered()).toEqual([]));
-
-  const panel = (action: { type: "show"; view: "links" } | { type: "maximize" }) =>
-    act(() => useToolSidebarStore.getState().dispatch(action));
-  await panel({ type: "show", view: "links" });
-  await expect.element(page.getByRole("searchbox", { name: "Search the Library" })).toBeVisible();
-  await vi.waitFor(() => expect(covered()).toEqual([]));
-  // Within the panel, which may still slide in.
-  const close = () => {
-    const button = page.getByRole("button", { name: "Close side panel" }).element();
-    const panelLeft = button.closest("[data-side-area]")!.getBoundingClientRect().left;
-    return button.getBoundingClientRect().left - panelLeft;
-  };
-  const withLabel = close();
-  await setEntries([]);
-  await expect.element(label()).not.toBeInTheDocument();
-  expect(close()).toBeCloseTo(withLabel, 1);
-  if (size.width < 1000) return;
-
-  // A large banner leaves the panel's own header free.
-  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("mail")])]);
-  await vi.waitFor(() =>
-    expect(banner().element().getBoundingClientRect().right).toBeLessThanOrEqual(
-      document.querySelector("[data-side-area]")!.getBoundingClientRect().left,
-    ),
-  );
-
-  await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
-  await panel({ type: "maximize" });
-  await expect.element(label()).toBeVisible();
-  await vi.waitFor(() => expect(covered()).toEqual([]));
-});
-
-it.each([
-  // Windows and Linux draw the title bar as a strip of its own, with the side panel below it.
-  { titlebar: "wco", moves: false },
-  { titlebar: "electron-macos", moves: true },
-])(
-  "moves its label off the side panel only under a $titlebar title bar that shares its row: $moves",
-  async ({ titlebar, moves }) => {
-    const { innerWidth, innerHeight } = window;
-    await using stack = new AsyncDisposableStack();
-    stack.defer(() => page.viewport(innerWidth, innerHeight));
-    await page.viewport(1440, 900);
-    const { classList } = document.documentElement;
-    classList.add(titlebar);
-    stack.defer(() => classList.remove(titlebar));
-    if (titlebar === "wco") {
-      // The window's own buttons, which only a real window reports.
-      const { style } = document.documentElement;
-      style.setProperty("--workspace-native-controls-inset", "146px");
-      style.setProperty("--workspace-tools-controls-wide-right", "142px");
-      stack.defer(() => {
-        style.removeProperty("--workspace-native-controls-inset");
-        style.removeProperty("--workspace-tools-controls-wide-right");
-      });
-    }
-    await mountApp(stack);
-    await setEntries([alertsOn(ENVIRONMENT_ID, [incident("shop")])]);
-    await banner().getByRole("button", { name: "Hide banner" }).click();
-    await expect.element(label()).toBeVisible();
-    const left = () => label().element().getBoundingClientRect().left;
-    const side = (
-      action: Parameters<ReturnType<typeof useToolSidebarStore.getState>["dispatch"]>[0],
-    ) => act(() => useToolSidebarStore.getState().dispatch(action));
-    const panelLeft = () =>
-      document.querySelector("[data-side-area]")!.getBoundingClientRect().left;
-    const closed = left();
-    // A button at the header's end, such as Bring back, keeps clear of the label.
-    const header = document.querySelector(".thread-header-controls-clearance")!;
-    const headerEnd = () =>
-      header.getBoundingClientRect().right -
-      Number.parseFloat(getComputedStyle(header).paddingRight);
-    expect(headerEnd()).toBeLessThanOrEqual(closed);
-
-    await side({ type: "show", view: "links" });
-    await expect.element(page.getByRole("searchbox", { name: "Search the Library" })).toBeVisible();
-    const settled = async (inPlace: boolean) => {
-      await vi.waitFor(() => {
-        if (inPlace) expect(Math.abs(left() - closed)).toBeLessThan(1);
-        else
-          expect(label().element().getBoundingClientRect().right).toBeLessThanOrEqual(panelLeft());
-        expect(covered()).toEqual([]);
-        if (document.querySelector("[data-workspace-content]:not([inert])"))
-          expect(headerEnd()).toBeLessThanOrEqual(left());
-      });
-    };
-    await settled(!moves);
-    // A click beside this panel closes it. The alert lies above it, not beside it.
-    await label().click();
-    await banner().getByRole("button", { name: "Hide banner" }).click();
-    await settled(!moves);
-    const edge = page.getByRole("button", { name: "Resize side panel" }).element();
-    const { left: from, top } = edge.getBoundingClientRect();
-    const drag = (type: string, by: number) =>
-      edge.dispatchEvent(
-        new PointerEvent(type, {
-          bubbles: true,
-          button: 0,
-          buttons: 1,
-          clientX: from - by,
-          clientY: top + 200,
-          isPrimary: true,
-          pointerId: 1,
-        }),
-      );
-    const width = window.innerWidth - panelLeft();
-    drag("pointerdown", 0);
-    drag("pointermove", 150);
-    await vi.waitFor(() => expect(window.innerWidth - panelLeft()).toBeGreaterThan(width + 100));
-    await settled(!moves);
-    drag("pointerup", 150);
-    // The panel takes room from the tiles, which end beside it then.
-    await act(() => useToolSidebarStore.setState({ takesRoom: true }));
-    await settled(!moves);
-    await side({ type: "maximize" });
-    await settled(true);
-    await side({ type: "close" });
-    await settled(true);
-  },
-);

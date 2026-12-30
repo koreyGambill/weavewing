@@ -125,6 +125,7 @@ import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@weave/client-runtime/state/threads";
 
 import { act, render as renderUi } from "../../../test/render";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 import { ToastProvider, toastManager } from "../ui/toast";
@@ -595,18 +596,16 @@ it("takes a held message back only into a free composer", async () => {
   setup();
   state.workflow = heldByRestart("maybe-received");
   const restore = vi.fn(() => undo);
-  const screen = await renderQueue({
-    takeBack: { blockedReason: "Send or clear the composer's draft first.", target, restore },
-  });
+  const drafts = useComposerDraftStore.getState();
+  drafts.setPrompt(target, "A draft of its own");
+  await using _screen = await renderQueue({ takeBack: { blockedReason: null, target, restore } });
   const takeBack = page.getByRole("button", { name: "Take back" });
   await takeBack.hover({ force: true });
   await expect.element(page.getByText("Send or clear the composer's draft first.")).toBeVisible();
   await takeBack.click({ force: true });
   expect(state.commands).toHaveLength(0);
   expect(restore).not.toHaveBeenCalled();
-  await screen.rerender(
-    <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, target, restore }} />,
-  );
+  await act(() => drafts.setPrompt(target, ""));
   await takeBack.click();
   await vi.waitFor(() =>
     expect(restore).toHaveBeenCalledWith({

@@ -34,7 +34,6 @@ import type {
   ModelSelection,
   ProjectId,
   PreviewAnnotationPayload,
-  ProviderTurnContextBreakdown,
   ThreadContextRecord,
   EnvironmentContextRecord,
   WaitingItemContextRecord,
@@ -325,12 +324,8 @@ import {
   usePreparingComposerImages,
 } from "./preparingComposerImages";
 import { ComposerControlsBar } from "./ComposerControlsBar";
-import { ComposerContextRing } from "./ComposerContextRing";
+import { ThreadContextRing } from "./ComposerContextRing";
 import type { ThreadApiCost } from "@weave/client-runtime/state/thread-cost";
-import {
-  contextReadingAttribution,
-  type composerContextReading,
-} from "@weave/client-runtime/state/context-window";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -489,9 +484,9 @@ export interface ChatComposerProps {
 
   compactThreadUnavailable: boolean;
   compactDisabledReason: string | null;
-  contextReading: ReturnType<typeof composerContextReading>;
+  /** The thread whose usage reports the context ring shows; null before its detail may load. */
+  contextThreadRef: ScopedThreadRef | null;
   contextSwitchPending: boolean;
-  contextBreakdown: ProviderTurnContextBreakdown | null;
   threadCost: ThreadApiCost | null;
 
   resolvedTheme: "light" | "dark";
@@ -620,9 +615,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     compactThreadUnavailable,
     compactDisabledReason,
-    contextReading,
+    contextThreadRef,
     contextSwitchPending,
-    contextBreakdown,
     threadCost,
     resolvedTheme,
     settings,
@@ -4323,17 +4317,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {composerControls}
                   </div>
                   {activeThreadId && !dictationTakesFooter ? (
-                    <ComposerContextRing
+                    <ThreadContextRing
                       threadRef={scopeThreadRef(environmentId, activeThreadId)}
-                      usage={contextReading.usage}
-                      previousReading={contextReading.previous}
-                      attribution={contextReadingAttribution(
-                        contextReading,
-                        selectedModelSelection,
-                        providerStatuses,
-                        contextSwitchPending,
-                      )}
-                      measured={contextBreakdown}
+                      detailRef={contextThreadRef}
+                      selection={selectedModelSelection}
+                      providers={providerStatuses}
+                      switchPending={contextSwitchPending}
                       running={phase === "running" || phase === "connecting"}
                       cost={threadCost}
                       settings={settings}

@@ -7,7 +7,7 @@ it("says that a pause covers all feeds only when their shared limit caused it", 
     "The listening thread paused after 10 messages without you. New ones wait for it.",
   );
   expect(listenerPausedText(MAX_LISTENER_THREAD_MESSAGES)).toBe(
-    "The listening thread paused after 20 messages without you in all its feeds. New ones wait for it.",
+    "The listening thread paused after 20 messages without you in all its channels. New ones wait for it.",
   );
 });
 

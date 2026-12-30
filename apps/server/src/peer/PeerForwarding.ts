@@ -186,7 +186,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(link) || link.value.access !== "post-to-feeds") return;
       return yield* new OrchestratorMcpFailure({
         code: "capability_denied",
-        message: `Linked environment "${link.value.label}" was linked with Post to feeds access, so agents here may only post to its allowed feeds with ${McpInvocationContext.FEED_POST_TOOL}.`,
+        message: `Linked environment "${link.value.label}" was linked with Post to channels access, so agents here may only post to its allowed channels with ${McpInvocationContext.FEED_POST_TOOL}.`,
       });
     },
   );

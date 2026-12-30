@@ -322,14 +322,18 @@ export function useComposerRowChipItems(input: {
 }): ReadonlyArray<ComposerRowItem> {
   const { threadRef, branch, gitStatus } = input;
   const shell = useQuietThreadShell(threadRef);
-  const pickerBranch = useAtomValue(
+  const branchHasPr = gitStatus?.pr != null;
+  // Only whether there is a pull request to hide: the picker publishes its ref after painting, so
+  // reading the ref itself would render the chat view a second time for every branch switch.
+  const pickerShowsOtherBranch = useAtomValue(
     threadRef === null
       ? NO_PICKER_BRANCH_ATOM
       : composerRowPickerBranchAtom(scopedThreadKey(threadRef)),
+    (pickerBranch) => branchHasPr && pickerBranch !== undefined && pickerBranch !== branch,
   );
   const branchPr = resolveComposerRowBranchPullRequest({
     threadBranch: branch,
-    pickerBranch,
+    pickerShowsOtherBranch,
     gitStatus,
   });
   const displayed = useThreadDisplayedPullRequest(

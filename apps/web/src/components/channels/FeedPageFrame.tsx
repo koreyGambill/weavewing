@@ -10,6 +10,9 @@ import { observeResize } from "../../lib/observeResize";
 import { documentMarkupPolicy } from "../files/DocumentPages";
 import type { FollowEvent } from "./FeedLinkDialog";
 
+/** An unstyled page reads like the message it stands in. A page's own styles come later and win. */
+const MESSAGE_PAGE_CSS =
+  "html{background:transparent;padding:10px 12px;line-height:1.375}body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}";
 const MIN_PAGE_ZOOM = 0.6;
 const PAGE_GUTTER = 16;
 const LINK_ATTRIBUTE = "data-weave-href";
@@ -146,9 +149,11 @@ export function FeedPageFrame({
     <iframe
       title={title}
       srcDoc={artifactHtmlDocument(feedPageMarkup(html), theme.appearance, {
-        stylesheet: `${fontFace}${htmlRenderStylesheet(theme)}${FEED_PAGE_BODY_CSS}`,
+        stylesheet: `${fontFace}${htmlRenderStylesheet(theme)}${FEED_PAGE_BODY_CSS}${MESSAGE_PAGE_CSS}`,
       })}
       sandbox={FEED_PAGE_SANDBOX}
+      // A frame with another colour scheme than its page is painted opaque.
+      style={{ colorScheme: theme.appearance }}
       className="block size-full border-0"
       onLoad={(event) => {
         stopWatching.current?.();

@@ -5,7 +5,7 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 import { test } from "node:test";
 
-import { changedFiles, checkChangedInputs, comparisonBase, definitionDigest, isCommittedCheckout } from "./checkout.ts";
+import { changedFiles, checkChangedInputs, comparisonBase, definitionDigest, isCommittedCheckout, testWorkersEnv } from "./checkout.ts";
 
 const git = (cwd: string, ...args: string[]) =>
   CP.execFileSync(
@@ -277,4 +277,10 @@ test("only a private, detached and clean Sparkwing branch checkout counts as com
   } finally {
     FS.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("four test files run at once unless --workers lowers it, and never more", () => {
+  assert.deepEqual(testWorkersEnv({}), { VITEST_MAX_WORKERS: "4" });
+  assert.deepEqual(testWorkersEnv({ workers: "2" }), { VITEST_MAX_WORKERS: "2" });
+  for (const workers of ["0", "5", "50%", "two"]) assert.throws(() => testWorkersEnv({ workers }), /--workers must be 1 to 4/);
 });

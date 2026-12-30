@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import type { Context } from "@sparkwing/sdk";
 
-import { type Checkout, git, isCommittedCheckout, logged } from "./checkout.ts";
+import { type Checkout, git, isCommittedCheckout, logged, testWorkersEnv } from "./checkout.ts";
 
 /**
  * The workspace's own tasks, from the `  [package#]task: command` lines `vp run` prints without a
@@ -74,13 +74,12 @@ interface Suite {
   readonly run: (ctx: Context, co: Checkout) => Promise<void>;
 }
 
-// vp run passes tasks only its own short list of variables, so VITEST_MAX_WORKERS never reaches
-// vitest, which then starts a worker per core; the worker counts go on the command line instead.
-const WEB_WORKERS = 4;
+// Naming a reporter drops Vitest's own, which "agent" prints like.
+const reporters = (co: Checkout) => ["--reporter=agent", `--reporter=${NodePath.join(co.root, "scripts/lib/test-progress-reporter.ts")}`];
 
 /** Runs the package tests selected by CI, or the full package suite when no selection is given. */
 export function testPackages(ctx: Context, co: Checkout, names = packageTestNames(co)): Promise<void> {
-  return eachPackage(ctx, co, "packages", names, ["test", "--maxWorkers=1"], 2);
+  return eachPackage(ctx, co, "packages", names, ["test"], 2);
 }
 
 /** The full suites ci runs, each reporting every failing file or package in one pass. */
@@ -89,18 +88,22 @@ export const SUITES = {
   web: {
     cores: 8,
     run: async (ctx, co) => {
-      await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", `--maxWorkers=${WEB_WORKERS}`]);
+      const web = await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", ...reporters(co)], testWorkersEnv(ctx.args))
+        .then(() => undefined, (error: unknown) => ({ error }));
+      // The web test script leaves out the render scenarios, which need this script's report directory.
+      await logged(ctx, co, "test-renders", ["node", "scripts/render-metrics.ts", "run", "--runs", "1"]);
+      if (web) throw web.error;
     },
   },
   // One vitest run; test:cached runs a vp task per file, and vp run stops the rest after a failure.
   server: {
     cores: 6,
     run: async (ctx, co) => {
-      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", "--maxWorkers=4"]);
+      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", ...reporters(co)], testWorkersEnv(ctx.args));
     },
   },
   packages: {
-    // Each package uses CPU in its launcher and runner as well as its Vitest worker.
+    // Each package uses CPU in its launcher and runner as well as its two Vitest workers.
     cores: 7,
     run: testPackages,
   },
@@ -115,11 +118,15 @@ export type SuiteResult = "passed" | "failed" | "not-run";
 const TEST_FILES_SUMMARY = /^\s*Test Files\s.*\((\d+)\)\s*$/m;
 
 /**
- * Whether vitest ran at least one test file in each of a suite's logs in dir: the web or server
- * log, or the log of every named package. dir must hold only this run's logs.
+ * Whether vitest ran at least one test file in each of a suite's logs in dir: the web and render
+ * logs, the server log, or the log of every named package. dir must hold only this run's logs.
  */
 export function suiteRan(dir: string, suite: SuiteName, packages: readonly string[] = []): boolean {
-  const logs = suite === "packages" ? packages.map((name) => `${packageLog("packages", name)}.log`) : [`test-${suite}.log`];
+  const logs = {
+    web: ["test-web.log", "test-renders.log"],
+    server: ["test-server.log"],
+    packages: packages.map((name) => `${packageLog("packages", name)}.log`),
+  }[suite];
   return (
     logs.length > 0 &&
     logs.every((log) => {
@@ -130,21 +137,27 @@ export function suiteRan(dir: string, suite: SuiteName, packages: readonly strin
   );
 }
 
-/** Runs all three suites in sequence and collects their results. */
-export async function everySuite(ctx: Context, co: Checkout): Promise<Record<SuiteName, SuiteResult>> {
-  const results = {} as Record<SuiteName, SuiteResult>;
-  for (const [name, suite] of Object.entries(SUITES) as Array<[SuiteName, Suite]>) {
-    const passed = await suite.run(ctx, co).then(
+/**
+ * Admission cores for everySuite. Web and server together use about seven cores of their fourteen
+ * admitted ones, and a 16-core host never has fourteen free beside its reserve.
+ */
+export const EVERY_SUITE_CORES = 10;
+
+/** Runs web and server side by side, then the packages, and collects their results. */
+export async function everySuite(ctx: Context, co: Checkout, suites: Record<SuiteName, Suite> = SUITES, packageNames = packageTestNames): Promise<Record<SuiteName, SuiteResult>> {
+  const result = async (name: SuiteName): Promise<SuiteResult> => {
+    const passed = await suites[name].run(ctx, co).then(
       () => true,
       (error: unknown) => {
         ctx.log.error(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
         return false;
       },
     );
-    const packages = name === "packages" ? packageTestNames(co) : [];
-    results[name] = !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
-  }
-  return results;
+    const packages = name === "packages" ? packageNames(co) : [];
+    return !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
+  };
+  const [web, server] = await Promise.all([result("web"), result("server")]);
+  return { web, server, packages: await result("packages") };
 }
 
 /** Evidence that every suite ran to a result against one committed tree. */

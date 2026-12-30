@@ -43,6 +43,7 @@ import {
   type MessagesTimelineRow,
   workEntryDisplayLabel,
   timelineWaitingReferences,
+  nextLiveLinePlace,
 } from "./MessagesTimeline.logic";
 import { finishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { workEntryIconPresentation } from "@weave/client-runtime/work-log/presentation";
@@ -3423,7 +3424,7 @@ describe("deriveMessagesTimelineRows", () => {
   it.each([
     ["inProgress", true],
     ["completed", false],
-    ["failed", null],
+    ["failed", false],
   ] as const)(
     "respects the %s lifecycle of trailing task progress",
     (toolLifecycleStatus, active) => {
@@ -3458,12 +3459,7 @@ describe("deriveMessagesTimelineRows", () => {
       });
 
       const workLiveRow = rows.find((row) => row.kind === "work-live");
-      if (active === null) {
-        expect(workLiveRow).toBeUndefined();
-        expect(rows.at(-1)).toMatchObject({ kind: "thinking", id: "live-activity-row" });
-      } else {
-        expect(workLiveRow).toMatchObject({ active });
-      }
+      expect(workLiveRow).toMatchObject({ active });
     },
   );
 
@@ -3518,25 +3514,26 @@ describe("deriveMessagesTimelineRows", () => {
 
     expect(initialActivityRow).toMatchObject({ kind: "thinking" });
     expect(runningActivityRow).toMatchObject({ kind: "work-live", active: true });
-    expect(completedRows.find((row) => row.kind === "work-live")).toMatchObject({ active: false });
-    expect(completedActivityRow).toMatchObject({ kind: "thinking" });
-    expect(failedRows.some((row) => row.kind === "work-live")).toBe(false);
-    expect(failedRows.at(-1)).toMatchObject({ kind: "thinking", id: "live-activity-row" });
-    const failedThinkingRow = failedRows.at(-1);
-    const failedGroupId =
-      failedThinkingRow?.kind === "thinking" ? failedThinkingRow.groupId : undefined;
-    expect(failedGroupId).toBeDefined();
-    const expandedFailedRows = deriveRows("failed", new Set([failedGroupId!]));
-    expect(expandedFailedRows.slice(-2)).toMatchObject([
-      { kind: "thinking", id: "live-activity-row", expanded: true },
-      {
-        kind: "work",
-        isExpandedToolGroup: true,
-        groupedEntries: [{ id: "latest-command" }],
-      },
-    ]);
-    expect(declinedRows.find((row) => row.kind === "work-live")).toMatchObject({ active: false });
-    expect(declinedRows.at(-1)).toMatchObject({ kind: "thinking", id: "live-activity-row" });
+    // The finished call's line goes on to say "Thinking", so no line comes and goes between calls.
+    expect(completedActivityRow).toMatchObject({
+      kind: "work-live",
+      active: false,
+      thinking: true,
+    });
+    expect(completedRows).toHaveLength(runningRows.length);
+    // A call that went wrong stays readable as that until the next one starts.
+    for (const rows of [failedRows, declinedRows]) {
+      expect(rows.at(-1)).toMatchObject({ kind: "work-live", active: false });
+      expect(rows.at(-1)).not.toHaveProperty("thinking");
+    }
+    for (const status of ["completed", "failed"] as const) {
+      const live = deriveRows(status).at(-1);
+      const groupId = live?.kind === "work-live" ? live.groupId : "";
+      expect(deriveRows(status, new Set([groupId])).slice(-2)).toMatchObject([
+        { kind: "work-live", id: "live-activity-row", expanded: true },
+        { kind: "work", isExpandedToolGroup: true, groupedEntries: [{ id: "latest-command" }] },
+      ]);
+    }
     expect(initialRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
     expect(runningRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
     expect(completedRows.filter((row) => row.id === "live-activity-row")).toHaveLength(1);
@@ -5907,6 +5904,7 @@ describe("parent run waiting on foreground subagents", () => {
     kind: "thinking",
     id: "live-activity-row",
     createdAt: DateTime.formatIso(at(0)),
+    lastMessageId: "assistant",
   };
 
   it("names the running children while the open run has done nothing since launching them", () => {
@@ -6084,4 +6082,19 @@ describe("timelineWaitingReferences", () => {
       ["later", 1],
     ]);
   });
+});
+
+it("keeps the live line's place through its turn and starts anew with the next", () => {
+  const run = RunId.make("run-1");
+  const now = { list: "thread", isWorking: true, runId: null };
+  const sent = nextLiveLinePlace(null, now)!;
+  const started = nextLiveLinePlace(sent, { ...now, runId: run })!;
+  const ended = nextLiveLinePlace(started, { ...now, isWorking: false })!;
+  expect([started.turn, ended.turn]).toEqual([sent.turn, sent.turn]);
+  expect(nextLiveLinePlace(ended, { ...now, isWorking: false })).toBe(ended);
+  expect(nextLiveLinePlace(ended, now)!.turn).toBe(sent.turn + 1);
+  expect(nextLiveLinePlace(started, { ...now, runId: RunId.make("run-2") })!.turn).toBe(
+    sent.turn + 1,
+  );
+  expect(nextLiveLinePlace(ended, { ...now, list: "other", isWorking: false })).toBeNull();
 });

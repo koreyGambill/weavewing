@@ -467,32 +467,67 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
   );
 }
 
-export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
+/** The most empty space the live line may leave under the chat. */
+export const LIVE_LINE_MAX_KEPT_HEIGHT = 160;
+/** Every message is at least this tall, so it fills this much of the empty space. */
+const MESSAGE_MIN_HEIGHT = 28;
+
+/**
+ * Keeps the live line as tall as it has been in its turn, so that text above it never moves back
+ * down when a thought gets shorter or the turn ends. Each new message uses some of the space up.
+ */
+export function LiveLineFrame(props: LiveLineFrameProps) {
+  const { liveLineTurn } = use(TimelineRowActivityCtx);
+  return <TurnLiveLineFrame key={liveLineTurn} {...props} />;
+}
+
+interface LiveLineFrameProps {
+  readonly lastMessageId: string | undefined;
+  readonly children: ReactNode;
+}
+
+function TurnLiveLineFrame({ lastMessageId, children }: LiveLineFrameProps) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const filledForRef = useRef(lastMessageId);
+  const keepHeight = useEffectEvent((filled: number) => {
+    const frame = frameRef.current;
+    const content = contentRef.current;
+    if (!frame || !content) return;
+    const kept = Number.parseFloat(frame.style.minHeight || "0") - filled;
+    const height = Math.max(kept, Math.min(content.offsetHeight, LIVE_LINE_MAX_KEPT_HEIGHT));
+    frame.style.minHeight = `${height}px`;
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- follows the measured height of the line
+  useLayoutEffect(() => {
+    if (contentRef.current) return observeResize(contentRef.current, () => keepHeight(0));
+  }, []);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the space must shrink in the same paint that shows the new message
+  useLayoutEffect(() => {
+    if (filledForRef.current === lastMessageId) return;
+    filledForRef.current = lastMessageId;
+    keepHeight(MESSAGE_MIN_HEIGHT);
+  }, [lastMessageId]);
+  return (
+    <div ref={frameRef}>
+      <div ref={contentRef}>{children}</div>
+    </div>
+  );
+}
+
+export function ThinkingLine({ label }: { label?: string | undefined }) {
   const ctx = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, liveAnswerPreview, providerStartingLabel } =
     use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
-  // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
-  const activity = (
+  return (
     <LiveActivityRow
-      label={providerStartingLabel ?? row.label ?? liveAnswerPreview ?? "Thinking"}
+      label={providerStartingLabel ?? label ?? liveAnswerPreview ?? "Thinking"}
       icon={workLogIcons.brain}
       active={live}
       shimmer={live}
     />
-  );
-  const { groupId } = row;
-  if (groupId === undefined) return activity;
-  return (
-    <button
-      type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-      aria-expanded={row.expanded === true}
-      onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
-    >
-      {activity}
-    </button>
   );
 }
 
@@ -676,37 +711,54 @@ export function LiveWorkEntryTimelineRow({
           wrapLabel
         />
       ) : null}
-      <LiveActivityRow
-        label={
-          thoughtIsStatus ? (
-            row.active ? (
-              "Thinking"
-            ) : (
-              "Thought"
-            )
-          ) : row.entry.itemType === "reasoning" ? (
-            <ChatMarkdown
-              inline
-              text={(row.entry.detail ?? label).slice(0, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH)}
-              cwd={ctx.markdownCwd}
-              parseRawHtml={false}
-              extraRemarkPlugins={row.active ? THINKING_PREVIEW_PLUGINS : THOUGHT_PREVIEW_PLUGINS}
-            />
-          ) : threadLabel ? (
-            <ThreadReadLabel
-              label={threadLabel}
-              environmentId={ctx.activeThreadEnvironmentId}
-              linked={false}
-            />
-          ) : (
-            label
-          )
-        }
-        icon={workEntryIconPresentation(row.entry)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
-        failed={failed}
-        active={row.active && !row.awaitingApproval}
-      />
+      <span className="grid max-w-full *:col-start-1 *:row-start-1">
+        <span
+          className={cn(
+            "min-w-0",
+            row.thinking &&
+              "invisible opacity-0 transition-[opacity,visibility] delay-600 duration-200 motion-reduce:duration-0 starting:visible starting:opacity-100",
+          )}
+        >
+          <LiveActivityRow
+            label={
+              thoughtIsStatus ? (
+                row.active ? (
+                  "Thinking"
+                ) : (
+                  "Thought"
+                )
+              ) : row.entry.itemType === "reasoning" ? (
+                <ChatMarkdown
+                  inline
+                  text={(row.entry.detail ?? label).slice(0, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH)}
+                  cwd={ctx.markdownCwd}
+                  parseRawHtml={false}
+                  extraRemarkPlugins={
+                    row.active ? THINKING_PREVIEW_PLUGINS : THOUGHT_PREVIEW_PLUGINS
+                  }
+                />
+              ) : threadLabel ? (
+                <ThreadReadLabel
+                  label={threadLabel}
+                  environmentId={ctx.activeThreadEnvironmentId}
+                  linked={false}
+                />
+              ) : (
+                label
+              )
+            }
+            icon={workEntryIconPresentation(row.entry)}
+            toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
+            failed={failed}
+            active={row.active && !row.awaitingApproval}
+          />
+        </span>
+        {row.thinking ? (
+          <span className="transition-[opacity,visibility] delay-600 duration-200 motion-reduce:duration-0 starting:invisible starting:opacity-0">
+            <ThinkingLine />
+          </span>
+        ) : null}
+      </span>
     </button>
   );
 }

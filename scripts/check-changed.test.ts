@@ -230,12 +230,13 @@ describe("check:changed", () => {
     assert.strictEqual(tail.read(), "[2 earlier characters dropped]\ncdefghij");
   });
 
-  it("runs the .github/scripts node:test files with node --test, not vitest", () => {
+  it("runs node:test files with node --test, not vitest", () => {
     assert.deepStrictEqual(
       splitTests([
         "apps/server/src/ws.test.ts",
         ".github/scripts/ci-changes.test.cjs",
         ".github\\scripts\\thread-transfer-report.test.cjs",
+        ".sparkwing/lib/suites.test.ts",
         "scripts/check-changed.test.ts",
       ]),
       {
@@ -243,6 +244,7 @@ describe("check:changed", () => {
         nodeTests: [
           ".github/scripts/ci-changes.test.cjs",
           ".github\\scripts\\thread-transfer-report.test.cjs",
+          ".sparkwing/lib/suites.test.ts",
         ],
       },
     );
@@ -268,9 +270,13 @@ describe("check:changed", () => {
 
   it("runs the guards that scan a source tree when a file in it changes", () => {
     const outbound = "apps/web/src/weavewingOutbound.test.ts";
+    const css = [
+      "apps/web/src/themeCssHooks.test.ts",
+      "apps/web/src/cssHasSelectors.browser.test.ts",
+    ];
     const cases: Record<string, ReadonlyArray<string>> = {
-      "apps/web/src/components/chat/NewImage.tsx": [outbound, "apps/web/src/themeCssHooks.test.ts"],
-      "apps/web/src/index.css": ["apps/web/src/themeCssHooks.test.ts"],
+      "apps/web/src/components/chat/NewImage.tsx": [outbound, ...css],
+      "apps/web/src/index.css": css,
       "packages/shared/src/htmlRender.ts": [outbound],
       "packages/client-runtime/src/environment.ts": [outbound],
       "apps/server/src/ws.ts": ["apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
@@ -426,7 +432,10 @@ const fixtureConfig = {
   "user.email": "fixture@example.invalid",
 };
 const env = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  // The landing gate runs this file with settings of its own.
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !/^(?:GIT|CHECK_CHANGED)_/.test(name)),
+  ),
   GIT_CONFIG_GLOBAL: emptyConfig,
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_COUNT: String(Object.keys(fixtureConfig).length),

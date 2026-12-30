@@ -282,7 +282,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "feed-name",
-    title: "Your name in feeds",
+    title: "Your name in channels",
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: ["feed channel name handle mention tag address listen"],
@@ -1312,7 +1312,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "link-hosts-opened-directly",
     title: "Sites opened without asking",
     to: "/settings/diffs",
-    searchTerms: ["links feed posts trusted hosts domains don't ask again confirm github"],
+    searchTerms: ["links channels feed posts trusted hosts domains don't ask again confirm github"],
   },
   {
     id: "browser-auto-show-floating-preview",

@@ -118,9 +118,12 @@ import {
   timelineRowShowsEntry,
   timelineTurnFoldRunIdsByEntryId,
   matchVisibleAnswerPassages,
+  LIVE_ACTIVITY_ROW_ID,
+  nextLiveLinePlace,
   liveAnswerPreview,
   locateApproval,
   timelineRowHoldsApproval,
+  type LiveLinePlace,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -197,7 +200,9 @@ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts
 import {
   WorkGroupSection,
   WorkingTimelineRow,
-  ThinkingTimelineRow,
+  ThinkingLine,
+  LIVE_LINE_MAX_KEPT_HEIGHT,
+  LiveLineFrame,
   LiveWorkEntryTimelineRow,
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
@@ -1097,6 +1102,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const findRevealKey = foundEntryId ? `${findNavigationId}:${foundEntryId}` : null;
   const [openedFindGroupFor, setOpenedFindGroupFor] = useState<string | null>(null);
   const revealWorkEntryId = openedFindGroupFor === findRevealKey ? undefined : foundEntryId;
+  // The live line's place outlasts its turn, until the reader has scrolled away from it.
+  const [liveLine, setLiveLine] = useState<LiveLinePlace | null>(null);
+  const nextLiveLine = inFlow
+    ? null
+    : nextLiveLinePlace(liveLine, { list: listIdentityKey, isWorking, runId: runningRunId });
+  if (nextLiveLine !== liveLine) setLiveLine(nextLiveLine);
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
@@ -1109,6 +1120,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedWorkGroupIds,
     revealWorkEntryId,
     isWorking,
+    keepsLiveLine: liveLine !== null,
     runlessWorkActive,
     activeTurnStartedAt,
     turnDiffSummaries,
@@ -1703,6 +1715,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const rememberDrawnPlace = useStableCallback(
     () => rememberPosition(liveFollowEnabled && !anchoredEndSpace)?.remembered !== false,
   );
+  const releaseLiveLine = useStableCallback(() => {
+    const view = listRef.current?.getScrollableNode();
+    if (
+      liveLine !== null &&
+      !isWorking &&
+      !liveFollowEnabled &&
+      view &&
+      view.scrollHeight - view.clientHeight - view.scrollTop > LIVE_LINE_MAX_KEPT_HEIGHT
+    ) {
+      setLiveLine(null);
+    }
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a turn can end while the reader is scrolled away, and no scroll follows
+  useLayoutEffect(releaseLiveLine, [isWorking, releaseLiveLine]);
   const handleScroll = () => {
     if (viewportRef.current?.scrollbarHeld() && viewportRef.current.hasBeenSeen()) {
       unchosenPlaceRef.current = null;
@@ -1715,6 +1741,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // A jump gets to its place before the rows there are drawn, and may be the last scroll.
     if (place?.remembered === false) retryEachFrame(rememberDrawnPlace, 10);
     scheduleMinimapRefresh();
+    releaseLiveLine();
   };
 
   const pendingHistoryRequest = useRef<{ readonly threadKey: string } | null>(null);
@@ -1920,6 +1947,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? worktreeSetup
       : null;
   const activityState: TimelineRowActivityState = {
+    liveLineTurn: liveLine?.turn ?? null,
     isWorking,
     isCompacting: compactionAwaitingRow,
     isRevertingCheckpoint,
@@ -2750,8 +2778,32 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     row.kind === "work-toggle" ||
     row.kind === "thinking";
   const isExpandedToolGroupHeader =
-    (row.kind === "work-toggle" || row.kind === "work-live" || row.kind === "thinking") &&
-    row.expanded === true;
+    (row.kind === "work-toggle" || row.kind === "work-live") && row.expanded;
+  const workLog =
+    isWorkLogRow && !(row.kind === "thinking" && row.empty) ? (
+      <WorkLogBlock
+        continues={row.continuesWorkLog}
+        layout={
+          isExpandedToolGroup
+            ? "group-content"
+            : isExpandedToolGroupHeader
+              ? "group-header"
+              : "standalone"
+        }
+      >
+        {row.kind === "work" ? (
+          <WorkGroupSection
+            anchorKey={row.id}
+            groupedEntries={row.groupedEntries}
+            isExpandedToolGroup={row.isExpandedToolGroup}
+            displayLabel={row.displayLabel}
+          />
+        ) : null}
+        {row.kind === "work-live" ? <LiveWorkEntryTimelineRow row={row} /> : null}
+        {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
+        {row.kind === "thinking" ? <ThinkingLine label={row.label} /> : null}
+      </WorkLogBlock>
+    ) : null;
 
   return (
     <div
@@ -2789,30 +2841,11 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
     >
-      {isWorkLogRow ? (
-        <WorkLogBlock
-          continues={row.continuesWorkLog}
-          layout={
-            isExpandedToolGroup
-              ? "group-content"
-              : isExpandedToolGroupHeader
-                ? "group-header"
-                : "standalone"
-          }
-        >
-          {row.kind === "work" ? (
-            <WorkGroupSection
-              anchorKey={row.id}
-              groupedEntries={row.groupedEntries}
-              isExpandedToolGroup={row.isExpandedToolGroup}
-              displayLabel={row.displayLabel}
-            />
-          ) : null}
-          {row.kind === "work-live" ? <LiveWorkEntryTimelineRow row={row} /> : null}
-          {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
-          {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
-        </WorkLogBlock>
-      ) : null}
+      {row.id === LIVE_ACTIVITY_ROW_ID && !isExpandedToolGroupHeader ? (
+        <LiveLineFrame lastMessageId={row.lastMessageId}>{workLog}</LiveLineFrame>
+      ) : (
+        workLog
+      )}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
       {row.kind === "context-compaction" ? (

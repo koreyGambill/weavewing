@@ -193,6 +193,18 @@ describe("quietThreadAtom", () => {
     expect(thread.read()).toBe(first);
   });
 
+  it("keeps its item lists when only something beside the items changed", () => {
+    const thread = setup(withItem(assistant));
+    const first = thread.read();
+    const streamed = withItem({ ...assistant, text: "Hello", updatedAt: later }, later);
+    thread.push(streamed);
+    thread.push({ ...streamed, providerTurns: [] });
+    const next = thread.read();
+    expect(next).not.toBe(first);
+    expect(next?.projection.turnItems).toBe(first?.projection.turnItems);
+    expect(next?.projection.visibleTurnItems).toBe(first?.projection.visibleTurnItems);
+  });
+
   it("passes a structure change on", () => {
     const thread = setup(withItem(assistant));
     const first = thread.read();

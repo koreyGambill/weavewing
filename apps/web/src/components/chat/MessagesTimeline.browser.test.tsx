@@ -16,6 +16,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
+  type OrchestrationV2ThreadShell,
   RunId,
   RuntimeRequestId,
   TurnItemId,
@@ -607,6 +608,8 @@ it.each(["saved reply", "inline passage"])(
       if (!list) throw new Error("Expected a mounted timeline");
       using scroll = vi.spyOn(list, "scrollToIndex").mockResolvedValue(undefined);
       revealAnswerInChat(threadKey, "A3", 2);
+      // A list that is not ready yet keeps the request and serves it once it is.
+      await vi.waitFor(() => expect(scroll).toHaveBeenCalled());
       const index = scroll.mock.calls[0]?.[0].index;
       expect(index).toBeTypeOf("number");
       expect(list.getState().data[index!]).toMatchObject({
@@ -995,6 +998,156 @@ describe("MessagesTimeline work rows", () => {
       />,
     );
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+  });
+
+  it("never moves read text back down when the live line gets shorter or its turn ends", async () => {
+    const runId = RunId.make("live-line-run");
+    const props = { ...baseProps(), activeTurnStartedAt: CREATED_AT };
+    const step = (
+      id: string,
+      entry: Partial<Extract<Entry, { kind: "work" }>["entry"]>,
+    ): Entry => ({
+      id: `entry-${id}`,
+      kind: "work",
+      createdAt: CREATED_AT,
+      entry: { id, createdAt: CREATED_AT, runId, label: id, tone: "tool", ...entry },
+    });
+    const thought = (toolLifecycleStatus: "inProgress" | "completed") =>
+      step("thought", {
+        label: "Thinking",
+        tone: "thinking",
+        itemType: "reasoning",
+        detail: "The totals differ in the last column of the nightly report. ".repeat(12),
+        toolLifecycleStatus,
+      });
+    const before = [
+      ...Array.from({ length: 20 }, (_, index) =>
+        message(`Earlier context ${index}`, {}, `context-${index}`),
+      ),
+      message("Read this", { role: "assistant", runId }, "read"),
+    ];
+    const ui = (timelineEntries: Entry[], overrides: Partial<TimelineProps> = {}) => (
+      <MessagesTimeline
+        {...props}
+        isWorking
+        latestRun={{ runId, status: "running", startedAt: CREATED_AT, completedAt: null }}
+        timelineEntries={timelineEntries}
+        {...overrides}
+      />
+    );
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 600px; display: flex; flex-direction: column;";
+    await using screen = await render(ui([...before, thought("inProgress")]), { container });
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const line = () => container.querySelector('[data-timeline-row-id="live-activity-row"]');
+    const height = () => line()?.getBoundingClientRect().height ?? 0;
+    const readTop = () => screen.getByText("Read this").element().getBoundingClientRect().top;
+    const fromEnd = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(height()).toBeGreaterThan(50);
+      expect(fromEnd()).toBeLessThan(2);
+    });
+    const tallest = height();
+    const top = readTop();
+
+    const steps = [...before, thought("completed")];
+    const call = step("rg", { command: "rg totals", toolLifecycleStatus: "inProgress" });
+    await screen.rerender(ui([...steps, call]));
+    await expect.element(screen.getByText(/rg/).first()).toBeVisible();
+    expect(height()).toBeGreaterThanOrEqual(tallest);
+    expect(readTop()).toBeLessThanOrEqual(top + 1);
+
+    const withCall = height();
+    const reply = message("All of it is done", { role: "assistant", runId }, "reply");
+    const done = [...steps, step("rg", { toolLifecycleStatus: "completed" }), reply];
+    await screen.rerender(ui(done));
+    await expect.element(screen.getByText("All of it is done")).toBeVisible();
+    await vi.waitFor(() => expect(fromEnd()).toBeLessThan(2));
+    const place = height();
+    // The reply takes its own room out of the space that the long thought left.
+    expect(place).toBeLessThan(withCall);
+    expect(readTop()).toBeLessThanOrEqual(top + 1);
+    const replyTop = () =>
+      screen.getByText("All of it is done").element().getBoundingClientRect().top;
+    const replyAt = replyTop();
+    const ended = {
+      isWorking: false,
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: CREATED_AT,
+        completedAt: "2026-03-17T19:13:28.000Z",
+      },
+    } satisfies Partial<TimelineProps>;
+    await screen.rerender(ui(done, ended));
+    await expect.element(screen.getByRole("button", { name: /^Worked for/ })).toBeVisible();
+    await vi.waitFor(() => expect(fromEnd()).toBeLessThan(2));
+    expect(line()?.textContent).toBe("");
+    expect(height()).toBe(place);
+    expect(replyTop()).toBeLessThanOrEqual(replyAt + 1);
+
+    // Once the reader is away from the end, the space goes without moving what they see.
+    await screen.rerender(ui(done, { ...ended, liveFollowEnabled: false }));
+    viewport.scrollTop -= 300;
+    await vi.waitFor(() => expect(line()).toBeNull());
+    // A turn that ends out of sight leaves no space either, without another scroll.
+    await screen.rerender(ui(done, { liveFollowEnabled: false }));
+    await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight));
+    viewport.scrollTop = 0;
+    await screen.rerender(ui(done, { ...ended, liveFollowEnabled: false }));
+    await vi.waitFor(() =>
+      expect(props.listRef.current!.getState().data.at(-1)).not.toMatchObject({
+        id: "live-activity-row",
+      }),
+    );
+  });
+
+  it("says Thinking in the line of an open group between two calls, and adds no row", async () => {
+    const runId = RunId.make("open-group-run");
+    const props = { ...baseProps(), isWorking: true, activeTurnStartedAt: CREATED_AT };
+    const call = (id: string, toolLifecycleStatus: "inProgress" | "completed"): Entry => ({
+      id: `entry-${id}`,
+      kind: "work",
+      createdAt: CREATED_AT,
+      entry: {
+        id,
+        createdAt: CREATED_AT,
+        runId,
+        label: id,
+        command: `rg ${id}`,
+        tone: "tool",
+        toolLifecycleStatus,
+      },
+    });
+    const ui = (...calls: Entry[]) => (
+      <MessagesTimeline
+        {...props}
+        latestRun={{ runId, status: "running", startedAt: CREATED_AT, completedAt: null }}
+        timelineEntries={[message("Look for it", {}, "ask"), ...calls]}
+      />
+    );
+    const container = document.createElement("div");
+    container.style.cssText = "height: 600px; width: 600px; display: flex; flex-direction: column;";
+    await using screen = await render(ui(call("one", "inProgress")), { container });
+    const line = () => container.querySelector('[data-timeline-row-id="live-activity-row"]')!;
+    const rowIds = () =>
+      [...container.querySelectorAll<HTMLElement>("[data-timeline-row-id]")]
+        .toSorted((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+        .map((row) => row.dataset.timelineRowId);
+    await vi.waitFor(() => expect(line().querySelector("button")).not.toBeNull());
+    await userEvent.click(line().querySelector("button")!);
+    await vi.waitFor(() => expect(rowIds().at(-1)).toMatch(/:details$/));
+    const open = rowIds();
+    const top = line().getBoundingClientRect().top;
+
+    await screen.rerender(ui(call("one", "completed")));
+    await expect.element(screen.getByRole("button", { name: /^Thinking/ })).toBeVisible();
+    expect(rowIds()).toEqual(open);
+    expect(line().getBoundingClientRect().top).toBe(top);
+    await screen.rerender(ui(call("one", "completed"), call("two", "inProgress")));
+    await vi.waitFor(() => expect(line().textContent).not.toContain("Thinking"));
+    expect(rowIds()).toEqual(open);
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
@@ -3594,6 +3747,48 @@ describe("MessagesTimeline sent references", () => {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
   });
+});
+
+it("keeps a side chat at its reply while a thread's remembered timeline shows", async () => {
+  setup();
+  const props = baseProps();
+  const runId = RunId.make("side-chat-run");
+  const sideChat = {
+    ...makeThreadFixture({ id: ThreadId.make("side-chat") }),
+    forkedFrom: { type: "run" as const, threadId: ThreadId.make("parent"), runId },
+  } as unknown as OrchestrationV2ThreadShell;
+  const ui = (entries: Entry[], syncing: boolean) => (
+    <ThreadTimeline
+      {...props}
+      threadDetailRef={parseScopedThreadKey(props.routeThreadKey)}
+      entriesInput={{ optimisticMessages: [] }}
+      draftEntries={entries}
+      questionDismissals={[]}
+      historyComplete
+      activeThreadKey={props.routeThreadKey}
+      syncing={syncing}
+      detailLoading={syncing}
+      sideChats={[sideChat]}
+      renderSideChat={(child) => <div key={child.id}>The side chat</div>}
+    />
+  );
+  await using screen = await renderElement(
+    ui(
+      [
+        message("The question", {}, "ask"),
+        message("The reply", { role: "assistant", runId }, "reply"),
+      ],
+      false,
+    ),
+  );
+  const isBelowReply = () =>
+    screen.getByText("The side chat").element().getBoundingClientRect().top >
+    screen.getByText("The reply").element().getBoundingClientRect().top;
+  await vi.waitFor(() => expect(isBelowReply()).toBe(true));
+  // The thread loads again: nothing has arrived yet, so the timeline from before still shows.
+  await screen.rerender(ui([], true));
+  await expect.element(screen.getByText("The reply")).toBeVisible();
+  expect(isBelowReply()).toBe(true);
 });
 
 it("opens Checklist for a task with no filing row even when chat work is folded", async () => {

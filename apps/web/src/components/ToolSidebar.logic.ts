@@ -459,7 +459,7 @@ export const VIEW_TITLES: { readonly [Id in ViewId]: string } = {
   questions: "Collaboration",
   links: "Library",
   details: "Context",
-  inbox: "Feed",
+  inbox: "Channels",
   automations: "Automations",
   scripts: "Scripts",
   calendar: "Calendar",

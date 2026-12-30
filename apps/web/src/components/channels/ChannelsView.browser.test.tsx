@@ -12,6 +12,7 @@ import {
   type ChannelDispatchInput,
   type ChannelPost,
   type ChannelPostsInput,
+  type ChannelPublishInput,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
 } from "@weave/contracts";
@@ -20,7 +21,7 @@ import { feedLinkPrompt, parseFeedDestination } from "@weave/shared/feedLinkDest
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { Atom } from "effect/reactivity";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
@@ -34,26 +35,19 @@ import {
   answerRpc,
   answerStream,
   ENVIRONMENT_ID,
-  goOffline,
   installFakeEnvironment,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { arcSection } from "../initiative/arcSection";
 import { isCommandPaletteOpen, openCommandPalette } from "../../commandPaletteBus";
-import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useChannelDrafts } from "./channelDrafts";
+import { openChannels, useChannelSelection } from "./channelNavigation";
+import { useChannelPreferences } from "./channelPreferences";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
 import { waitingThreadsAtom } from "../waiting/threadList/waitingOnYou";
 import type { WaitingThreads } from "../waiting/threadList/waitingThreads.logic";
-
-vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => {
-  const actual = await original();
-  // A mock drops the hook's generic signature, which the module type keeps.
-  const useCopyToClipboard = vi.fn(actual.useCopyToClipboard) as typeof actual.useCopyToClipboard;
-  return { ...actual, useCopyToClipboard };
-});
 
 // A settable waiting list, so a test can put threads in it without seeding server settings.
 vi.mock(import("../waiting/threadList/waitingOnYou"), async (original) => {
@@ -142,12 +136,32 @@ async function mountFeed(
     };
     const emitChannels = (next: readonly Channel[]) => act(() => channelStream.emit(next));
     const postQueries: ChannelPostsInput[] = [];
+    // While set, answers to matching post queries wait on it.
+    let slow: { matches: (input: ChannelPostsInput) => boolean; until: Promise<void> } | undefined;
+    let release = () => {};
+    // A test that fails before it lets go would hold up the next one.
+    stack.defer(() => release());
+    const holdPosts = (matches: (input: ChannelPostsInput) => boolean) => {
+      let resolve = () => {};
+      slow = {
+        matches,
+        until: new Promise<void>((done) => {
+          resolve = done;
+        }),
+      };
+      release = () => {
+        slow = undefined;
+        resolve();
+      };
+      return release;
+    };
     const channelStream = stack.use(answerStream<readonly Channel[]>(WS_METHODS.channelsSubscribe));
     await channelStream.emit(channels);
     stack.use(
       answerRpc(WS_METHODS.channelsPosts, (input: ChannelPostsInput) =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           postQueries.push(input);
+          if (slow?.matches(input)) await slow.until;
           // Pages newest first like the server: `before` is exclusive and the cursor is the page's oldest id.
           const limit = input.limit ?? 50;
           const matching = posts
@@ -156,7 +170,10 @@ async function mountFeed(
                 item.channelId === input.channelId &&
                 (input.before === undefined || item.id < input.before) &&
                 (input.postId === undefined || item.id === input.postId) &&
-                (!input.unacknowledged || item.acknowledgedAt === null) &&
+                (!input.unacknowledged ||
+                  (item.acknowledgedAt === null &&
+                    !item.alert?.dismissedAt &&
+                    !item.alert?.snoozedUntil)) &&
                 (!input.flagged || item.flagged) &&
                 (!input.threadId ||
                   item.event?.threadId === input.threadId ||
@@ -183,7 +200,9 @@ async function mountFeed(
     stack.defer(() => page.viewport(innerWidth, innerHeight));
     await page.viewport(1280, 800);
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+    useChannelPreferences.setState(useChannelPreferences.getInitialState());
     useChannelSelection.setState(useChannelSelection.getInitialState());
+    useChannelDrafts.setState({ drafts: {} });
     stack.use(installFakeEnvironment([thread, ...others], environment));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
@@ -196,14 +215,15 @@ async function mountFeed(
     stack.use(await render(<AppRoot router={router} />, { router: false }));
     await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
     await act(() => {
-      openChannels(`${ENVIRONMENT_ID}:${channels[0]!.id}`);
+      openChannels(channels[0] ? `${ENVIRONMENT_ID}:${channels[0].id}` : null);
       useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 });
     });
-    const feedRegion = page.getByRole("region", { name: "Feed" });
+    const feedRegion = page.getByRole("region", { name: "Channels" });
     return {
       stack: stack.move(),
       dispatched,
       holdDispatches,
+      holdPosts,
       postQueries,
       emitChannels,
       feed: feedRegion,
@@ -214,12 +234,38 @@ async function mountFeed(
   }
 }
 
+/** Opens the menu behind a message's "…" button, which shows once the pointer is on the message. */
+async function openMore(feedRegion: Locator, title: string) {
+  const article = feedRegion.getByRole("article", { name: title, exact: true });
+  await article.hover();
+  await article.getByRole("button", { name: "More", exact: true }).click();
+}
+
+const second: Channel = {
+  ...feed,
+  id: "00000000-0000-4000-8000-000000000022" as Channel["id"],
+  slug: "deploys",
+  name: "Deploys",
+};
+const seenThrough = (channel: Channel, id: number, unreadCount = 0): Channel => ({
+  ...channel,
+  readThroughPostId: id as NonNullable<Channel["readThroughPostId"]>,
+  unreadCount,
+});
+/** A message counts as seen only after a while on screen. */
+const SEEN = { timeout: 5_000 };
+const titles = (feedRegion: Locator) =>
+  feedRegion
+    .getByRole("article")
+    .elements()
+    .map((article) => article.getAttribute("aria-label"));
+
 it("names the post in its delete confirmation", async () => {
   const mounted = await mountFeed([feed], [post(1, { title: "Nightly backup" })]);
   await using _app = mounted.stack;
-  await mounted.feed.getByRole("button", { name: "Actions for Nightly backup" }).click();
+  await openMore(mounted.feed, "Nightly backup");
   await page.getByRole("menuitem", { name: "Delete" }).click();
-  const dialog = page.getByRole("dialog", { name: "Delete post?" });
+  const dialog = page.getByRole("dialog", { name: "Delete message?" });
   await expect
     .element(dialog)
     .toHaveAccessibleDescription("“Nightly backup” will be deleted permanently.");
@@ -234,36 +280,17 @@ it("names the post in its delete confirmation", async () => {
   );
 });
 
-it("offers the Unacknowledged filter only on channels that require acknowledgment", async () => {
-  const acknowledged: Channel = {
-    ...feed,
-    id: "00000000-0000-4000-8000-000000000002" as Channel["id"],
-    slug: "deploys",
-    name: "Deploys",
-    settings: { ...feed.settings, mustAcknowledge: true },
-  };
-  const mounted = await mountFeed([feed, acknowledged], [post(1)]);
-  await using _app = mounted.stack;
-  await expect.element(mounted.feed.getByText("Backup report 1")).toBeVisible();
-  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-  await expect.element(page.getByRole("menuitemradio", { name: "Flagged" })).toBeVisible();
-  expect(page.getByRole("menuitemradio", { name: "Unacknowledged" }).query()).toBeNull();
-  await act(() => openChannels(`${ENVIRONMENT_ID}:${acknowledged.id}`));
-  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-  await expect.element(page.getByRole("menuitemradio", { name: "Unacknowledged" })).toBeVisible();
-});
-
 it("confirms a copied post with a toast", async () => {
   using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   const mounted = await mountFeed([feed], [post(1, { title: "Nightly backup", body: "All good" })]);
   await using _app = mounted.stack;
-  await mounted.feed.getByRole("button", { name: "Actions for Nightly backup" }).click();
-  await page.getByRole("menuitem", { name: "Copy" }).click();
+  await openMore(mounted.feed, "Nightly backup");
+  await page.getByRole("menuitem", { name: "Copy text" }).click();
   await vi.waitFor(() => expect(clipboard).toHaveBeenCalledWith("Nightly backup\n\nAll good"));
-  await expect.element(page.getByText("Copied post")).toBeVisible();
+  await expect.element(page.getByText("Copied message")).toBeVisible();
 });
 
-it("names Feed agents and scheduled tasks from their environment and copies the source ID", async () => {
+it("names agents and scheduled tasks from their environment and copies the source ID", async () => {
   const threadId = "thread:project:backup:9d1c7337-4d40-4bb9-96af-463eca37e122";
   const taskId = "scheduled-task:c2a0b0e1-a800-4fef-aeb9-df6384f59faa";
   using summaries = answerStream(WS_METHODS.scheduledTasksSubscribeSummaries);
@@ -302,7 +329,7 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   await expect.element(task.getByText("Automation sender:")).toBeInTheDocument();
   await expect.element(mounted.feed.getByText("Release engineer")).toBeVisible();
   await expect.element(mounted.feed.getByText("Unknown agent")).toBeVisible();
-  await expect.element(mounted.feed.getByText("Ada Rivera")).toBeVisible();
+  await expect.element(mounted.feed.getByText("You", { exact: true })).toBeVisible();
   expect(task.element().textContent).not.toContain(taskId);
   const program = mounted.feed.getByRole("article").filter({ hasText: "Archive skipped" });
   await expect.element(program.getByText("Outside", { exact: true })).toBeVisible();
@@ -310,63 +337,807 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   const unrecorded = mounted.feed.getByRole("article").filter({ hasText: "Archive from before" });
   await expect.element(unrecorded.getByText("Unknown sender", { exact: true })).toBeVisible();
   using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
-  await task.getByRole("button", { name: "Actions for Archive completed" }).click();
+  await openMore(mounted.feed, "Archive completed");
   await page.getByRole("menuitem", { name: "Copy sender ID" }).click();
   expect(clipboard).toHaveBeenCalledExactlyOnceWith(`task:${taskId}`);
 });
 
-it("keeps a post's answers folded until opened and sends one with Enter", async () => {
-  const agentId = "release-engineer";
+it("mixes all channels by time and opens one from its name", async () => {
+  const mounted = await mountFeed(
+    [feed, second],
+    [
+      post(1, { title: "Backup one", createdAt: "2026-12-01T10:00:00.000Z" }),
+      post(1, {
+        title: "Deploy one",
+        channelId: second.id,
+        createdAt: "2026-12-01T10:05:00.000Z",
+      }),
+      post(2, { title: "Backup two", createdAt: "2026-12-01T10:10:00.000Z" }),
+    ],
+  );
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: /^All/ }).click();
+  await vi.waitFor(() =>
+    expect(titles(mounted.feed)).toEqual(["Backup one", "Deploy one", "Backup two"]),
+  );
+  await expect
+    .element(mounted.feed.getByRole("textbox", { name: "Pick a channel to write in it" }))
+    .toBeDisabled();
+  await mounted.feed
+    .getByRole("article", { name: "Deploy one" })
+    .getByRole("button", { name: "# Deploys" })
+    .click();
+  await vi.waitFor(() => expect(titles(mounted.feed)).toEqual(["Deploy one"]));
+});
+
+it("marks a channel read once its newest message stayed on screen, unless the user does it by hand", async () => {
+  const news = [post(1), post(2), post(3)];
+  const reads = (dispatched: readonly ChannelDispatchInput[]) =>
+    dispatched.filter(({ type }) => type === "channel.mark-read");
+  {
+    const mounted = await mountFeed([seenThrough(feed, 1, 2)], news);
+    await using _app = mounted.stack;
+    await expect.element(mounted.feed.getByText("New", { exact: true })).toBeVisible();
+    expect(
+      mounted.feed.getByRole("article", { name: "Backup report 2" }).element().textContent,
+    ).toContain("Unread.");
+    await vi.waitFor(
+      () =>
+        expect(reads(mounted.dispatched)).toEqual([
+          { type: "channel.mark-read", channelId: feed.id, postId: 3 },
+        ]),
+      SEEN,
+    );
+    // The line stays where reading began, while the dots go once the server knows.
+    await mounted.emitChannels([seenThrough(feed, 3)]);
+    await expect.element(mounted.feed.getByText("New", { exact: true })).toBeVisible();
+    await expect.element(mounted.feed.getByText("Unread.")).not.toBeInTheDocument();
+  }
+  const mounted = await mountFeed([seenThrough(feed, 1, 2)], news);
+  await using _app = mounted.stack;
+  await act(() => useChannelPreferences.setState({ readsBy: "hand" }));
+  const newest = mounted.feed.getByRole("article", { name: "Backup report 3" });
+  await newest.hover();
+  expect(reads(mounted.dispatched)).toEqual([]);
+  // Saved on the server, so it holds after the window closes.
+  await newest.getByRole("button", { name: "Mark as read up to here" }).click();
+  await vi.waitFor(() =>
+    expect(reads(mounted.dispatched)).toEqual([
+      { type: "channel.mark-read", channelId: feed.id, postId: 3 },
+    ]),
+  );
+});
+
+it("marks everything read in a channel with more news than is loaded", async () => {
+  const mounted = await mountFeed(
+    [seenThrough(feed, 1, 119)],
+    Array.from({ length: 120 }, (_, index) => post(index + 1)),
+  );
+  await using _app = mounted.stack;
+  await act(() => useChannelPreferences.setState({ readsBy: "hand" }));
+  await mounted.feed.getByRole("button", { name: "Mark all as read" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.mark-read",
+      channelId: feed.id,
+      postId: 120,
+    }),
+  );
+});
+
+it("says how many channels with news a narrow panel has no room for, and lists those first", async () => {
+  const channels = Array.from({ length: 9 }, (_, index) =>
+    seenThrough(
+      {
+        ...second,
+        id: `00000000-0000-4000-8000-0000000001${index + 10}` as Channel["id"],
+        name: `Reports ${index + 1}`,
+      },
+      1,
+      index % 2 === 0 ? 1 : 0,
+    ),
+  );
+  const mounted = await mountFeed(channels, []);
+  await using _app = mounted.stack;
+  const pills = mounted.feed.getByRole("group", { name: "Channels" });
+  const panel = pills.element().closest<HTMLElement>("section")!;
+  panel.style.width = "300px";
+  panel.style.flex = "none";
+  const more = mounted.feed.getByRole("button", { name: /more channels, \d with new messages/ });
+  await expect.element(more).toBeVisible();
+  // Tab skips what the two rows cut off.
+  expect(pills.element().querySelectorAll("button[inert]").length).toBeGreaterThan(0);
+  const [hidden, news] = more.element().textContent!.match(/\d+/g)!.map(Number);
+  await more.click();
+  const names = pills
+    .getByRole("button")
+    .elements()
+    .slice(1)
+    .map((pill) => pill.textContent!);
+  expect(names.slice(0, 5).every((name) => name.includes("unread"))).toBe(true);
+  expect(names.slice(-hidden!).filter((name) => name.includes("unread"))).toHaveLength(news!);
+  // The chosen channel stays in the two rows, also without news of its own.
+  const chosen = pills.getByRole("button", { name: names.at(-1)!, exact: true });
+  await chosen.click();
+  await mounted.feed.getByRole("button", { name: "Less", exact: true }).click();
+  await expect.element(chosen).toBeInViewport();
+  expect(chosen.element().hasAttribute("inert")).toBe(false);
+});
+
+it("shows an answer at its own time, writes to the channel and answers a message", async () => {
+  const posted: ChannelPublishInput[] = [];
+  using _posts = answerRpc(WS_METHODS.channelsPost, (input: ChannelPublishInput) =>
+    Effect.sync(() => {
+      posted.push(input);
+      return post(9, { title: input.title });
+    }),
+  );
   const mounted = await mountFeed(
     [feed],
     [
       post(1, {
-        title: "Export is ready",
+        title: "Which columns does it have?",
+        createdAt: "2026-12-01T10:00:00.000Z",
         replies: [
           {
-            id: 1,
-            author: { kind: "system", id: "Sam's agents" },
-            postedThrough: { kind: "feed-grant", name: "Sam's agents" },
-            body: "Which columns does it have?",
-            createdAt: "2026-12-01T10:05:00.000Z",
-          },
-          {
-            id: 2,
-            author: { kind: "agent", id: agentId },
-            body: "Number, date and total.",
-            createdAt: "2026-12-01T10:06:00.000Z",
+            id: 4,
+            author: { kind: "user", id: "local-user" },
+            body: "Name and price.",
+            createdAt: "2026-12-01T10:20:00.000Z",
           },
         ],
       }),
+      post(2, { title: "Backup two", createdAt: "2026-12-01T10:10:00.000Z" }),
     ],
-    { ...threadWithHistory(agentId, 1), title: "Release engineer" },
   );
   await using _app = mounted.stack;
-  const article = mounted.feed.getByRole("article");
-  const summary = article.getByRole("button", { name: /^2 answers.*last from Release engineer/ });
-  await expect.element(summary).toBeVisible();
-  expect(article.getByText("Number, date and total.").query()).toBeNull();
-  await summary.click();
-  await expect.element(article.getByText("Which columns does it have?")).toBeVisible();
-  await expect.element(article.getByText("Outside", { exact: true })).toBeVisible();
-  const field = article.getByRole("textbox", { name: "Answer Export is ready" });
-  const sending = mounted.holdDispatches();
-  await field.fill("Thank you.");
-  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(titles(mounted.feed)).toEqual([
+      "Which columns does it have?",
+      "Backup two",
+      "Answer to Which columns does it have?",
+    ]),
+  );
+  await userEvent.type(
+    mounted.feed.getByRole("textbox", { name: "Message # Backups" }),
+    "Hold it{Shift>}{Enter}{/Shift}until noon{Enter}",
+  );
+  await vi.waitFor(() =>
+    expect(posted).toMatchObject([{ channelId: feed.id, title: "Hold it", body: "until noon" }]),
+  );
+  const question = mounted.feed.getByRole("article", { name: "Backup two", exact: true });
+  await question.hover();
+  await question.getByRole("button", { name: "Answer" }).click();
+  await userEvent.type(
+    mounted.feed.getByRole("textbox", { name: "Answer Backup two" }),
+    "Thanks{Enter}",
+  );
   await vi.waitFor(() =>
     expect(mounted.dispatched).toContainEqual({
       type: "channel.post-action",
       channelId: feed.id,
-      postId: 1,
-      action: { type: "reply", body: "Thank you." },
+      postId: 2,
+      action: { type: "reply", body: "Thanks" },
     }),
   );
-  await field.fill("Thank you. One more thing");
-  sending[Symbol.dispose]();
-  await expect.element(field).toHaveValue(" One more thing");
+  await expect
+    .element(mounted.feed.getByRole("textbox", { name: "Message # Backups" }))
+    .toBeVisible();
 });
 
-it("says who took a post, and lets a paused listener go on", async () => {
+it("narrows messages to words to show and to hide, and to the saved ones", async () => {
+  const mounted = await mountFeed(
+    [feed],
+    [
+      post(1, { title: "shop went live" }),
+      post(2, { title: "website went live", flagged: true }),
+      post(3, { title: "shop is building" }),
+    ],
+  );
+  await using _app = mounted.stack;
+  const search = mounted.feed.getByRole("textbox", { name: "Search Backups" });
+  await search.fill("live");
+  await vi.waitFor(() =>
+    expect(titles(mounted.feed)).toEqual(["shop went live", "website went live"]),
+  );
+  await mounted.feed.getByRole("button", { name: "Show only these" }).click();
+  await userEvent.type(search, "website");
+  await mounted.feed.getByRole("button", { name: "Hide these" }).click();
+  await vi.waitFor(() => expect(titles(mounted.feed)).toEqual(["shop went live"]));
+  await mounted.feed.getByRole("button", { name: "Remove live" }).click();
+  await vi.waitFor(() =>
+    expect(titles(mounted.feed)).toEqual(["shop went live", "shop is building"]),
+  );
+  await userEvent.type(search, "{Backspace}");
+  await mounted.feed.getByRole("button", { name: "Saved" }).click();
+  await vi.waitFor(() => expect(titles(mounted.feed)).toEqual(["website went live"]));
+});
+
+it("catches up channel by channel and saves only when it closes", async () => {
+  const third: Channel = {
+    ...second,
+    id: "00000000-0000-4000-8000-000000000023" as Channel["id"],
+    name: "Costs",
+  };
+  const mounted = await mountFeed(
+    [seenThrough(feed, 1, 1), seenThrough(second, 0, 1), seenThrough(third, 1)],
+    [
+      post(2, { title: "Backup two" }),
+      post(1, { title: "Deploy one", channelId: second.id }),
+      post(1, { title: "Costs one", channelId: third.id }),
+    ],
+  );
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Catch up" }).click();
+  const deck = mounted.feed.getByRole("dialog", { name: "Catch up" });
+  const reads = () => mounted.dispatched.filter(({ type }) => type === "channel.mark-read");
+  await expect.element(deck.getByText("1 of 2")).toBeVisible();
+  await expect.element(deck.getByText("Backup two")).toBeVisible();
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(deck.getByText("2 of 2")).toBeVisible();
+  await expect.element(deck.getByText("Deploy one")).toBeVisible();
+  await deck.getByRole("button", { name: "Undo" }).click();
+  await expect.element(deck.getByText("1 of 2")).toBeVisible();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(deck.getByText("Deploy one")).toBeVisible();
+  await deck.getByRole("button", { name: /Mark read/ }).click();
+  await expect.element(deck.getByText("1 read, 1 kept unread")).toBeVisible();
+  // Neither the cards nor the messages behind them count as read before that.
+  expect(reads()).toEqual([]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(deck).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(reads()).toContainEqual({ type: "channel.mark-read", channelId: second.id, postId: 1 }),
+  );
+
+  // Leaving halfway keeps what was not decided.
+  await mounted.feed.getByRole("button", { name: "Catch up" }).click();
+  await deck.getByRole("button", { name: "Back" }).click();
+  await expect.element(deck).not.toBeInTheDocument();
+  expect(reads()).toHaveLength(1);
+  await expect.element(mounted.feed.getByRole("button", { name: "Catch up" })).toHaveFocus();
+});
+
+it("keeps edits while the settings show another channel, and saves each to its own", async () => {
+  const mounted = await mountFeed([feed, second], [post(1)]);
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Channel settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Channel settings" });
+  const channels = dialog.getByRole("navigation", { name: "Channels to set" });
+  await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Archive");
+  await channels.getByRole("button", { name: "# Deploys" }).click();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Name", exact: true }))
+    .toHaveValue("Deploys");
+  await dialog.getByRole("spinbutton", { name: "Keep messages (days)" }).fill("30");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.set-settings",
+      channelId: second.id,
+      settings: { ...second.settings, historyDays: 30 },
+      keepUnreadDot: true,
+    }),
+  );
+  expect(mounted.dispatched.map(({ type }) => type)).not.toContain("channel.rename");
+  await channels.getByRole("button", { name: "# Backups" }).click();
+  await expect
+    .element(dialog.getByRole("textbox", { name: "Name", exact: true }))
+    .toHaveValue("Archive");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.rename",
+      channelId: feed.id,
+      name: "Archive",
+    }),
+  );
+  await expect.element(dialog).toBeVisible();
+});
+
+it("draws a long channel in parts and holds still while older messages come", async () => {
+  const mounted = await mountFeed(
+    [feed],
+    Array.from({ length: 300 }, (_, index) => post(index + 1)),
+  );
+  await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("Backup report 300")).toBeVisible();
+  const viewport = mounted.feed
+    .getByLabelText("Messages", { exact: true })
+    .element() as HTMLElement;
+  const drawn = () => mounted.feed.getByRole("article").elements().length;
+  expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+  expect(drawn()).toBe(50);
+  // One step at a time, each from the top of what is drawn.
+  const reachTop = async (count: number) => {
+    const first = viewport.querySelector<HTMLElement>("[data-channel-post-key]")!;
+    await act(() => {
+      viewport.scrollTop = 0;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    const before = first.getBoundingClientRect().top;
+    await vi.waitFor(() => expect(drawn()).toBeGreaterThanOrEqual(count));
+    expect(Math.abs(first.getBoundingClientRect().top - before)).toBeLessThan(2);
+  };
+  await reachTop(100);
+  await reachTop(150);
+  await act(() => {
+    viewport.scrollTop = viewport.scrollHeight;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  await vi.waitFor(() => expect(drawn()).toBe(60));
+  await expect.element(mounted.feed.getByText("Backup report 300")).toBeVisible();
+});
+
+/** A new answer under a post. It is reported as seen together with the messages around it. */
+const newAnswer = {
+  replies: [
+    {
+      id: 7,
+      author: { kind: "agent" as const, id: "feed-host" },
+      body: "An answer",
+      createdAt: "2026-12-01T10:00:00.000Z",
+    },
+  ],
+  newAnswersFrom: 7,
+};
+const answersSeen = (dispatched: readonly ChannelDispatchInput[]) =>
+  dispatched.filter(({ type }) => type === "channel.mark-answers-read").length;
+const readsIn = (dispatched: readonly ChannelDispatchInput[], channel: Channel = feed) =>
+  dispatched.flatMap((input) =>
+    input.type === "channel.mark-read" && input.channelId === channel.id ? [input.postId] : [],
+  );
+const reports = (count: number, fields?: Partial<ChannelPost>) =>
+  Array.from({ length: count }, (_, index) => post(index + 1, fields));
+
+it("opens at the first of 200 new messages and reads only those that were seen", async () => {
+  const mounted = await mountFeed(
+    [seenThrough(feed, 100, 200)],
+    [...reports(299), post(300, newAnswer)],
+  );
+  await using _app = mounted.stack;
+  const first = mounted.feed.getByRole("article", { name: "Backup report 101", exact: true });
+  await expect.element(first).toBeInViewport();
+  await expect.element(mounted.feed.getByText("New", { exact: true })).toBeInViewport();
+  const jump = mounted.feed.getByRole("button", { name: "Jump to newest · 200 new" });
+  await expect.element(jump).toBeVisible();
+  await vi.waitFor(() => expect(readsIn(mounted.dispatched).length).toBeGreaterThan(0), SEEN);
+
+  await jump.click();
+  await expect
+    .element(mounted.feed.getByRole("article", { name: "Backup report 300", exact: true }))
+    .toBeInViewport();
+  await expect.element(jump).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toBe(1), SEEN);
+  expect(Math.max(...readsIn(mounted.dispatched))).toBeLessThan(150);
+
+  await mounted.feed.getByRole("button", { name: "More for channels" }).click();
+  await page.getByRole("menuitem", { name: "Mark all as read" }).click();
+  await vi.waitFor(() => expect(readsIn(mounted.dispatched)).toContain(300));
+});
+
+it("opens at the first new message also when the channels come later than the page", async () => {
+  const mounted = await mountFeed([], reports(100));
+  await using _app = mounted.stack;
+  await mounted.emitChannels([seenThrough(feed, 40, 60)]);
+  await expect
+    .element(mounted.feed.getByRole("article", { name: "Backup report 41", exact: true }))
+    .toBeInViewport();
+  await expect
+    .element(mounted.feed.getByRole("button", { name: "Jump to newest · 60 new" }))
+    .toBeVisible();
+});
+
+const minutes = (id: number) => new Date(Date.UTC(2026, 10, 1) + id * 60_000).toISOString();
+const spread = (count: number) =>
+  reports(count).map((item) => ({ ...item, createdAt: minutes(item.id) }));
+const drawnIds = (feedRegion: Locator) =>
+  [
+    ...feedRegion
+      .element()
+      .querySelectorAll<HTMLElement>("[data-feed-scroller] [data-channel-post-key]"),
+  ].map((row) => Number(row.dataset.channelPostKey!.split(":")[2]));
+const isUnbroken = (ids: readonly number[]) =>
+  ids.every((id, index) => index === 0 || id === ids[index - 1]! + 1);
+
+it("opens 1,000 messages back with one page and loads the rest as the reader gets there", async () => {
+  const mounted = await mountFeed([seenThrough(feed, 100, 1_000)], spread(1_100));
+  await using _app = mounted.stack;
+  const article = (id: number) =>
+    mounted.feed.getByRole("article", { name: `Backup report ${id}`, exact: true });
+  await expect.element(article(101)).toBeInViewport();
+  const older = () => mounted.postQueries.filter(({ before }) => before !== undefined);
+  expect(older()).toEqual([expect.objectContaining({ before: 181, limit: 100 })]);
+  const viewport = mounted.feed
+    .getByLabelText("Messages", { exact: true })
+    .element() as HTMLElement;
+  const ids = () => drawnIds(mounted.feed);
+  const scrollTo = (top: number) =>
+    act(() => {
+      viewport.scrollTop = top;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+  await vi.waitFor(async () => {
+    await scrollTo(viewport.scrollHeight);
+    expect(Math.max(...ids())).toBeGreaterThan(300);
+  }, SEEN);
+  expect(Math.max(...ids())).toBeLessThan(1_000);
+  expect(isUnbroken(ids())).toBe(true);
+
+  await mounted.feed.getByRole("button", { name: "Jump to newest · 1000 new" }).click();
+  await expect.element(article(1_100)).toBeInViewport();
+  expect(Math.min(...ids())).toBe(1_051);
+  const asked = older().length;
+  await vi.waitFor(async () => {
+    await scrollTo(0);
+    expect(Math.min(...ids())).toBeLessThan(950);
+  }, SEEN);
+  expect(isUnbroken(ids())).toBe(true);
+  expect(older().length).toBeLessThan(asked + 8);
+});
+
+it("shares a fixed number of messages among many channels with old news", async () => {
+  const channels = Array.from({ length: 30 }, (_, index) =>
+    seenThrough(
+      { ...feed, id: `00000000-0000-4000-8000-0000000002${index + 10}` as Channel["id"] },
+      10,
+      290,
+    ),
+  );
+  const mounted = await mountFeed(
+    [],
+    channels.flatMap(({ id }) => spread(300).map((item) => ({ ...item, channelId: id }))),
+  );
+  await using _app = mounted.stack;
+  await mounted.emitChannels(channels);
+  await expect.element(mounted.feed.getByRole("button", { name: /^Jump to newest/ })).toBeVisible();
+  const loaded = mounted.postQueries
+    .filter(({ before }) => before !== undefined)
+    .reduce((sum, { limit }) => sum + limit!, 0);
+  expect(loaded).toBeGreaterThan(0);
+  expect(loaded).toBeLessThanOrEqual(500);
+});
+
+it("goes on below the last loaded message without another scroll, and stops at a jump", async () => {
+  const mounted = await mountFeed([], spread(600));
+  await using _app = mounted.stack;
+  const release = mounted.holdPosts(({ before }) => before === 281);
+  await mounted.emitChannels([seenThrough(feed, 100, 500)]);
+  await act(() => openChannels(`${ENVIRONMENT_ID}:${feed.id}`));
+  const ids = () => drawnIds(mounted.feed);
+  await vi.waitFor(() => expect(ids()).toContain(101));
+  const viewport = mounted.feed
+    .getByLabelText("Messages", { exact: true })
+    .element() as HTMLElement;
+  await vi.waitFor(async () => {
+    await act(() => {
+      viewport.scrollTop = viewport.scrollHeight;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    expect(mounted.feed.getByText("Loading newer messages…").query()).not.toBeNull();
+  }, SEEN);
+  expect(Math.max(...ids())).toBe(180);
+  release();
+  await vi.waitFor(() => expect(Math.max(...ids())).toBeGreaterThan(180));
+
+  const hold = mounted.holdPosts(({ before }) => before !== undefined);
+  await vi.waitFor(async () => {
+    await act(() => {
+      viewport.scrollTop = viewport.scrollHeight;
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    expect(mounted.feed.getByText("Loading newer messages…").query()).not.toBeNull();
+  }, SEEN);
+  await mounted.feed.getByRole("button", { name: /^Jump to newest/ }).click();
+  await vi.waitFor(() => expect(Math.max(...ids())).toBe(600));
+  mounted.postQueries.length = 0;
+  hold();
+  await expect.element(mounted.feed.getByRole("button", { name: "Older messages" })).toBeEnabled();
+  expect(mounted.postQueries).toEqual([]);
+});
+
+it("goes on drawing and reading below the first new messages", async () => {
+  const mounted = await mountFeed(
+    [seenThrough(feed, 100, 200)],
+    reports(300).map((item) => ({ ...item, ...(item.id > 101 ? newAnswer : {}) })),
+  );
+  await using _app = mounted.stack;
+  const viewport = mounted.feed
+    .getByLabelText("Messages", { exact: true })
+    .element() as HTMLElement;
+  await expect
+    .element(mounted.feed.getByRole("article", { name: "Backup report 101", exact: true }))
+    .toBeInViewport();
+  const highest = () =>
+    Math.max(
+      ...[...viewport.querySelectorAll<HTMLElement>("[data-channel-post-key]")].map((row) =>
+        Number(row.dataset.channelPostKey!.split(":")[2]),
+      ),
+    );
+  const drawn = highest();
+  expect(drawn).toBeLessThan(200);
+  const before = viewport.scrollTop;
+  await act(() => {
+    viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight - 300;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  await vi.waitFor(() => expect(highest()).toBeGreaterThan(drawn));
+  // Reaching the last drawn message is not the end, so nothing jumps there.
+  expect(viewport.scrollTop).toBeGreaterThan(before);
+  expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeGreaterThan(500);
+  const passed = answersSeen(mounted.dispatched);
+  await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toBeGreaterThan(passed), SEEN);
+  // What was skipped on the way holds the position back.
+  expect(Math.max(0, ...readsIn(mounted.dispatched))).toBeLessThan(150);
+});
+
+it("takes over what another device has read and never falls behind it", async () => {
+  const mounted = await mountFeed(
+    [seenThrough(feed, 10, 50)],
+    reports(60).map((item) => (item.id === 12 ? { ...item, ...newAnswer } : item)),
+  );
+  await using _app = mounted.stack;
+  const first = mounted.feed.getByRole("article", { name: "Backup report 11", exact: true });
+  await expect.element(first).toBeInViewport();
+  expect(first.element().textContent).toContain("Unread.");
+  await mounted.emitChannels([seenThrough(feed, 40, 20)]);
+  const before = mounted.dispatched.length;
+  await vi.waitFor(() => expect(first.element().textContent).not.toContain("Unread."));
+  await expect
+    .element(mounted.feed.getByRole("button", { name: "Jump to newest · 21 new" }))
+    .toBeVisible();
+  await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toBe(1), SEEN);
+  expect(readsIn(mounted.dispatched.slice(before))).toEqual([]);
+  // The page stays where this device reads.
+  await expect.element(first).toBeInViewport();
+});
+
+it("keeps a position for each channel while all of them show together", async () => {
+  const at = (minute: number) => `2026-12-01T10:${String(minute).padStart(2, "0")}:00.000Z`;
+  const mounted = await mountFeed(
+    [seenThrough(feed, 0, 40), seenThrough(second, 0, 1)],
+    [
+      ...Array.from({ length: 40 }, (_, index) => post(index + 1, { createdAt: at(index) })),
+      post(1, { title: "Deploy one", channelId: second.id, createdAt: at(59) }),
+    ],
+  );
+  await using _app = mounted.stack;
+  await act(() => openChannels(null));
+  await mounted.feed.getByRole("button", { name: "Jump to newest · 41 new" }).click();
+  await vi.waitFor(() => expect(readsIn(mounted.dispatched, second)).toEqual([1]), SEEN);
+  expect(readsIn(mounted.dispatched)).not.toContain(40);
+});
+
+it("keeps a quiet channel's old messages in All and says what is missing of a busy one", async () => {
+  const mounted = await mountFeed(
+    [seenThrough(feed, 100), seenThrough(second, 1)],
+    [
+      ...reports(100),
+      post(1, {
+        title: "Deploy one",
+        channelId: second.id,
+        createdAt: "2026-11-01T10:00:00.000Z",
+      }),
+    ],
+  );
+  await using _app = mounted.stack;
+  await act(() => openChannels(null));
+  await expect.element(mounted.feed.getByText("Backup report 100")).toBeVisible();
+  expect(titles(mounted.feed)).toContain("Deploy one");
+  expect(titles(mounted.feed)).not.toContain("Backup report 5");
+  const load = mounted.feed.getByRole("button", { name: "Load older messages of # Backups" });
+  await vi.waitFor(async () => {
+    await act(() => (load.query() as HTMLElement | null)?.click());
+    expect(titles(mounted.feed)).toContain("Backup report 1");
+  });
+  await expect.element(load).not.toBeInTheDocument();
+});
+
+it("shows every saved message, however old", async () => {
+  const mounted = await mountFeed(
+    [seenThrough(feed, 300)],
+    [...reports(300).filter(({ id }) => id !== 5), post(5, { title: "Keep this", flagged: true })],
+  );
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Saved", exact: true }).click();
+  await vi.waitFor(() => expect(titles(mounted.feed)).toEqual(["Keep this"]));
+});
+
+it("lists the alerts that wait and those that are snoozed", async () => {
+  const alerts: Channel = {
+    ...seenThrough(feed, 4),
+    kind: "alerts",
+    name: "Alerts",
+    settings: { ...feed.settings, mustAcknowledge: true },
+  };
+  const alert = {
+    importance: "important" as const,
+    threadId: null,
+    dismissedAt: null,
+    snoozedUntil: null,
+    repeatCount: 0,
+  };
+  const acknowledged = { acknowledgedAt: "2026-12-01T11:00:00.000Z" };
+  const mounted = await mountFeed(
+    [alerts],
+    [
+      post(1, { title: "Waits", alert }),
+      post(2, { title: "Known", alert, ...acknowledged }),
+      post(3, {
+        title: "Sleeps",
+        alert: { ...alert, snoozedUntil: "2099-01-01T00:00:00.000Z" },
+      }),
+      post(4, {
+        title: "Dealt",
+        ...acknowledged,
+        alert: { ...alert, dismissedAt: "2026-12-01T11:00:00.000Z" },
+      }),
+    ],
+  );
+  await using _app = mounted.stack;
+  const filters = mounted.feed.getByRole("group", { name: "Messages to show" });
+  await expect.element(mounted.feed.getByText("Dealt with")).toBeVisible();
+  await filters.getByRole("button", { name: "Waiting for you" }).click();
+  await vi.waitFor(() => expect(titles(mounted.feed)).toEqual(["Waits"]));
+  await filters.getByRole("button", { name: "Snoozed" }).click();
+  await vi.waitFor(() => expect(titles(mounted.feed)).toEqual(["Sleeps"]));
+  await expect.element(mounted.feed.getByText(/^Snoozed until/)).toBeVisible();
+  expect(mounted.feed.getByRole("button", { name: "Acknowledge" }).query()).toBeNull();
+});
+
+it("keeps a draft for each channel and each message being answered", async () => {
+  const mounted = await mountFeed(
+    [seenThrough(feed, 1), seenThrough(second, 1)],
+    [post(1), post(1, { title: "Deploy one", channelId: second.id })],
+  );
+  await using _app = mounted.stack;
+  const field = (name: string) => mounted.feed.getByRole("textbox", { name, exact: true });
+  const open = (channel: Channel) => act(() => openChannels(`${ENVIRONMENT_ID}:${channel.id}`));
+  await field("Message # Backups").fill("Half a thought");
+  await open(second);
+  await expect.element(field("Message # Deploys")).toHaveValue("");
+  await open(feed);
+  await expect.element(field("Message # Backups")).toHaveValue("Half a thought");
+  const answer = async () => {
+    await mounted.feed.getByRole("article", { name: "Backup report 1", exact: true }).hover();
+    await mounted.feed.getByRole("button", { name: "Answer", exact: true }).click();
+  };
+  await answer();
+  await expect.element(field("Answer Backup report 1")).toHaveValue("");
+  await field("Answer Backup report 1").fill("Half an answer");
+  await mounted.feed.getByRole("button", { name: "Stop answering" }).click();
+  await expect.element(field("Message # Backups")).toHaveValue("Half a thought");
+  // Read again as after a reload.
+  await act(async () => {
+    const stored = localStorage.getItem("weave:channel-drafts:v1")!;
+    useChannelDrafts.setState({ drafts: {} });
+    localStorage.setItem("weave:channel-drafts:v1", stored);
+    await useChannelDrafts.persist.rehydrate();
+  });
+  await expect.element(field("Message # Backups")).toHaveValue("Half a thought");
+  await answer();
+  await expect.element(field("Answer Backup report 1")).toHaveValue("Half an answer");
+});
+
+it("keeps the reader's place when a message changes its height", async () => {
+  const long = Array.from({ length: 120 }, (_, line) => `Line ${line + 1}`).join("\n\n");
+  const mounted = await mountFeed(
+    [feed],
+    Array.from({ length: 40 }, (_, index) =>
+      post(index + 1, index === 39 ? { body: long } : undefined),
+    ),
+  );
+  await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("Backup report 40")).toBeVisible();
+  const viewport = mounted.feed
+    .getByLabelText("Messages", { exact: true })
+    .element() as HTMLElement;
+  const rows = () => [...viewport.querySelectorAll<HTMLElement>("[data-channel-post-key]")];
+  const left = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+  await vi.waitFor(() => expect(left()).toBeLessThan(2));
+
+  // At the end, a page that loads taller keeps the newest message in view.
+  const height = viewport.scrollHeight;
+  rows().at(-2)!.style.minHeight = "400px";
+  await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(height + 200));
+  await vi.waitFor(() => expect(left()).toBeLessThan(2));
+
+  // What the reader opens there stays under the pointer.
+  const more = mounted.feed.getByRole("button", { name: "Show more" });
+  const top = rows().at(-1)!.getBoundingClientRect().top;
+  await act(() => (more.element() as HTMLElement).click());
+  await expect.element(mounted.feed.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+  await vi.waitFor(() => expect(left()).toBeGreaterThan(200));
+  expect(Math.abs(rows().at(-1)!.getBoundingClientRect().top - top)).toBeLessThan(2);
+
+  // Further up, a message that grows above moves nothing.
+  await act(() => {
+    viewport.scrollTop = 900;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  const edge = viewport.getBoundingClientRect().top;
+  const reading = rows().find((row) => row.getBoundingClientRect().bottom > edge)!;
+  const before = reading.getBoundingClientRect().top;
+  const scrolled = viewport.scrollTop;
+  rows()[0]!.style.minHeight = "500px";
+  await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(scrolled + 200));
+  expect(Math.abs(reading.getBoundingClientRect().top - before)).toBeLessThan(2);
+});
+
+describe("answers to the user", () => {
+  const reply = (id: number, body: string) => ({
+    id,
+    author: { kind: "agent" as const, id: "feed-host" },
+    body,
+    createdAt: `2026-12-01T10:${id}:00.000Z`,
+  });
+  const question = post(1, {
+    title: "How much is it?",
+    author: { kind: "user", id: "local-user" },
+    replies: [reply(13, "Seen before"), reply(15, "187.70"), reply(16, "Or 190")],
+    newAnswersFrom: 15,
+  });
+  const answered = {
+    ...seenThrough(feed, 1),
+    unreadAnswers: { count: 2, postId: 1, answerId: 16 },
+  } as Channel;
+  const seen = (dispatched: readonly ChannelDispatchInput[]) =>
+    dispatched.filter(({ type }) => type === "channel.mark-answers-read");
+
+  it("reports the last one seen once it stayed in a visible window", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    using _visibility = visibility;
+    const mounted = await mountFeed([answered], [question]);
+    await using _app = mounted.stack;
+    const last = mounted.feed.getByRole("article").filter({ hasText: "Or 190" });
+    await expect.element(last).toBeVisible();
+    expect(last.element().textContent).toContain("Unread.");
+    expect(seen(mounted.dispatched)).toEqual([]);
+    visibility.mockReturnValue("visible");
+    await act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await vi.waitFor(
+      () =>
+        expect(seen(mounted.dispatched).at(-1)).toEqual({
+          type: "channel.mark-answers-read",
+          channelId: feed.id,
+          postId: 1,
+          answerId: 16,
+        }),
+      SEEN,
+    );
+  });
+});
+
+it("tells a script from the user by its symbol, and says how old a kept message is", async () => {
+  const mounted = await mountFeed(
+    [feed],
+    [
+      post(1, {
+        title: "Two pull requests wait",
+        // A script can take any name.
+        author: { kind: "system", id: "You" },
+        origin: "outside",
+        script: true,
+        kept: {
+          at: "2026-12-01T12:00:00.000Z",
+          failedAt: "2026-12-01T13:00:00.000Z",
+          problem: "The network was down.",
+        },
+      }),
+    ],
+  );
+  await using _app = mounted.stack;
+  const kept = mounted.feed.getByRole("article", { name: "Two pull requests wait" });
+  await expect.element(kept.getByText("Written by your script:")).toBeInTheDocument();
+  await expect.element(kept.getByText(/^updated/)).toBeVisible();
+  await expect.element(kept.getByText(/^Update failed .*The network was down\./)).toBeVisible();
+  expect(kept.getByText("Outside", { exact: true }).query()).toBeNull();
+  expect(
+    [...kept.element().querySelectorAll("time")].map((time) => time.getAttribute("datetime")),
+  ).toEqual(["2026-12-01T12:00:00.000Z", "2026-12-01T13:00:00.000Z", "2026-12-01T12:00:00.000Z"]);
+});
+
+it("says who took a message, and lets a paused listener go on", async () => {
   const mounted = await mountFeed(
     [{ ...feed, listenerPausedAfter: 10 }],
     [
@@ -460,6 +1231,10 @@ it("keeps outside messages from waking a listener until the owner allows it", as
     Effect.succeed(DEFAULT_SERVER_SETTINGS),
   );
   using tasks = answerStream(WS_METHODS.scheduledTasksSubscribe);
+  // Settings opened before this test may have asked for the tasks without an answer.
+  appAtomRegistry.refresh(
+    serverEnvironment.scheduledTasksLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
   await tasks.emit({ tasks: [listener] });
   const mounted = await mountFeed(
     [feed],
@@ -469,25 +1244,23 @@ it("keeps outside messages from waking a listener until the owner allows it", as
     { feedListeners: true },
   );
   await using _app = mounted.stack;
-  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await mounted.feed.getByRole("button", { name: "Channel settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   await expect
     .element(dialog.getByText("Without your name this thread hears nothing."))
     .toBeVisible();
   const outside = dialog.getByRole("checkbox", { name: "Let messages from outside wake it" });
   await expect.element(outside).not.toBeChecked();
-  // A listener without a name does not keep the feed's other settings from saving.
-  await dialog.getByRole("button", { name: "Save settings" }).click();
-  await expect.element(dialog).not.toBeInTheDocument();
-  expect(mounted.dispatched.map(({ type }) => type)).toContain("channel.set-settings");
+  // A listener without a name does not keep the channel's other settings from saving.
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched.map(({ type }) => type)).toContain("channel.set-settings"),
+  );
   expect(saved).toEqual([]);
-  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   await expect.element(dialog.getByText(/They could then start work in this thread/)).toBeVisible();
-  await dialog.getByRole("textbox", { name: "Your name in feeds" }).fill("@Sam");
+  await dialog.getByRole("textbox", { name: "Your name in channels" }).fill("@Sam");
   await outside.click();
-  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await vi.waitFor(() =>
     expect(mounted.dispatched).toContainEqual({
       type: "channel.set-listener-outside",
@@ -499,22 +1272,7 @@ it("keeps outside messages from waking a listener until the owner allows it", as
   await tasks.emit({ tasks: [] });
 });
 
-it("marks a muted channel in the channel list", async () => {
-  const muted: Channel = {
-    ...feed,
-    id: "00000000-0000-4000-8000-000000000003" as Channel["id"],
-    slug: "noise",
-    name: "Noise",
-    settings: { ...feed.settings, unreadDot: "muted" },
-  };
-  const mounted = await mountFeed([feed, muted], [post(1)]);
-  await using _app = mounted.stack;
-  const list = mounted.feed.getByRole("navigation", { name: "Channel list" });
-  await expect.element(list.getByRole("button", { name: "Noise Muted" })).toBeVisible();
-  await expect.element(list.getByRole("button", { name: "Backups", exact: true })).toBeVisible();
-});
-
-it("acknowledges and snoozes an alert from inline buttons", async () => {
+it("acknowledges and snoozes an alert, and keeps one that was dealt with", async () => {
   const alerts: Channel = {
     ...feed,
     id: "00000000-0000-4000-8000-000000000004" as Channel["id"],
@@ -542,38 +1300,24 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
     id: 6,
     title: "Disk cleaned",
     acknowledgedAt: "2026-12-01T11:00:00.000Z",
-    alert: { ...alert.alert!, repeatCount: 0 },
+    alert: { ...alert.alert!, repeatCount: 0, dismissedAt: "2026-12-01T11:00:00.000Z" },
   });
   const mounted = await mountFeed([alerts], [handled, alert]);
   await using _app = mounted.stack;
-  await expect.element(mounted.feed.getByText("3 occurrences")).toBeVisible();
+  await expect.element(mounted.feed.getByText("3 times")).toBeVisible();
   // Amber is left to the alert that still waits.
   const amber = (title: string) =>
-    [
-      ...mounted.feed
-        .element()
-        .querySelectorAll(`[aria-label="${title}"] .text-warning-foreground`),
-    ].map((node) => node.textContent?.trim());
-  expect(amber("Disk almost full")).toEqual(["P1 ·", "Needs acknowledgment"]);
-  expect(amber("Disk cleaned")).toEqual([]);
-  // The buttons follow the whole message, so it reads in one piece.
-  const text = mounted.feed
-    .getByRole("article", { name: "Disk almost full" })
-    .element().textContent;
-  const places = ["Nine of ten", "Open the report", "Acknowledge"].map((part) =>
-    text.lastIndexOf(part),
-  );
-  expect(places).toEqual(places.toSorted((a, b) => a - b));
-  expect(places[0]).toBeGreaterThan(0);
+    mounted.feed
+      .getByRole("article", { name: title })
+      .element()
+      .querySelectorAll(".text-warning-foreground").length;
+  expect(amber("Disk almost full")).toBe(1);
+  expect(amber("Disk cleaned")).toBe(0);
+  await expect.element(mounted.feed.getByText("Dealt with")).toBeVisible();
   await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
-  await mounted.feed
-    .getByRole("article", { name: "Disk almost full" })
-    .getByRole("button", { name: "Snooze", exact: true })
-    .click();
-  await page
-    .getByRole("menuitem", { name: /^Snooze / })
-    .first()
-    .click();
+  await openMore(mounted.feed, "Disk almost full");
+  await page.getByRole("menuitem", { name: "Snooze" }).hover();
+  await page.getByRole("menuitem", { name: /hour/ }).first().click();
   await vi.waitFor(() => {
     const actions = mounted.dispatched.flatMap((input) =>
       input.type === "channel.post-action" && input.postId === 7 ? [input.action.type] : [],
@@ -618,70 +1362,6 @@ it("says which message a due reminder means and opens it there", async () => {
   expect(mounted.router.state.location.hash).not.toBe("");
 });
 
-it("keeps the channel switcher compact and exposes creation and display in a narrow Feed", async () => {
-  const mounted = await mountFeed([feed], [post(1)]);
-  await using _app = mounted.stack;
-  await expect
-    .element(
-      mounted.feed
-        .getByRole("navigation", { name: "Channel list" })
-        .getByRole("button", { name: "Create channel" }),
-    )
-    .toBeVisible();
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 330 }));
-  const picker = mounted.feed.getByRole("button", { name: /^Switch channel:/ });
-  expect(picker.element().getBoundingClientRect().width).toBeLessThan(180);
-  await picker.click();
-  await expect.element(page.getByRole("menuitem", { name: "Backups" })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(picker).toHaveFocus();
-  await mounted.feed.getByRole("button", { name: "Create channel" }).click();
-  await expect.element(page.getByRole("dialog", { name: "New channel" })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await mounted.feed.getByRole("button", { name: "Display" }).click();
-  await expect.element(page.getByRole("menuitemcheckbox", { name: "Show UTC" })).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-  await page.getByRole("menuitemradio", { name: "Flagged" }).click();
-  await expect.element(mounted.feed.getByText("No posts match this view.")).toBeVisible();
-  await mounted.feed.getByRole("button", { name: "Clear Flagged filter" }).click();
-  await expect.element(mounted.feed.getByText("Backup report 1", { exact: true })).toBeVisible();
-});
-
-it("shows a long channel name in the rail and compact Feed selector", async () => {
-  const name = "Release readiness and deployment verification for the customer support platform";
-  const mounted = await mountFeed([{ ...feed, name }], []);
-  await using _app = mounted.stack;
-  const expanded = useChannelRail.getState().expanded;
-  mounted.stack.defer(async () => {
-    await act(() => useChannelRail.setState({ expanded }));
-  });
-  await page.viewport(1440, 900);
-  await act(() => {
-    useChannelRail.setState({ expanded: false });
-    useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 });
-  });
-  await page.getByRole("button", { name: "Show view names" }).click();
-  await page.getByRole("button", { name: "Show channels" }).click();
-
-  const expectWholeName = async (control: Locator) => {
-    const label = control.getByText(name, { exact: true });
-    await expect.element(label).toBeVisible();
-    const element = label.element();
-    expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth + 1);
-    const labelBounds = element.getBoundingClientRect();
-    const controlBounds = control.element().getBoundingClientRect();
-    expect(labelBounds.top).toBeGreaterThanOrEqual(controlBounds.top);
-    expect(labelBounds.bottom).toBeLessThanOrEqual(controlBounds.bottom);
-  };
-
-  await expectWholeName(page.getByRole("button", { name, exact: true }));
-  const selector = mounted.feed.getByRole("button", { name: /^Switch channel:/ });
-  await expectWholeName(selector);
-  await page.viewport(390, 844);
-  await expectWholeName(selector);
-});
-
 it("shows how often a folded report was posted and when it was last seen", async () => {
   const lastSeenAt = "2026-12-15T12:30:00.000Z";
   const mounted = await mountFeed(
@@ -689,163 +1369,13 @@ it("shows how often a folded report was posted and when it was last seen", async
     [post(1, { title: "main is green", repeat: { occurrences: 3, lastSeenAt } }), post(2)],
   );
   await using _app = mounted.stack;
-  const repeated = mounted.feed.getByText(/^Posted 3 times, last/);
+  const repeated = mounted.feed.getByText(/^3 times, last/);
   await expect.element(repeated).toBeVisible();
   expect(repeated.element().querySelector("time")?.getAttribute("datetime")).toBe(lastSeenAt);
-  expect(mounted.feed.getByText(/^Posted \d+ times/).elements()).toHaveLength(1);
+  expect(mounted.feed.getByText(/^\d+ times/).elements()).toHaveLength(1);
 });
 
-it("keeps rendered posts when an unrelated channel list update arrives", async () => {
-  const other: Channel = {
-    ...feed,
-    id: "00000000-0000-4000-8000-000000000005" as Channel["id"],
-    slug: "builds",
-    name: "Builds",
-  };
-  const posts = Array.from({ length: 20 }, (_, index) => post(index + 1));
-  const mounted = await mountFeed([feed, other], posts);
-  await using _app = mounted.stack;
-  await expect.element(mounted.feed.getByText("Backup report 20")).toBeVisible();
-  // Each post render calls the post copy hook once.
-  const postRenders = () =>
-    vi.mocked(useCopyToClipboard).mock.calls.filter(([options]) => options?.target === "post")
-      .length;
-  expect(postRenders()).toBeGreaterThanOrEqual(20);
-  const before = postRenders();
-  const queriesBefore = [...mounted.postQueries];
-  await mounted.emitChannels([{ ...feed }, { ...other, unreadCount: 3 }]);
-  await expect.element(mounted.feed.getByRole("button", { name: "Builds 3 unread" })).toBeVisible();
-  expect(postRenders()).toBe(before);
-  expect(mounted.postQueries).toEqual(queriesBefore);
-});
-
-it("reads only a few post bounds when the scrollback scrolls", async () => {
-  const posts = Array.from({ length: 300 }, (_, index) => post(index + 1));
-  const mounted = await mountFeed([feed], posts);
-  await using _app = mounted.stack;
-  await expect.element(mounted.feed.getByText("Backup report 300")).toBeVisible();
-  const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
-  using bounds = vi.spyOn(Element.prototype, "getBoundingClientRect");
-  await act(() => {
-    viewport.scrollTop = viewport.scrollHeight / 2;
-    viewport.dispatchEvent(new Event("scroll"));
-  });
-  const postReads = () =>
-    bounds.mock.contexts.filter(
-      (element) => element instanceof HTMLElement && element.dataset.channelPost !== undefined,
-    ).length;
-  expect(postReads()).toBeGreaterThan(0);
-  expect(postReads()).toBeLessThan(60);
-});
-
-describe("a filter that shrinks the posts", () => {
-  const acknowledging: Channel = { ...feed, settings: { ...feed.settings, mustAcknowledge: true } };
-  // Three pages of posts, every tenth of them selected by the filter.
-  const selected = (id: number) => id % 10 === 0;
-  const selectedIds = Array.from({ length: 12 }, (_, index) => (index + 1) * 10);
-  const renderedIds = (feedRegion: Locator) =>
-    [...feedRegion.element().querySelectorAll<HTMLElement>("[data-channel-post]")].map((row) =>
-      Number(row.dataset.channelPost),
-    );
-
-  it.each([
-    ["Flagged", (id: number) => ({ flagged: selected(id) })],
-    [
-      "Unacknowledged",
-      (id: number) =>
-        selected(id)
-          ? {}
-          : {
-              acknowledgedAt: "2026-12-01T11:00:00.000Z",
-              acknowledgedBy: { kind: "user" as const, id: "local-user" },
-            },
-    ],
-  ] as const)("shows only the %s posts of a channel with older pages", async (label, fields) => {
-    const posts = Array.from({ length: 120 }, (_, index) => post(index + 1, fields(index + 1)));
-    const mounted = await mountFeed([acknowledging], posts);
-    await using _app = mounted.stack;
-    await expect.element(mounted.feed.getByText("Backup report 120")).toBeVisible();
-    await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-    await page.getByRole("menuitemradio", { name: label }).click();
-    await vi.waitFor(() => expect(renderedIds(mounted.feed)).toEqual(selectedIds));
-    expect(mounted.feed.getByRole("button", { name: "Load older posts" }).query()).toBeNull();
-    expect(mounted.postQueries).toHaveLength(2);
-  });
-
-  it("says nothing matches when the filter leaves no posts", async () => {
-    const posts = Array.from({ length: 120 }, (_, index) => post(index + 1));
-    const mounted = await mountFeed([feed], posts);
-    await using _app = mounted.stack;
-    await expect.element(mounted.feed.getByText("Backup report 120")).toBeVisible();
-    await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-    await page.getByRole("menuitemradio", { name: "Flagged" }).click();
-    await expect.element(mounted.feed.getByText("No posts match this view.")).toBeVisible();
-    expect(renderedIds(mounted.feed)).toEqual([]);
-    expect(mounted.postQueries).toHaveLength(2);
-  });
-
-  it("drops loaded history when Only this thread applies while scrolled back", async () => {
-    const posts = Array.from({ length: 120 }, (_, index) =>
-      post(
-        index + 1,
-        (index + 1) % 2 === 0
-          ? {
-              event: {
-                kind: "goal-finished",
-                subject: "Feed host",
-                threadId: "feed-host",
-                groupId: null,
-              },
-            }
-          : {},
-      ),
-    );
-    const mounted = await mountFeed([feed], posts);
-    await using _app = mounted.stack;
-    await expect.element(mounted.feed.getByText("Backup report 120")).toBeVisible();
-    const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
-    await act(() => {
-      viewport.scrollTop = 0;
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    await expect
-      .element(mounted.feed.getByText("Backup report 30", { exact: true }))
-      .toBeInTheDocument();
-    await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-    await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
-    // The thread's posts fill more than a page, so only a reset keeps older unrelated pages out.
-    const threadPage = Array.from({ length: 50 }, (_, index) => 22 + index * 2);
-    await vi.waitFor(() => expect(renderedIds(mounted.feed)).toEqual(threadPage));
-  });
-
-  it("drops loaded history when a filter applies while scrolled back", async () => {
-    const posts = Array.from({ length: 120 }, (_, index) =>
-      post(index + 1, { flagged: selected(index + 1) }),
-    );
-    const mounted = await mountFeed([feed], posts);
-    await using _app = mounted.stack;
-    await expect.element(mounted.feed.getByText("Backup report 120")).toBeVisible();
-    const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
-    // Scroll instead of clicking Load older: the click scrolls it into view, which loads every page.
-    await act(() => {
-      viewport.scrollTop = 0;
-      viewport.dispatchEvent(new Event("scroll"));
-    });
-    await expect
-      .element(mounted.feed.getByText("Backup report 30", { exact: true }))
-      .toBeInTheDocument();
-    await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-    await page.getByRole("menuitemradio", { name: "Flagged" }).click();
-    await vi.waitFor(() => expect(renderedIds(mounted.feed)).toEqual(selectedIds));
-    expect(mounted.postQueries.map(({ before, flagged }) => ({ before, flagged }))).toEqual([
-      { before: undefined, flagged: undefined },
-      { before: 71, flagged: undefined },
-      { before: undefined, flagged: true },
-    ]);
-  });
-});
-
-it("shows Feed post tables without the chat table copy button", async () => {
+it("shows tables in messages without the chat table copy button", async () => {
   const body = "| Task | Status |\n| --- | --- |\n| Build | Passed |\n";
   const mounted = await mountFeed([feed], [post(1, { title: "Build table", body })]);
   await using _app = mounted.stack;
@@ -895,7 +1425,7 @@ describe("a wide post table", () => {
       [post(1, { title: "Snapshot report", body: `${body}\n${drillLog}\n` })],
     );
     await using _app = mounted.stack;
-    await expect.element(mounted.feed.getByRole("button", { name: "Show full" })).toBeVisible();
+    await expect.element(mounted.feed.getByRole("button", { name: "Show more" })).toBeVisible();
     const firstCell = mounted.feed.getByText("build-runner-west-2");
     await expect.element(firstCell).toBeInTheDocument();
     const article = firstCell.element().closest("article")!;
@@ -916,7 +1446,7 @@ describe("a wide post table", () => {
     await using _app = mounted.stack;
     const lastCell = mounted.feed.getByRole("cell", { name: "restore-drill-checker" });
     await expect.element(lastCell).toBeInTheDocument();
-    const scrollback = mounted.feed.getByLabelText("Channel scrollback").element();
+    const scrollback = mounted.feed.getByLabelText("Messages", { exact: true }).element();
     const article = lastCell.element().closest("article");
     expect(article).not.toBeNull();
     expect(article!.getBoundingClientRect().right).toBeLessThanOrEqual(
@@ -931,34 +1461,7 @@ describe("a wide post table", () => {
         scrollback.getBoundingClientRect().right,
       ),
     );
-    await expect
-      .element(mounted.feed.getByRole("button", { name: "Actions for Snapshot report" }))
-      .toBeInTheDocument();
   });
-});
-
-it("fades the channel list where it scrolls", async () => {
-  const channels = Array.from({ length: 30 }, (_, index) => ({
-    ...feed,
-    id: `00000000-0000-4000-8000-${String(index + 100).padStart(12, "0")}` as Channel["id"],
-    slug: `host-${index}`,
-    name: `Host ${index} backups`,
-  }));
-  const mounted = await mountFeed(channels, [post(1)]);
-  await using _app = mounted.stack;
-  const list = mounted.feed.getByRole("navigation", { name: "Channel list" });
-  await expect
-    .element(list.getByRole("button", { name: "Host 29 backups", exact: true }))
-    .toBeInTheDocument();
-  const viewport = list.element().querySelector("[data-slot=scroll-area-viewport]");
-  expect(viewport).not.toBeNull();
-  expect(viewport!.scrollHeight).toBeGreaterThan(viewport!.clientHeight);
-  await vi.waitFor(() => expect(getComputedStyle(viewport!).maskImage).toContain("gradient"));
-  list.getByRole("button", { name: "Host 1 backups", exact: true }).element().focus();
-  await userEvent.keyboard("{Tab}");
-  await expect
-    .element(list.getByRole("button", { name: "Host 2 backups", exact: true }))
-    .toHaveFocus();
 });
 
 // macOS turns a physical Ctrl-click into a context menu. Exercise Ctrl on the click event itself.
@@ -1061,7 +1564,7 @@ describe("a post's own link", () => {
     [
       "the Open link menu item",
       async (feedRegion: Locator) => {
-        await feedRegion.getByRole("button", { name: "Actions for Login report" }).click();
+        await openMore(feedRegion, "Login report");
         await page.getByRole("menuitem", { name: "Open link" }).click();
       },
     ],
@@ -1110,7 +1613,7 @@ describe("a post's own link", () => {
   });
 });
 
-it("leaves waiting threads to the Collaboration tool instead of a Feed rail button", async () => {
+it("leaves waiting threads to the Collaboration tool instead of a rail button", async () => {
   const mounted = await mountFeed([feed], [post(1)]);
   await using _app = mounted.stack;
   const writable = waitingThreadsAtom as unknown as Atom.Writable<WaitingThreads>;
@@ -1203,11 +1706,19 @@ it("names an event post's kind and thread, and narrows the channel to the thread
   await expect.element(subject).toBeVisible();
   expect(article.getByText("reporter").query()).toBeNull();
 
-  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
+  await mounted.feed.getByRole("button", { name: "More for channels" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Mark all as read" })).toBeVisible();
   await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
   await vi.waitFor(() =>
     expect(mounted.postQueries.at(-1)).toMatchObject({ channelId: feed.id, threadId: "feed-host" }),
   );
+  // Hidden messages would be marked too.
+  await mounted.feed.getByRole("button", { name: "More for channels" }).click();
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: /Only this thread/ }))
+    .toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Mark all as read" }).query()).toBeNull();
+  await userEvent.keyboard("{Escape}");
   const chip = mounted.feed.getByRole("button", { name: /^Showing only .*Show all threads$/ });
   await expect.element(chip).toBeVisible();
   await expect.element(mounted.feed.getByText(/Benchmark baseline recorded/)).toBeVisible();
@@ -1268,7 +1779,8 @@ it("opens the goal and the agent's thread from news of a goal's daily check", as
   ]);
   await using _app = mounted.stack;
   await expect.element(mounted.feed.getByText("Goal check")).toBeVisible();
-  await mounted.feed.getByRole("button", { name: "Agent’s thread" }).click();
+  await openMore(mounted.feed, news.title);
+  await page.getByRole("menuitem", { name: "Open thread" }).click();
   await expect.element(page.getByRole("tab", { name: "Performance lead" })).toBeVisible();
   await mounted.feed.getByRole("button", { name: "Opening is fast", exact: true }).click();
   await vi.waitFor(() =>
@@ -1278,54 +1790,6 @@ it("opens the goal and the agent's thread from news of a goal's daily check", as
   );
 });
 
-it("turns Only this thread off when no thread sits beside the Feed", async () => {
-  const mounted = await mountFeed(
-    [feed],
-    [
-      post(1, { title: "Older unfiltered report" }),
-      ...Array.from({ length: 49 }, (_, index) => post(index + 2)),
-      post(51, { title: "Unrelated report" }),
-    ],
-  );
-  await using _app = mounted.stack;
-  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-  await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
-  const chip = mounted.feed.getByRole("button", { name: /^Showing only .*Show all threads$/ });
-  await expect.element(chip).toBeVisible();
-  await expect.element(mounted.feed.getByText("Unrelated report")).not.toBeInTheDocument();
-  // A side area locked to a thread in another environment has no thread beside this channel.
-  const elsewhere = {
-    environmentId: "environment:elsewhere" as typeof ENVIRONMENT_ID,
-    threadId: ThreadId.make("elsewhere"),
-  };
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "lock", thread: elsewhere }));
-  await expect.element(chip).not.toBeInTheDocument();
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "lock", thread: null }));
-  await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
-  expect(chip.query()).toBeNull();
-  const viewport = mounted.feed.getByLabelText("Channel scrollback").element() as HTMLElement;
-  await act(() => {
-    viewport.scrollTop = 0;
-    viewport.dispatchEvent(new Event("scroll"));
-  });
-  await expect.element(mounted.feed.getByText("Older unfiltered report")).toBeVisible();
-  const older = mounted.postQueries.find((query) => query.before === 2);
-  expect(older).toBeDefined();
-  expect(older?.threadId).toBeUndefined();
-});
-
-it("does not offer mark all read while a thread filter hides posts", async () => {
-  const mounted = await mountFeed([feed], [post(1, { title: "Unrelated report" })]);
-  await using _app = mounted.stack;
-  await expect.element(mounted.feed.getByText("Unrelated report")).toBeVisible();
-  await mounted.feed.getByRole("button", { name: "Filter posts" }).click();
-  await page.getByRole("menuitemcheckbox", { name: /Only this thread/ }).click();
-  await expect.element(mounted.feed.getByText("Unrelated report")).not.toBeInTheDocument();
-  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
-  await expect.element(page.getByRole("menuitem", { name: "Settings", exact: true })).toBeVisible();
-  expect(page.getByRole("menuitem", { name: "Mark all read" }).query()).toBeNull();
-});
-
 it("edits a channel's event subscriptions and saves them with its settings", async () => {
   const subscribed: Channel = {
     ...feed,
@@ -1333,8 +1797,7 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
   };
   const mounted = await mountFeed([subscribed], [post(1)]);
   await using _app = mounted.stack;
-  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await mounted.feed.getByRole("button", { name: "Channel settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   const list = dialog.getByRole("list", { name: "What gets posted here" });
   await expect.element(list.getByText("Arc done")).toBeVisible();
@@ -1346,7 +1809,7 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
     .getByRole("button", { name: "Add" })
     .click();
   await expect.element(list.getByText("Goal finished")).toBeVisible();
-  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await vi.waitFor(() =>
     expect(mounted.dispatched).toContainEqual({
       type: "channel.set-settings",
@@ -1360,14 +1823,13 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
 it("locks an open subscription chooser while the settings save", async () => {
   const mounted = await mountFeed([feed], [post(1)]);
   await using _app = mounted.stack;
-  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await mounted.feed.getByRole("button", { name: "Channel settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   await dialog.getByRole("button", { name: "Add subscription" }).click();
   const chooser = dialog.getByRole("group", { name: "Add subscription" });
   await expect.element(chooser.getByRole("button", { name: "Add" })).toBeEnabled();
   using _held = mounted.holdDispatches();
-  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await vi.waitFor(() => expect(mounted.dispatched).not.toHaveLength(0));
   await expect.element(chooser.getByRole("combobox", { name: "Event" })).toBeDisabled();
   await expect.element(chooser.getByRole("combobox", { name: "Only from" })).toBeDisabled();
@@ -1435,8 +1897,8 @@ describe("muting a channel", () => {
   const mount = (channels: readonly Channel[], channelMute = true) =>
     mountFeed(channels, [], undefined, [], { channelMute });
   const row = (mounted: Awaited<ReturnType<typeof mount>>) =>
-    mounted.feed.getByRole("navigation", { name: "Channel list" }).getByRole("button", {
-      name: /^Reports/,
+    mounted.feed.getByRole("group", { name: "Channels", exact: true }).getByRole("button", {
+      name: /^# Reports/,
     });
   const muteOf = (dispatched: readonly ChannelDispatchInput[]) =>
     dispatched.flatMap((input) => (input.type === "channel.mute" ? [input] : []));
@@ -1451,15 +1913,13 @@ describe("muting a channel", () => {
         { type: "channel.mute", channelId: other.id, forMinutes: "forever" },
       ]),
     );
-    const more = mounted.feed.getByRole("button", { name: "More for Reports" });
-    await more.click();
+    await row(mounted).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Mute for…" }).hover();
     await page.getByRole("menuitem", { name: "8 hours" }).click();
     await vi.waitFor(() => expect(muteOf(mounted.dispatched)[1]?.forMinutes).toBe(480));
 
     await mounted.emitChannels([feed, muted]);
-    await expect.element(row(mounted)).toHaveAccessibleName(/Muted until 12\/1\/2099/);
-    await more.click();
+    await row(mounted).click({ button: "right" });
     expect(page.getByRole("menuitem", { name: "Mute for…" }).query()).toBeNull();
     await page.getByRole("menuitem", { name: "Unmute channel" }).click();
     await vi.waitFor(() =>
@@ -1474,7 +1934,7 @@ describe("muting a channel", () => {
   it("offers the same in the open channel's menu, and its end in the settings", async () => {
     const mounted = await mount([other]);
     await using _app = mounted.stack;
-    const menu = mounted.feed.getByRole("button", { name: "Channel settings", exact: true });
+    const menu = mounted.feed.getByRole("button", { name: "More for channels" });
     await menu.click();
     await page.getByRole("menuitem", { name: "Mute for…" }).hover();
     await page.getByRole("menuitem", { name: "Until I turn it back on" }).click();
@@ -1486,12 +1946,13 @@ describe("muting a channel", () => {
     await mounted.emitChannels([muted]);
     await menu.click();
     await expect.element(page.getByRole("menuitem", { name: "Unmute channel" })).toBeVisible();
-    await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    await userEvent.keyboard("{Escape}");
+    await mounted.feed.getByRole("button", { name: "Channel settings" }).click();
     const dialog = page.getByRole("dialog");
     await expect.element(dialog.getByText(/^Muted until /)).toBeVisible();
     // The mute ends while the form is open: saving something else does not bring it back.
     await mounted.emitChannels([other]);
-    await dialog.getByRole("button", { name: "Save settings" }).click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await vi.waitFor(() =>
       expect(mounted.dispatched.at(-1)).toMatchObject({
         type: "channel.set-settings",
@@ -1541,276 +2002,5 @@ describe("muting a channel", () => {
         settings: { ...other.settings, unreadDot: "muted" },
       }),
     );
-  });
-});
-
-describe("answers to the user", () => {
-  const reply = (id: number, body: string, kind: "agent" | "user" = "agent") => ({
-    id,
-    author: { kind, id: kind === "user" ? "local-user" : "tracker" },
-    body,
-    createdAt: "2026-12-01T10:05:00.000Z",
-  });
-  const question = (id: number, fields?: Partial<ChannelPost>) =>
-    post(id, { author: { kind: "user", id: "local-user" }, title: `Question ${id}`, ...fields });
-  const waiting = (count: number, postId: number, revision = 1): Channel => ({
-    ...feed,
-    postsRevision: revision,
-    unreadAnswers: { count, postId, answerId: 9 },
-  });
-  const seen = (postId: number, answerId: number) => ({
-    type: "channel.mark-answers-read",
-    channelId: feed.id,
-    postId,
-    answerId,
-  });
-  const answersSeen = (dispatched: readonly ChannelDispatchInput[]) =>
-    dispatched.filter(({ type }) => type === "channel.mark-answers-read");
-
-  it("opens a post with new answers with the channel and reports them once on screen", async () => {
-    const mounted = await mountFeed(
-      [waiting(2, 1)],
-      [
-        question(1, {
-          replies: [reply(3, "187.70"), reply(4, "Thanks", "user"), reply(5, "Until Friday.")],
-          newAnswersFrom: 3,
-        }),
-        question(2, { replies: [reply(1, "Seen before")] }),
-      ],
-    );
-    await using _app = mounted.stack;
-    await expect.element(mounted.feed.getByText("Until Friday.")).toBeVisible();
-    await expect
-      .element(
-        mounted.feed
-          .getByRole("article", { name: "Question 1" })
-          .getByRole("button", { name: "2 new answers" }),
-      )
-      .toBeVisible();
-    expect(mounted.feed.getByText("Seen before").query()).toBeNull();
-    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 5)]));
-  });
-
-  it("changes only the post's own line when an answer arrives in an open channel", async () => {
-    const posts = Array.from({ length: 30 }, (_, index) => question(index + 1));
-    const mounted = await mountFeed([feed], posts);
-    await using _app = mounted.stack;
-    const last = mounted.feed.getByRole("article", { name: "Question 30" });
-    await expect.element(last).toBeVisible();
-    // Answered before, so the post already has its line.
-    posts[28] = question(29, { replies: [reply(1, "Seen before")] });
-    await mounted.emitChannels([{ ...feed, postsRevision: 2 }]);
-    const line = mounted.feed.getByRole("button", { name: /^1 answer/ });
-    await expect.element(line).toBeVisible();
-    const top = () => last.element().getBoundingClientRect().top;
-    const before = top();
-
-    posts[28] = question(29, {
-      replies: [reply(1, "Seen before"), reply(2, "187.70")],
-      newAnswersFrom: 2,
-    });
-    await mounted.emitChannels([waiting(1, 29, 3)]);
-    const news = mounted.feed
-      .getByRole("article", { name: "Question 29" })
-      .getByRole("button", { name: /^1 new answer.*last from/ });
-    await expect.element(news).toBeVisible();
-    await expect
-      .element(mounted.feed.getByRole("button", { name: "1 new answer", exact: true }))
-      .toBeVisible();
-    expect(top()).toBe(before);
-    expect(mounted.feed.getByText("187.70").query()).toBeNull();
-    expect(answersSeen(mounted.dispatched)).toEqual([]);
-
-    await news.click();
-    // Its end is still below the edge of the list, so it counts only once the user gets there.
-    const answer = mounted.feed.getByText("187.70");
-    await expect.element(answer).toBeVisible();
-    expect(answersSeen(mounted.dispatched)).toEqual([]);
-    await act(() => answer.element().scrollIntoView({ block: "center" }));
-    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(29, 2)]));
-  });
-
-  it("finds a new answer far up from the line at the top, unseen until it is on screen", async () => {
-    const posts = Array.from({ length: 40 }, (_, index) =>
-      index === 0
-        ? question(1, { replies: [reply(9, "187.70")], newAnswersFrom: 9 })
-        : question(index + 1),
-    );
-    const mounted = await mountFeed([waiting(1, 1)], posts);
-    await using _app = mounted.stack;
-    await expect
-      .element(mounted.feed.getByRole("article", { name: "Question 40" }))
-      .toBeInViewport();
-    // The post's own line says the same, further down.
-    const line = mounted.feed.getByRole("button", { name: "1 new answer", exact: true }).first();
-    await expect.element(line).toBeVisible();
-    expect(answersSeen(mounted.dispatched)).toEqual([]);
-    await line.click();
-    await expect.element(mounted.feed.getByRole("button", { name: "Back to feed" })).toBeVisible();
-    await expect.element(mounted.feed.getByText("187.70")).toBeInViewport();
-    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 9)]));
-  });
-
-  /** Resolves once the browser has told every earlier observer what is on screen. */
-  const looked = (element: Element) =>
-    new Promise((reported) => new IntersectionObserver(reported).observe(element));
-
-  it("waits for a visible window before an answer counts as seen", async () => {
-    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-    onTestFinished(() => visibility.mockRestore());
-    const mounted = await mountFeed(
-      [waiting(1, 1)],
-      [
-        question(1, { replies: [reply(3, "187.70")], newAnswersFrom: 3 }),
-        ...Array.from({ length: 30 }, (_, index) => question(index + 2)),
-      ],
-    );
-    await using _app = mounted.stack;
-    await expect
-      .element(mounted.feed.getByRole("article", { name: "Question 31" }))
-      .toBeInViewport();
-    using _timers = fakeTimers();
-    const answer = mounted.feed.getByText("187.70").element();
-    await act(() => answer.scrollIntoView({ block: "center" }));
-    await looked(answer);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(answersSeen(mounted.dispatched)).toEqual([]);
-    visibility.mockReturnValue("visible");
-    await act(() => document.dispatchEvent(new Event("visibilitychange")));
-    await vi.advanceTimersByTimeAsync(1000);
-    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
-  });
-
-  it("keeps showing which answer is new until the conversation is folded", async () => {
-    const replies = [reply(3, "Seen before"), reply(5, "Until Friday.")];
-    const posts = [question(1, { replies, newAnswersFrom: 5 }), question(2)];
-    const mounted = await mountFeed([waiting(1, 1)], posts);
-    await using _app = mounted.stack;
-    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 5)]));
-    const article = mounted.feed.getByRole("article", { name: "Question 1" });
-    const below = mounted.feed.getByRole("article", { name: "Question 2" });
-    const top = () => below.element().getBoundingClientRect().top;
-    const before = top();
-
-    // The server now counts it as seen, so the channel's own signs go.
-    posts[0] = question(1, { replies });
-    posts[1] = question(2, { title: "Question 2, refreshed" });
-    await mounted.emitChannels([{ ...feed, postsRevision: 2 }]);
-    const refreshed = mounted.feed.getByRole("article", { name: "Question 2, refreshed" });
-    await expect.element(refreshed).toBeVisible();
-    const line = article.getByRole("button", { name: "1 new answer", exact: true });
-    await expect.element(line).toBeVisible();
-    expect(mounted.feed.getByRole("button", { name: /new answer/ }).elements()).toHaveLength(1);
-    const marks = article.getByText("New", { exact: true });
-    expect(marks.elements()).toHaveLength(1);
-    expect(marks.element().closest("[data-answer]")?.textContent).toContain("Until Friday.");
-    expect(refreshed.element().getBoundingClientRect().top).toBe(before);
-
-    await line.click();
-    const folded = article.getByRole("button", { name: /^2 answers/ });
-    await folded.click();
-    await expect.element(article.getByText("Until Friday.")).toBeVisible();
-    expect(marks.elements()).toHaveLength(0);
-  });
-
-  it("clears new answers with Mark all read, up to the newest one it knew of", async () => {
-    const posts = Array.from({ length: 40 }, (_, index) =>
-      index === 0
-        ? question(1, { replies: [reply(9, "187.70")], newAnswersFrom: 9 })
-        : question(index + 1),
-    );
-    const mounted = await mountFeed([waiting(1, 1)], posts);
-    await using _app = mounted.stack;
-    // Reading down to the newest post marks the posts alone.
-    await vi.waitFor(() =>
-      expect(mounted.dispatched).toEqual([
-        { type: "channel.mark-read", channelId: feed.id, postId: 40 },
-      ]),
-    );
-    await mounted.feed.getByRole("button", { name: "Channel settings" }).click();
-    await page.getByRole("menuitem", { name: "Mark all read" }).click();
-    await vi.waitFor(() =>
-      expect(answersSeen(mounted.dispatched)).toEqual([
-        { type: "channel.mark-answers-read", channelId: feed.id, answerId: 9 },
-      ]),
-    );
-  });
-
-  it("counts a long answer once it fills half of the list, and none that only passes by", async () => {
-    const long = Array.from({ length: 90 }, (_, line) => `Line ${line}`).join("\n\n");
-    const mounted = await mountFeed(
-      [waiting(2, 1)],
-      [
-        question(1, { replies: [reply(3, long)], newAnswersFrom: 3 }),
-        question(2, { replies: [reply(4, "Passes by")], newAnswersFrom: 4 }),
-        ...Array.from({ length: 30 }, (_, index) => question(index + 3)),
-      ],
-    );
-    await using _app = mounted.stack;
-    await expect
-      .element(mounted.feed.getByRole("article", { name: "Question 32" }))
-      .toBeInViewport();
-    using _timers = fakeTimers();
-    const passing = mounted.feed.getByText("Passes by").element();
-    await act(() => passing.scrollIntoView({ block: "center" }));
-    await looked(passing);
-    const middle = mounted.feed.getByText("Line 45", { exact: true }).element();
-    await act(() => middle.scrollIntoView({ block: "center" }));
-    await looked(middle);
-    await vi.advanceTimersByTimeAsync(1000);
-    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
-  });
-
-  it("waits until all of a short answer is on screen", async () => {
-    const mounted = await mountFeed(
-      [waiting(2, 1)],
-      [
-        question(1, { replies: [reply(3, "First line\n\nLast line")], newAnswersFrom: 3 }),
-        question(2, { replies: [reply(4, "Below it")], newAnswersFrom: 4 }),
-        ...Array.from({ length: 30 }, (_, index) => question(index + 3)),
-      ],
-    );
-    await using _app = mounted.stack;
-    await expect
-      .element(mounted.feed.getByRole("article", { name: "Question 32" }))
-      .toBeInViewport();
-    // Its last line shows at the upper edge, and all of the next answer is on screen.
-    const last = mounted.feed.getByText("Last line").element();
-    await act(() => last.scrollIntoView({ block: "start" }));
-    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(2, 4)]));
-    await act(() => last.scrollIntoView({ block: "center" }));
-    await vi.waitFor(() =>
-      expect(answersSeen(mounted.dispatched)).toEqual([seen(2, 4), seen(1, 3)]),
-    );
-  });
-
-  it("reports an answer on screen again when the connection broke before it was saved", async () => {
-    const mounted = await mountFeed(
-      [waiting(1, 1)],
-      [question(1, { replies: [reply(3, "187.70")], newAnswersFrom: 3 })],
-    );
-    await using _app = mounted.stack;
-    const saving = mounted.holdDispatches();
-    await vi.waitFor(() => expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3)]));
-    const offline = await goOffline();
-    await expect.element(mounted.feed.getByText("187.70")).not.toBeInTheDocument();
-    saving[Symbol.dispose]();
-    offline[Symbol.dispose]();
-    // A server sends its channels to every new connection.
-    await mounted.emitChannels([waiting(1, 1)]);
-    await expect.element(mounted.feed.getByText("187.70")).toBeVisible();
-    await vi.waitFor(() =>
-      expect(answersSeen(mounted.dispatched)).toEqual([seen(1, 3), seen(1, 3)]),
-    );
-  });
-
-  it("shows nothing new and reports nothing on a server that does not count answers", async () => {
-    const mounted = await mountFeed([feed], [question(1, { replies: [reply(3, "187.70")] })]);
-    await using _app = mounted.stack;
-    const line = mounted.feed.getByRole("button", { name: /^1 answer/ });
-    await line.click();
-    await expect.element(mounted.feed.getByText("187.70")).toBeInViewport();
-    expect(mounted.feed.getByRole("button", { name: /new answer/ }).query()).toBeNull();
-    expect(answersSeen(mounted.dispatched)).toEqual([]);
   });
 });

@@ -153,13 +153,29 @@ function toThreadStructureThread(thread: AppThread): ThreadStructureThread {
   return structure;
 }
 
-function toThreadStructure(projection: OrchestrationV2ClientThreadProjection): ThreadStructure {
+/** Keeps `last`'s item lists while their items stay, so a usage report does not renew them. */
+function toThreadStructure(
+  projection: OrchestrationV2ClientThreadProjection,
+  last: { projection: OrchestrationV2ClientThreadProjection; structure: ThreadStructure } | null,
+): ThreadStructure {
   const { updatedAt: _updatedAt, ...structure } = projection;
+  const before = last?.projection;
   return {
     ...structure,
     thread: toThreadStructureThread(projection.thread),
-    turnItems: projection.turnItems.map(toThreadStructureTurnItem),
-    visibleTurnItems: projection.visibleTurnItems.map(toThreadStructureVisibleTurnItem),
+    turnItems:
+      before && sameProjectionArray(before.turnItems, projection.turnItems, sameTurnItemStructure)
+        ? last.structure.turnItems
+        : projection.turnItems.map(toThreadStructureTurnItem),
+    visibleTurnItems:
+      before &&
+      sameProjectionArray(
+        before.visibleTurnItems,
+        projection.visibleTurnItems,
+        sameVisibleTurnItemStructure,
+      )
+        ? last.structure.visibleTurnItems
+        : projection.visibleTurnItems.map(toThreadStructureVisibleTurnItem),
   };
 }
 
@@ -335,7 +351,12 @@ export function createEnvironmentThreadDetailAtoms<E>(
       ) {
         previous = {
           environmentId: next.environmentId,
-          projection: toThreadStructure(next.projection),
+          projection: toThreadStructure(
+            next.projection,
+            previousProjection && previous
+              ? { projection: previousProjection, structure: previous.projection }
+              : null,
+          ),
         };
       }
       // Comparing the latest projection lets consecutive replacements bypass history scans.

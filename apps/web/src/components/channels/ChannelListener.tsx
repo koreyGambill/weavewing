@@ -51,7 +51,7 @@ export function ChannelListener({
   const shownName = feedName || nameDraft.trim().replace(/^@/, "") || "your name";
   const hears = [
     { value: "addressed", label: `Only @${shownName}` },
-    { value: "every", label: "Every post" },
+    { value: "every", label: "Every message" },
   ] as const;
   return (
     <div className="grid gap-1">
@@ -117,7 +117,7 @@ export function ChannelListener({
           <p role="status" className="text-xs text-warning-foreground">
             Without your name this thread hears nothing.
           </p>
-          <label htmlFor={nameId}>Your name in feeds</label>
+          <label htmlFor={nameId}>Your name in channels</label>
           <Input
             id={nameId}
             aria-invalid={nameInvalid}
@@ -129,7 +129,7 @@ export function ChannelListener({
             onChange={(event) => onNameChange(event.currentTarget.value)}
           />
           <p className="text-xs text-muted-foreground">
-            Small letters, digits and hyphens. It counts in every feed on this machine.
+            Small letters, digits and hyphens. It counts in every channel on this machine.
           </p>
         </div>
       ) : null}

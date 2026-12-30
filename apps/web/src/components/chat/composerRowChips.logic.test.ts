@@ -68,15 +68,7 @@ describe("resolveComposerRowBranchPullRequest", () => {
     expect(
       resolveComposerRowBranchPullRequest({
         threadBranch: "feature/a",
-        pickerBranch: "feature/a",
-        gitStatus: status,
-      }),
-    ).toEqual(pr);
-    // No picker in the row, such as an embedded view.
-    expect(
-      resolveComposerRowBranchPullRequest({
-        threadBranch: "feature/a",
-        pickerBranch: undefined,
+        pickerShowsOtherBranch: false,
         gitStatus: status,
       }),
     ).toEqual(pr);
@@ -87,7 +79,7 @@ describe("resolveComposerRowBranchPullRequest", () => {
     expect(
       resolveComposerRowBranchPullRequest({
         threadBranch: "feature/a",
-        pickerBranch: "feature/b",
+        pickerShowsOtherBranch: true,
         gitStatus: status,
       }),
     ).toBeNull();

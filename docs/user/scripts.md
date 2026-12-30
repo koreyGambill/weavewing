@@ -36,7 +36,7 @@ script. A script runs once at a time. The view says when a file has changed sinc
 ## Run it at set times
 
 In **Automations**, create an automation and choose **Runs a script**. It can keep one post in a
-feed up to date with the result, as text or as an HTML page. The page's own scripts do not run
+channel up to date with the result, as text or as an HTML page. The page's own scripts do not run
 there. A link in it shows its real address and asks before it opens. Tick **Don't ask again** to
 open links to exactly that site at once from then on, including any that the site forwards
 elsewhere. **Settings** lists these sites under **Sites opened without asking**. Unusual addresses

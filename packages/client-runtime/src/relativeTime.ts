@@ -18,3 +18,13 @@ export function untilLabel(at: number, nowMs: number): string {
   if (ms < 60_000) return "Now";
   return `In ${formatRelativeElapsed(ms).value}`;
 }
+
+const DATE_FROM_MS = 28 * 24 * 60 * 60_000;
+
+/** How long ago a message came, or null from four weeks on, when its date says more. */
+export function messageAge(at: string, nowMs: number): string | null {
+  const elapsed = nowMs - Date.parse(at);
+  if (!(elapsed < DATE_FROM_MS)) return null;
+  const { value, suffix } = formatRelativeElapsed(Math.max(0, elapsed));
+  return suffix ? `${value} ${suffix}` : value;
+}

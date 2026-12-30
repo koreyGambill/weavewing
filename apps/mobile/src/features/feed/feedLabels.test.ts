@@ -15,19 +15,19 @@ import {
 
 it("speaks only nonzero counts and distinguishes unread from acknowledgment", () => {
   expect(feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, false)).toBe(
-    "Feed",
+    "Channels",
   );
   expect(feedBellLabel({ urgent: 0, important: 2, unread: 1, legacyUnread: 0 }, false)).toBe(
-    "Feed, 2 important to acknowledge, 1 unread",
+    "Channels, 2 important to acknowledge, 1 unread",
   );
 });
 
 it("says a failing stream could not load instead of implying nothing is waiting", () => {
   expect(feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, true)).toBe(
-    "Feed, could not load",
+    "Channels, could not load",
   );
   expect(feedBellLabel({ urgent: 1, important: 0, unread: 0, legacyUnread: 0 }, true)).toBe(
-    "Feed, 1 urgent to acknowledge",
+    "Channels, 1 urgent to acknowledge",
   );
 });
 
@@ -40,13 +40,13 @@ const offlineFeed = (urgent: number, important: number, unread: number) => ({
 it("says that an offline computer's counts are the last known ones", () => {
   const one = offlineFeed(1, 0, 0);
   expect(feedBellLabel(one.lastKnown, false, [one])).toBe(
-    "Feed, 1 urgent to acknowledge, last known counts from acme, offline now",
+    "Channels, 1 urgent to acknowledge, last known counts from acme, offline now",
   );
   expect(
     feedBellLabel({ urgent: 0, important: 0, unread: 0, legacyUnread: 0 }, false, [
       { ...one, lastKnown: null },
     ]),
-  ).toBe("Feed, can't reach acme");
+  ).toBe("Channels, can't reach acme");
 });
 
 it.each([
@@ -67,7 +67,7 @@ it("marks a post made through a Post to feeds grant as from outside", () => {
   expect(feedPostSender({ author })).toBe("Sam's agents");
   expect(
     feedPostSender({ author, postedThrough: { kind: "feed-grant", name: "Sam's agents" } }),
-  ).toBe("Outside · Sam's agents · feed grant");
+  ).toBe("Outside · Sam's agents · channel grant");
   const weave = { kind: "system", id: "weave" } as const;
   expect(feedPostSender({ author: weave, origin: "outside" })).toBe("Outside · weave");
   expect(

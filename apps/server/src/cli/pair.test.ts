@@ -901,7 +901,7 @@ describe("auth Post to feeds codes", () => {
       ]).pipe(Effect.provide(layerCliRuntime), Effect.flip);
       assert.include(
         String(missing),
-        `No active Post to feeds session found for ${issued.sessionId}`,
+        `No active Post to channels session found for ${issued.sessionId}`,
       );
     }),
   );

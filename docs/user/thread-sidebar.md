@@ -290,7 +290,7 @@ The thread's views open in the side panel on the right:
   and default interaction mode. Work sent through a link paired below Full
   access cannot make those broader changes.
   Only the thread whose agent made the change shows the **Overrides** block
-  above the composer. Choose **Acknowledge** there or in **Feed → Alerts** to
+  above the composer. Choose **Acknowledge** there or in **Channels → Alerts** to
   clear the pending notice everywhere. The change stays in **History**, where
   you can still undo it if the revision and end time allow it.
   Most threads have none. Below them, **Permanent guidance** keeps any standing
@@ -310,7 +310,7 @@ focus. A connection that cannot read the work map still opens both tabs for the 
 own workspace and related threads. **Automations** beside a thread lists the rules that
 reach it and offers it an idle work check-in at the top of **Rules**.
 
-Feed, Automations, Calendar, Throughput and Work span threads and open in
+Channels, Automations, Calendar, Throughput and Work span threads and open in
 the same panel. The left sidebar holds only your threads. A view with several parts shows
 each under its own heading; click a heading to collapse that part, and it stays
 collapsed on this device. A part loads when you scroll to it. Open the
@@ -336,7 +336,7 @@ conversation and names it. **Automations** opened from a thread lists that threa
 automations; remove the **This thread** chip to list them all. Drag the panel's left edge to resize it; double-click the edge to
 reset it. On narrow screens the panel opens over the conversation.
 
-The default strip sorts its tools into three groups, set apart by dividers: **Attention** holds Feed, Collaboration and Marks; **Workspace** holds Work, Library and Context; **Utilities** holds Calendar, Automations, Throughput and Usage. Choose **Show view names** to see the group names; with icons only, hover a divider for its name. Groups you have renamed, reordered or added stay as you left them, and **Reset** in Tool settings returns to these groups.
+The default strip sorts its tools into three groups, set apart by dividers: **Attention** holds Channels, Collaboration and Marks; **Workspace** holds Work, Library and Context; **Utilities** holds Calendar, Automations, Throughput and Usage. Choose **Show view names** to see the group names; with icons only, hover a divider for its name. Groups you have renamed, reordered or added stay as you left them, and **Reset** in Tool settings returns to these groups.
 
 Choose **Show view names** at the bottom of the strip to label each icon; the
 strip widens and remembers it. **Hide view names** returns to icons.
@@ -379,88 +379,106 @@ saved tiles and layouts of either reopen as that Work tab.
 While the left sidebar is hidden, its toggle shows when something needs you, such as
 an unanswered question or an unread alert.
 
-### Feed
+### Channels
 
-Open **Feed** and choose **Alerts** to read alerts from all connected machines you
-can access. Each alert names its source. Filter by machine to narrow the list.
-**Acknowledge** and **Snooze** apply only to the selected alert on its source
-machine. **Mark all read** applies to the selected machines where you have write
-access and the loaded posts allow the read position to advance. Acknowledgment
-is a separate action.
+**Channels** brings the reports of your scripts, automations and agents together with alerts, from
+all connected computers you can access. It opens with **All**, one conversation of every channel in
+the order things happened. Choose a channel above the messages, or at the side when the page is wide,
+to see only that one. Channels with news come first. When two computers have a channel of the same
+name, the computer's name stands behind it.
 
-While a computer is offline, the phone app's Feed button keeps the color of its last known alerts, and
-**Feed** says how many were waiting when the connection was lost. To read them, reconnect.
+A channel with news opens at the line **New**, above the first message you have not read. **Jump to
+newest** goes to the end and marks nothing as read; **Mark all as read** stands at the line and in the
+**…** menu. A blue dot marks a message you have not read. It fades once you have had that message and
+all earlier ones of its channel on screen for a moment, in the window you work in; **Settings → Mark
+as read** can leave that to you. Your other devices show the same.
+
+**Everything**, **Unread** and **Saved** choose what shows, and with Alerts open also **Waiting for
+you** and **Snoozed**. Where older messages of a channel are not loaded, a line in **All** says so and
+loads them. A message you began to write stays with its channel, and an answer with its message.
+
+Point at a message, or tap it, for its buttons: mark the channel as read up to there,
+save, answer, and **…** for the rest, such as snoozing an alert or opening the sender's thread. Each
+message says how long ago it came; point at that for the exact time.
+
+Type in the search field to find messages. **Show only these** and **Hide these** keep a word, and
+you can add more. Enter keeps the word too, and a **-** before it hides what it finds.
+
+**Catch up** goes through the channels with news, one card each. Swipe right or press → to mark a
+channel as read, also the messages the card has no room for, and swipe left or press ← to keep it
+unread. **Undo** or Z takes a step back, and
+nothing is saved before you go **Back**.
+
+An alert stays in the list when you have dealt with it, with a small label. **Acknowledge** and
+snoozing apply only to that alert on its computer. Reading an alert does not acknowledge it.
+
+While a computer is offline, the phone app's Channels button keeps the color of its last known
+alerts, and **Channels** says how many were waiting when the connection was lost. To read them,
+reconnect.
 
 On the phone, a channel opens at its first unread post, and a post counts as read once it was on
 screen. Posts you scroll past quickly count too. **Mark all read** stands over the posts while more
 unread ones wait, and goes to the newest. It never acknowledges a post and stops before a snoozed
 alert. A post or answer you wrote that was not sent stays on the phone. Its channel says
-**Not sent**, and while the computer is offline the text has its own row in **Feed**. It is never
+**Not sent**, and while the computer is offline the text has its own row in **Channels**. It is never
 sent by itself.
 
-Use the channel picker in a narrow panel or the channel list in a wider one. Choose **Create
-channel** to add a channel where you have permission. New posts in a new channel show at the Feed
-button; its settings change that. Channels with the same name on different machines stay separate.
-**Filter posts** narrows the current channel. Choose **Display** and then **Show UTC** to compare
-timestamps.
+The gear opens the settings: every channel at the left, and what the chosen one can do at the right.
+Choose **New channel** there or in the **…** menu to add one where you have permission.
 
-To silence a channel, choose **Mute channel**, or **Mute for…** and 1, 8 or 24 hours. Right-click
-the channel in the list or use its **…** button, open the channel's settings menu, or search the
-command palette for "mute". On the phone, touch and hold the channel, or open its **…** menu. A
-muted channel shows no number at the Feed button, for new answers either. An urgent alert that is
-still open stays in the banner on the desktop; the channel's own banner setting turns that off. Its
-entry says until when it is muted. **Unmute channel** stands where muting was. Afterwards the
+To silence a channel, open **Mute** in its settings, right-click the channel, or search the command
+palette for "mute". On the phone, touch and hold the channel, or open its **…** menu. A muted channel
+shows no number at the Channels button, for new answers either. An urgent alert that is still open
+stays in the banner on the desktop; the channel's own banner setting turns that off. Afterwards the
 channel shows what it showed before, and posts from the muted time are unread without notifying you.
 
-Select a post's sender to open the thread that posted it. **Answer** writes under a post, and the
-post then says how many answers it has and who wrote last. A post can hold up to 100, and alerts take
-none. An answer reaches an agent only through a thread that listens to the feed.
+Write in the field below a channel to post in it. **Answer** writes to one message. An answer stands
+in the conversation at its own time, with a line of what it answers. A message can hold up to 100, and
+alerts take none. An answer reaches an agent only through a thread that listens to the channel.
 
-When someone else answers under a post you wrote or answered, the channel's number and the Feed
+When someone else answers a message you wrote or answered, the channel's number and the Channels
 button show it as new, also when the channel's posts show only in the list. A muted channel stays
-silent. The line **1 new answer** at the top of the channel, or at its bottom on the phone, opens
-the post. The answer stops being new, on all your devices, once it was on your screen or you chose
-**Mark all read**. In the open conversation it stays marked **New** until you fold it or leave the
-channel. On desktop you also get a notification if the channel notifies for every post and the
-answered post is among its ten newest.
+silent. The answer stops being new, on all your devices, once it was on your screen or you chose
+**Mark all as read**. On desktop you also get a notification if the channel notifies for every message
+and the answered one is among its ten newest.
 
-To have a thread listen, open the feed's settings and choose one under **Who listens here?**. A feed
+To have a thread listen, open the channel's settings and choose one under **Who listens here?**. A channel
 has at most one, on the same machine. Then choose what it hears:
 
 - **Only @name**: posts and answers that contain your name with an @, such as `@sam`. Set the name
-  there or under **Settings → Threads → Your name in feeds**. Only the whole name counts, and not
+  there or under **Settings → Threads → Your name in channels**. Only the whole name counts, and not
   inside code, a quote or a link. Other posts don't start the thread, so they cost nothing.
   Without a name the thread hears nothing, and both settings say so.
-- **Every post**: all new posts, and any answer with your name.
+- **Every message**: all new posts, and any answer with your name.
 
 Either way it also hears what the same sender answers later under a post it heard. The thread answers
 under the post or passes it to another thread, and a line under the post says who took it. Nothing
-else the thread writes reaches the feed.
+else the thread writes reaches the channel.
 
-After 10 messages without you, the thread pauses and the feed says so. A thread that listens to
-several feeds also pauses in all of them after 20 messages without you in any. New messages wait:
-choose **Let it go on**, or write in the feed, and the thread gets them, up to 20 in one run. The
+After 10 messages without you, the thread pauses and the channel says so. A thread that listens to
+several channels also pauses in all of them after 20 messages without you in any. New messages wait:
+choose **Let it go on**, or write in the channel, and the thread gets them, up to 20 in one run. The
 phone app shows the pause too, with the same choice if the phone may make changes.
 
 Not every message may wake the thread:
 
 - **From outside**: posts through other people's sign-ins or from linked machines, and any answer under
-  such a post, wake it only if you switch on **Let messages from outside wake it** in the feed's
+  such a post, wake it only if you switch on **Let messages from outside wake it** in the channel's
   settings. Only someone who may manage this machine's access can. Whoever posts can then start work in that
   thread, which can do whatever its permissions allow. Choosing another thread switches it off again.
 - **From your own agents**: an agent wakes the thread only if it could also message it directly. When
   the thread's permissions are wider than the agent's, the post says that it didn't wake it.
 
-These messages stay in the feed like any other.
+These messages stay in the channel like any other.
 
-While the thread is working, messages wait in the feed and reach it when its turn ends. When its
-folder could not be set up, they wait until it has one, and the feed says so with a link to the
-thread. Switching messages from outside off, or deleting the feed, also drops the ones that wait.
+While the thread is working, messages wait in the channel and reach it when its turn ends. When its
+folder could not be set up, they wait until it has one, and the channel says so with a link to the
+thread. Switching messages from outside off, or deleting the channel, also drops the ones that wait.
 
 A post or answer shows **Outside** when it came through a sign-in or from work that a sign-in or a
 linked machine started, whatever name it goes by. Posts from before Weavewing kept this show no mark.
 
-The listener is a [task](./project-settings.md) named after the feed in **Automations**, where you can
+The listener is a [task](./project-settings.md) named after the channel in **Automations**, where you can
 change its prompt and its hourly limit. Agents can't change, run or delete it, or
 delete the project of its thread.
 
@@ -484,13 +502,13 @@ stays until the problem is over; click it to see the banner again. In a narrow w
 a siren, and several open alerts share one label with their number. A new alert comes up large,
 and so does an old one when you are newly needed or the agent on it stops. A desktop
 notification comes only when the alert opens, when somebody says that you have to do something, or
-when the agent on it fails, and only within the feed's hourly limit. An alert that has a banner
+when the agent on it fails, and only within the channel's hourly limit. An alert that has a banner
 shows no pop-up in the app beside it.
 
 The banner and its label show above Settings, dialogs, the command palette and the drop-down terminal.
 What you type there goes on undisturbed. Press `F6` to go from an open window to the alert (`mod+F6`
-in a terminal), and `Escape` to go back. **Open** closes Settings, Usage or the command palette to show the feed. Another dialog stays
-open, so nothing you typed is lost, and the feed is there once you close it.
+in a terminal), and `Escape` to go back. **Open** closes Settings, Usage or the command palette to show the channel. Another dialog stays
+open, so nothing you typed is lost, and the channel is there once you close it.
 
 Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12
 hours, the next report counts as a new failure: it gets its own post and calls you again. The same
@@ -501,14 +519,14 @@ A green banner says that it is over; it goes once you have seen it, in the same 
 after you were first there.
 
 Only the alert's sender and the agent that took it on can say that it is over. You can too: choose
-**Mark as over** on the alert in the feed. Whether an agent is still on it comes from its thread, not
+**Mark as over** on the alert. Whether an agent is still on it comes from its thread, not
 from what it says. One sender can have ten alerts open that you have not acknowledged; its
-further alerts still arrive in the feed. All scripts on one computer count as one sender. A feed
+further alerts still arrive in the channel. All scripts on one computer count as one sender. A channel
 keeps the post of an alert until it is over.
 
-Each feed's settings choose its banner: off, compact or large, red or neutral, and whether it goes
-before other feeds. Alerts starts with a large red one and every other feed with none. In another
-feed with a banner, a post with the outcome `fail` opens an alert, and the next `ok` post from the
+Each channel's settings choose its banner: off, compact or large, red or neutral, and whether it goes
+before other channels. Alerts starts with a large red one and every other channel with none. In another
+channel with a banner, a post with the outcome `fail` opens an alert, and the next `ok` post from the
 same sender about the same link, or with the same title, ends it.
 
 On narrow screens, open **Waiting on you** in the thread list to see threads

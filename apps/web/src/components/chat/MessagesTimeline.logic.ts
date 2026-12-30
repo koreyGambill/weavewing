@@ -550,10 +550,40 @@ export type TimelineLatestRun = Pick<
   "runId" | "status" | "startedAt" | "completedAt" | "turnEnded" | "cutShortBy"
 >;
 
-const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
+export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
+
+/** Whose live line holds its place at the end of a list. */
+export interface LiveLinePlace {
+  readonly list: string;
+  /** Tells the turns of a list apart. A turn is there before its run has an id. */
+  readonly turn: number;
+  readonly runId: RunId | null;
+  readonly isWorking: boolean;
+}
+
+/** The place outlasts its turn, and passes on to the next one when that starts. */
+export function nextLiveLinePlace(
+  place: LiveLinePlace | null,
+  now: Omit<LiveLinePlace, "turn">,
+): LiveLinePlace | null {
+  const current = place?.list === now.list ? place : null;
+  if (!now.isWorking) return current?.isWorking ? { ...current, isWorking: false } : current;
+  const sameTurn =
+    current !== null &&
+    (current.isWorking
+      ? current.runId === null || now.runId === null || current.runId === now.runId
+      : current.runId !== null && current.runId === now.runId);
+  if (!sameTurn) return { ...now, turn: (place?.turn ?? 0) + 1 };
+  const runId = now.runId ?? current.runId;
+  return current.isWorking && current.runId === runId
+    ? current
+    : { ...current, isWorking: true, runId };
+}
 
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
+  /** On the live line: the last message, which used up some of the line's empty space. */
+  readonly lastMessageId?: string | undefined;
 };
 
 type MessagesTimelineRowContent =
@@ -584,6 +614,8 @@ type MessagesTimelineRowContent =
       active: boolean;
       /** The call has not started: its approval is still open. */
       awaitingApproval?: true;
+      /** The last call is over and the agent goes on, which the line says after a moment. */
+      thinking?: true;
       thought?: WorkLogEntry;
     }
   | {
@@ -601,8 +633,8 @@ type MessagesTimelineRowContent =
       createdAt: string | null;
       /** Replaces "Thinking" while the run has done nothing since launching children that still run. */
       label?: string;
-      groupId?: string;
-      expanded?: boolean;
+      /** Only the line's place is left; it says nothing. */
+      empty?: true;
     }
   | {
       kind: "work-toggle";
@@ -1903,6 +1935,8 @@ export function deriveMessagesTimelineRows(input: {
   /** Opens the group that holds this entry, on top of the ones the reader opened. */
   revealWorkEntryId?: string | undefined;
   isWorking: boolean;
+  /** Leaves the live line's place empty at the end while it has nothing to say. */
+  keepsLiveLine?: boolean;
   /** Native subagent work has no app run; runless entries form the live response. */
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
@@ -2099,18 +2133,12 @@ export function deriveMessagesTimelineRows(input: {
   const latestRunningToolEntry =
     runningToolEntries.findLast((entry) => !isAwaitingApproval(entry.entry)) ??
     runningToolEntries.at(-1);
-  const latestToolFailed =
-    latestRunningToolEntry === undefined &&
-    latestVisibleToolEntry !== undefined &&
-    latestVisibleToolEntry.entry.toolLifecycleStatus !== "declined" &&
-    workEntryDisplayIndicatesToolFailure(latestVisibleToolEntry.entry);
-
   const latestThoughtEntry = visibleActiveToolEntries.findLast(
     (entry) => entry.entry.itemType === "reasoning" && (entry.entry.detail?.trim() ?? "") !== "",
   );
   const activeWorkPlacementEntryId = latestVisibleToolEntry?.id;
   const activeWorkRow =
-    activeWorkAnchor && latestVisibleToolEntry && !latestToolFailed
+    activeWorkAnchor && latestVisibleToolEntry
       ? (() => {
           const groupId = workGroupId(activeWorkAnchor.id);
           return {
@@ -2133,7 +2161,7 @@ export function deriveMessagesTimelineRows(input: {
         })()
       : null;
   const activeWorkEntryIds = new Set(
-    activeWorkRow !== null || latestToolFailed ? activeToolEntries.map((entry) => entry.id) : [],
+    activeWorkRow !== null ? activeToolEntries.map((entry) => entry.id) : [],
   );
   // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
@@ -2798,29 +2826,27 @@ export function deriveMessagesTimelineRows(input: {
     !setupOwnsWorkingSlot &&
     !hasActiveCompaction &&
     !compactionOnlyRunFinished &&
-    (latestToolFailed || (!hasActivityRow && !input.pendingApprovalRequestIds?.size))
+    !hasActivityRow &&
+    !input.pendingApprovalRequestIds?.size
   ) {
-    const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
-    if (failedGroupAnchor) {
-      const groupId = workGroupId(failedGroupAnchor.id);
-      const groupedEntries = visibleActiveToolEntries.map((entry) => entry.entry);
-      const expanded = workGroupExpanded(groupId, groupedEntries);
-      nextRows.push({
-        kind: "thinking",
+    const waitingOn =
+      unsettledRunId === null
+        ? 0
+        : runningSubagentsAtRunTail(input.timelineEntries, unsettledRunId);
+    const lineIndex = activeWorkRow === null ? -1 : nextRows.indexOf(activeWorkRow);
+    if (
+      activeWorkRow !== null &&
+      lineIndex >= 0 &&
+      waitingOn === 0 &&
+      nextRows.slice(lineIndex + 1).every((row) => row.id.startsWith(`${activeWorkRow.groupId}:`))
+    ) {
+      // A line of its own would come and go between any two calls, and move the chat each time.
+      nextRows[lineIndex] = {
+        ...activeWorkRow,
         id: LIVE_ACTIVITY_ROW_ID,
-        createdAt: input.activeTurnStartedAt ?? null,
-        groupId,
-        expanded,
-      });
-      if (expanded) {
-        nextRows.push(expandedWorkGroupRow(groupId, failedGroupAnchor.createdAt, groupedEntries));
-      }
-      nextRows.push(...viewedImagesRows(groupId, failedGroupAnchor.createdAt, groupedEntries));
+        ...(workEntryDisplayIndicatesToolFailure(activeWorkRow.entry) ? {} : { thinking: true }),
+      };
     } else {
-      const waitingOn =
-        unsettledRunId === null
-          ? 0
-          : runningSubagentsAtRunTail(input.timelineEntries, unsettledRunId);
       nextRows.push({
         kind: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
@@ -2828,6 +2854,10 @@ export function deriveMessagesTimelineRows(input: {
         ...(waitingOn > 0 ? { label: waitingOnSubagentsLabel(waitingOn) } : {}),
       });
     }
+  }
+
+  if (input.keepsLiveLine && !nextRows.some((row) => row.id === LIVE_ACTIVITY_ROW_ID)) {
+    nextRows.push({ kind: "thinking", id: LIVE_ACTIVITY_ROW_ID, createdAt: null, empty: true });
   }
 
   const result = placeQuestionCardsAfterReply(
@@ -2842,7 +2872,9 @@ export function deriveMessagesTimelineRows(input: {
     terminalAssistantMessageIds,
     input.wokenQuestionAt ?? NO_WOKEN_QUESTIONS,
   );
+  const lastMessageId = result.findLast((row) => row.kind === "message")?.id;
   return result.map((row, index) => {
+    if (row.id === LIVE_ACTIVITY_ROW_ID) row = { ...row, lastMessageId };
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
       return { ...row, continuesWorkLog: true };
     }
@@ -3329,7 +3361,7 @@ export function computeStableMessagesTimelineRows(
 }
 
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
-  if (a.kind !== b.kind || a.id !== b.id) return false;
+  if (a.kind !== b.kind || a.id !== b.id || a.lastMessageId !== b.lastMessageId) return false;
 
   switch (a.kind) {
     case "context-archive":
@@ -3347,12 +3379,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       );
     case "thinking": {
       const bt = b as typeof a;
-      return (
-        a.createdAt === bt.createdAt &&
-        a.groupId === bt.groupId &&
-        a.expanded === bt.expanded &&
-        a.label === bt.label
-      );
+      return a.createdAt === bt.createdAt && a.empty === bt.empty && a.label === bt.label;
     }
     case "worktree-setup":
       return a.snapshot === (b as typeof a).snapshot;
@@ -3490,6 +3517,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.expanded === bw.expanded &&
         a.active === bw.active &&
         a.awaitingApproval === bw.awaitingApproval &&
+        a.thinking === bw.thinking &&
         Equal.equals(a.entry, bw.entry) &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
       );

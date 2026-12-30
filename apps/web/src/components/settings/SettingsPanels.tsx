@@ -911,7 +911,7 @@ export function GeneralSettingsPanel() {
           description={
             <T>
               Show a toast when another thread finishes, fails, or needs input or approval, and for
-              Feed alerts and channel posts set to notify, while this app has focus.
+              Alerts and channel messages set to notify, while this app has focus.
             </T>
           }
           control={
@@ -1985,7 +1985,7 @@ export function ThreadsSettingsPanel() {
       <ProjectDefaultsSettings category="general" />
 
       {!isProjectScope ? (
-        <SettingsSection id="feeds" title="Feeds">
+        <SettingsSection id="feeds" title="Channels">
           <FeedNameRow />
         </SettingsSection>
       ) : null}

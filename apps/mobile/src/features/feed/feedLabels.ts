@@ -7,7 +7,7 @@ export function feedBellLabel(
   failed: boolean,
   offline: ReadonlyArray<OfflineFeed> = [],
 ) {
-  const parts = ["Feed"];
+  const parts = ["Channels"];
   if (urgent) parts.push(`${urgent} urgent to acknowledge`);
   if (important) parts.push(`${important} important to acknowledge`);
   const totalUnread = unread + legacyUnread;
@@ -46,7 +46,7 @@ export function feedPostSender(
 ) {
   if (post.script === true) return cleanSenderName(post.author.id);
   if (post.postedThrough !== undefined)
-    return `Outside · ${cleanSenderName(post.postedThrough.name)} · feed grant`;
+    return `Outside · ${cleanSenderName(post.postedThrough.name)} · channel grant`;
   const name = recordedSenderName(post);
   return post.origin === "outside" ? `Outside · ${name}` : name;
 }

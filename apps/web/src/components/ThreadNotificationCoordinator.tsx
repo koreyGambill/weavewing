@@ -442,7 +442,7 @@ export function startThreadNotifications(
           ),
         },
         actionProps: {
-          children: "Open Feed",
+          children: "Open Channels",
           onClick: () => {
             toastManager.close(toastId);
             openFromNotification(router, item.open);

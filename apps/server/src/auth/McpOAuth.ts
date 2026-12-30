@@ -556,7 +556,8 @@ const make = Effect.gen(function* () {
     } else {
       if (decision.access === "post-to-feeds") {
         return yield* new McpOAuthPageError({
-          description: "Post to feeds needs a code that names its feeds. Enter a pairing code.",
+          description:
+            "Post to channels needs a code that names its channels. Enter a pairing code.",
         });
       }
       const session = yield* approvingSession(input.request, input.authorization);

@@ -1,11 +1,18 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import type { RunId, ScopedThreadRef } from "@weave/contracts";
-import { type ComponentProps, useLayoutEffect } from "react";
+import type {
+  MessageId,
+  OrchestrationV2ThreadShell,
+  RunId,
+  ScopedThreadRef,
+} from "@weave/contracts";
+import { type ComponentProps, type ReactNode, useLayoutEffect } from "react";
+import { useKeptWhileEqual } from "../../hooks/useKeptWhileEqual";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
 import {
   peekRememberedThreadTimeline,
+  placeSideChats,
   rememberReadyThreadTimeline,
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
@@ -26,6 +33,8 @@ import { withUnplacedAnswerCards } from "../answers/answerPlacement.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { PageAnswerComposerInView } from "./pageAnswerComposer";
 
+const NO_SIDE_CHATS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
  * atoms, which hold through text deltas; this reads the live turn items, so a
@@ -42,8 +51,13 @@ export function ThreadTimeline({
   activeThreadKey,
   syncing,
   detailLoading,
+  sideChats = NO_SIDE_CHATS,
+  renderSideChat,
   ...timelineProps
-}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+}: Omit<
+  ComponentProps<typeof MessagesTimeline>,
+  "timelineEntries" | "inlineSideChats" | "inlineBranchHeader"
+> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
@@ -58,6 +72,9 @@ export function ThreadTimeline({
   activeThreadKey: string | null;
   syncing: boolean;
   detailLoading: boolean;
+  /** Drawn at the reply each belongs to, or above the timeline. */
+  sideChats?: ReadonlyArray<OrchestrationV2ThreadShell>;
+  renderSideChat?: (child: OrchestrationV2ThreadShell) => ReactNode;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
   const trackedAnswerThread = entriesInput.waitingCards === true ? threadDetailRef : null;
@@ -120,6 +137,23 @@ export function ThreadTimeline({
     nextEntries: entries,
     rememberedForActive: peekRememberedThreadTimeline<typeof entries>(cacheKey),
   });
+  // New text leaves the places equal, so it does not draw every row again.
+  const sideChatPlaces = useKeptWhileEqual(placeSideChats(sideChats, displayedEntries));
+  const inlineSideChats =
+    renderSideChat && sideChatPlaces.byReply.size > 0
+      ? (messageId: MessageId) =>
+          (sideChatPlaces.byReply.get(messageId) ?? []).map((child) => ({
+            id: child.id,
+            anchor: child.lineage.sideChatAnchor,
+            node: renderSideChat(child),
+          }))
+      : undefined;
+  const inlineBranchHeader =
+    renderSideChat && sideChatPlaces.unplaced.length > 0 ? (
+      <div className="mt-1.5 flex flex-col gap-1">
+        {sideChatPlaces.unplaced.map(renderSideChat)}
+      </div>
+    ) : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- stores the committed ready timeline in the module-level cache used during thread switches
   useLayoutEffect(() => {
     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
@@ -130,7 +164,12 @@ export function ThreadTimeline({
   // The chat view shows this timeline above its composer.
   return (
     <PageAnswerComposerInView value>
-      <MessagesTimeline {...timelineProps} timelineEntries={displayedEntries} />
+      <MessagesTimeline
+        {...timelineProps}
+        timelineEntries={displayedEntries}
+        inlineSideChats={inlineSideChats}
+        inlineBranchHeader={inlineBranchHeader}
+      />
     </PageAnswerComposerInView>
   );
 }

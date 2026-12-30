@@ -29,7 +29,7 @@ interface DropdownArea {
 const AREAS: ReadonlyArray<DropdownArea> = [
   { label: "Calendar", key: "c", view: "calendar" },
   { label: "Library", key: "l", view: "links", tab: "links:everything" },
-  { label: "Feed", key: "f", view: "inbox" },
+  { label: "Channels", key: "f", view: "inbox" },
   { label: "Collaboration", key: "q", view: "questions" },
   { label: "Workmap", key: "w", view: "work-map", tab: "work-map:workmap" },
   { label: "Automations", key: "a", view: "automations" },

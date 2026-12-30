@@ -132,6 +132,15 @@ export const channelPosts = createEnvironmentGuardedRpcQueryAtomFamily(connectio
   idleTtlMs: 0,
 });
 
+/** Pages of several channels at once; the key is a list of `channelPosts` targets as JSON. */
+export const channelHeads = Atom.family((key: string) =>
+  Atom.make((get) =>
+    (JSON.parse(key) as Parameters<typeof channelPosts>[0][]).map((target) =>
+      get(channelPosts(target)),
+    ),
+  ),
+);
+
 /** Runs a channel mutation against its owning environment. */
 export const channelDispatch = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "channels-dispatch",

@@ -4,8 +4,9 @@ import * as NodePath from "node:path";
 
 import { ConcurrencyGroup, type Context, definePipeline, workDir } from "@sparkwing/sdk";
 
-import { type Checkout, checkoutArgs, checkoutAt, evidencePath, git } from "../lib/checkout.ts";
+import { type Checkout, checkoutArgs, checkoutAt, evidencePath, git, testWorkersArg } from "../lib/checkout.ts";
 import {
+  EVERY_SUITE_CORES,
   everySuite,
   isSuiteName,
   receiptsDir,
@@ -17,7 +18,6 @@ import {
   testedTree,
 } from "../lib/suites.ts";
 
-const FULL_SUITE_CORES = Math.max(...Object.values(SUITES).map((suite) => suite.cores));
 const machineSuite = new ConcurrencyGroup("machine-suite", { capacity: 1, scope: "box" });
 
 async function suiteCheckout(ctx: Context): Promise<Checkout> {
@@ -47,7 +47,7 @@ definePipeline({
     "Runs the named suite as ci does and reports every failing file or package. Admission holds the suite's " +
     `cores (${Object.entries(SUITES).map(([name, suite]) => `${name} ${suite.cores}`).join(", ")}) for the whole run. ` +
     "Use --worktree to test an existing checkout or --install in a Sparkwing branch checkout. " +
-    `--full holds ${FULL_SUITE_CORES} cores and runs all three one after another as batch work, which is the full result main-health ` +
+    `--full holds ${EVERY_SUITE_CORES} cores and runs web and server side by side, then packages, as batch work, which is the full result main-health ` +
     "reads. Only a run in a checkout Sparkwing made for a branch, as confirm-main starts, records a receipt " +
     "that confirms main; a run on --worktree reports but confirms nothing.",
   args: [
@@ -57,8 +57,9 @@ definePipeline({
         : arg,
     ),
     { name: "suite", type: "string", description: "web, server or packages" },
-    { name: "full", type: "bool", description: "Run web, server and packages one after another" },
+    { name: "full", type: "bool", description: "Run web and server side by side, then packages" },
     { name: "install", type: "bool", description: "Install and test this Sparkwing branch checkout (confirm-main's child)" },
+    { ...testWorkersArg, description: `${testWorkersArg.description}; web and server only` },
   ],
   plan(p, run) {
     // Discovery plans without arguments, so an invalid choice fails when the job runs.
@@ -99,7 +100,7 @@ definePipeline({
       return { commit, tree, results };
     })
       .inline()
-      .cores(full ? FULL_SUITE_CORES : (suite?.cores ?? 0.25))
+      .cores(full ? EVERY_SUITE_CORES : (suite?.cores ?? 0.25))
       .concurrency(machineSuite);
   },
 });

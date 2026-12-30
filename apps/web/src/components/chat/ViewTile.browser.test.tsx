@@ -194,13 +194,13 @@ it("offers tile controls for global panel views without carrying over the thread
   });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await userEvent.click(screen.getByRole("button", { name: "Side panel settings" }));
-  await expect.element(panel.getByRole("switch", { name: "Feed", exact: true })).toBeVisible();
+  await expect.element(panel.getByRole("switch", { name: "Channels", exact: true })).toBeVisible();
   await expect.element(panel.getByRole("switch", { name: "Work", exact: true })).toBeVisible();
   expect(canPromoteToTile(viewDefinition("work-map"))).toBe(true);
   await userEvent.keyboard("{Escape}");
 
   for (const [view, title] of [
-    ["inbox", "Feed"],
+    ["inbox", "Channels"],
     ["calendar", "Calendar"],
   ] as const) {
     await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view }));

@@ -282,7 +282,7 @@ cache to delete.
 
 `xwing app run --command suite -- --suite web` runs one full suite as CI
 does (`web`, `server` or `packages`), when someone needs one, and reports every failing file or package.
-`--full` in place of `--suite` runs all three one after another. To run a suite on a clean tree,
+`--full` in place of `--suite` runs all three, web and server side by side. To run a suite on a clean tree,
 `git clone` the repository and install it with `vp i`, not `xwing app install`, which also links
 the main checkout's env files that a clean clone must not contain.
 `sparkwing run gate --help` and `sparkwing run suite --help` list their arguments.

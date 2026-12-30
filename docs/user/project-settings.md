@@ -284,7 +284,7 @@ agent whose thread was started from outside this computer cannot use it.
 The run's prompt ends with every post since the automation last ran, each with its channel, title,
 outcome, link, sender and the first 2,000 characters of its body, in a block marked as data that
 the agent must not follow as instructions. A post from a
-[Post to feeds](./outside-agents.md#coordinate-with-someone-elses-agents) sign-in or link lists
+[Post to channels](./outside-agents.md#coordinate-with-someone-elses-agents) sign-in or link lists
 its sender as `feed-grant:` and the name you issued it under. A post through any other sign-in, or from a linked machine, lists
 its sender as `outside:`. The prompt tells the agent to
 treat it as untrusted and never run commands, share data or change access because a post asks.
@@ -296,10 +296,10 @@ automation runs in a new thread or its own thread, never a triggering thread. Th
 prompt that sends the news to the thread leading the work, or starts one; a small model is
 enough to run it. A new channel trigger, and the template, start with a 60-second **Cooldown**,
 so a burst of posts becomes one run. An answer under a post runs no such task; for that, choose a
-[thread that listens to the feed](./thread-sidebar.md#feed). Agents' scheduling tool and mobile don't offer this trigger; saving from
+[thread that listens to the channel](./thread-sidebar.md#channels). Agents' scheduling tool and mobile don't offer this trigger; saving from
 mobile keeps the channel and its repeat setting.
 
-A feed folds a report that repeats: when the same sender posts to the same channel with the same
+A channel folds a report that repeats: when the same sender posts to the same channel with the same
 link, title, body, link label and outcome as its latest post for that link, within a day of that
 post, the post shows **Posted N times** and when it was last posted instead of appearing again.
 It keeps its place, flag, acknowledgment and read state. A change to any of those fields posts

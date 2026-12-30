@@ -912,7 +912,7 @@ describe("Post to feeds lines", () => {
     });
     expect(renewOffer(state(expiring, serverPartyId(WSL), MAC))).toEqual({
       kind: "elsewhere",
-      advice: "Renew it by saving its channels under Post to feeds.",
+      advice: "Renew it by saving its channels under Post to channels.",
     });
   });
 });

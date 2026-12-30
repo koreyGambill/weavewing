@@ -28,4 +28,10 @@ export function alertReadThrough(
 export const newAnswers = (replies: readonly ChannelReply[] = [], from = Infinity) =>
   replies.filter(({ id, author }) => id >= from && author.kind !== "user");
 
+/** How far new answers are read: to the last one seen before any that was not. */
+export const answersReadThrough = (fresh: readonly number[], seen: ReadonlySet<number>) => {
+  const unseen = fresh.findIndex((id) => !seen.has(id));
+  return unseen === -1 ? fresh.at(-1) : fresh[unseen - 1];
+};
+
 export const newAnswersText = (count: number) => `${count} new answer${count === 1 ? "" : "s"}`;
