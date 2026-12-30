@@ -3186,6 +3186,95 @@ body:has([data-window-navigation="6"]) {
     display: contents;
   }
 }
+/* The highlight of a draggable edge; see components/ui/resize-edge.tsx. */
+.resize-edge {
+  --resize-edge-color: var(--ring);
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0s;
+
+  &[data-animated] {
+    transition:
+      opacity 100ms ease-out,
+      scale 120ms ease-out;
+  }
+  /* The delay keeps an edge dark while the pointer only crosses it. */
+  &[data-state="hover"] {
+    opacity: 0.75;
+    transition-delay: 60ms;
+  }
+  @media (hover: hover) {
+    :hover > &[data-state="auto"] {
+      opacity: 0.75;
+      transition-delay: 60ms;
+    }
+  }
+  &[data-state="active"],
+  :active > &[data-state="auto"],
+  :focus-visible > & {
+    opacity: 1;
+    transition-delay: 0s;
+  }
+  @media (forced-colors: active) {
+    --resize-edge-color: Highlight;
+    forced-color-adjust: none;
+  }
+}
+.resize-edge-line {
+  --resize-edge-fade: transparent, var(--resize-edge-color) 25% 75%, transparent;
+  --resize-edge-glow: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--resize-edge-color) 34%, transparent),
+    transparent
+  );
+
+  &[data-orientation="vertical"] {
+    inset-block: 0;
+    left: var(--resize-edge-center, 50%);
+    width: 14px;
+    translate: -50% 0;
+    background:
+      linear-gradient(to bottom, var(--resize-edge-fade)) center / 2px 100% no-repeat,
+      var(--resize-edge-glow);
+  }
+  &[data-orientation="horizontal"] {
+    inset-inline: 0;
+    top: var(--resize-edge-center, 50%);
+    height: 14px;
+    translate: 0 -50%;
+    background:
+      linear-gradient(to right, var(--resize-edge-fade)) center / 100% 2px no-repeat,
+      var(--resize-edge-glow);
+  }
+}
+.resize-edge-grip {
+  border-radius: 9999px;
+  background: var(--resize-edge-color);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--background) 70%, transparent),
+    0 0 10px 1px color-mix(in srgb, var(--resize-edge-color) 45%, transparent);
+
+  &[data-orientation="vertical"] {
+    top: 50%;
+    left: var(--resize-edge-center, 50%);
+    width: 4px;
+    height: 32px;
+    translate: -50% calc(-50% + var(--resize-grip-offset, 0px));
+  }
+  &[data-orientation="horizontal"] {
+    top: var(--resize-edge-center, 50%);
+    left: 50%;
+    width: 32px;
+    height: 4px;
+    translate: calc(-50% + var(--resize-grip-offset, 0px)) -50%;
+  }
+  &[data-state="active"],
+  :active > &[data-state="auto"],
+  :focus-visible > & {
+    scale: 1.25;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   [data-window-action] {
     transition: width 150ms var(--ease-drawer);
