@@ -68,6 +68,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -92,6 +93,7 @@ import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { ComputerMark } from "../ComputerMark";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   SidebarComputerLocalityIcon,
@@ -596,9 +598,10 @@ type SidebarThreadRowProps = {
   onGoToArc?: ((arcId: string) => void) | undefined;
   /** No heading names the thread's arc, so the row does. */
   namesArc?: boolean | undefined;
-  /** The project or machine differs from the rows around it. */
+  /** The project differs from the rows around it. */
   marksProject?: boolean | undefined;
-  marksMachine?: boolean | undefined;
+  /** The list has threads on this computer and on another. */
+  showsLocality?: boolean | undefined;
   navigationParent?: string | undefined;
   membershipGroupId?: string | undefined;
   familyDepth?: number | undefined;
@@ -708,6 +711,8 @@ function ThreadRenameInput(props: {
 
 // Glyph, a short title, the pull request icon and the time, with their gaps and padding.
 const ROW_MIN_WIDTH = 156;
+/** The widest of the buttons that show over a row's end. */
+const ROW_ACTION_WIDTH = 26;
 
 const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowProps) {
   const {
@@ -1238,11 +1243,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     )
   ) : null;
 
-  const machineIcon = (
-    <span className="inline-flex shrink-0 items-center text-sidebar-muted-foreground/70">
-      <EnvironmentMachineIcon aria-hidden kind={props.environmentMachine} className="size-3.5" />
-    </span>
-  );
   const branchItem = checkoutThread.branch ? (
     <span className="flex min-w-0 flex-1 items-center gap-1.5">
       <ThreadWorktreeIndicator thread={checkoutThread} />
@@ -1284,12 +1284,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             Icon: CheckIcon,
             click: handleSettleClick,
           };
-  const rowActions = (className: string, before?: ReactNode) =>
+  const showsActions =
     !showsDropVerb &&
     !isRenaming &&
     props.sweepAction === null &&
-    (action.supported || showSnoozeButton || hasUnsentDraft) ? (
+    (action.supported || showSnoozeButton || hasUnsentDraft);
+  const rowActions = (className: string, before?: ReactNode) =>
+    showsActions ? (
       <span
+        data-row-actions
         className={cn(
           // Mouse clicks leave Settle focused; focus-within would pin controls over
           // the title after the pointer leaves. Use focus-visible instead.
@@ -1391,7 +1394,26 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   // Outside a project, the folder is the only thing that says where a thread works.
   const showsProject =
     props.project !== null && (fields.project || props.marksProject || scratchFolder !== null);
-  const showsMachine = fields.machine || props.marksMachine;
+  const showsArrow =
+    fields.locality && props.showsLocality === true && props.onThisComputer !== null;
+  // First in its line and as wide in every row, so the arrows stand under each other.
+  const computerMark =
+    fields.machine || showsArrow ? (
+      <Tooltip>
+        <TooltipTrigger
+          render={<span role="img" aria-label={localityLabel} className="flex shrink-0" />}
+        >
+          <ComputerMark
+            machine={fields.machine ? props.environmentMachine : null}
+            onThisComputer={props.onThisComputer}
+            arrow={showsArrow}
+          />
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          {props.onThisComputer === null ? props.environmentLabel : localityLabel}
+        </TooltipPopup>
+      </Tooltip>
+    ) : null;
   const icons = (
     <>
       {compact && shownLabels.length > 0 ? (
@@ -1400,17 +1422,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           text={`${props.labelHeading == null ? "Labeled" : "Also labeled"} ${shownLabels.join(", ")}`}
         />
       ) : null}
-      {workingAgentCount > 0 ? <SidebarWorkingAgents count={workingAgentCount} /> : null}
-      {diff === null ? null : (
-        <span className="shrink-0 font-mono text-xs">
-          <span className="text-diff-addition-foreground">+{formatDiffCount(diff.insertions)}</span>{" "}
-          <span className="text-diff-deletion-foreground">−{formatDiffCount(diff.deletions)}</span>
-        </span>
-      )}
-      {fields.pullRequests ? prBadge : null}
-      {fields.terminal && runningTerminalIds.length > 0 ? terminalStatusIcon : null}
-      {fields.automation ? automationMarker : null}
-      {showsMachine ? machineIcon : null}
       {fields.provider ? (
         <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center">
           <SidebarProviderStack
@@ -1419,6 +1430,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           />
         </span>
       ) : null}
+      {fields.automation ? automationMarker : null}
+      {fields.terminal && runningTerminalIds.length > 0 ? terminalStatusIcon : null}
+      {fields.pullRequests ? prBadge : null}
+      {workingAgentCount > 0 ? <SidebarWorkingAgents count={workingAgentCount} /> : null}
+      {diff === null ? null : (
+        <span className="shrink-0 font-mono text-xs">
+          <span className="text-diff-addition-foreground">+{formatDiffCount(diff.insertions)}</span>{" "}
+          <span className="text-diff-deletion-foreground">−{formatDiffCount(diff.deletions)}</span>
+        </span>
+      )}
     </>
   );
   // The default branch says nothing about a thread, so the row names only one of its own.
@@ -1441,15 +1462,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   // A row with nothing to add stays one line; the empty line hides itself.
   const secondLine = (
     <>
+      {compact ? null : computerMark}
       {!compact && showsProject && props.project ? (
-        <span className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1">
+        <span className="flex min-w-0 items-center gap-1">
           <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
           <span className="truncate @max-[11rem]/thread-list:hidden">{projectDisplayName}</span>
         </span>
       ) : null}
       {props.environmentDistinction ? (
         <>
-          <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
+          <span className="min-w-0 shrink-10 truncate">{props.environmentDistinction}</span>
           {/* This line is there anyway, so the title keeps its room. */}
           {props.environmentSilentFor !== null ? (
             <span className="shrink-0">No answer for {props.environmentSilentFor}</span>
@@ -1458,12 +1480,28 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       ) : null}
       {compact ? null : (
         <>
-          {ownBranch ? <span className="flex min-w-0 flex-1 basis-14">{ownBranch}</span> : null}
+          {ownBranch ? (
+            <span
+              className={cn(
+                "flex min-w-0 shrink-100 overflow-hidden",
+                showsProject && "@max-[14rem]/thread-list:hidden",
+              )}
+            >
+              {ownBranch}
+            </span>
+          ) : null}
           {icons}
         </>
       )}
     </>
   );
+  const actionButtons = [
+    action.supported,
+    showSnoozeButton,
+    hasUnsentDraft,
+    arcNames === null && arcChoice(false) !== null,
+  ].filter(Boolean).length;
+  const actionsWidth = showsActions ? actionButtons * ROW_ACTION_WIDTH : 0;
   // One cap for every row, so a narrow sidebar flattens deep forks evenly instead of leaving any
   // row too narrow for its title and markers.
   const familyIndent = `min(${Math.min(props.familyDepth ?? 0, 4) * 12}px, max(0px, 100% - ${ROW_MIN_WIDTH}px))`;
@@ -1530,6 +1568,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 fields.wrap && "mt-0.5",
               )}
             />
+            {compact ? computerMark : null}
             {props.positionLabel !== null ? (
               <span
                 aria-hidden
@@ -1574,8 +1613,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               dragDestination
             ) : (
               <span
+                style={{ "--row-actions": `${actionsWidth}px` } as CSSProperties}
                 className={cn(
                   "relative flex h-5 shrink-0 items-center justify-end gap-1 text-xs tabular-nums @max-[11rem]/thread-list:-ms-1.5",
+                  // Keeps the title clear of the buttons that cover the time.
+                  "group-any-hover/sidebar-row:min-w-(--row-actions) group-has-[[data-row-actions]_:focus-visible]/sidebar-row:min-w-(--row-actions) group-has-[[data-row-actions]_[data-popup-open]]/sidebar-row:min-w-(--row-actions)",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                   isBusy && need === null
                     ? workStatusTextClass("working")
@@ -1638,8 +1680,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           </div>
           <div
             className={cn(
-              // What does not fit wraps out of sight whole.
-              "flex h-4 min-w-0 flex-wrap items-center whitespace-nowrap gap-x-1.5 gap-y-2 overflow-hidden text-xs text-sidebar-muted-foreground empty:hidden",
+              // Everything stands at the start, and the names give way before a symbol does.
+              "flex h-4 min-w-0 items-center whitespace-nowrap gap-1.5 overflow-hidden text-xs text-sidebar-muted-foreground empty:hidden",
               textIndent,
             )}
           >

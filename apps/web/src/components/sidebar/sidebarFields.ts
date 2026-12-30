@@ -16,6 +16,7 @@ export const SIDEBAR_FIELDS = [
   { id: "agents", label: "Agents", part: "Details", compact: false, detailed: false },
   { id: "provider", label: "Provider", part: "Details", compact: false, detailed: false },
   { id: "machine", label: "Machine", part: "Details", compact: false, detailed: false },
+  { id: "locality", label: "Computer arrow", part: "Details", compact: true, detailed: true },
   { id: "terminal", label: "Terminals", part: "Details", compact: false, detailed: false },
   { id: "automation", label: "Automation", part: "Details", compact: false, detailed: false },
   { id: "labels", label: "Labels", part: "Details", compact: false, detailed: false },
