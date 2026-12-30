@@ -172,5 +172,5 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
     });
   const completeTurn = (turnId: string) =>
     notify("turn/completed", { threadId: nativeThreadId, turn: codexTurn(turnId, "completed") });
-  return { client, requests, turnIds, completeItem, completeTurn };
+  return { client, requests, turnIds, notify, completeItem, completeTurn };
 });

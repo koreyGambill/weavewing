@@ -117,9 +117,14 @@ and **Auto-accept edits** depends on a setting of Claude Code. A Claude Code too
 
 A subagent or background command keeps the permissions it started with. While one still runs, Claude and
 Codex threads refuse a stricter permission mode, and Plan mode: wait for the work to finish, or press
-**Stop**, then try again. Stop does not reach a Codex subagent from before a restart of Weavewing, or a
-command left over from a failed turn; the message then says so. On Codex you can still choose a wider
-mode in the meantime; it applies from the next turn.
+**Stop**, then try again. On Codex you can still choose a wider mode in the meantime; it applies from the
+next turn.
+
+On Codex, Stop does not reach the following work. The message then suggests a restart of Weavewing instead:
+
+- a subagent from before a restart, and what it started
+- a command left over from a failed turn or a failed Stop
+- a subagent's own subagent, once everything above it has finished
 
 Once a stricter permission mode is set, earlier Codex subagents follow it too when they get new work.
 They keep it when you widen the mode again, so an earlier subagent can still ask.

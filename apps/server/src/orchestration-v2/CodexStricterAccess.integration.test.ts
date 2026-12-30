@@ -32,6 +32,98 @@ const threadId = ThreadId.make("thread:codex-stricter-access");
 const nativeThreadId = "codex-stricter-native-thread";
 const modelSelection = { instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID, model: "gpt-5.4" };
 
+/** A Full access thread on the real adapter and session manager, whose first turn is over. */
+const startedThread = Effect.fn("CodexStricterAccessTest.startedThread")(function* (
+  codex: Effect.Success<ReturnType<typeof makeScriptedCodex>>,
+  cwd: string,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const until = <A, E, R>(
+    matches: (event: OrchestrationV2DomainEvent) => boolean,
+    action: Effect.Effect<A, E, R>,
+  ) =>
+    Effect.gen(function* () {
+      const seen = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(matches),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* action;
+      yield* worker.drain();
+      yield* Fiber.join(seen);
+      yield* worker.drain();
+    });
+  const turnRuns = (event: OrchestrationV2DomainEvent) =>
+    event.type === "provider-turn.updated" && event.payload.status === "running";
+  const send = (id: string) =>
+    orchestrator.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "user" },
+      commandId: CommandId.make(id),
+      threadId,
+      messageId: MessageId.make(id),
+      text: id,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create"),
+    threadId,
+    projectId: ProjectId.make("project:codex-stricter-access"),
+    title: "Codex stricter access",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: cwd,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const turnStarts = (id: string) => until(turnRuns, send(id));
+  const turnEnds = (turnId: string) =>
+    until(
+      (event) => event.type === "run.updated" && event.payload.status === "completed",
+      codex.completeTurn(turnId),
+    );
+  yield* turnStarts("first");
+  yield* turnEnds(codex.turnIds[0]!);
+  return { orchestrator, turnStarts, turnEnds };
+});
+
+const layerThread = (codex: Effect.Success<ReturnType<typeof makeScriptedCodex>>) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: modelSelection.instanceId,
+        settings,
+        environment: {},
+        clientFactory: { open: () => Effect.succeed(codex.client) },
+        digest: yield* Digest.Digest,
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
+          "codex-stricter-access",
+        ).pipe(Effect.orDie),
+      });
+      return ProviderReplayHarness.layerWithRegistry(
+        { name: "codex-stricter-access" },
+        ProviderAdapterRegistry.layerSingle(adapter),
+      );
+    }),
+  );
+
+const layerBase = Layer.mergeAll(
+  IdAllocator.layer,
+  McpProviderSessions.layer,
+  NodeServices.layer,
+  NodeCrypto.layer,
+);
+
 it.live.each([
   { name: "Codex archives it", replyLost: false },
   { name: "an earlier archive went through without its reply", replyLost: true },
@@ -52,71 +144,8 @@ it.live.each([
         return undefined;
       },
     });
-    const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-      instanceId: modelSelection.instanceId,
-      settings,
-      environment: {},
-      clientFactory: { open: () => Effect.succeed(codex.client) },
-      digest: yield* Digest.Digest,
-      fileSystem: yield* FileSystem.FileSystem,
-      idAllocator: yield* IdAllocator.IdAllocatorV2,
-      serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
-        "codex-stricter-access",
-      ).pipe(Effect.orDie),
-    });
     yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const until = <A, E, R>(
-        matches: (event: OrchestrationV2DomainEvent) => boolean,
-        action: Effect.Effect<A, E, R>,
-      ) =>
-        Effect.gen(function* () {
-          const seen = yield* orchestrator.streamDomainEvents.pipe(
-            Stream.filter(matches),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped({ startImmediately: true }),
-          );
-          yield* action;
-          yield* worker.drain();
-          yield* Fiber.join(seen);
-          yield* worker.drain();
-        });
-      const turnRuns = (event: OrchestrationV2DomainEvent) =>
-        event.type === "provider-turn.updated" && event.payload.status === "running";
-      const send = (id: string) =>
-        orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" },
-          commandId: CommandId.make(id),
-          threadId,
-          messageId: MessageId.make(id),
-          text: id,
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create"),
-        threadId,
-        projectId: ProjectId.make("project:codex-stricter-access"),
-        title: "Codex stricter access",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: cwd,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* until(turnRuns, send("first"));
-      yield* until(
-        (event) => event.type === "run.updated" && event.payload.status === "completed",
-        codex.completeTurn(codex.turnIds[0]!),
-      );
+      const { orchestrator, turnStarts } = yield* startedThread(codex, cwd);
       yield* orchestrator.dispatch({
         type: "thread.runtime-mode.apply",
         commandId: CommandId.make("supervised"),
@@ -125,7 +154,7 @@ it.live.each([
       });
       archived = replyLost;
       const before = codex.requests.length;
-      yield* until(turnRuns, send("second"));
+      yield* turnStarts("second");
 
       const sent = codex.requests
         .slice(before)
@@ -144,23 +173,45 @@ it.live.each([
       assert.equal(sent.at(-2)?.params.sandbox, "read-only");
       assert.deepEqual(sent.at(-1)?.params.sandboxPolicy, { type: "readOnly" });
       assert.equal(sent.at(-1)?.params.approvalPolicy, "untrusted");
-    }).pipe(
-      Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "codex-stricter-access" },
-          ProviderAdapterRegistry.layerSingle(adapter),
-        ),
-      ),
-    );
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        IdAllocator.layer,
-        McpProviderSessions.layer,
-        NodeServices.layer,
-        NodeCrypto.layer,
-      ),
-    ),
-  ),
+    }).pipe(Effect.provide(layerThread(codex)));
+  }).pipe(Effect.scoped, Effect.provide(layerBase)),
+);
+
+it.live("starts a second Plan turn beside work that the first one left running", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("codex-stricter-access");
+    const codex = yield* makeScriptedCodex({ nativeThreadId });
+    yield* Effect.gen(function* () {
+      const { orchestrator, turnStarts, turnEnds } = yield* startedThread(codex, cwd);
+      yield* orchestrator.dispatch({
+        type: "thread.interaction-mode.set",
+        commandId: CommandId.make("plan"),
+        threadId,
+        interactionMode: "plan",
+      });
+      yield* turnStarts("first plan");
+      yield* codex.notify("item/started", {
+        threadId: nativeThreadId,
+        turnId: codex.turnIds[1]!,
+        startedAtMs: 1782622440500,
+        item: {
+          type: "commandExecution",
+          id: "command-of-the-first-plan",
+          command: "npm run dev",
+          cwd: "/workspace",
+          processId: "42",
+          source: "agent",
+          status: "inProgress",
+          commandActions: [{ type: "unknown", command: "npm run dev" }],
+          aggregatedOutput: null,
+          exitCode: null,
+          durationMs: null,
+        },
+      });
+      yield* turnEnds(codex.turnIds[1]!);
+      yield* turnStarts("second plan");
+      assert.lengthOf(codex.turnIds, 3);
+      assert.isFalse(codex.requests.some(({ method }) => method === "thread/archive"));
+    }).pipe(Effect.provide(layerThread(codex)));
+  }).pipe(Effect.scoped, Effect.provide(layerBase)),
 );
