@@ -885,6 +885,29 @@ it.effect("a sent run left open by a previous process is followed to its outcome
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a sent run is followed by its own id once a later message stands for its turn", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const now = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(sql, { id: "task:steered", next: null, enabled: 1, status: "failed" }, now);
+    yield* sql`INSERT INTO scheduled_task_runs
+      (id, task_id, started_at, status, trigger_json, thread_id, message_id, orchestration_run_id)
+      VALUES ('run:open', 'task:steered', ${now}, 'running', '{"type":"schedule","summary":""}',
+        'thread:followed', 'message:automation', 'run:followed')`;
+    const ended = yield* Deferred.make<void>();
+    // A person wrote into the running turn, which began again with that message.
+    const sentMessage = yield* Ref.make("message:person");
+    yield* Effect.gen(function* () {
+      const taskId = ScheduledTaskId.make("task:steered");
+      const quiet = yield* awaitRunStatus(taskId, "quiet");
+      const failed = yield* awaitRunStatus(taskId, "failed");
+      yield* Deferred.succeed(ended, undefined);
+      const { runs } = yield* Effect.raceFirst(Fiber.join(quiet), Fiber.join(failed));
+      assert.deepInclude(runs[0], { status: "quiet", error: null });
+    }).pipe(Effect.provide(followerLayer({ ended, sentMessage })));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a sent run stays open for its follower when only the completion record fails", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

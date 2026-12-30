@@ -3,7 +3,7 @@ import type { EnvironmentId, ThreadId, TurnItemId } from "@weave/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@weave/shared/terminalOutput";
 import { useLayoutEffect, useRef } from "react";
 
-import { useTheme } from "../../hooks/useTheme";
+import { useRenderedAppearance } from "../../hooks/useTheme";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -40,7 +40,7 @@ export function CommandOutputPanel(props: {
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
   const text = data?.output.text ?? "";
-  const { resolvedTheme } = useTheme();
+  const appearance = useRenderedAppearance();
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- pins the output scroller's scrollTop to the bottom after each commit while the user follows
   useLayoutEffect(() => {
@@ -54,7 +54,7 @@ export function CommandOutputPanel(props: {
     return data.running ? null : <div className="text-muted-foreground italic">No output.</div>;
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
-  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
+  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[appearance]);
   return (
     <div
       ref={scrollRef}
