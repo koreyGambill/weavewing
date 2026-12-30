@@ -194,7 +194,11 @@ import {
   SidebarAreaHeading,
   SidebarHiddenNeeds,
 } from "./sidebar/SidebarArcs";
-import { type SidebarFolderDepth, sidebarFolderEdge } from "./sidebar/sidebarRowStyles";
+import {
+  ROW_HOVER_DELAY_MS,
+  type SidebarFolderDepth,
+  sidebarFolderEdge,
+} from "./sidebar/sidebarRowStyles";
 import { SidebarCustomize } from "./sidebar/SidebarCustomize";
 import { openInitiative } from "./initiative/openInitiative";
 import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../toolSidebarStore";
@@ -792,10 +796,9 @@ function arcFold(
 
 interface ArcRowMarks {
   readonly projectId: string | null;
-  readonly environmentId: string | null;
 }
 
-/** The project and machine most of the threads share, so only a row that differs names its own. */
+/** The project most of the threads share, so only a row that differs names its own. */
 function commonThreadPlace(threads: readonly EnvironmentThreadShell[]): ArcRowMarks {
   const most = (values: readonly string[]) => {
     const counts = new Map<string, number>();
@@ -804,7 +807,6 @@ function commonThreadPlace(threads: readonly EnvironmentThreadShell[]): ArcRowMa
   };
   return {
     projectId: most(threads.map((thread) => thread.projectId)),
-    environmentId: most(threads.map((thread) => thread.environmentId)),
   };
 }
 
@@ -1729,6 +1731,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const computerLocalityById = new Map(
     computerFilterServers.map((server) => [server.environmentId, server.onThisComputer]),
   );
+  // An arrow that is the same in every row says nothing.
+  const localityDiffers = new Set(computerLocalityById.values()).size > 1;
   const [automationFilter, setAutomationFilter] = useLocalStorage(
     AUTOMATION_THREAD_FILTER_KEY,
     "show",
@@ -5692,8 +5696,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {!isSearchingThreads ? (
             <TooltipProvider
-              key="sidebar-thread-tooltips-150"
-              delay={150}
+              key="sidebar-thread-tooltips-500"
+              delay={ROW_HOVER_DELAY_MS}
               closeDelay={0}
               timeout={400}
             >
@@ -5787,7 +5791,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onGoToArc={goToArc}
                             namesArc={list.group !== "arcs" || section === "pinned"}
                             marksProject={thread.projectId !== marks.projectId}
-                            marksMachine={thread.environmentId !== marks.environmentId}
+                            showsLocality={localityDiffers}
                             navigationParent={
                               groupRow ??
                               familyParent ??
