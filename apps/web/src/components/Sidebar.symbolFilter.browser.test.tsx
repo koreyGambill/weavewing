@@ -56,7 +56,10 @@ async function press(thread: FakeThread) {
   return top;
 }
 
-async function openList(stack: AsyncDisposableStack) {
+async function openList(
+  stack: AsyncDisposableStack,
+  isClaude = (index: number) => index % 2 === 0,
+) {
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
   stack.defer(() => localStorage.clear());
@@ -71,7 +74,7 @@ async function openList(stack: AsyncDisposableStack) {
     },
   });
   const threads = Array.from({ length: 14 }, (_, index) => {
-    const instanceId = index % 2 === 0 ? "claudeAgent" : "codex";
+    const instanceId = isClaude(index) ? "claudeAgent" : "codex";
     const base = threadWithHistory(`thread ${index}`, 1);
     const thread = threadWithHistory(`thread ${index}`, 1, {
       ...base.modelSelection!,
@@ -131,16 +134,27 @@ it("filters by a pressed symbol, and takes the filter off at the same spot", asy
 
 it("holds a row that the line of filters pushes down, though the list is too short to scroll", async () => {
   await using stack = new AsyncDisposableStack();
-  const { mount, of, shown } = await openList(stack);
+  // The one row that goes away is below, so nothing makes up for the line.
+  const { mount, of, shown } = await openList(stack, (index) => index !== 5);
   await using _app = await mount();
-  // No row above it goes away to make up for the line.
-  const first = shown().toSorted((a, b) => topOf(a) - topOf(b))[0]!;
-  const same = of(providers.get(first.id)!);
-  const top = await press(first);
-  await vi.waitFor(() => expect(shown()).toEqual(same));
-  expect(topOf(first)).toBe(top);
+  const byPlace = shown().toSorted((a, b) => topOf(a) - topOf(b));
+  const pressed = byPlace[2]!;
+  const top = await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  expect(topOf(pressed)).toBe(top);
   await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
-  await vi.waitFor(() => expect(topOf(first)).toBeGreaterThan(top));
+  await vi.waitFor(() => expect(topOf(pressed)).toBeGreaterThan(top));
+});
+
+it("keeps the first row in view where the line of filters takes its place", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack, (index) => index !== 5);
+  await using _app = await mount();
+  const first = shown().toSorted((a, b) => topOf(a) - topOf(b))[0]!;
+  await press(first);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  const viewport = rowOf(first)!.closest("[data-slot=scroll-area-viewport]")!;
+  expect(topOf(first)).toBeGreaterThanOrEqual(Math.round(viewport.getBoundingClientRect().top));
 });
 
 it("gives back the space above the pressed row once the pointer leaves the list", async () => {

@@ -70,7 +70,9 @@ export function createSidebarRowPlace() {
       if (!target || !list || !viewport) return false;
       if (space) setSpace(space, "", "once");
       if (room) setSpace(room, "", "once");
-      const offBy = (row: HTMLElement) => row.getBoundingClientRect().top - target.top;
+      // The line of filters can take the place of the first row, which must not go under it.
+      const top = Math.max(target.top, viewport.getBoundingClientRect().top);
+      const offBy = (row: HTMLElement) => row.getBoundingClientRect().top - top;
       // A thread in several arcs has a row in each.
       const [row] = rowsOf(list, target.key).toSorted(
         (a, b) => Math.abs(offBy(a)) - Math.abs(offBy(b)),
