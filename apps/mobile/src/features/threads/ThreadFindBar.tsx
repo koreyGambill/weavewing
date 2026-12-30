@@ -33,6 +33,7 @@ import {
   readThreadFindView,
   THREAD_FIND_CLEARANCE,
   threadFindMatchAt,
+  threadFindShare,
   threadFindStepIndex,
   type ThreadFindCounts,
 } from "./threadFindPosition";
@@ -75,9 +76,7 @@ function requestFor(place: ThreadFindPlace) {
       };
     case "view":
       return {
-        ...(place.view.endId === undefined
-          ? {}
-          : { start: { entryId: place.view.endId, occurrence: 0 } }),
+        ...(place.view.end === undefined ? {} : { start: place.view.end }),
         offset: -1,
       };
   }
@@ -132,24 +131,29 @@ function OpenThreadFind({
   if (shown.query !== query || (text !== null && text !== shown.text)) setShown({ query, text });
   const shownText = text ?? (shown.query === query ? shown.text : null);
 
-  const readView = () =>
-    readThreadFindView(listRef.current, feed, {
+  const readView = (search = query) =>
+    readThreadFindView(listRef.current, feed, search, {
       top: coveredTop + THREAD_FIND_CLEARANCE,
       bottom: coveredBottom(),
     });
 
-  const arriveAt = useEffectEvent((entryId: string) => {
-    markThreadFound(threadKey, entryId);
+  const activeMatch = place.kind === "match" ? place.match : null;
+  const arrive = useEffectEvent(() => {
+    if (activeMatch === null) {
+      markThreadFound(threadKey, null);
+      return;
+    }
+    const { entryId } = activeMatch;
+    markThreadFound(threadKey, { entryId, share: threadFindShare(feed, query, activeMatch) });
     // What the reader can see already stays where it is.
-    if (entryId === find.openedAt || readView().isSeen(entryId)) return;
-    requestThreadMessageJump(threadKey, MessageId.make(entryId));
+    if (readView().sideOf(activeMatch) !== "here")
+      requestThreadMessageJump(threadKey, MessageId.make(entryId));
   });
-  const activeEntryId = place.kind === "match" ? place.match.entryId : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native list to the match a step led to
   useEffect(() => {
-    if (activeEntryId === null) markThreadFound(threadKey, null);
-    else arriveAt(activeEntryId);
-  }, [activeEntryId, threadKey]);
+    arrive();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each match is gone to once, also the next one in the same message.
+  }, [activeMatch?.entryId, activeMatch?.occurrence, threadKey]);
 
   const named = place.kind === "seek" ? (answer?.match ?? null) : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- goes to the match once the server has named it
@@ -250,9 +254,10 @@ function OpenThreadFind({
           clearAccessibilityLabel="Clear search"
           placeholder="Find in thread"
           value={find.query}
-          onChangeText={(next) =>
-            setThreadFindQuery(threadKey, next.slice(0, MAX_QUERY_LENGTH), readView())
-          }
+          onChangeText={(next) => {
+            const typed = next.slice(0, MAX_QUERY_LENGTH);
+            setThreadFindQuery(threadKey, typed, readView(typed.trim()));
+          }}
         />
         <IconButton
           compact

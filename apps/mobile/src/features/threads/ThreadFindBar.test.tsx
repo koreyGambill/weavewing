@@ -77,7 +77,12 @@ import {
   setThreadFindQuery,
   useThreadFindOpen,
 } from "./threadFind";
-import { THREAD_END_VIEW, THREAD_FIND_CLEARANCE } from "./threadFindPosition";
+import {
+  THREAD_END_VIEW,
+  THREAD_FIND_CLEARANCE,
+  threadFindRowOffset,
+  threadFindShares,
+} from "./threadFindPosition";
 import { ThreadFindBar } from "./ThreadFindBar";
 
 /** Counts one match for each of `entries` from where the request starts, as the server does. */
@@ -105,28 +110,38 @@ const environmentId = EnvironmentId.make("env");
 const threadId = ThreadId.make("chat");
 const thread = Array.from({ length: 30 }, (_, index) => `m${index}`);
 const ROW = 100;
+const texts = new Map<string, string>();
 let unmount = async () => {};
 
 /** Shows `rows` a hundred pixels each, with three of them on screen from `firstShown` on. */
-async function render(rows: ReadonlyArray<{ type: string; id: string }>, firstShown: string) {
+async function render(
+  rows: ReadonlyArray<{ type: string; id: string }>,
+  firstShown: string,
+  sizes?: { readonly tops: readonly number[]; readonly heights: readonly number[] },
+) {
+  const topOf = (row: number) => sizes?.tops[row] ?? row * ROW;
   const container = document.createElement("div");
   const root = createRoot(container);
-  const screen = { first: rows.findIndex(({ id }) => id === firstShown) };
+  const screen = {
+    first: rows.findIndex(({ id }) => id === firstShown),
+    scrolled: 0,
+    height: 3 * ROW,
+  };
   harness.scrollTo = (id) => {
     const row = rows.findIndex((entry) => entry.id === id);
     if (row !== -1) screen.first = row;
   };
   const list = {
-    anchorVisibleContent: () => ({ key: rows[screen.first]!.id, offset: 0 }),
+    anchorVisibleContent: () => ({ key: rows[screen.first]!.id, offset: screen.scrolled }),
     getState: () => ({
       data: rows,
-      scrollLength: 3 * ROW + THREAD_FIND_CLEARANCE,
+      scrollLength: screen.height + THREAD_FIND_CLEARANCE,
       indexByKey: (key: string) => rows.findIndex(({ id }) => id === key),
       // The bar covers what is above the first row.
       positionByKey: (key: string) =>
-        rows.findIndex(({ id }) => id === key) * ROW - THREAD_FIND_CLEARANCE,
-      positionAtIndex: (index: number) => index * ROW,
-      sizeAtIndex: () => ROW,
+        topOf(rows.findIndex(({ id }) => id === key)) - THREAD_FIND_CLEARANCE,
+      positionAtIndex: topOf,
+      sizeAtIndex: (index: number) => sizes?.heights[index] ?? ROW,
     }),
   };
   const show = (feed: readonly string[]) =>
@@ -136,7 +151,13 @@ async function render(rows: ReadonlyArray<{ type: string; id: string }>, firstSh
           <ThreadFindBar
             environmentId={environmentId}
             threadId={threadId}
-            feed={feed.map((id) => ({ type: "message", id })) as never}
+            feed={
+              feed.map((id) => ({
+                type: "message",
+                id,
+                message: { text: texts.get(id) ?? "" },
+              })) as never
+            }
             listRef={{ current: list as never }}
             top={0}
             coveredTop={0}
@@ -158,7 +179,16 @@ async function render(rows: ReadonlyArray<{ type: string; id: string }>, firstSh
       await vi.advanceTimersByTimeAsync(200);
     });
   };
-  return { container, press, scrollTo, show };
+  /** Puts the place `top` of the thread at the top of a screen `height` high. */
+  const place = async (top: number, height: number) => {
+    screen.scrolled = top - topOf(screen.first);
+    screen.height = height;
+    await act(async () => {
+      noteThreadFindScroll("env:chat");
+      await vi.advanceTimersByTimeAsync(200);
+    });
+  };
+  return { container, press, scrollTo, show, place };
 }
 
 const messages = thread.map((id) => ({ type: "message", id }));
@@ -171,6 +201,7 @@ afterEach(async () => {
   harness.answers.clear();
   harness.counting = false;
   harness.bumps = 0;
+  texts.clear();
 });
 
 it("counts from what is on screen while typing, and leaves the thread where it is", async () => {
@@ -314,6 +345,62 @@ it("goes on from the message a list search opened, without opening it twice", as
   expect(harness.jumps).toEqual([]);
   await press("Match below");
   expect(harness.jumps).toEqual(["m4"]);
+});
+
+it("counts and steps inside a message longer than the screen by where each match stands", async () => {
+  // Four lines of the message in twenty hold the word: about 60, 210, 310 and 460 of its 500 pixels.
+  const lines = Array.from({ length: 20 }, (_, line) =>
+    [2, 8, 12, 18].includes(line) ? "the release is out" : "nothing to see",
+  );
+  texts.set("long", lines.join("\n"));
+  const rows = ["before", "long", "after"].map((id) => ({ type: "message", id }));
+  const tops = [0, 100, 600];
+  const heights = [100, 500, 100];
+  harness.search = (({ start, offset = 0 }: Request) => {
+    const order = ["before", "long", "after"];
+    const from =
+      start === undefined || start.entryId === "before"
+        ? 0
+        : start.entryId === "long"
+          ? Math.min(start.occurrence, 4)
+          : 4;
+    const activeIndex = (((from + offset) % 5) + 5) % 5;
+    return {
+      totalMatches: 5,
+      activeIndex,
+      match:
+        activeIndex < 4
+          ? { entryId: "long", runId: null, occurrence: activeIndex }
+          : { entryId: order[2], runId: null, occurrence: 0 },
+      navigation: [
+        { entryId: "long", runId: null, startIndex: 0, count: 4 },
+        { entryId: "after", runId: null, startIndex: 4, count: 1 },
+      ],
+    };
+  }) as never;
+  const { container, press, show, place } = await render(rows, "long", { tops, heights });
+  await show(["before", "long", "after"]);
+  // The end of the message is on screen, with its last match and nothing of what follows.
+  await place(430, 150);
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  expect(container.textContent).toContain("3 above · 1 here · 1 below");
+  await press("Match above");
+  expect(harness.jumps).toEqual([]);
+  expect(container.textContent).toContain("3 above · 1 below");
+  await press("Match above");
+  expect(harness.jumps).toEqual(["long"]);
+  expect(container.textContent).toContain("2 above · 2 below");
+});
+
+it("places a match in a message by the lines the text wraps to", () => {
+  const long = `${"word ".repeat(27)}\n\nThe lantern was lit.`;
+  const [share] = threadFindShares(long, "Lantern");
+  expect(share).toBeGreaterThan(0.7);
+  expect(threadFindShares("[a lantern](https://example.com/lantern)", "lantern")).toHaveLength(1);
+  // A short message shows from its start, a long one from a little above the match.
+  expect(threadFindRowOffset(100, 0.5)).toBe(THREAD_FIND_CLEARANCE);
+  expect(threadFindRowOffset(2000, 0.5)).toBe(THREAD_FIND_CLEARANCE + 120 - 1000);
 });
 
 it("tells the rest of the chat once that its own search is open, not at each letter", async () => {

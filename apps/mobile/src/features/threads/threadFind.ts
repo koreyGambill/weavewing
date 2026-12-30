@@ -32,7 +32,7 @@ export interface ThreadFind {
   readonly queued: readonly ThreadFindStep[];
   /** The end the reader stepped against, with how often. */
   readonly end: { readonly side: "first" | "last"; readonly pushes: number } | null;
-  /** The message the thread already opens at, so the first answer does not go there again. */
+  /** The message the thread opens at. The reader came to read it, so the keyboard stays away. */
   readonly openedAt?: string | undefined;
 }
 
@@ -44,10 +44,17 @@ const newThreadFind = (threadKey: string): ThreadFind => ({
   end: null,
 });
 
+/** The message, plan or answer that holds the match the reader is at. */
+export interface ThreadFound {
+  readonly entryId: string;
+  /** How far down it the match about stands, from 0 to 1. */
+  readonly share: number;
+}
+
 const findAtom = Atom.make<ThreadFind | null>(null).pipe(Atom.keepAlive);
 const foundAtom = Atom.make<{
   readonly threadKey: string;
-  readonly entryId: string;
+  readonly found: ThreadFound;
 } | null>(null).pipe(Atom.keepAlive);
 
 export function openThreadFind(threadKey: string) {
@@ -99,6 +106,9 @@ export function goToThreadFindPlace(
   changeThreadFind(threadKey, (find) => ({ ...find, place, queued, end: null }));
 }
 
+const sameSpot = (a: ThreadFindView["end"], b: ThreadFindView["end"]) =>
+  a?.entryId === b?.entryId && a?.occurrence === b?.occurrence;
+
 /**
  * Counts from the screen again once the reader has scrolled away from the match they were at. One
  * still on its way there stays the one to go to.
@@ -108,11 +118,11 @@ export function followThreadFindView(threadKey: string, view: ThreadFindView) {
     const { place } = find;
     if (place.kind === "seek") return find;
     if (place.kind === "match") {
-      if (pendingThreadMessageJump(threadKey) !== null || view.isTouched(place.match.entryId))
+      if (pendingThreadMessageJump(threadKey) !== null || view.sideOf(place.match) === "here")
         return find;
       return { ...find, place: { kind: "view", view }, end: null };
     }
-    const end = place.view.endId === view.endId ? find.end : null;
+    const end = sameSpot(place.view.end, view.end) ? find.end : null;
     return { ...find, place: { kind: "view", view }, end };
   });
 }
@@ -139,8 +149,8 @@ export function subscribeThreadFindScrollRest(listener: (threadKey: string) => v
   };
 }
 
-export function markThreadFound(threadKey: string, entryId: string | null) {
-  appAtomRegistry.set(foundAtom, entryId === null ? null : { threadKey, entryId });
+export function markThreadFound(threadKey: string, found: ThreadFound | null) {
+  appAtomRegistry.set(foundAtom, found === null ? null : { threadKey, found });
 }
 
 export function useThreadFindState(threadKey: string): ThreadFind | null {
@@ -153,8 +163,7 @@ export function useThreadFindOpen(threadKey: string): boolean {
   return useAtomValue(findAtom, (find) => find?.threadKey === threadKey);
 }
 
-/** The message, plan or answer that holds the match the reader is at. */
-export function useThreadFoundEntryId(threadKey: string): string | null {
-  const found = useAtomValue(foundAtom);
-  return found?.threadKey === threadKey ? found.entryId : null;
+export function useThreadFound(threadKey: string): ThreadFound | null {
+  const marked = useAtomValue(foundAtom);
+  return marked?.threadKey === threadKey ? marked.found : null;
 }

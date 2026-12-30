@@ -309,8 +309,8 @@ import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-ope
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import { fileRoutePathSegments, isAbsolutePath } from "../files/filePath";
-import { noteThreadFindScroll, useThreadFoundEntryId } from "./threadFind";
-import { THREAD_FIND_CLEARANCE } from "./threadFindPosition";
+import { noteThreadFindScroll, useThreadFound } from "./threadFind";
+import { threadFindRowOffset } from "./threadFindPosition";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
@@ -3942,8 +3942,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the jump unfolds a run hiding the message and stops following the end, so
   // the committed list holds the target row with end maintenance off.
   const { jumpToEntryId } = props;
-  const foundId = useThreadFoundEntryId(feedThreadKey);
-  const foundEntryId = foundId === null ? null : jumpTargetEntryId(props.feed, foundId);
+  const found = useThreadFound(feedThreadKey);
+  const foundEntryId = found === null ? null : jumpTargetEntryId(props.feed, found.entryId);
   const jumpReady = !!jumpToEntryId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToEntryId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToEntryId }));
@@ -4039,21 +4039,28 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpIndex = jumpReady
     ? presentedFeed.findIndex((entry) => entry.id === jumpToEntryId)
     : null;
-  const landJump = useEffectEvent((index: number) => {
+  const landJump = useEffectEvent((index: number, cancelled: AbortSignal) => {
     const list = listRef.current;
     if (!list) return undefined;
-    const positioning =
-      index === -1
-        ? undefined
-        : list.scrollToIndex({
-            index,
-            animated: false,
-            // With a keyboard open a fifth of the way down can lie under the search bar.
-            ...(foundEntryId === null
-              ? { viewPosition: 0.2 }
-              : { viewPosition: 0, viewOffset: THREAD_FIND_CLEARANCE }),
-          });
-    return Promise.resolve(positioning).then(() => list);
+    if (index === -1) return Promise.resolve(list);
+    if (found === null || foundEntryId === null)
+      return Promise.resolve(
+        list.scrollToIndex({ index, animated: false, viewPosition: 0.2 }),
+      ).then(() => list);
+    // With a keyboard open a fifth of the way down can lie under the search bar.
+    const matchOffset = () => threadFindRowOffset(list.getState().sizeAtIndex(index), found.share);
+    const land = (viewOffset: number) =>
+      Promise.resolve(list.scrollToIndex({ index, animated: false, viewPosition: 0, viewOffset }));
+    const viewOffset = matchOffset();
+    // A row that was not drawn before has its real height only now.
+    return land(viewOffset)
+      .then(() => {
+        const measured = matchOffset();
+        return !cancelled.aborted && Math.abs(measured - viewOffset) > 1
+          ? land(measured)
+          : undefined;
+      })
+      .then(() => list);
   });
   const finishJump = useEffectEvent((list: LegendListRef) => {
     if (listRef.current === list) props.onJumpedToMessage?.();
@@ -4063,7 +4070,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   useEffect(() => {
     if (jumpIndex === null) return;
     const landing = new AbortController();
-    void landJump(jumpIndex)?.then((list) => {
+    void landJump(jumpIndex, landing.signal)?.then((list) => {
       if (!landing.signal.aborted) finishJump(list);
     });
     return () => landing.abort();
