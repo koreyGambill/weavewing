@@ -366,7 +366,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "20 bfc15b71",
     "compares the feed's profiles with each listener's",
   ],
-  "scheduledTasks/RunHistory.ts": ["31 a26a6eb3", "behind ScheduledTaskService and the costs"],
+  "scheduledTasks/RunHistory.ts": ["31 392296ed", "behind ScheduledTaskService and the costs"],
   "scheduledTasks/WakeState.ts": [
     "8 e24710ad",
     "what a wake waits for; its run compares the other thread's profile first",
