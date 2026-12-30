@@ -9,6 +9,8 @@ import {
   type GroupProjection,
   type ScopedProjectRef,
   type GroupCommand,
+  PROVIDER_DISPLAY_NAMES,
+  ProviderDriverKind,
 } from "@weave/contracts";
 import type { EnvironmentServerConfig } from "@weave/client-runtime/connection";
 import {
@@ -81,7 +83,15 @@ import {
   type OlderSettledScope,
 } from "@weave/client-runtime/state/threads";
 
-import { ChevronDownIcon, PlusIcon, RotateCwIcon, SettingsIcon, TargetIcon } from "lucide-react";
+import {
+  ArrowDownLeftIcon,
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  PlusIcon,
+  RotateCwIcon,
+  SettingsIcon,
+  TargetIcon,
+} from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -327,8 +337,28 @@ import {
   isSidebarComputerThreadShown,
   pruneSidebarComputerScope,
   resolveSidebarComputerScope,
-  toggleSidebarComputerScope,
 } from "./sidebar/sidebarComputerFilter.logic";
+import {
+  COMPUTER_LOCALITIES,
+  computerFilterValues,
+  filterChoicesOf,
+  filtersOf,
+  HiddenFilterValues,
+  NOTHING_HIDDEN,
+  OTHER_COMPUTERS,
+  passesFilter,
+  type SidebarFilterChoices,
+  type SidebarFilterKindId,
+  sidebarFilterMode,
+  type SidebarFilterMode,
+  StoredFilterIds,
+  storedFilterIds,
+  THIS_COMPUTER,
+  toggleFilterChoice,
+} from "./sidebar/sidebarFilters";
+import { SidebarFilterProvider } from "./sidebar/SidebarFilterContext";
+import { createSidebarRowPlace } from "./sidebar/sidebarRowPlace";
+import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { TooltipProvider } from "./ui/tooltip";
 import {
   composerDraftHasUserContent,
@@ -440,8 +470,22 @@ const SNOOZED_SHELF_EXPANDED_KEY = "weave:sidebar:snoozed-expanded";
 const GROUP_BY_COLLAPSED_KEY = "weave:sidebar:group-by-collapsed";
 const CollapsedGroupBySections = Schema.Array(Schema.String);
 const LABEL_FILTER_KEY = "weave:sidebar:label-filter";
+const PROVIDER_FILTER_KEY = "weave:sidebar:provider-filter";
+const HIDDEN_FILTER_KEY = "weave:sidebar:hidden-filter";
 const INITIATIVE_FILTER_KEY = "weave:sidebar:initiative-filter";
-const SidebarLabelFilter = Schema.NullOr(Schema.String);
+const SidebarProviderFilter = Schema.Array(Schema.String);
+const LOCALITY_VALUES = [
+  {
+    id: THIS_COMPUTER,
+    label: "This computer",
+    icon: <ArrowDownLeftIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />,
+  },
+  {
+    id: OTHER_COMPUTERS,
+    label: "Other computers",
+    icon: <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />,
+  },
+].map((value) => ({ ...value, section: "Where it runs" }));
 const AUTOMATION_THREAD_FILTER_KEY = "weave:sidebar:automation-threads";
 const REMOTE_SUBAGENT_FILTER_KEY = "weave:sidebar:remote-subagents";
 const EMPTY_DELEGATED_UNDER_PARENT: ReadonlySet<string> = new Set();
@@ -457,6 +501,11 @@ type SidebarOptimisticDrop = {
   readonly assignedKeys: ReadonlyMap<string, string>;
 };
 
+interface ValueFilter {
+  readonly only: readonly string[];
+  readonly hide: readonly string[];
+}
+
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -469,12 +518,16 @@ interface SidebarThreadPartitionInput {
   readonly clockKey: string;
   readonly automationFilter: SidebarAutomationThreadFilter;
   readonly remoteSubagentFilter: SidebarRemoteSubagentFilter;
-  readonly labelFilter: string | null;
-  /** The threads of the initiative chosen in the filter, or null for every thread. */
+  readonly labelFilter: ValueFilter;
+  readonly providerFilter: ValueFilter;
+  readonly providerOf: (thread: EnvironmentThreadShell) => string;
+  /** The threads of the initiatives chosen in the filter, or null for every thread. */
   readonly initiativeThreadKeys: ReadonlySet<string> | null;
   readonly routeRowThreadKey: string | null;
-  /** The servers chosen in the filter, or null for every server. */
+  /** The servers the filter lets through, or null for every server. */
   readonly environmentScope: ReadonlySet<string> | null;
+  /** The servers left out by name, which leaves out the open thread too. */
+  readonly hiddenEnvironmentIds: ReadonlySet<string>;
   readonly threadOrder: SidebarThreadOrder;
 }
 
@@ -793,7 +846,10 @@ function useSidebarThreads(input: {
   readonly routeRowThreadKey: string | null;
   readonly automationFilter: SidebarAutomationThreadFilter;
   readonly remoteSubagentFilter: SidebarRemoteSubagentFilter;
-  readonly labelFilter: string | null;
+  readonly labelFilter: ValueFilter;
+  readonly providerFilter: ValueFilter;
+  readonly providerOf: (thread: EnvironmentThreadShell) => string;
+  readonly hiddenEnvironmentIds: ReadonlySet<string>;
   readonly initiativeThreadKeys: ReadonlySet<string> | null;
   // Set when the list groups by project: the projects to section threads by, in order.
   readonly projectSections: readonly SidebarProjectSnapshot[] | null;
@@ -837,6 +893,9 @@ function useSidebarThreads(input: {
     automationFilter,
     remoteSubagentFilter,
     labelFilter,
+    providerFilter,
+    providerOf,
+    hiddenEnvironmentIds,
     initiativeThreadKeys,
     labelHeadings,
     sectionOf,
@@ -881,6 +940,9 @@ function useSidebarThreads(input: {
     automationFilter,
     remoteSubagentFilter,
     labelFilter,
+    providerFilter,
+    providerOf,
+    hiddenEnvironmentIds,
     initiativeThreadKeys,
     routeRowThreadKey,
     environmentScope,
@@ -1164,7 +1226,11 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   for (const thread of threads) {
     const isShown =
       isSidebarV2VisibleThread(thread, scopedProjectKeys, effectiveDelegatedUnderParent) &&
-      (input.labelFilter === null || thread.tags?.includes(input.labelFilter) === true) &&
+      passesFilter(input.labelFilter.only, input.labelFilter.hide, thread.tags ?? NO_IDS) &&
+      passesFilter(input.providerFilter.only, input.providerFilter.hide, [
+        input.providerOf(thread),
+      ]) &&
+      !input.hiddenEnvironmentIds.has(thread.environmentId) &&
       (input.initiativeThreadKeys === null ||
         input.initiativeThreadKeys.has(threadShellKey(thread))) &&
       isSidebarAutomationThreadShown(thread, input.automationFilter, input.routeRowThreadKey) &&
@@ -1449,7 +1515,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const collapsedArcIds = useClientSettings((settings) => settings.sidebarClosedArcs) ?? NO_IDS;
   const chosenArcs = useClientSettings((settings) => settings.sidebarArcHomes) ?? NO_ARC_HOMES;
   const [heldArcOrder, setHeldArcOrder] = useState<readonly string[] | null>(null);
-  const [labelFilter, setLabelFilter] = useLocalStorage(LABEL_FILTER_KEY, null, SidebarLabelFilter);
+  const [storedLabelFilter, setLabelFilter] = useLocalStorage(
+    LABEL_FILTER_KEY,
+    null,
+    StoredFilterIds,
+  );
+  const [providerFilter, setProviderFilter] = useLocalStorage(
+    PROVIDER_FILTER_KEY,
+    NO_IDS,
+    SidebarProviderFilter,
+  );
+  const [hiddenFilter, setHiddenFilter] = useLocalStorage(
+    HIDDEN_FILTER_KEY,
+    NOTHING_HIDDEN,
+    HiddenFilterValues,
+  );
   const [groupCreation, setGroupCreation] = useState<GroupCreationTarget | null>(null);
   const [labelEditorThread, setLabelEditorThread] = useState<ScopedThreadRef | null>(null);
   const byProject = groupBy === "project";
@@ -1564,14 +1644,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { environments: filterEnvironments } = useEnvironments();
   // The catalog, not its presentations, says whether a server still exists.
   const { ids: catalogEnvironmentIds, ready: environmentCatalogReady } = useCatalogEnvironmentIds();
-  const environmentScope = resolveSidebarComputerScope({
-    storedIds: persistedEnvironmentScopeIds,
-    knownIds: catalogEnvironmentIds,
-    ready: environmentCatalogReady,
-  });
+  const knowsThisComputer = window.desktopBridge !== undefined;
+  const knownComputerIds = knowsThisComputer
+    ? [...catalogEnvironmentIds, ...COMPUTER_LOCALITIES]
+    : catalogEnvironmentIds;
+  const computersIn = (storedIds: readonly string[]): readonly string[] => [
+    ...(resolveSidebarComputerScope({
+      storedIds,
+      knownIds: knownComputerIds,
+      ready: environmentCatalogReady,
+    }) ?? NO_IDS),
+  ];
+  const computerFilter = {
+    only: computersIn(persistedEnvironmentScopeIds),
+    hide: computersIn(hiddenFilter.computer),
+  };
   const prunedEnvironmentScopeIds = pruneSidebarComputerScope({
     storedIds: persistedEnvironmentScopeIds,
-    knownIds: catalogEnvironmentIds,
+    knownIds: knownComputerIds,
     ready: environmentCatalogReady,
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- servers leave the catalog from settings, sign-out and other windows, so the stored filter follows the catalog here
@@ -1597,6 +1687,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : isEnvironmentOnThisComputer(environment.entry.target, true),
     };
   });
+  const isComputerHidden = ({ environmentId, onThisComputer }: (typeof computerFilterServers)[0]) =>
+    !passesFilter(NO_IDS, computerFilter.hide, computerFilterValues(environmentId, onThisComputer));
+  const hiddenEnvironmentIds = new Set<string>(
+    computerFilterServers
+      .filter(isComputerHidden)
+      .map(({ environmentId }): string => environmentId),
+  );
+  const environmentScope: ReadonlySet<string> | null =
+    computerFilter.only.length + computerFilter.hide.length === 0
+      ? null
+      : new Set<string>([
+          // A server chosen before the server list has loaded.
+          ...computerFilter.only.filter((id) => !hiddenEnvironmentIds.has(id)),
+          ...computerFilterServers
+            .filter(({ environmentId, onThisComputer }) =>
+              passesFilter(
+                computerFilter.only,
+                computerFilter.hide,
+                computerFilterValues(environmentId, onThisComputer),
+              ),
+            )
+            .map(({ environmentId }): string => environmentId),
+        ]);
   const environmentLabelById = new Map(
     computerFilterServers.map((server) => [server.environmentId, server.label]),
   );
@@ -1654,6 +1767,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragLabelOffsetRef = useRef(0);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
   const shiftGuardRef = useRef<ReturnType<typeof createSidebarShiftGuard> | null>(null);
+  const [{ attachSpace, hold: holdRow, place: placeHeldRow }] = useState(createSidebarRowPlace);
   const [dragState, setDragState] = useState<{
     readonly activeKey: string;
     readonly activeSection: SidebarSection;
@@ -1685,16 +1799,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
   });
-  const setEnvironmentScopeIds = useStableCallback((ids: readonly string[]) => {
-    clearSelection();
-    setPersistedEnvironmentScopeIds(ids);
-    scrollSidebarToTop(sidebarContentRef.current);
-  });
-  // Starts from the servers still listed, so a removed server leaves the stored filter too.
-  const toggleEnvironmentScopeId = (id: string) =>
-    setEnvironmentScopeIds(
-      toggleSidebarComputerScope(environmentScope === null ? [] : [...environmentScope], id),
-    );
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
@@ -1723,17 +1827,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
-  const chosenScopeProjectKeys =
-    chosenProjectGroups.length === 0
-      ? null
-      : new Set(
-          chosenProjectGroups.flatMap((project) =>
-            project.memberProjectRefs.map(
-              (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
-            ),
-          ),
-        );
   const threads = useQuietThreadShells();
+  const hiddenProjectGroups = projectGroups.filter(({ projectKey }) =>
+    resolveSidebarProjectScopeKeys({
+      groups: projectGroups,
+      keys: hiddenFilter.project,
+      settings: projectGroupingSettings,
+      canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
+    }).includes(projectKey),
+  );
+  const refKeysOf = (groups: readonly SidebarProjectSnapshot[]) =>
+    groups.flatMap((project) =>
+      project.memberProjectRefs.map(
+        ({ environmentId, projectId }) => `${environmentId}:${projectId}`,
+      ),
+    );
+  const chosenScopeProjectKeys = (() => {
+    if (chosenProjectGroups.length + hiddenProjectGroups.length === 0) return null;
+    const keys = new Set(
+      chosenProjectGroups.length > 0
+        ? refKeysOf(chosenProjectGroups)
+        : [
+            ...refKeysOf(projectGroups),
+            ...threads.map(({ environmentId, projectId }) => `${environmentId}:${projectId}`),
+          ],
+    );
+    for (const key of refKeysOf(hiddenProjectGroups)) keys.delete(key);
+    return keys;
+  })();
   const labels = sidebarThreadLabels(threads);
   useKeepThreadLabelColors(labels);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
@@ -1774,14 +1895,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ),
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
-  const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
+  const hiddenProjects = revealWidensScope
+    ? NO_IDS
+    : hiddenProjectGroups.map(({ projectKey }) => projectKey);
+  const projectScopeKey =
+    projectScopeKeys.length + hiddenProjects.length === 0
+      ? null
+      : [...projectScopeKeys, "", ...hiddenProjects].join("\n");
   const chosenProjects = [...projectScopeKeys, ...missingProjectKeys];
-  const toggleProjectScopeKey = (key: string) =>
-    setProjectScopeKeys(
-      chosenProjects.includes(key)
-        ? chosenProjects.filter((candidate) => candidate !== key)
-        : [...chosenProjects, key],
-    );
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
@@ -1791,6 +1912,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!revealWidensScope) return;
     clearSelection();
     setPersistedProjectScopeKeys([]);
+    setHiddenFilter((current) => ({ ...current, project: [] }));
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The storage setter is a new function on each render and always writes the same item.
   }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRowThreadKey, routeKeyInPlace);
   const holdsOpenThread = (threads: readonly EnvironmentThreadShell[]) =>
@@ -1815,16 +1938,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return environmentLabelById.get(thread.environmentId) ?? null;
   };
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const threadSearch = useThreadSearch(
     environmentScope === null
       ? connectedEnvironmentIds
       : connectedEnvironmentIds.filter((id) => environmentScope.has(id)),
     threadSearchQuery,
-    scopedProjectGroups.length === 0
+    scopedProjectKeys === null
       ? {}
-      : { projectIds: scopedProjectRefs.map((projectRef) => projectRef.projectId) },
+      : {
+          projectIds: olderSettledScopes(connectedEnvironmentIds, scopedProjectKeys).flatMap(
+            ({ projectIds }) => projectIds ?? [],
+          ),
+        },
   );
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const visibleDraftSessionCount = useComposerDraftStore((store) => {
@@ -1895,52 +2021,114 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [storedInitiativeFilter, setInitiativeFilter] = useLocalStorage(
     INITIATIVE_FILTER_KEY,
     null,
-    SidebarLabelFilter,
+    StoredFilterIds,
   );
+  const storedArcIds = storedFilterIds(storedInitiativeFilter);
   const filterableInitiatives = initiativesEnabled
     ? groupRecords
         .filter((group) => group.kind === "initiative" && group.status !== "done")
         .toSorted((left, right) => left.order - right.order)
     : [];
-  const initiativeFilter =
-    filterableInitiatives.find((group) => group.id === storedInitiativeFilter) ?? null;
+  const chosenArcIds = storedArcIds.filter((id) =>
+    filterableInitiatives.some((group) => group.id === id),
+  );
+  const missingArcIds =
+    initiativesEnabled && serverGroups.projections.size > 0
+      ? storedArcIds.filter((id) => !chosenArcIds.includes(id))
+      : NO_IDS;
+  const filterChoices: SidebarFilterChoices = {
+    only: {
+      project: chosenProjects,
+      computer: computerFilter.only,
+      provider: providerFilter,
+      label: storedFilterIds(storedLabelFilter),
+      arc: [...chosenArcIds, ...missingArcIds],
+    },
+    hide: {
+      project: hiddenProjects,
+      computer: computerFilter.hide,
+      provider: hiddenFilter.provider,
+      label: hiddenFilter.label,
+      arc: NO_IDS,
+    },
+  };
   const isFilteredBeyondProjects =
-    environmentScope !== null ||
     automationFilter !== "show" ||
     remoteSubagentFilter !== "hide" ||
-    labelFilter !== null ||
-    initiativeFilter !== null;
-  const missingArcId =
-    initiativesEnabled && initiativeFilter === null && serverGroups.projections.size > 0
-      ? storedInitiativeFilter
-      : null;
+    chosenArcIds.length > 0 ||
+    hiddenProjects.length > 0 ||
+    [filterChoices.only, filterChoices.hide].some(
+      ({ computer, provider, label }) => computer.length + provider.length + label.length > 0,
+    );
   const isFiltered =
     scopedProjectGroups.length > 0 ||
     isFilteredBeyondProjects ||
     missingProjectKeys.length > 0 ||
-    missingArcId !== null;
-  const filters: SidebarFilters = {
-    projects: chosenProjects,
-    computers: persistedEnvironmentScopeIds,
+    missingArcIds.length > 0;
+  const filters = filtersOf(filterChoices, {
     automation: automationFilter,
     remoteSubagents: remoteSubagentFilter,
-    label: labelFilter,
-    arc: storedInitiativeFilter,
+  });
+  const applyFilterChoices = ({ only, hide }: SidebarFilterChoices) => {
+    clearSelection();
+    setPersistedProjectScopeKeys(only.project);
+    setPersistedEnvironmentScopeIds(only.computer);
+    setProviderFilter(only.provider);
+    setLabelFilter(only.label);
+    setInitiativeFilter(only.arc);
+    const { project, computer, provider, label } = hide;
+    setHiddenFilter({ project, computer, provider, label });
   };
   const applyFilters = (next: SidebarFilters) => {
-    setProjectScopeKeys(next.projects);
-    setEnvironmentScopeIds(next.computers);
+    applyFilterChoices(filterChoicesOf(next));
     setAutomationFilter(next.automation);
     setRemoteSubagentFilter(next.remoteSubagents);
-    setLabelFilter(next.label);
-    setInitiativeFilter(next.arc);
+    scrollSidebarToTop(sidebarContentRef.current);
+  };
+  const toggleSidebarFilter = useStableCallback(
+    (kind: SidebarFilterKindId, id: string, mode: SidebarFilterMode, from?: Element | null) => {
+      const held = holdRow(from ?? null);
+      applyFilterChoices(toggleFilterChoice(filterChoices, kind, id, mode));
+      if (!held) scrollSidebarToTop(sidebarContentRef.current);
+    },
+  );
+  const providerOf = (thread: EnvironmentThreadShell): string => {
+    const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+    return (
+      providerEntriesByEnvironment.get(thread.environmentId)?.get(instanceId)?.driverKind ??
+      instanceId
+    );
   };
   const clearFilters = () => {
     applyFilters(NO_SIDEBAR_FILTERS);
     leaveSavedSidebarFilter();
   };
+  const providerIds = new Set([
+    ...threads.map(providerOf),
+    ...filterChoices.only.provider,
+    ...filterChoices.hide.provider,
+  ]);
+  const providerValues = [...providerIds]
+    .map((id) => {
+      const driverKind = ProviderDriverKind.make(id);
+      const label = PROVIDER_DISPLAY_NAMES[driverKind] ?? id;
+      return {
+        id,
+        label,
+        icon: (
+          <ProviderInstanceIcon
+            driverKind={driverKind}
+            displayName={label}
+            className="size-3.5"
+            iconClassName="size-3.5"
+          />
+        ),
+      };
+    })
+    .toSorted((a, b) => a.label.localeCompare(b.label));
   const filterKinds: SidebarFilterKind[] = [
     {
+      id: "project",
       label: "Projects",
       needsChoice: true,
       values: [
@@ -2001,8 +2189,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (pins) toggleProjectGroupPin(project);
         else openProjectSettings(project);
       },
-      chosen: chosenProjects,
-      onToggle: toggleProjectScopeKey,
       readValues: () => {
         const keys = new Map(
           scopeGroups.flatMap((group) =>
@@ -2016,41 +2202,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       },
     },
     {
+      id: "computer",
       label: "Computers",
       needsChoice: true,
-      values: groupSidebarComputers(computerFilterServers).flatMap(({ computer, servers }) =>
-        servers.map((server) => {
-          const accent = resolveEnvironmentAccent(environmentAccents, server.environmentId);
-          const locality = sidebarComputerLocalityLabel(server.onThisComputer);
-          return {
-            id: server.environmentId,
-            label: server.label,
-            section: computer ?? "Other servers",
-            description: locality,
-            icon: (
-              <>
-                <EnvironmentMachineIcon
-                  aria-hidden
-                  kind={environmentMachineById.get(server.environmentId) ?? "server"}
-                  className="size-3.5 shrink-0"
+      values: [
+        ...(knowsThisComputer && computerFilterServers.length > 1 ? LOCALITY_VALUES : []),
+        ...groupSidebarComputers(computerFilterServers).flatMap(({ computer, servers }) =>
+          servers.map((server) => {
+            const accent = resolveEnvironmentAccent(environmentAccents, server.environmentId);
+            const locality = sidebarComputerLocalityLabel(server.onThisComputer);
+            return {
+              id: server.environmentId,
+              label: server.label,
+              section: computer ?? "Other servers",
+              description: locality,
+              icon: (
+                <>
+                  <EnvironmentMachineIcon
+                    aria-hidden
+                    kind={environmentMachineById.get(server.environmentId) ?? "server"}
+                    className="size-3.5 shrink-0"
+                  />
+                  {accent ? <EnvironmentAccentDot accent={accent} /> : null}
+                </>
+              ),
+              detail: (
+                <SidebarComputerLocalityIcon
+                  onThisComputer={server.onThisComputer}
+                  label={locality}
                 />
-                {accent ? <EnvironmentAccentDot accent={accent} /> : null}
-              </>
-            ),
-            detail: (
-              <SidebarComputerLocalityIcon
-                onThisComputer={server.onThisComputer}
-                label={locality}
-              />
-            ),
-          };
-        }),
-      ),
-      chosen: environmentScope === null ? [] : [...environmentScope],
-      onToggle: toggleEnvironmentScopeId,
+              ),
+            };
+          }),
+        ),
+      ],
       readValues: () => (thread) => [thread.environmentId],
     },
     {
+      id: "provider",
+      label: "Providers",
+      needsChoice: true,
+      values: providerValues,
+      readValues: () => (thread) => [providerOf(thread)],
+    },
+    {
+      id: "arc",
       label: "Arcs",
       values: [
         ...filterableInitiatives.map(({ id, name }) => ({
@@ -2058,17 +2254,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           label: name,
           icon: <TargetIcon aria-hidden className="size-3.5 shrink-0" />,
         })),
-        ...(missingArcId === null
-          ? []
-          : [
-              {
-                id: missingArcId,
-                label: unavailable(groupRecordsById.get(missingArcId)?.name, "arc"),
-              },
-            ]),
+        ...missingArcIds.map((id) => ({
+          id,
+          label: unavailable(groupRecordsById.get(id)?.name, "arc"),
+        })),
       ],
-      chosen: [initiativeFilter?.id ?? missingArcId].filter((id) => id !== null),
-      onToggle: (id) => setInitiativeFilter(storedInitiativeFilter === id ? null : id),
       readValues: () => {
         const ids = new Map(
           [...serverGroups.projections.values()].flatMap((projection) =>
@@ -2081,23 +2271,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       },
     },
     {
+      id: "label",
       label: "Labels",
-      values: (labelFilter === null || labels.includes(labelFilter)
-        ? labels
-        : [labelFilter, ...labels]
-      ).map((label) => ({ id: label, label, icon: <ThreadLabelDot label={label} /> })),
-      chosen: labelFilter === null ? [] : [labelFilter],
-      onToggle: (label) => setLabelFilter(labelFilter === label ? null : label),
+      values: [
+        ...[...filterChoices.only.label, ...filterChoices.hide.label].filter(
+          (label) => !labels.includes(label),
+        ),
+        ...labels,
+      ].map((label) => ({ id: label, label, icon: <ThreadLabelDot label={label} /> })),
       readValues: () => (thread) => thread.tags ?? NO_IDS,
     },
   ];
   const initiativeFilterThreadKeys =
-    initiativeFilter === null
+    chosenArcIds.length === 0
       ? null
       : new Set(
           [...serverGroups.projections.values()].flatMap((projection) =>
             [...initiativesByThread(projection)].flatMap(([key, list]) =>
-              list.includes(initiativeFilter) ? [key] : [],
+              list.some(({ id }) => chosenArcIds.includes(id)) ? [key] : [],
             ),
           ),
         );
@@ -2194,15 +2385,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : 0;
   const filterLabel = [
     "Filter threads",
-    ...filterKinds.flatMap(({ label, values, chosen }) =>
-      chosen.length === 0
-        ? []
-        : [
-            `${label.toLowerCase()}: ${values
-              .filter(({ id }) => chosen.includes(id))
-              .map((value) => value.label)
-              .join(", ")}`,
-          ],
+    ...filterKinds.flatMap(({ id: kind, label, values }) =>
+      (["only", "hide"] as const).flatMap((mode) => {
+        const on = values.filter(({ id }) => filterChoices[mode][kind].includes(id));
+        const names = on.map((value) => value.label).join(", ");
+        return names === ""
+          ? []
+          : [`${mode === "hide" ? "without " : ""}${label.toLowerCase()}: ${names}`];
+      }),
     ),
     ...(automationFilter === "show" ? [] : [`automations: ${automationFilter}`]),
     ...(remoteSubagentFilter === "hide" ? [] : [`remote agents: ${remoteSubagentFilter}`]),
@@ -2276,7 +2466,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowThreadKey,
     automationFilter,
     remoteSubagentFilter,
-    labelFilter,
+    labelFilter: { only: filterChoices.only.label, hide: filterChoices.hide.label },
+    providerFilter: { only: filterChoices.only.provider, hide: filterChoices.hide.provider },
+    providerOf,
+    hiddenEnvironmentIds,
     initiativeThreadKeys: initiativeFilterThreadKeys,
     labelHeadings: groupBy === "label" ? (list.labelHeadings ?? NO_IDS) : null,
     environmentScope,
@@ -2284,7 +2477,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectSections: byProject
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a section for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+          [...scopeGroups, ...projectGroups.filter((project) => project.archived)].filter(
+            ({ projectKey }) => !hiddenProjects.includes(projectKey),
+          )
         : scopedProjectGroups
       : null,
     keepEmptyProjects: (group) =>
@@ -3363,7 +3558,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             openArc(arc);
             return;
           case "only":
-            setInitiativeFilter(arc.id);
+            setInitiativeFilter([arc.id]);
             return;
           case "up":
             placeEntries([arc.id], folderId, { id: siblings[index - 1]!, side: "before" });
@@ -4096,6 +4291,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
   ].join("\0");
+  const filterSignature = JSON.stringify(filterChoices);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- puts the row whose symbol was pressed back under the pointer before paint, once the filtered rows are drawn
+  useLayoutEffect(() => {
+    if (placeHeldRow(threadListRef.current)) listMotionRef.current?.update(false);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Other filters mean other rows around the held one.
+  }, [filterSignature, placeHeldRow, threadListRef]);
   const listMotionAnimate =
     dragState === null && sidebarListItems.length + visibleDraftSessionCount > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
@@ -4893,6 +5094,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "filter-by-project":
             if (threadProjectGroup) {
+              setHiddenFilter((current) => ({
+                ...current,
+                project: hiddenProjects.filter((key) => key !== threadProjectGroup.projectKey),
+              }));
               setProjectScopeKeys(
                 projectScopeKeys.includes(threadProjectGroup.projectKey)
                   ? []
@@ -5182,7 +5387,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadShortcutLabel = shortcutLabelForCommand(keybindings, "chat.new");
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   const defaultPlace = useDefaultPlace();
-  return (
+  const sidebar = (
     <>
       {groupCreation ? (
         <GroupNameDialog target={groupCreation} onClose={() => setGroupCreation(null)} />
@@ -5230,6 +5435,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onFilters={applyFilters}
                   onClear={clearFilters}
                   kinds={filterKinds}
+                  choices={filterChoices}
+                  onToggle={toggleSidebarFilter}
                   threads={threads}
                   count={{
                     shown: pinnedThreads.length + activeThreads.length + snoozedThreads.length,
@@ -5279,15 +5486,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onMore={() => setOpenPanel("filters")}
               focusRef={filterTriggerRef}
               filters={[
-                ...filterKinds.flatMap(({ label, values, chosen, onToggle }) =>
-                  values
-                    .filter(({ id }) => chosen.includes(id))
-                    .map((value) => ({
-                      kind: label.slice(0, -1),
-                      name: value.label,
-                      icon: value.icon,
-                      onClear: () => onToggle(value.id),
-                    })),
+                ...filterKinds.flatMap(({ id: kind, label, values }) =>
+                  values.flatMap((value) => {
+                    const mode = sidebarFilterMode(filterChoices, kind, value.id);
+                    return mode === null
+                      ? []
+                      : [
+                          {
+                            kind: label.slice(0, -1),
+                            name: value.label,
+                            icon: value.icon,
+                            isHidden: mode === "hide",
+                            onClear: () => toggleSidebarFilter(kind, value.id, mode),
+                          },
+                        ];
+                  }),
                 ),
                 automationFilter === "show"
                   ? null
@@ -5344,6 +5557,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             openThreadListContextMenu({ x: event.clientX, y: event.clientY });
           }}
         >
+          <div
+            aria-hidden
+            ref={attachSpace}
+            className="h-0 shrink-0 transition-[height] duration-200 ease-out motion-reduce:transition-none"
+          />
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <TooltipProvider
@@ -6126,5 +6344,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarGroup>
       </SidebarContent>
     </>
+  );
+  return (
+    <SidebarFilterProvider choices={filterChoices} toggleSidebarFilter={toggleSidebarFilter}>
+      {sidebar}
+    </SidebarFilterProvider>
   );
 }

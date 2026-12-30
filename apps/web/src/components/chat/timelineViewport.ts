@@ -11,6 +11,7 @@ import {
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
 import type { PageScrollKey } from "./pageScrollController";
 import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
+import { pageWheelGesture } from "./wheelGesture";
 
 /**
  * Which thread the mounted timeline list opened on. LegendList's
@@ -63,8 +64,8 @@ export interface TimelineViewport {
   /** Drops input and rebases scroll measurement across thread and layout changes. */
   readonly resetUserScrollIntent: () => void;
   /**
-   * Another thread shows. A wheel or touch gesture that began before the reader could see it, such
-   * as trackpad momentum, was not meant for it and stays unheard until its first shown frame. That
+   * Another thread shows. A wheel gesture that began before it, such as trackpad momentum, was not
+   * meant for it and does not move it. Other input stays unheard until its first shown frame. That
    * is the first with a row, or, where none is expected, the first with whatever else it holds.
    */
   readonly awaitFirstView: (thread: string, expectsRows: boolean) => void;
@@ -91,6 +92,8 @@ const SCROLLBAR_HIT_PX = 16;
 const SCROLLBAR_IDLE_MS = 160;
 // A thread in a hidden pane never shows. Past this it hears everything again.
 const FIRST_VIEW_MAX_FRAMES = 120;
+// With no wheel event for this long, a gesture from before the thread is over, also on a busy page.
+const OLD_GESTURE_IDLE_MS = 500;
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
@@ -182,9 +185,35 @@ export function attachTimelineViewport(
     frameReports.add(report);
     viewFrame = requestAnimationFrame(awaitFrame);
   };
+  let shownFrom = Number.NEGATIVE_INFINITY;
+  let oldGestureTimer: number | undefined;
+  const isOldGesture = () => pageWheelGesture.began() < shownFrom;
+  // Not passive, which slows scrolling, so it stays only while such a gesture may still go on.
+  const holdOldGesture = (event: WheelEvent) => {
+    if (event.ctrlKey) return;
+    if (!isOldGesture()) {
+      stopHoldingOldGesture();
+      return;
+    }
+    if (event.cancelable) event.preventDefault();
+    expectOldGesture();
+  };
+  const stopHoldingOldGesture = () => {
+    window.clearTimeout(oldGestureTimer);
+    scrollNode.removeEventListener("wheel", holdOldGesture, true);
+  };
+  const expectOldGesture = () => {
+    window.clearTimeout(oldGestureTimer);
+    oldGestureTimer = window.setTimeout(stopHoldingOldGesture, OLD_GESTURE_IDLE_MS);
+  };
   const awaitFirstView = (thread: string, expectsRows: boolean) => {
     if (thread === awaitedThread) return;
     awaitedThread = thread;
+    shownFrom = performance.now();
+    if (shownFrom - pageWheelGesture.lastAt() < OLD_GESTURE_IDLE_MS) {
+      scrollNode.addEventListener("wheel", holdOldGesture, { capture: true, passive: false });
+      expectOldGesture();
+    }
     framesAwaited = 0;
     inputCountsFrom = Number.POSITIVE_INFINITY;
     stopAwaitingView();
@@ -209,7 +238,7 @@ export function attachTimelineViewport(
   const beganBeforeFirstView = (event: Event) =>
     !hasBeenSeen() || event.timeStamp < inputCountsFrom;
   const handleWheel = (event: WheelEvent) => {
-    if (beganBeforeFirstView(event)) return;
+    if (beganBeforeFirstView(event) || isOldGesture()) return;
     if (event.ctrlKey || !isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event))
       return;
     const direction = event.deltaY < 0 ? "up" : "down";
@@ -385,6 +414,7 @@ export function attachTimelineViewport(
     },
     dispose: () => {
       stopAwaitingView();
+      stopHoldingOldGesture();
       window.removeEventListener("message", handleFrameResize, true);
       window.removeEventListener("pointerup", handlePointerEnd, true);
       window.removeEventListener("pointercancel", handlePointerEnd, true);

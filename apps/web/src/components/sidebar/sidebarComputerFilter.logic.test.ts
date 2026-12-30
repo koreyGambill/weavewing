@@ -4,7 +4,6 @@ import {
   isSidebarComputerThreadShown,
   pruneSidebarComputerScope,
   resolveSidebarComputerScope,
-  toggleSidebarComputerScope,
 } from "./sidebarComputerFilter.logic";
 
 const server = (environmentId: string, computer: string | null) => ({
@@ -70,13 +69,6 @@ describe("isSidebarComputerThreadShown", () => {
 
   it("shows every thread without a choice", () => {
     expect(isSidebarComputerThreadShown(onB, null, null)).toBe(true);
-  });
-});
-
-describe("toggleSidebarComputerScope", () => {
-  it("adds and removes a server", () => {
-    expect(toggleSidebarComputerScope(["a"], "b")).toEqual(["a", "b"]);
-    expect(toggleSidebarComputerScope(["a", "b"], "a")).toEqual(["b"]);
   });
 });
 
