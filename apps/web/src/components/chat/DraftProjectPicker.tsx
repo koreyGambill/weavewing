@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import { OutgoingConversationCheck } from "../../threadHandoff";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
@@ -708,7 +709,9 @@ export function DraftProjectPicker({
                     >
                       {formatRelativeTimeLabel(new Date(item.activity).toISOString())}
                     </TooltipTrigger>
-                    <TooltipPopup>{new Date(item.activity).toLocaleString()}</TooltipPopup>
+                    <TooltipPopup>
+                      <ExactTime at={item.activity} />
+                    </TooltipPopup>
                   </Tooltip>
                 ) : null}
                 {projectRow ? (

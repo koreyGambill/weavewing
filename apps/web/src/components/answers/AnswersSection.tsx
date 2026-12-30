@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { RegistryContext } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
@@ -299,7 +300,9 @@ function AnswerListRow({
           >
             {formatElapsedDurationLabel(timestamp, minuteTickMs(nowMinute))}
           </TooltipTrigger>
-          <TooltipPopup side="top">{new Date(timestamp).toLocaleString()}</TooltipPopup>
+          <TooltipPopup side="top">
+            <ExactTime at={timestamp} />
+          </TooltipPopup>
         </Tooltip>
       </button>
       {expanded ? (

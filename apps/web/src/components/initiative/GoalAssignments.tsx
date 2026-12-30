@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import {
   systemActorLabel,
   type EnvironmentId,
@@ -114,7 +115,9 @@ function AssignmentRow({
                     <RelativeTime timestamp={at} />
                   )}
                 </TooltipTrigger>
-                <TooltipPopup>{`${live ? "Started" : "At"} ${new Date(at).toLocaleString()}`}</TooltipPopup>
+                <TooltipPopup>
+                  {live ? "Started" : "At"} <ExactTime at={at} />
+                </TooltipPopup>
               </Tooltip>
             </>
           )}

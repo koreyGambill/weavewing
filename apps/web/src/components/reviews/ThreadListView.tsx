@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import { personalTodos } from "@weave/shared/personalTodos";
 import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
@@ -596,9 +597,8 @@ function TodoRow({
             }}
           />
           <p className="text-3xs text-muted-foreground">
-            {item.doneAt ? "Completed" : "Added"}{" "}
-            {new Date(item.doneAt ?? item.createdAt).toLocaleString()} · Tab indents, Shift+Tab
-            outdents
+            {item.doneAt ? "Completed" : "Added"} <ExactTime at={item.doneAt ?? item.createdAt} /> ·
+            Tab indents, Shift+Tab outdents
           </p>
         </div>
       ) : null}
@@ -764,7 +764,9 @@ function ItemTimestamp({ item }: { item: ListItem }) {
       >
         {formatElapsedDurationLabel(timestamp, minuteTickMs(nowMinute))}
       </TooltipTrigger>
-      <TooltipPopup>{new Date(timestamp).toLocaleString()}</TooltipPopup>
+      <TooltipPopup>
+        <ExactTime at={timestamp} />
+      </TooltipPopup>
     </Tooltip>
   );
 }

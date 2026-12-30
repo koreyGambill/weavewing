@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import { Tabs } from "@base-ui/react/tabs";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
@@ -1507,7 +1508,9 @@ function WaitedFor({ since, verb }: { readonly since: string; readonly verb: str
       >
         {verb} {label}
       </TooltipTrigger>
-      <TooltipPopup>{new Date(since).toLocaleString()}</TooltipPopup>
+      <TooltipPopup>
+        <ExactTime at={since} />
+      </TooltipPopup>
     </Tooltip>
   );
 }
