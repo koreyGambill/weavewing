@@ -720,6 +720,27 @@ const make = Effect.gen(function* () {
       if (times.every((at) => at <= now - HOUR_MS)) postTimes.delete(other);
   });
 
+  /** Reserves a post, or refuses it and says when the next one fits. */
+  const reservePostOrRefuse = (
+    key: string,
+    postsPerHour: number,
+    refusal: Pick<ChannelError, "reason" | "channel">,
+  ) =>
+    reservePost(key, postsPerHour).pipe(
+      Effect.catchTags({
+        NotificationRateLimitedError: ({ retryAt }) =>
+          Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            Effect.fail(
+              new ChannelError({
+                ...refusal,
+                postsPerHour,
+                retryInMinutes: Math.max(1, Math.ceil((Date.parse(retryAt) - now) / 60_000)),
+              }),
+            ),
+          ),
+      }),
+    );
+
   /** Whether the feed's hour has room to call the user once more. Beyond it, news is kept quietly. */
   const mayRing = Effect.fnUntraced(function* (channelId: string) {
     const [channel] = yield* sql<{ posts_per_hour: number }>`
@@ -1104,16 +1125,10 @@ const make = Effect.gen(function* () {
             workerWorks: worker !== null && worker !== threadId && (yield* works(worker)),
           });
           if (refusal !== null) return yield* new ChannelError({ reason: refusal });
-          yield* reservePost(`incident:${open.id}`, INCIDENT_UPDATES_PER_HOUR).pipe(
-            Effect.mapError(
-              () =>
-                new ChannelError({
-                  reason: "rate-limited",
-                  channel: "This alert",
-                  postsPerHour: INCIDENT_UPDATES_PER_HOUR,
-                }),
-            ),
-          );
+          yield* reservePostOrRefuse(`incident:${open.id}`, INCIDENT_UPDATES_PER_HOUR, {
+            reason: "rate-limited",
+            channel: "This alert",
+          });
           const news = {
             title: input.title,
             summary: input.body,
@@ -1847,15 +1862,9 @@ const make = Effect.gen(function* () {
           }
           // Counted once the post is valid, so a refused one does not use up the grant's hour.
           if (feedGrant !== undefined) {
-            yield* reservePost(`grant:${feedGrant.key}`, FEED_GRANT_POSTS_PER_HOUR).pipe(
-              Effect.mapError(
-                () =>
-                  new ChannelError({
-                    reason: "poster-rate-limited",
-                    postsPerHour: FEED_GRANT_POSTS_PER_HOUR,
-                  }),
-              ),
-            );
+            yield* reservePostOrRefuse(`grant:${feedGrant.key}`, FEED_GRANT_POSTS_PER_HOUR, {
+              reason: "poster-rate-limited",
+            });
           }
           // A feed folds a sender's linked report into its latest one for that link when nothing
           // about it changed, so a report that flips state and back still posts each change.
@@ -1922,16 +1931,10 @@ const make = Effect.gen(function* () {
             return yield* new ChannelError({ reason: "unacknowledged-limit" });
           }
           const limit = existing?.posts_per_hour ?? FEED_POSTS_PER_HOUR;
-          yield* reservePost(existing?.id ?? channelId, limit).pipe(
-            Effect.mapError(
-              () =>
-                new ChannelError({
-                  reason: "rate-limited",
-                  channel: existing?.name ?? newChannelName,
-                  postsPerHour: limit,
-                }),
-            ),
-          );
+          yield* reservePostOrRefuse(existing?.id ?? channelId, limit, {
+            reason: "rate-limited",
+            channel: existing?.name ?? newChannelName,
+          });
           const displaced = yield* displace(victim ?? undefined, now);
           if (existing === undefined) {
             yield* sql`INSERT INTO channels (id, slug, name, unread_dot, posts_per_hour)
@@ -2124,16 +2127,10 @@ const make = Effect.gen(function* () {
         yield* sql`UPDATE notifications SET taken_json = ${passed} WHERE id = ${row.id}`;
       }
       if (input.body !== undefined) {
-        yield* reservePost(channel.id, channel.posts_per_hour).pipe(
-          Effect.mapError(
-            () =>
-              new ChannelError({
-                reason: "rate-limited",
-                channel: channel.name,
-                postsPerHour: channel.posts_per_hour,
-              }),
-          ),
-        );
+        yield* reservePostOrRefuse(channel.id, channel.posts_per_hour, {
+          reason: "rate-limited",
+          channel: channel.name,
+        });
         const news = yield* addReply(
           channel.id,
           row.id,
