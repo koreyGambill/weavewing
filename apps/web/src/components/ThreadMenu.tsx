@@ -105,9 +105,9 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   undo: UndoIcon,
 };
 
-function ItemIcon({ name }: { name: string | undefined }) {
+function ItemIcon({ name, className }: { name: string | undefined; className?: string }) {
   const Icon = name === undefined ? undefined : ICONS[name];
-  return Icon ? <Icon aria-hidden /> : null;
+  return Icon ? <Icon aria-hidden className={className} /> : null;
 }
 
 export interface ThreadMenuChoice<T extends string> {
@@ -227,7 +227,7 @@ function ThreadMenu({ menu }: { menu: OpenMenu }) {
             role="group"
             aria-label="Common actions"
             data-thread-menu-row
-            className="flex items-center gap-0.5 px-0.5 py-0.5"
+            className="flex items-center justify-between px-0.5 py-0.5"
           >
             {symbols.map((item) => (
               <SymbolItem key={item.id} item={item} choose={choose} />
@@ -296,21 +296,15 @@ function SymbolItem({ item, choose }: { item: ThreadMenuItem; choose: Choose }) 
       </MenuSub>
     );
   const button = (
-    <MenuItem
-      variant="icon"
-      data-destructive={item.destructive || undefined}
-      onClick={(event) => choose(item, event)}
-      {...naming}
-    >
-      <ItemIcon name={item.icon} />
+    <MenuItem variant="icon" onClick={(event) => choose(item, event)} {...naming}>
+      <ItemIcon
+        name={item.icon}
+        {...(item.destructive ? { className: "text-destructive-foreground" } : {})}
+      />
     </MenuItem>
   );
   // Apart from the others and red, because it is one careless click away.
-  return item.destructive ? (
-    <div className="ms-auto border-s ps-1 text-destructive-foreground">{button}</div>
-  ) : (
-    button
-  );
+  return item.destructive ? <div className="border-s ps-2">{button}</div> : button;
 }
 
 const HIDE_CLICK = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl+click";
@@ -351,7 +345,7 @@ function Line({ item, choose }: { item: ThreadMenuItem; choose: Choose }) {
           <ItemIcon name={item.icon} />
           <MenuItemLabel>{item.label}</MenuItemLabel>
         </MenuSubTrigger>
-        <MenuSubPopup className="max-w-72">
+        <MenuSubPopup className={item.id === "filter" ? "w-64" : "max-w-72"}>
           <Lines items={item.children} choose={choose} />
         </MenuSubPopup>
       </MenuSub>
