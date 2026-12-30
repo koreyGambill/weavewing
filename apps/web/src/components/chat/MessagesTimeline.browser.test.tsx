@@ -997,6 +997,95 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
+  it("never moves read text back down when the live line gets shorter or its turn ends", async () => {
+    const runId = RunId.make("live-line-run");
+    const props = { ...baseProps(), activeTurnStartedAt: CREATED_AT };
+    const step = (
+      id: string,
+      entry: Partial<Extract<Entry, { kind: "work" }>["entry"]>,
+    ): Entry => ({
+      id: `entry-${id}`,
+      kind: "work",
+      createdAt: CREATED_AT,
+      entry: { id, createdAt: CREATED_AT, runId, label: id, tone: "tool", ...entry },
+    });
+    const thought = (toolLifecycleStatus: "inProgress" | "completed") =>
+      step("thought", {
+        label: "Thinking",
+        tone: "thinking",
+        itemType: "reasoning",
+        detail: "The totals differ in the last column of the nightly report. ".repeat(12),
+        toolLifecycleStatus,
+      });
+    const before = [
+      ...Array.from({ length: 20 }, (_, index) =>
+        message(`Earlier context ${index}`, {}, `context-${index}`),
+      ),
+      message("Read this", { role: "assistant", runId }, "read"),
+    ];
+    const ui = (timelineEntries: Entry[], overrides: Partial<TimelineProps> = {}) => (
+      <MessagesTimeline
+        {...props}
+        isWorking
+        latestRun={{ runId, status: "running", startedAt: CREATED_AT, completedAt: null }}
+        timelineEntries={timelineEntries}
+        {...overrides}
+      />
+    );
+    const container = document.createElement("div");
+    container.style.cssText =
+      "height: min(600px, 100vh); width: 600px; display: flex; flex-direction: column;";
+    await using screen = await render(ui([...before, thought("inProgress")]), { container });
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const line = () => container.querySelector('[data-timeline-row-id="live-activity-row"]');
+    const height = () => line()?.getBoundingClientRect().height ?? 0;
+    const readTop = () => screen.getByText("Read this").element().getBoundingClientRect().top;
+    const fromEnd = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(height()).toBeGreaterThan(50);
+      expect(fromEnd()).toBeLessThan(2);
+    });
+    const tallest = height();
+    const top = readTop();
+
+    const steps = [...before, thought("completed")];
+    const call = step("rg", { command: "rg totals", toolLifecycleStatus: "inProgress" });
+    await screen.rerender(ui([...steps, call]));
+    await expect.element(screen.getByText(/rg/).first()).toBeVisible();
+    expect(height()).toBeGreaterThanOrEqual(tallest);
+    expect(readTop()).toBeLessThanOrEqual(top + 1);
+
+    const reply = message("All of it is done", { role: "assistant", runId }, "reply");
+    const done = [...steps, step("rg", { toolLifecycleStatus: "completed" }), reply];
+    await screen.rerender(ui(done));
+    await expect.element(screen.getByText("All of it is done")).toBeVisible();
+    await vi.waitFor(() => expect(fromEnd()).toBeLessThan(2));
+    const place = height();
+    const replyTop = () =>
+      screen.getByText("All of it is done").element().getBoundingClientRect().top;
+    const replyAt = replyTop();
+    const ended = {
+      isWorking: false,
+      latestRun: {
+        runId,
+        status: "completed",
+        startedAt: CREATED_AT,
+        completedAt: "2026-03-17T19:13:28.000Z",
+      },
+    } satisfies Partial<TimelineProps>;
+    await screen.rerender(ui(done, ended));
+    await expect.element(screen.getByRole("button", { name: /^Worked for/ })).toBeVisible();
+    await vi.waitFor(() => expect(fromEnd()).toBeLessThan(2));
+    expect(line()?.textContent).toBe("");
+    expect(height()).toBe(place);
+    expect(replyTop()).toBeLessThanOrEqual(replyAt + 1);
+
+    // Once the reader is away from the end, the space goes without moving what they see.
+    await screen.rerender(ui(done, { ...ended, liveFollowEnabled: false }));
+    viewport.scrollTop -= 300;
+    await vi.waitFor(() => expect(line()).toBeNull());
+  });
+
   it.each(["delegated", "legacy", "missing"] as const)(
     "uses the reported task for %s completion notifications",
     async (source) => {

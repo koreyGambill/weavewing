@@ -550,7 +550,7 @@ export type TimelineLatestRun = Pick<
   "runId" | "status" | "startedAt" | "completedAt" | "turnEnded" | "cutShortBy"
 >;
 
-const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
+export const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
@@ -605,6 +605,8 @@ type MessagesTimelineRowContent =
       label?: string;
       groupId?: string;
       expanded?: boolean;
+      /** Only the line's place is left; it says nothing. */
+      empty?: true;
     }
   | {
       kind: "work-toggle";
@@ -1905,6 +1907,8 @@ export function deriveMessagesTimelineRows(input: {
   /** Opens the group that holds this entry, on top of the ones the reader opened. */
   revealWorkEntryId?: string | undefined;
   isWorking: boolean;
+  /** Leaves the live line's place empty at the end while it has nothing to say. */
+  keepsLiveLine?: boolean;
   /** Native subagent work has no app run; runless entries form the live response. */
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
@@ -2838,6 +2842,10 @@ export function deriveMessagesTimelineRows(input: {
     }
   }
 
+  if (input.keepsLiveLine && !nextRows.some((row) => row.id === LIVE_ACTIVITY_ROW_ID)) {
+    nextRows.push({ kind: "thinking", id: LIVE_ACTIVITY_ROW_ID, createdAt: null, empty: true });
+  }
+
   const result = placeQuestionCardsAfterReply(
     attachTrailingToolGroupsToAssistant(
       attachCreatedThreadSummaries(nextRows, timelineEntries, openFoldMemberIds),
@@ -3359,6 +3367,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bt.createdAt &&
         a.groupId === bt.groupId &&
         a.expanded === bt.expanded &&
+        a.empty === bt.empty &&
         a.label === bt.label
       );
     }

@@ -467,8 +467,62 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
   );
 }
 
+/** The most empty space the live line may leave under the chat. */
+export const LIVE_LINE_MAX_KEPT_HEIGHT = 160;
+/** Every message is at least this tall, so it fills this much of the empty space. */
+const MESSAGE_MIN_HEIGHT = 28;
+
+/**
+ * Keeps the live line as tall as it has been in its turn, so that text above it never moves back
+ * down when a thought gets shorter or the turn ends. Each new message uses some of the space up.
+ */
+export function LiveLineFrame({ children }: { readonly children: ReactNode }) {
+  const { liveLineTurn, lastMessageId } = use(TimelineRowActivityCtx);
+  return (
+    <TurnLiveLineFrame key={liveLineTurn} lastMessageId={lastMessageId}>
+      {children}
+    </TurnLiveLineFrame>
+  );
+}
+
+function TurnLiveLineFrame({
+  lastMessageId,
+  children,
+}: {
+  readonly lastMessageId: string | null;
+  readonly children: ReactNode;
+}) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const filledForRef = useRef(lastMessageId);
+  const keepHeight = useEffectEvent((filled: number) => {
+    const frame = frameRef.current;
+    const content = contentRef.current;
+    if (!frame || !content) return;
+    const kept = Number.parseFloat(frame.style.minHeight || "0") - filled;
+    const height = Math.max(kept, Math.min(content.offsetHeight, LIVE_LINE_MAX_KEPT_HEIGHT));
+    frame.style.minHeight = `${height}px`;
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- follows the measured height of the line
+  useLayoutEffect(() => {
+    if (contentRef.current) return observeResize(contentRef.current, () => keepHeight(0));
+  }, []);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the space must shrink in the same paint that shows the new message
+  useLayoutEffect(() => {
+    if (filledForRef.current === lastMessageId) return;
+    filledForRef.current = lastMessageId;
+    keepHeight(MESSAGE_MIN_HEIGHT);
+  }, [lastMessageId]);
+  return (
+    <div ref={frameRef}>
+      <div ref={contentRef}>{children}</div>
+    </div>
+  );
+}
+
 export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
+  if (row.empty) return null;
   const activity = <ThinkingLine label={row.label} />;
   const { groupId } = row;
   if (groupId === undefined) return activity;

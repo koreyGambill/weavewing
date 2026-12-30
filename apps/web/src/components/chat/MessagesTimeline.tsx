@@ -118,6 +118,7 @@ import {
   timelineRowShowsEntry,
   timelineTurnFoldRunIdsByEntryId,
   matchVisibleAnswerPassages,
+  LIVE_ACTIVITY_ROW_ID,
   liveAnswerPreview,
   locateApproval,
   timelineRowHoldsApproval,
@@ -198,6 +199,8 @@ import {
   WorkGroupSection,
   WorkingTimelineRow,
   ThinkingTimelineRow,
+  LIVE_LINE_MAX_KEPT_HEIGHT,
+  LiveLineFrame,
   LiveWorkEntryTimelineRow,
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
@@ -1097,6 +1100,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const findRevealKey = foundEntryId ? `${findNavigationId}:${foundEntryId}` : null;
   const [openedFindGroupFor, setOpenedFindGroupFor] = useState<string | null>(null);
   const revealWorkEntryId = openedFindGroupFor === findRevealKey ? undefined : foundEntryId;
+  // The live line's place outlasts its turn, until the reader has scrolled away from it.
+  const [liveLine, setLiveLine] = useState<{ list: string; turn: string } | null>(null);
+  const liveTurn = isWorking && !inFlow ? (activeTurnStartedAt ?? "") : null;
+  if (
+    liveTurn === null
+      ? liveLine !== null && liveLine.list !== listIdentityKey
+      : liveLine?.turn !== liveTurn || liveLine.list !== listIdentityKey
+  ) {
+    setLiveLine(liveTurn === null ? null : { list: listIdentityKey, turn: liveTurn });
+  }
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
@@ -1109,6 +1122,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedWorkGroupIds,
     revealWorkEntryId,
     isWorking,
+    keepsLiveLine: liveLine !== null,
     runlessWorkActive,
     activeTurnStartedAt,
     turnDiffSummaries,
@@ -1715,6 +1729,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // A jump gets to its place before the rows there are drawn, and may be the last scroll.
     if (place?.remembered === false) retryEachFrame(rememberDrawnPlace, 10);
     scheduleMinimapRefresh();
+    const view = listRef.current.getScrollableNode();
+    if (
+      liveLine !== null &&
+      !isWorking &&
+      !liveFollowEnabled &&
+      view &&
+      view.scrollHeight - view.clientHeight - view.scrollTop > LIVE_LINE_MAX_KEPT_HEIGHT
+    ) {
+      setLiveLine(null);
+    }
   };
 
   const pendingHistoryRequest = useRef<{ readonly threadKey: string } | null>(null);
@@ -1920,6 +1944,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? worktreeSetup
       : null;
   const activityState: TimelineRowActivityState = {
+    liveLineTurn: liveLine?.turn ?? null,
+    lastMessageId: lastMessageRow?.id ?? null,
     isWorking,
     isCompacting: compactionAwaitingRow,
     isRevertingCheckpoint,
@@ -2741,6 +2767,12 @@ function getItemType(item: MessagesTimelineRow) {
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
   const threadRef = parseScopedThreadKey(use(TimelineRowCtx).routeThreadKey);
+  const liveLine =
+    row.kind === "work-live" ? (
+      <LiveWorkEntryTimelineRow row={row} />
+    ) : row.kind === "thinking" ? (
+      <ThinkingTimelineRow row={row} />
+    ) : null;
   const inlineAnswers = row.kind === "message" ? row.inlineAnswers : undefined;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
@@ -2808,9 +2840,8 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
               displayLabel={row.displayLabel}
             />
           ) : null}
-          {row.kind === "work-live" ? <LiveWorkEntryTimelineRow row={row} /> : null}
           {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
-          {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
+          {row.id === LIVE_ACTIVITY_ROW_ID ? <LiveLineFrame>{liveLine}</LiveLineFrame> : liveLine}
         </WorkLogBlock>
       ) : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
