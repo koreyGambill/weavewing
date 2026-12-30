@@ -46,6 +46,21 @@ export function scopeIn(
   return [{ ...scope, profile: { id: open.id, first: open.first } }];
 }
 
+/**
+ * The one profile that can use another computer, by name, or null when the open one can use
+ * `environmentId`. Other computers know no profiles, so what starts there is the first one's.
+ */
+export function onlyProfileOn(
+  environmentId: EnvironmentId,
+  primary: EnvironmentId | null,
+  { profiles, open }: ProfileView,
+): string | null {
+  if (open === null || open.first || environmentId === primary) return null;
+  return firstProfile(profiles)?.name ?? null;
+}
+
+export const onlyInLabel = (profileName: string) => `Only in ${profileName} for now`;
+
 /** The arcs and folders of a profile. Those inside others follow the one at the top. */
 export function groupsIn(
   projections: ReadonlyMap<EnvironmentId, GroupProjection>,

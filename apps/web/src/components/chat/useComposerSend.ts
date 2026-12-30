@@ -1,3 +1,4 @@
+import { refuseComputer } from "../../profiles/otherComputers";
 import { homeOn } from "../../profiles/profiles";
 import { focusThreadComposer } from "../waiting/waitingItemComposer";
 import { readThreadShell } from "../../state/entities";
@@ -1115,6 +1116,8 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
+    // The pickers offer no such computer, but a draft can be older than its profile.
+    if (isLocalDraftThread && refuseComputer(activeProject.environmentId)) return;
     const threadIdForSend = activeThread.id;
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,

@@ -7,7 +7,7 @@ import {
 } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { groupsIn, homeOf, isShownIn, threadsIn } from "./profiles.logic";
+import { groupsIn, homeOf, isShownIn, onlyProfileOn, scopeIn, threadsIn } from "./profiles.logic";
 
 const profile = (id: string, first: boolean): Profile => ({
   id: ProfileId.make(id),
@@ -56,4 +56,17 @@ it("keeps arcs and folders with the one at the top, also in a loop", () => {
   expect(ids(personal)).toEqual([[id(1), id(2)], [id(2)]]);
   expect(ids(work)).toEqual([[id(3), id(4), id(5)], [id(3)]]);
   expect(groupsIn(projections, null, [])).toBe(projections);
+});
+
+it("leaves other computers to the first profile", () => {
+  const [here, there] = [EnvironmentId.make("here"), EnvironmentId.make("there")];
+  expect(onlyProfileOn(there, here, { profiles, open: personal })).toBe("work");
+  expect(onlyProfileOn(here, here, { profiles, open: personal })).toBeNull();
+  expect(onlyProfileOn(there, here, { profiles, open: work })).toBeNull();
+  expect(onlyProfileOn(there, here, { profiles: [], open: null })).toBeNull();
+
+  const scope = { environmentId: there, projectIds: null };
+  expect(scopeIn(scope, personal, here)).toEqual([]);
+  expect(scopeIn(scope, work, here)).toEqual([scope]);
+  expect(scopeIn(scope, null, here)).toEqual([scope]);
 });

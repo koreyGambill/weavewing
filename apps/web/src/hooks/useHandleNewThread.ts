@@ -1,3 +1,4 @@
+import { canUseComputer, refuseComputer } from "../profiles/otherComputers";
 import { openHome } from "../profiles/profiles";
 import {
   scopedProjectKey,
@@ -94,6 +95,25 @@ export function useNewThreadHandler() {
 
 export type NewThreadHandler = ReturnType<typeof createNewThreadHandler>;
 
+/** The project of this name or repository on a computer that the open profile can use. */
+function sameProjectHere(
+  chosen: ScopedProjectRef,
+  projects: ReturnType<typeof readProjects>,
+  settings: ReturnType<typeof selectProjectGroupingSettings>,
+): ScopedProjectRef | null {
+  const project = projects.find(
+    ({ id, environmentId }) => id === chosen.projectId && environmentId === chosen.environmentId,
+  );
+  if (project === undefined) return null;
+  const key = deriveLogicalProjectKeyFromSettings(project, settings);
+  const here = projects.find(
+    (candidate) =>
+      canUseComputer(candidate.environmentId) &&
+      deriveLogicalProjectKeyFromSettings(candidate, settings) === key,
+  );
+  return here ? scopeProjectRef(here.environmentId, here.id) : null;
+}
+
 export function createNewThreadHandler(router: AnyRouter) {
   const getCurrentRouteTarget = () => {
     const currentRouteParams = router.state.matches[router.state.matches.length - 1]?.params ?? {};
@@ -101,8 +121,8 @@ export function createNewThreadHandler(router: AnyRouter) {
   };
 
   return (
-    projectRef: ScopedProjectRef,
-    options?: {
+    chosenRef: ScopedProjectRef,
+    chosenOptions?: {
       branch?: string | null;
       worktreePath?: string | null;
       envMode?: DraftThreadEnvMode;
@@ -116,6 +136,22 @@ export function createNewThreadHandler(router: AnyRouter) {
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
+    // Where the open profile cannot use the project's computer, the same project here serves.
+    const projectRef = canUseComputer(chosenRef.environmentId)
+      ? chosenRef
+      : sameProjectHere(chosenRef, projects, projectGroupingSettings);
+    if (projectRef === null) {
+      refuseComputer(chosenRef.environmentId);
+      return Promise.resolve(null);
+    }
+    // Branches, folders and groups are those of the computer they were chosen on.
+    const options =
+      projectRef === chosenRef
+        ? chosenOptions
+        : {
+            ...(chosenOptions?.replace === undefined ? {} : { replace: chosenOptions.replace }),
+            ...(chosenOptions?.prompt === undefined ? {} : { prompt: chosenOptions.prompt }),
+          };
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const targetServerSettings =

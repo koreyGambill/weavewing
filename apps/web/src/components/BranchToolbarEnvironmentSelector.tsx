@@ -1,3 +1,4 @@
+import { onlyInLabel } from "../profiles/profiles.logic";
 import { ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { Badge } from "./ui/badge";
@@ -52,6 +53,16 @@ export function BranchToolbarEnvironmentBadge({
     <Badge variant={environment.onThisComputer ? "secondary" : "warning"} size="sm">
       {environment.onThisComputer ? "This computer" : "External"}
     </Badge>
+  );
+}
+
+/** Why a computer in the list cannot be chosen. */
+export function BranchToolbarOnlyIn({ environment }: { environment: EnvironmentOption }) {
+  if (environment.onlyIn === undefined) return null;
+  return (
+    <span className="shrink-0 text-muted-foreground text-xs">
+      {onlyInLabel(environment.onlyIn)}
+    </span>
   );
 }
 
@@ -190,12 +201,16 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             <SelectItem
               key={env.environmentId}
               value={environmentValue(env.environmentId)}
-              disabled={onEnvironmentChange === undefined && env.environmentId !== environmentId}
+              disabled={
+                env.environmentId !== environmentId &&
+                (onEnvironmentChange === undefined || env.onlyIn !== undefined)
+              }
             >
               <span className="flex min-w-0 items-center gap-1.5">
                 <EnvironmentMachineIcon kind={env.machine} className="size-3" />
                 <span className="min-w-0 truncate">{env.label}</span>
                 <BranchToolbarEnvironmentBadge environment={env} />
+                <BranchToolbarOnlyIn environment={env} />
               </span>
             </SelectItem>
           ))}
