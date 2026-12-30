@@ -1843,7 +1843,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragLabelOffsetRef = useRef(0);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
   const shiftGuardRef = useRef<ReturnType<typeof createSidebarShiftGuard> | null>(null);
-  const [{ attachSpace, hold: holdRow, place: placeHeldRow }] = useState(createSidebarRowPlace);
+  const [{ attachSpace, attachRoom, hold: holdRow, place: placeHeldRow }] =
+    useState(createSidebarRowPlace);
   const [dragState, setDragState] = useState<{
     readonly activeKey: string;
     readonly activeSection: SidebarSection;
@@ -1872,6 +1873,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
+  const projectFilterIdByKey = new Map(
+    scopeGroups.flatMap((group) =>
+      group.memberProjectRefs.map(
+        ({ environmentId, projectId }) =>
+          [`${environmentId}:${projectId}`, group.projectKey] as const,
+      ),
+    ),
+  );
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
@@ -2262,15 +2271,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         else openProjectSettings(project);
       },
       readValues: () => {
-        const keys = new Map(
-          scopeGroups.flatMap((group) =>
-            group.memberProjectRefs.map(
-              ({ environmentId, projectId }) =>
-                [`${environmentId}:${projectId}`, [group.projectKey]] as const,
-            ),
-          ),
-        );
-        return (thread) => keys.get(`${thread.environmentId}:${thread.projectId}`) ?? NO_IDS;
+        return (thread) => {
+          const id = projectFilterIdByKey.get(`${thread.environmentId}:${thread.projectId}`);
+          return id === undefined ? NO_IDS : [id];
+        };
       },
     },
     {
@@ -5990,6 +5994,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 `${thread.environmentId}:${thread.projectId}`,
                               ) ?? null
                             }
+                            projectFilterId={
+                              projectFilterIdByKey.get(
+                                `${thread.environmentId}:${thread.projectId}`,
+                              ) ?? null
+                            }
                             providerEntryByInstanceId={
                               providerEntriesByEnvironment.get(thread.environmentId) ??
                               EMPTY_PROVIDER_ENTRIES
@@ -6441,6 +6450,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </DndContext>
             </TooltipProvider>
           ) : null}
+          <div
+            aria-hidden
+            ref={attachRoom}
+            className="h-0 shrink-0 transition-[height] duration-200 ease-out motion-reduce:transition-none"
+          />
         </SidebarGroup>
       </SidebarContent>
     </>
