@@ -1,6 +1,7 @@
 import { EnvironmentId, PreviewTabId, ThreadId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
 import { useBrowserFaviconStore } from "../browserFaviconStore";
 import { useBrowserHistoryStore } from "../browserHistoryStore";
 import { useClosedViewStore } from "../closedViewStore";
@@ -76,6 +77,9 @@ function use(server: "gone" | "kept" | "listed") {
       ],
     },
   ]);
+  useDropdownPageCloses.setState(({ pages }) => ({
+    pages: [...pages, { ...ref, tabId: "tab", serverEpoch: null }],
+  }));
   useDiffPanelStore.getState().selectBranchBaseRef(ref, "main");
   useTerminalUiStateStore.getState().setTerminalOpen(ref, true);
   useRightPanelStore.getState().open(ref, "diff");

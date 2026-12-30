@@ -477,12 +477,15 @@ export function PreviewView({
     void localApi.shell.openExternal(url).catch(() => undefined);
   };
 
-  const moveTarget = alternatePreviewRuntime(
-    threadRef.environmentId,
-    primaryEnvironmentId,
-    serverBrowser,
-    snapshot,
-  );
+  // The other computer's browser would keep a copy of the drop-down's profile.
+  const moveTarget = inDropdown
+    ? null
+    : alternatePreviewRuntime(
+        threadRef.environmentId,
+        primaryEnvironmentId,
+        serverBrowser,
+        snapshot,
+      );
   const moveLabel =
     moveTarget === "server" ? `Open in ${environmentLabel}'s browser` : "Open on this computer";
   const handleMoveTab = async () => {

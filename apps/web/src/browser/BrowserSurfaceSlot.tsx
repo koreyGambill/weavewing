@@ -27,8 +27,25 @@ export function BrowserSurfaceSlot(props: {
   // The lease lives as long as this element for one tab, so the ref callback owns it.
   const attachSurface = (element: HTMLDivElement) => {
     const surface = { lease: acquireBrowserSurface(tabId, fitSourceContent) };
+    const dropdown = element.closest("[data-dropdown-terminal]");
+    const awaited = new WeakSet<Animation>();
+    /** The page is drawn over the window and can't slide or grow along, so it waits for the end. */
+    const isMoving = () => {
+      const animations = dropdown?.getAnimations() ?? [];
+      const running = animations.filter(({ playState }) => playState === "running");
+      for (const animation of running) {
+        if (awaited.has(animation)) continue;
+        awaited.add(animation);
+        const settle = () => {
+          if (updateRef.current === update) update();
+        };
+        animation.finished.then(settle, settle);
+      }
+      return running.length > 0;
+    };
     const update = () => {
       const rect = element.getBoundingClientRect();
+      const moving = isMoving();
       const presentation = presentationRef.current;
       const presented = surface.lease.present(
         {
@@ -37,7 +54,7 @@ export function BrowserSurfaceSlot(props: {
           width: Math.max(1, Math.round(rect.width)),
           height: Math.max(1, Math.round(rect.height)),
         },
-        presentation.visible && rect.width > 0 && rect.height > 0,
+        presentation.visible && !moving && rect.width > 0 && rect.height > 0,
         presentation.cornerRadius,
         presentation.zIndex,
       );
@@ -51,7 +68,7 @@ export function BrowserSurfaceSlot(props: {
             width: Math.max(1, Math.round(rect.width)),
             height: Math.max(1, Math.round(rect.height)),
           },
-          rect.width > 0 && rect.height > 0,
+          !moving && rect.width > 0 && rect.height > 0,
           presentation.cornerRadius,
           presentation.zIndex,
         );

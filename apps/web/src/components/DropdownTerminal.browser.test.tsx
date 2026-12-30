@@ -13,6 +13,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { installFakeEnvironment } from "../../test/fakeEnvironment";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { act, render } from "../../test/render";
+import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownFilesStore } from "../dropdownFilesStore";
 import { activeDropdownWorkspace, useDropdownTerminalStore } from "../dropdownTerminalStore";
@@ -715,6 +716,7 @@ it("closes a tab's browser and files with the tab", async () => {
   const buildTab = await addBuildToolsTab();
   const [session] = useDropdownTerminalStore.getState().tabs;
   const ref = dropdownTerminalRef(local, activeDropdownWorkspace(session!).id);
+  useDropdownPageCloses.setState({ pages: [] });
   // Behind another tab, so neither tile has to draw here.
   await terminal.getByRole("button", { name: "Tab 1", exact: true }).click();
   await act(() => {
@@ -731,10 +733,11 @@ it("closes a tab's browser and files with the tab", async () => {
   expect(
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces,
   ).toEqual([]);
-  expect(fixture.sent).toContainEqual({
-    environmentId: local,
-    input: { threadId: ref.threadId, tabId: "page-1" },
-  });
+  // This computer is not connected, so its server closes the page later.
+  expect(useDropdownPageCloses.getState().pages).toEqual([
+    { ...ref, tabId: "page-1", serverEpoch: null },
+  ]);
+  useDropdownPageCloses.setState({ pages: [] });
 });
 
 it("asks before closing a session and keeps it when canceled", async () => {
