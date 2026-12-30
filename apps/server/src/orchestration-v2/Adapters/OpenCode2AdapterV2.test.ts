@@ -3177,11 +3177,22 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each([
-    { name: "this command", answer: { decision: "accept", repeat: true }, asks: ["echo TWO"] },
-    { name: "all commands", answer: { decision: "acceptForSession" }, asks: [] },
+    {
+      name: "this command",
+      answer: { decision: "accept", repeat: true },
+      asks: ["per_one", "per_two"],
+      answersItself: ["per_again"],
+    },
+    // An older client can still send it, and it allows this once.
+    {
+      name: "all commands",
+      answer: { decision: "acceptForSession" },
+      asks: ["per_one", "per_again", "per_two"],
+      answersItself: [],
+    },
   ] as const)(
-    "answers a repeat itself after $name, and never sends OpenCode's own always",
-    ({ answer, asks }) =>
+    "answers itself only the repeat of a single command, never with OpenCode's own always ($name)",
+    ({ answer, asks, answersItself }) =>
       Effect.gen(function* () {
         const shell = (id: string, command: string) => [
           event("session.tool.input.started", {
@@ -3241,24 +3252,41 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         );
         yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
         yield* Fiber.join(done);
-        assert.deepEqual(asked, ["per_one", ...(asks.length === 0 ? [] : ["per_two"])]);
-        const earlier = requests.filter((request) => request.allowedBy !== undefined);
+        assert.deepEqual(asked, asks);
         assert.deepEqual(
-          earlier.map((request) => [request.nativeRequestRef?.nativeId, request.status]),
-          [["per_again", "resolved"], ...(asks.length === 0 ? [["per_two", "resolved"]] : [])],
+          requests.flatMap(({ allowedBy, nativeRequestRef, status }) =>
+            allowedBy === undefined ? [] : [[nativeRequestRef?.nativeId, status, allowedBy]],
+          ),
+          answersItself.map((id) => [id, "resolved", requests[0]!.id]),
         );
-        assert.equal(earlier[0]?.allowedBy, requests[0]?.id);
       }),
   );
 
   it.effect("allows nothing from an answer OpenCode no longer waited for", () =>
     Effect.gen(function* () {
-      const ask = (id: string) =>
-        event("permission.asked", {
-          ...shellAsk.data,
-          id,
-          source: { ...shellAsk.data.source, id: `call_${id}` },
-        });
+      // The same command each time, so that only the answers decide what is allowed.
+      const ask = (id: string) => {
+        const call = {
+          sessionID: SESSION,
+          assistantMessageID: shellAsk.data.source.messageID,
+          id: `call_${id}`,
+          name: "shell",
+        };
+        return [
+          event("session.tool.input.started", call),
+          event("session.tool.called", {
+            ...call,
+            input: { command: "echo ONE" },
+            executed: false,
+          }),
+          event("permission.asked", {
+            ...shellAsk.data,
+            id,
+            resources: ["echo ONE"],
+            source: { ...shellAsk.data.source, id: call.id },
+          }),
+        ];
+      };
       const answer = (requestID: string) =>
         out("permission.reply", { sessionID: SESSION, requestID, decision: "once" });
       const gone = (requestID: string) =>
@@ -3271,13 +3299,13 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           out("session.prompt", { sessionID: SESSION, text: "<any>" }),
           promptAccepted,
           event("session.execution.started", { sessionID: SESSION }),
-          ask("per_gone"),
+          ...ask("per_gone"),
           answer("per_gone"),
           gone("per_gone"),
-          ask("per_next"),
+          ...ask("per_next"),
           answer("per_next"),
           reply("permission.reply", null),
-          ask("per_withdrawn"),
+          ...ask("per_withdrawn"),
           answer("per_withdrawn"),
           gone("per_withdrawn"),
           event("session.execution.succeeded", { sessionID: SESSION }),
@@ -3294,7 +3322,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             if (event.runtimeRequest.status === "pending")
               yield* runtime.respondToRuntimeRequest({
                 requestId: event.runtimeRequest.id,
-                decision: "acceptForSession",
+                decision: "accept",
+                repeat: true,
               });
           }),
         ),
