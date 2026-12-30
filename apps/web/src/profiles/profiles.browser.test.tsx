@@ -421,7 +421,10 @@ it.each([
 
 it("makes arcs only on this computer in every profile but the first", async () => {
   await using stack = new AsyncDisposableStack();
-  const { created } = await mount(stack, { open: PROFILES[1]! });
+  const { created } = await mount(stack, {
+    open: PROFILES[1]!,
+    path: `/${ENVIRONMENT_ID}/trip`,
+  });
   const project = {
     environmentId: EnvironmentId.make("other-computer"),
     projectId: ProjectId.make("cookbook"),
