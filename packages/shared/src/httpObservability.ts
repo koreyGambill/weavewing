@@ -16,6 +16,7 @@ export const layer = Layer.mergeAll(
     Effect.map(UrlParams.CurrentRedactedNames, (names) => [
       ...names,
       "wsTicket",
+      "wsProof",
       "dpop",
       "token",
       "pairingUrl",

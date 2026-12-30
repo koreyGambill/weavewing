@@ -36,6 +36,8 @@ import {
   AuthTokenExchangeRequest,
   AuthServerProofRequest,
   AuthServerProofResult,
+  AuthServerProofTokenRequest,
+  AuthServerProofTokenResult,
   AuthSessionState,
   AuthWebSocketTicketParams,
   AuthWebSocketTicketResult,
@@ -130,6 +132,9 @@ export const EnvironmentAuthInvalidReason = Schema.Literals([
   "invalid_credential",
   "expired_credential",
   "revoked_credential",
+  // Only for clients that declare `SERVER_PROOF_REASONS_CAPABILITY`.
+  "stale_proof",
+  "proof_required",
 ]);
 export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.Type;
 
@@ -536,6 +541,18 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       success: AuthServerProofResult,
       error: [
         EnvironmentRequestInvalidError,
+        EnvironmentTooManyAttemptsError,
+        EnvironmentInternalError,
+      ],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("serverProofToken", "/api/auth/server-proof/token", {
+      payload: AuthServerProofTokenRequest,
+      success: AuthServerProofTokenResult,
+      error: [
+        EnvironmentAuthInvalidError,
+        EnvironmentClientOutOfDateError,
         EnvironmentTooManyAttemptsError,
         EnvironmentInternalError,
       ],

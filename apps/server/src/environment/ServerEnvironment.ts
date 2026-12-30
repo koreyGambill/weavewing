@@ -376,6 +376,7 @@ export const make = Effect.gen(function* () {
       shellThreadFamilies: true,
       shellOlderSettled: true,
       serverProofVersion: SERVER_PROOF_VERSION,
+      serverProofSignIn: true,
     },
   };
 

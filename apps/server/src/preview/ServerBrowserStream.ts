@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import {
@@ -20,6 +21,7 @@ import {
 } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 
+import { provenRequestBody } from "../auth/EnvironmentAuth.ts";
 import { authenticateMediaRequest } from "../auth/http.ts";
 import { whileSessionLasts } from "../auth/sessionLifetime.ts";
 import { assetResponseHeaders } from "../http.ts";
@@ -249,10 +251,23 @@ const UPLOAD_MAX_FILES = 20;
 // The request span already covers this upload route.
 const receiveUpload = Effect.fnUntraced(
   function* (browser: ServerBrowser.ServerBrowser["Service"], params: URLSearchParams) {
-    yield* authenticateMediaRequest(AuthPreviewOperateScope);
     const request = yield* HttpServerRequest.HttpServerRequest;
+    // Before signing in, because a proof of the request makes that read the whole body.
+    if (Number(request.headers["content-length"] ?? 0) > UPLOAD_MAX_FILE_BYTES) {
+      return HttpServerResponse.text("The upload is too large.", { status: 413 });
+    }
+    yield* authenticateMediaRequest(AuthPreviewOperateScope);
     const fs = yield* FileSystem.FileSystem;
-    const parts = yield* request.multipart.pipe(
+    const read = provenRequestBody(request);
+    const parts = yield* (
+      read === undefined
+        ? request.multipart
+        : Multipart.toPersisted(
+            Stream.make(read).pipe(
+              Stream.pipeThroughChannel(Multipart.makeChannel(request.headers)),
+            ),
+          )
+    ).pipe(
       Effect.provideContext(
         Multipart.limitsServices({
           maxParts: UPLOAD_MAX_FILES,

@@ -64,8 +64,12 @@ export interface VerifiedSession {
   readonly feedChannels?: ReadonlyArray<string>;
 }
 
+/** What a short-lived ticket opens: a socket, or for `web` the ordinary web requests. */
+const TicketAudience = Schema.Literals([...AuthWebSocketTicketUse.literals, "web"]);
+type TicketAudience = typeof TicketAudience.Type;
+
 export interface VerifiedWebSocketTicket extends VerifiedSession {
-  readonly audience?: AuthWebSocketTicketUse;
+  readonly audience?: TicketAudience;
 }
 
 export type SessionCredentialChange =
@@ -449,7 +453,7 @@ export class SessionStore extends Context.Service<
       sessionId: AuthSessionId,
       input?: {
         readonly ttl?: Duration.Duration;
-        readonly audience?: AuthWebSocketTicketUse;
+        readonly audience?: TicketAudience;
         readonly proofKeyThumbprint?: string;
       },
     ) => Effect.Effect<
@@ -524,7 +528,7 @@ const WebSocketClaims = Schema.Struct({
   v: Schema.Literal(1),
   kind: Schema.Literal("websocket"),
   sid: AuthSessionId,
-  aud: Schema.optionalKey(AuthWebSocketTicketUse),
+  aud: Schema.optionalKey(TicketAudience),
   jkt: Schema.optionalKey(Schema.String),
   iat: Schema.Number,
   exp: Schema.Number,

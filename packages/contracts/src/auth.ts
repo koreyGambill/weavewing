@@ -259,6 +259,18 @@ export const AuthServerProofResult = Schema.Struct({
 });
 export type AuthServerProofResult = typeof AuthServerProofResult.Type;
 
+/** One use of a server's answer, made with `makeServerProofUse` for a token. */
+export const AuthServerProofTokenRequest = Schema.Struct({ proof: Schema.String });
+export type AuthServerProofTokenRequest = typeof AuthServerProofTokenRequest.Type;
+
+/** A token for ordinary web requests. `check` shows that the server that proved itself granted it. */
+export const AuthServerProofTokenResult = Schema.Struct({
+  accessToken: TrimmedNonEmptyString,
+  expiresInSeconds: Schema.Int,
+  check: Schema.String.check(Schema.isPattern(/^[\w-]{43}$/)),
+});
+export type AuthServerProofTokenResult = typeof AuthServerProofTokenResult.Type;
+
 export const AuthTokenExchangeRequest = Schema.Struct({
   grant_type: Schema.Literal(AuthTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString,

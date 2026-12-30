@@ -64,6 +64,8 @@ export const WEAVE_WIRE_LITERALS_CAPABILITY = "weaveWireLiterals";
 export const EXPIRED_CREDENTIAL_REASON_CAPABILITY = "expiredCredentialReason";
 /** As above for the `revoked_credential` reason. */
 export const REVOKED_CREDENTIAL_REASON_CAPABILITY = "revokedCredentialReason";
+/** As above for `stale_proof` and `proof_required`, which tell a client to send a new proof. */
+export const SERVER_PROOF_REASONS_CAPABILITY = "serverProofReasons";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",
@@ -391,6 +393,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
   /** The highest version of `POST /api/auth/server-proof` it supports, along with all below it. */
   serverProofVersion: Schema.optionalKey(Schema.Int),
+  /** Accepts one-use proofs for tokens, sockets and requests instead of the saved sign-in. */
+  serverProofSignIn: Schema.optionalKey(Schema.Boolean),
   /** Looks at finished goals the user keeps checked, and takes the four commands for it. */
   goalKeepChecking: Schema.optionalKey(Schema.Boolean),
 });

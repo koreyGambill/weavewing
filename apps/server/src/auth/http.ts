@@ -363,15 +363,34 @@ export const requireEnvironmentScope = Effect.fn("environment.auth.requireScope"
   return session;
 });
 
+/**
+ * What the ten-minute token opens: reading threads and projects, and speech to text. Nothing here
+ * may write, run a prompt or command, or reach past this server for something the caller names, now
+ * or later: a project change sets scripts, polishing a dictation runs the caller's instructions, and
+ * a diff can come from any repository the host account sees. Those need a proof of their own.
+ */
+const WEB_ACCESS_ENDPOINTS: ReadonlySet<string> = new Set([
+  "orchestration.shellSnapshot",
+  "orchestration.threadSnapshot",
+  "orchestration.threadTranscript",
+  "orchestration.threadBoundedSnapshot",
+  "orchestration.threadHistoryPage",
+  "projects.snapshot",
+  "voice.status",
+  "voice.transcribe",
+  "voice.transcribeCloud",
+]);
+
 export const layerAuthenticatedAuth = Layer.effect(
   EnvironmentAuthenticatedAuth,
   Effect.gen(function* () {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
-    return (httpEffect) =>
+    return (httpEffect, { group, endpoint }) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
+        const webAccess = WEB_ACCESS_ENDPOINTS.has(`${group.identifier}.${endpoint.identifier}`);
+        const session = yield* serverAuth.authenticateHttpRequest(request, { webAccess }).pipe(
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(
               EnvironmentAuth.serverAuthCredentialReason(error),
@@ -467,6 +486,25 @@ export const layer = HttpApiBuilder.group(
             }),
           );
         }),
+      )
+      .handle(
+        "serverProofToken",
+        Effect.fn("environment.auth.serverProofToken")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            yield* refuseOutdatedClient(MINIMUM_CLIENT_WIRE_REVISION);
+            yield* appendCredentialResponseHeaders;
+            return yield* serverAuth.grantWebAccess(request, args.payload.proof);
+          },
+          Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
+          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+            failEnvironmentAuthInvalid(EnvironmentAuth.serverAuthCredentialReason(error)),
+          ),
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("access_token_issuance_failed", error),
+          ),
+        ),
       )
       .handle(
         "browserSession",
