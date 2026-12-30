@@ -235,10 +235,28 @@ describe("check:changed", () => {
     const changed = "apps/web/src/components/ChatView.browser.test.tsx";
     const unit = "apps/web/src/session-logic.test.ts";
     const importing = "apps/web/src/components/library/LibraryList.browser.test.tsx";
-    assert.deepStrictEqual(splitImportingTests([changed, unit, importing], new Set([changed])), {
-      now: [changed, unit],
-      tonight: [importing],
-    });
+    assert.deepStrictEqual(
+      splitImportingTests([changed, unit, importing], new Set([changed]), []),
+      {
+        now: [changed, unit],
+        tonight: [importing],
+      },
+    );
+  });
+
+  it("leaves slow importing tests to the night, except where they guard the user's data", () => {
+    const slow = "apps/server/src/git/GitManager.test.ts";
+    const handoff = "apps/server/src/peer/ThreadHandoffWorkspace.test.ts";
+    const removal = "apps/server/src/vcs/GitVcsDriverCore.test.ts";
+    const quick = "apps/server/src/peer/PeerLinksHealth.test.ts";
+    const all = [slow, handoff, removal, quick];
+    const now = (changed: string, chosen: ReadonlyArray<string> = []) =>
+      splitImportingTests(all, new Set(chosen), [changed]).now;
+    assert.deepStrictEqual(now("packages/shared/src/threadLinks.ts"), [quick]);
+    assert.deepStrictEqual(now("packages/shared/src/threadLinks.ts", [slow]), [slow, quick]);
+    assert.deepStrictEqual(now("apps/server/src/peer/ThreadHandoff.ts"), [handoff, quick]);
+    assert.deepStrictEqual(now("apps/server/src/peer/PeerForwarding.ts"), [quick]);
+    assert.deepStrictEqual(now("apps/server/src/vcs/worktreeRemoval.ts"), [removal, quick]);
   });
 
   it("runs node:test files with node --test, not vitest", () => {
@@ -576,6 +594,7 @@ function launcherFixture(committed: Record<string, string> = {}) {
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
     "scripts/lib/importing-tests.ts",
+    "scripts/lib/slow-tests.json",
     "scripts/lib/test-progress-reporter.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {

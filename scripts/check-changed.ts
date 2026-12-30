@@ -42,6 +42,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { importingTests } from "./lib/importing-tests.ts";
+import slowTests from "./lib/slow-tests.json" with { type: "json" };
 import { vitePlusCommand } from "./check-changed-command.ts";
 
 const GiB = 1024 ** 3;
@@ -325,13 +326,39 @@ const TEST_MAX_SECONDS = 3600;
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
 const BROWSER_TEST = /\.browser\.test\.[cm]?[jt]sx?$/;
+// A test file that took at least this long, as lib/slow-tests.json records, is slow.
+const SLOW_TEST_SECONDS = 10;
+// Slow tests that guard the user's data still run when the code they guard changes.
+const DATA_GUARDS: ReadonlyArray<readonly [guarded: RegExp, tests: RegExp]> = [
+  // Moving a thread, its files and its evidence to another computer.
+  [
+    /^apps\/server\/src\/peer\/(?:Handoff\w+|\w+Transfer|ThreadHandoff|XwingEnvironmentPull)\.ts$/,
+    /^apps\/server\/src\/peer\/(?:\w+Transfer|ThreadHandoff\w*|XwingEnvironmentPull)\.test\.ts$/,
+  ],
+  // Deleting worktrees.
+  [
+    /^apps\/server\/src\/(?:storageCleanup|vcs\/worktreeRemoval)\.ts$/,
+    /^apps\/server\/src\/(?:storageCleanup|vcs\/GitVcsDriverCore)\.test\.ts$/,
+  ],
+];
 /**
- * Browser tests start a page or the whole app, so a landing runs only those changed or beside a
- * changed file. The ones that merely import it wait for the nightly full run.
+ * A landing runs slow tests, and browser tests, which start a page or the whole app, only when they
+ * changed or sit beside a changed file. The ones that merely import it wait for the nightly full run.
  */
-export const splitImportingTests = (importing: Iterable<string>, chosen: ReadonlySet<string>) => {
+export const splitImportingTests = (
+  importing: Iterable<string>,
+  chosen: ReadonlySet<string>,
+  changed: ReadonlyArray<string>,
+) => {
+  const seconds: Readonly<Record<string, number>> = slowTests;
+  const guardsChange = (test: string) =>
+    DATA_GUARDS.some(
+      ([guarded, tests]) => tests.test(test) && changed.some((file) => guarded.test(file)),
+    );
   const all = [...importing];
-  const waits = (file: string) => BROWSER_TEST.test(file) && !chosen.has(file);
+  const waits = (file: string) =>
+    !chosen.has(file) &&
+    (BROWSER_TEST.test(file) || ((seconds[file] ?? 0) >= SLOW_TEST_SECONDS && !guardsChange(file)));
   return { now: all.filter((file) => !waits(file)), tonight: all.filter(waits) };
 };
 // The .github/scripts and .sparkwing tests use node:test, which vitest either passes when they fail or
@@ -557,10 +584,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }),
     catch: (error) => `check:changed: import scan failed: ${String(error)}`,
   });
-  const { now, tonight } = splitImportingTests(importers.tests, tests);
+  const { now, tonight } = splitImportingTests(importers.tests, tests, files);
   for (const test of now) tests.add(test);
   if (tonight.length > 0)
-    yield* Console.log(`Left to the nightly run: ${tonight.length} importing browser test files`);
+    yield* Console.log(
+      `Left to the nightly run, ${tonight.length} browser or slow test files that only import a change:\n  ${tonight.toSorted().join("\n  ")}`,
+    );
   for (const test of unscannedTests(files, affected)) tests.add(test);
   // A moved file can be one that .sparkwing/lib/complete-run.ts names.
   if (present.length < files.length) tests.add(".sparkwing/lib/complete-run.test.ts");

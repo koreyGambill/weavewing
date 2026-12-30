@@ -234,7 +234,10 @@ imports it, or sit beside such an importer, directly or through a package entry 
 `@weave/contracts`. A changed module or entry adds at most 30 tests. If the tests that import its
 importers would exceed that, the gate takes only five of those, and if the other tests exceed it on their
 own, only five of them: the nearest to the module's folder that nothing else selected. The summary names
-each such module and how many tests were skipped, which only the full suites run. It also
+each such module and how many tests were skipped, which only the full suites run. Browser tests, and
+tests that [slow-tests.json](../../scripts/lib/slow-tests.json) records as slow, run only when they
+changed or sit beside a changed file; the gate names those it leaves to the nightly run. Slow tests
+that guard the user's data also run when the code they guard changes. It also
 runs the checks that read other files: the agent context budget when the server is affected, the
 tests that migrate to the latest migration (`reconcileV2PreviewMigration.test.ts` and
 `migrate-dev-db.test.ts`) when a migration or the migration registry changes, and React Compiler
