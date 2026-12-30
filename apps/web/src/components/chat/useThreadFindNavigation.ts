@@ -43,6 +43,7 @@ function revealThreadFindMatch(
     readonly state: RevealState;
     readonly listRef: RefObject<LegendListRef | null>;
     readonly readInputs: () => RevealInputs;
+    readonly onShown: () => void;
   },
 ): void {
   const { state, listRef, readInputs } = context;
@@ -152,7 +153,16 @@ function revealThreadFindMatch(
   );
   const top = viewport.top + margin;
   const bottom = viewport.bottom - margin - contentInsetEndAdjustment;
-  const delta = rect.top < top ? rect.top - top : rect.bottom > bottom ? rect.bottom - bottom : 0;
+  const inView =
+    rect.top >= viewport.top && rect.bottom <= viewport.bottom - contentInsetEndAdjustment;
+  // A match the reader can already see becomes the active one where it stands.
+  const delta = inView
+    ? 0
+    : rect.top < top
+      ? rect.top - top
+      : rect.bottom > bottom
+        ? rect.bottom - bottom
+        : 0;
   // DOM text can precede settled row sizes; wait before measuring offscreen matches.
   if (
     Math.abs(delta) >= 1 &&
@@ -166,6 +176,7 @@ function revealThreadFindMatch(
   state.positionedEntries = entries;
 
   state.revealedMatch = matchKey;
+  context.onShown();
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
   if (Math.abs(delta) >= 1 && typeof scroll === "number") {
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
@@ -316,7 +327,15 @@ export function useThreadFindNavigation({
     rowIndex,
   ]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
-    revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
+    revealThreadFindMatch(range, inputs, {
+      state: stateRef.current,
+      listRef,
+      readInputs,
+      onShown: () => {
+        if (useThreadFindStore.getState().threadKey === threadKey)
+          useThreadFindStore.setState({ shownNavigationId: navigationId });
+      },
+    }),
   );
 
   useThreadFindHighlights({

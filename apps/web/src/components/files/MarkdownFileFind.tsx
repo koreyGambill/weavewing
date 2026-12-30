@@ -97,17 +97,21 @@ export function MarkdownFileFind(props: {
       label="Find in file"
       emptyHint="Searches the text as shown, not its Markdown source"
       query={query}
-      matchCount={matches.length}
+      startsOver
+      counts={{
+        above: active === null ? 0 : activeIndex,
+        below: active === null ? 0 : matches.length - 1 - activeIndex,
+        visible: active === null ? 0 : 1,
+      }}
       status={null}
       onRetry={() => {}}
-      activeIndex={activeIndex}
       focusRequestId={props.focusRequestId}
       onQueryChange={(next) => {
         setQuery(next);
         setIndex(0);
       }}
-      onNext={() => step(1)}
-      onPrevious={() => step(-1)}
+      onDown={() => step(1)}
+      onUp={() => step(-1)}
       onClose={props.onClose}
     />
   );
