@@ -105,6 +105,8 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "terminal.dropdownNewSession",
   "terminal.dropdownPin",
   ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => `terminal.dropdownTab.${n}` as const),
+  "profile.next",
+  ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => `profile.open.${n}` as const),
   "threadContext.toggle",
   "threadPanel.toggle",
   "view.reopenClosed",

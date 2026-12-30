@@ -1,3 +1,4 @@
+import { useProfiles } from "../../profiles/profiles";
 import { MessageSquareDashedIcon, SquarePenIcon } from "lucide-react";
 import {
   type ComponentProps,
@@ -61,6 +62,7 @@ export function SidebarThreadHeader({
   activeSearchResultIndex,
   onClearSearch,
 }: SidebarThreadHeaderProps) {
+  const listName = useProfiles().open?.name ?? "Threads";
   const stage = useEnvironmentStageLabel();
   const mode = useEnvironmentIdentificationMode();
   const stageLabel = mode === "pill" ? resolveEnvironmentIdentificationLabel(stage) : null;
@@ -78,7 +80,7 @@ export function SidebarThreadHeader({
     <div className="flex flex-col gap-1">
       <div className="flex items-center">
         <h2 className="h-7 min-w-0 flex-1 truncate pl-2 text-lg leading-7 font-semibold tracking-tight text-sidebar-muted-foreground">
-          {stageLabel ? `Threads (${stageLabel})` : "Threads"}
+          {stageLabel ? `${listName} (${stageLabel})` : listName}
         </h2>
         <div className="flex shrink-0 items-center">
           <SidebarHeaderIconButton

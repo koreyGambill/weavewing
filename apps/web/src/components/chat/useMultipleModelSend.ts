@@ -1,3 +1,4 @@
+import { homeForNew } from "../../profiles/profiles";
 import {
   type EnvironmentId,
   type GroupThreadSource,
@@ -194,6 +195,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                   bootstrap: {
                     createThread: {
                       projectId: project.id,
+                      ...homeForNew(),
                       ...(groupSource === undefined ? {} : { groupSource }),
                       title,
                       modelSelection: target.selection,

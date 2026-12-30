@@ -1,3 +1,4 @@
+import { ProfileRow } from "../../profiles/ProfileRow";
 import { WorkspaceHistoryButton } from "../reviews/WorkspaceHistoryButton";
 import {
   ArrowLeftIcon,
@@ -445,6 +446,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
       <SidebarMachineWarning />
+      <ProfileRow />
       <SidebarUtilityMenu workspaceControlsRef={workspaceControlsRef} />
     </SidebarFooter>
   );

@@ -1,3 +1,4 @@
+import { homeForNew } from "../../profiles/profiles";
 import { useAtomValue } from "@effect/atom-react";
 import { CommandId, GroupId, type ScopedProjectRef, type ThreadId } from "@weave/contracts";
 import { useRef, useState } from "react";
@@ -59,6 +60,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
                       type: "group.create",
                       groupId,
                       homeProjectId: project.projectId,
+                      ...homeForNew(),
                       kind,
                       name: trimmedName,
                     },

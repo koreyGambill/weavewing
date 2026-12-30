@@ -1,3 +1,5 @@
+import { useProfiles } from "../../profiles/profiles";
+import { groupsIn } from "../../profiles/profiles.logic";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey } from "@weave/client-runtime/environment";
 import { isLastKnown } from "@weave/client-runtime/goals";
@@ -100,6 +102,7 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
       ([, a], [, b]) => Number(a.groups.some(isLastKnown)) - Number(b.groups.some(isLastKnown)),
     ),
   );
+  const { profiles, open } = useProfiles();
   const writable = useAtomValue(writableGroupEnvironmentsAtom);
   const importable = useAtomValue(importableGroupEnvironmentsAtom);
   const dispatch = useGroupMutation();
@@ -151,5 +154,5 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
     });
   }
 
-  return { projections, writable, send };
+  return { projections: groupsIn(projections, open, profiles), writable, send };
 }

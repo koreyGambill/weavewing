@@ -1,3 +1,5 @@
+import { useProfiles } from "../profiles/profiles";
+import { threadsIn } from "../profiles/profiles.logic";
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -1733,7 +1735,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ),
           ),
         );
-  const threads = useQuietThreadShells();
+  const everyThread = useQuietThreadShells();
+  const { profiles, open: openProfile } = useProfiles();
+  const threads = threadsIn(everyThread, openProfile, profiles);
   const labels = sidebarThreadLabels(threads);
   useKeepThreadLabelColors(labels);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();

@@ -1,3 +1,4 @@
+import { profilePaletteItems } from "../profiles/paletteItems";
 import { confirmCloseArc } from "./initiative/closeArc";
 import { openInitiative } from "./initiative/openInitiative";
 import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
@@ -2552,6 +2553,8 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/settings/connections" });
     },
   });
+
+  actionItems.push(...profilePaletteItems(ITEM_ICON_CLASS));
 
   actionItems.push({
     kind: "action",
