@@ -80,6 +80,7 @@ import {
   readTimelinePosition,
   rememberTimelinePosition,
 } from "./timelineScrollAnchoring";
+import { readThreadOpeningNotes } from "./timelineOpeningNotes";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -1346,6 +1347,36 @@ describe("MessagesTimeline messages", () => {
         expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
       { timeout: 4_000 },
     );
+    await vi.waitFor(() =>
+      expect(readThreadOpeningNotes().at(-1)).toMatchObject({
+        outcome: "corrected",
+        scrollTop: 0,
+        fromEndNow: 0,
+        remembered: "nothing",
+        input: "none",
+      }),
+    );
+    expect(JSON.stringify(readThreadOpeningNotes())).not.toContain(threadKey);
+  });
+
+  it("ignores a trackpad that still coasts from before the thread, and hears a new gesture", async () => {
+    const { props, timeline } = historyScrollFixture();
+    await using screen = await renderElement(timeline());
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await waitForHistoryListLoaded(viewport);
+    const wheel = (target: HTMLElement, deltaY: number) => {
+      const event = new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    // The gesture begins over the thread before; coasting only gets weaker.
+    wheel(viewport, -60);
+    await screen.rerender(timeline({ threadKey: `${props.routeThreadKey}-coasted-into` }));
+    const shown = props.listRef.current!.getScrollableNode()!;
+    expect(wheel(shown, -40)).toBe(true);
+    // Stronger again: the reader scrolls, and the browser may.
+    expect(wheel(shown, -120)).toBe(false);
+    expect(wheel(shown, -100)).toBe(false);
   });
 
   it("loads back to the row the reader left before showing the thread there", async () => {
