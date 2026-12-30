@@ -42,7 +42,6 @@ it("knows the folder a recorded command runs in, also after a cd", () => {
       version,
     });
     const [folder] = action.exact === undefined ? [] : JSON.parse(action.exact);
-    expect(action.kind).toBeUndefined();
     return [input.command, folder];
   });
   expect(offers).toEqual([
@@ -68,17 +67,32 @@ it("names the helper that asks, in the hook and in the request alike", () => {
   expect(helper[0]?.agent_id).toBeDefined();
 });
 
-it("offers an ordinary command again, but never all commands", () => {
+it("offers an ordinary command again and all commands, and says what they can cover", () => {
   const result = bash("npm test");
   expect(labels(result)).toEqual([
     "Always allow this command",
     "Approve once",
     "Decline",
+    "Allow all commands",
     "Cancel",
   ]);
-  expect(result.action.kind).toBeUndefined();
+  expect(result.action.kind).toBe("command");
+  const all = result.options.find(({ decision }) => decision === "acceptForSession");
+  expect(all?.lasts).toContain("cover a command your own rules ask about");
   expect(result.repeat?.allows).toBe("Only `npm test` in this folder.");
   expect(bash("npm test\u202e").repeat?.allows).toBe("Only this exact text in this folder.");
+});
+
+it("keeps what Claude stops for a reason of its own out of all commands", () => {
+  const kind = (decisionReason: string) =>
+    bash("npm test", { decisionReason, decisionReasonType: "other" }).action.kind;
+  expect(kind("This command requires approval")).toBe("command");
+  for (const reason of [
+    "A variable in this command can't be checked before it runs",
+    "'eval' can run other commands, which can't be checked before it runs",
+    "This command requires approval: it can't be checked before it runs",
+  ])
+    expect(kind(reason)).toBeUndefined();
 });
 
 it("tells commands apart by every flag but the agent's own description", () => {

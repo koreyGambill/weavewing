@@ -3183,15 +3183,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       asks: ["per_one", "per_two"],
       answersItself: ["per_again"],
     },
-    // An older client can still send it, and it allows this once.
     {
       name: "all commands",
       answer: { decision: "acceptForSession" },
-      asks: ["per_one", "per_again", "per_two"],
-      answersItself: [],
+      asks: ["per_one"],
+      answersItself: ["per_again", "per_two"],
     },
   ] as const)(
-    "answers itself only the repeat of a single command, never with OpenCode's own always ($name)",
+    "answers what $name covers itself, never with OpenCode's own always",
     ({ answer, asks, answersItself }) =>
       Effect.gen(function* () {
         const shell = (id: string, command: string) => [

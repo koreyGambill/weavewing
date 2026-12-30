@@ -47,9 +47,9 @@ single command itself, so those runs carry no such note.
 
 | Agent                                                   | This command                         | Everything of a kind                             |
 | ------------------------------------------------------- | ------------------------------------ | ------------------------------------------------ |
-| Claude                                                  | Yes                                  | File changes, each other tool                    |
+| Claude                                                  | Yes                                  | Commands, file changes, each other tool          |
 | Codex                                                   | Yes, remembered by Codex itself      | Commands, file changes, network requests         |
-| OpenCode                                                | Yes                                  | No                                               |
+| OpenCode                                                | Yes                                  | Commands                                         |
 | Pi                                                      | The same request, whatever it is for | No                                               |
 | Grok, Kiro, Antigravity, fx, Muse, and other ACP agents | No                                   | Only the agent's own choice, where it offers one |
 | Cursor                                                  | Does not ask                         | Does not ask                                     |
@@ -65,14 +65,15 @@ If your agent's own settings have rules that always ask, what they do here depen
 
 - **Claude:** a request it reports as caused by one of your ask rules offers no standing choice, and
   nothing you allowed earlier answers it. The same goes for a command it reports as made of several
-  parts, because Claude does not say whether a rule covers one of them. Claude has no
-  **Allow all commands**, because it does not notice a rule inside `bash -c`, for example. A Claude
-  Code older than 2.1.150 may not report your rules at all, so it gets no standing choice.
+  parts, because Claude does not say whether a rule covers one of them. **Allow all commands** can still
+  cover a command your rules ask about, because Claude does not notice a rule inside `bash -c`, for
+  example. A Claude Code older than 2.1.150 may not report your rules at all, so it gets no standing
+  choice.
 - **Codex:** a command that one of your `prompt` rules caused offers no standing choice, and nothing
   you allowed earlier in Weavewing answers it. Codex does not notice a rule inside `bash -c` either,
   so **Allow all commands** covers such a command.
-- **OpenCode:** it never says which requests your settings asked for, so only a single command can be
-  allowed.
+- **OpenCode:** it never says which requests your settings asked for, so **Allow all commands** covers
+  those too, and there is no such choice for file changes and other tools.
 
 **Always allow this command** covers exactly the text you approved, even if one of your rules applies
 to it and the agent did not say so. It is missing when the command changes the folder itself or runs

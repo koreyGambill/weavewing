@@ -33,10 +33,16 @@ const SENDS_TYPES_SINCE = "2.1.150";
 /** A rule of the user's that Claude found inside a script, but sends as the type "other". */
 const DENIED_IN_SCRIPT = "A permission rule denies a command in this shell -c script";
 const FILE_EDITORS = new Set(["Edit", "MultiEdit", "NotebookEdit", "Write"]);
+/** Tools whose commands "Allow all commands" covers. Monitor's requests were never recorded. */
+const COMMANDS = new Set(["Bash", "PowerShell"]);
+/** What Claude says about a command that no rule allows. Any other reason is a stop of its own. */
+const ORDINARY_REASONS = new Set(["", "This command requires approval"]);
+const ALL_COMMANDS_NOTE =
+  "It can also cover a command your own rules ask about, when that is wrapped in another one and Claude misses the rule. Claude still asks where it reports a rule, for commands in several parts, and when its own check stops something.";
 
 /**
- * What one of Claude's requests could allow beyond itself, to look up, remember and offer. Commands
- * have no choice for all of them: Claude misses an ask rule inside `bash -c` and does not say so.
+ * What one of Claude's requests could allow beyond itself, to look up, remember and offer. Claude
+ * misses an ask rule inside `bash -c` and does not say so, which the choice for all commands notes.
  */
 export function claudeStandingApproval(input: {
   readonly toolName: string;
@@ -71,8 +77,15 @@ export function claudeStandingApproval(input: {
   const inThread = (path: string | undefined) =>
     path === undefined || (threadFolder !== null && isInsideFolder(threadFolder, path));
   const shell = SHELLS.has(toolName);
-  const checked = !shell && !ask.decisionReason?.trim() && inThread(ask.blockedPath);
-  const kind = FILE_EDITORS.has(toolName) ? ("file-change" as const) : ("tool" as const);
+  const reason = ask.decisionReason?.trim() ?? "";
+  const kind = COMMANDS.has(toolName)
+    ? ("command" as const)
+    : FILE_EDITORS.has(toolName)
+      ? ("file-change" as const)
+      : ("tool" as const);
+  const checked =
+    inThread(ask.blockedPath) &&
+    (kind === "command" ? ORDINARY_REASONS.has(reason) : !shell && reason === "");
   const { command, description: _description, ...flags } = toolInput;
   const exact =
     shell && typeof command === "string" && inThread(ask.blockedPath)
@@ -87,7 +100,11 @@ export function claudeStandingApproval(input: {
       checked
         ? {
             kind,
-            lasts: `${STANDING_APPROVAL_LASTS} Claude still asks when its own check stops something.`,
+            lasts: `${STANDING_APPROVAL_LASTS} ${
+              kind === "command"
+                ? ALL_COMMANDS_NOTE
+                : "Claude still asks when its own check stops something."
+            }`,
           }
         : undefined,
     ),

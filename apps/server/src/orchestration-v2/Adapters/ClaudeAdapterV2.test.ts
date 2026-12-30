@@ -7657,7 +7657,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* answer(other, { decision: "decline" });
         }
 
-        /** File changes have a choice for all of them, which commands do not. */
         const edit = Effect.fn("askForEdit")(function* (toolUseID: string, agentID?: string) {
           const permission = yield* requestWrite(
             turn,
@@ -7679,6 +7678,60 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           const other = yield* edit(`other-${agentID}`, agentID);
           assert.equal(other.request.status, "pending");
           yield* answer(other, { decision: "decline" });
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
+    it.effect("allows all commands of one agent, except where a rule is or may be the reason", () =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn("auto");
+        const run = Effect.fn("runCommand")(function* (
+          toolUseID: string,
+          options: { agentID?: string; decisionReasonType?: string } = {},
+        ) {
+          const permission = yield* requestWrite(
+            turn,
+            "Bash",
+            { command: `make ${toolUseID}` },
+            { toolUseID, decisionReasonType: "other", ...options },
+          );
+          const recorded =
+            permission.first.type === "request"
+              ? permission.first.event
+              : yield* Queue.take(turn.runtimeRequestReceipts);
+          return { request: recorded.runtimeRequest, decision: permission.decision };
+        });
+        const respond = (
+          asked: Effect.Success<ReturnType<typeof run>>,
+          decision: "acceptForSession" | "decline",
+        ) =>
+          turn.runtime
+            .respondToRuntimeRequest({ requestId: asked.request.id, decision })
+            .pipe(Effect.andThen(Fiber.join(asked.decision)));
+
+        const first = yield* run("first");
+        yield* respond(first, "acceptForSession");
+        const covered = yield* run("covered");
+        assert.equal(covered.request.allowedBy, first.request.id);
+        for (const [id, options] of [
+          ["ruled", { decisionReasonType: "rule" }],
+          ["parts", { decisionReasonType: "subcommandResults" }],
+          ["unknown", { decisionReasonType: "inventedLater" }],
+          ["helper", { agentID: "helper" }],
+        ] as const) {
+          const asked = yield* run(id, options);
+          assert.equal(asked.request.status, "pending", id);
+          yield* respond(asked, "decline");
         }
       }).pipe(
         Effect.scoped,
