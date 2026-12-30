@@ -70,6 +70,15 @@ const topOf = (thread: FakeThread) => Math.round(rowOf(thread)!.getBoundingClien
 const symbolOf = (thread: FakeThread) =>
   rowOf(thread)!.querySelector<HTMLElement>("button[data-symbol]")!;
 
+/** Presses a row's symbol, and says where the row was at that moment. */
+async function press(thread: FakeThread) {
+  const symbol = symbolOf(thread);
+  let top = Number.NaN;
+  symbol.addEventListener("pointerdown", () => (top = topOf(thread)), { once: true });
+  await userEvent.click(symbol);
+  return top;
+}
+
 async function openList(stack: AsyncDisposableStack) {
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
@@ -116,9 +125,8 @@ it("filters by a pressed symbol, and takes the filter off at the same spot", asy
   const all = shown();
   // The last row on screen has the most rows above it that go away.
   const pressed = of("claudeAgent").toSorted((a, b) => topOf(b) - topOf(a))[0]!;
-  const top = topOf(pressed);
 
-  await userEvent.click(symbolOf(pressed));
+  const top = await press(pressed);
   await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
   expect(topOf(pressed)).toBe(top);
   expect(symbolOf(pressed).dataset.mode).toBe("only");
@@ -126,7 +134,7 @@ it("filters by a pressed symbol, and takes the filter off at the same spot", asy
     .element(page.getByRole("button", { name: "Clear provider filter Claude" }))
     .toBeVisible();
 
-  await userEvent.click(symbolOf(pressed));
+  expect(await press(pressed)).toBe(top);
   await vi.waitFor(() => expect(shown()).toEqual(all));
   expect(topOf(pressed)).toBe(top);
   expect(app.router.state.location.pathname).toBe(path);
@@ -137,8 +145,7 @@ it("gives back the space above the pressed row once the pointer leaves the list"
   const { mount, of, shown } = await openList(stack);
   await using _app = await mount();
   const pressed = of("claudeAgent").toSorted((a, b) => topOf(b) - topOf(a))[0]!;
-  const top = topOf(pressed);
-  await userEvent.click(symbolOf(pressed));
+  const top = await press(pressed);
   await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
   await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
   await vi.waitFor(() => expect(topOf(pressed)).toBeLessThan(top));
