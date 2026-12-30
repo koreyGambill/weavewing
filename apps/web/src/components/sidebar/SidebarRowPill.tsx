@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 
 /** How far the first button reaches into the row, over the time at its end. */
 const OVER_ROW = 32;
@@ -21,7 +21,7 @@ export function SidebarRowPill({
   const pillRef = useRef<HTMLSpanElement>(null);
   const heldRef = useRef(held);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- follows the pointer, the focus and the list's scrolling, which React does not hold
-  useEffect(() => {
+  useLayoutEffect(() => {
     const pill = pillRef.current;
     const row = pill?.closest<HTMLElement>("[data-sidebar-row]");
     const anchor = pill?.parentElement;
@@ -83,6 +83,8 @@ export function SidebarRowPill({
     row.addEventListener("focusout", onBlur, { signal });
     list.addEventListener("scroll", hide, { signal, passive: true });
     if (row.matches(":hover")) show();
+    // In a layout effect this runs before the pill leaves the page. The rename field that takes its
+    // place takes the focus at once, which would show a pill that is no longer there.
     return () => {
       listening.abort();
       hide();
