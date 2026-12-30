@@ -89,7 +89,7 @@ without asking. A subagent with its own thread keeps its request when you messag
 
 ## Plan mode with Claude
 
-An agent or a scheduled task can put a Claude thread into Plan mode, and Claude can switch to it by
+An agent or a scheduled task can start a Claude thread in Plan mode, and Claude can switch to it by
 itself. Claude is then told to investigate and to propose a plan. That is an instruction, not a lock:
 the thread's permission mode still decides what asks you first.
 
@@ -103,6 +103,11 @@ the thread's permission mode still decides what asks you first.
 With every permission mode, Claude writes its own plan file without asking. Commands that your own or the
 project's Claude settings allow can run without asking here too, but file changes still ask. While
 Claude's own check is active, it ignores very broad allow rules.
+
+A message you send from the web view ends Plan mode. While Claude still works in the background, Plan mode
+can be switched neither on nor off, just like the permission mode: wait for the work to finish, or press
+**Stop**. Your message is sent all the same, and the thread stays in Plan mode. A scheduled task that
+continues an existing thread runs in that thread's mode, not in one of its own.
 
 When Plan mode ends, the thread's own permission mode applies again. That Claude asks in **Supervised**
 and **Auto-accept edits** depends on a setting of Claude Code. A Claude Code too old to have its own check

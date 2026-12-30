@@ -5973,8 +5973,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
+    const changesPlanMode =
+      command.type === "thread.interaction-mode.set" &&
+      command.interactionMode !== thread.interactionMode;
     const needsProviderState =
       command.type === "thread.runtime-mode.set" ||
+      changesPlanMode ||
       command.type === "thread.model-selection.set" ||
       command.type === "provider.switch" ||
       command.type === "thread.archive" ||
@@ -6039,7 +6043,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (command.type === "thread.workspace.select" &&
               (projectChanged || command.worktreePath !== thread.worktreePath))
           ? (providerContext?.providerSessions ?? []).map((session) => session.id)
-          : command.type === "thread.runtime-mode.set"
+          : command.type === "thread.runtime-mode.set" || changesPlanMode
             ? (providerContext?.providerSessions ?? [])
                 .filter(
                   (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
@@ -6070,8 +6074,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause:
-              "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
+            cause: changesPlanMode
+              ? "Plan mode cannot change now, because the current session is still running background agents or commands, and they would go on without the change. Wait for them to finish, or press Stop, then try again."
+              : "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.",
           });
         }
       }
@@ -7131,8 +7136,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // A runtime mode change lets ProviderSessionManager reopen an incompatible session on the next
-    // turn start; running turns are restarted by the runtime-mode command path.
-    if (liveSessions.length > 0 && command.type !== "thread.runtime-mode.set") {
+    // turn start; running turns are restarted by the runtime-mode command path. Plan mode applies
+    // from the next turn, on the same session.
+    if (
+      liveSessions.length > 0 &&
+      command.type !== "thread.runtime-mode.set" &&
+      command.type !== "thread.interaction-mode.set"
+    ) {
       yield* Effect.forEach(
         liveSessions,
         (session) =>
