@@ -1726,17 +1726,21 @@ function WebhookEndpointField({
 
 const noScopeChange = () => {};
 
+type OnAutomationCreated = (environmentId: EnvironmentId, taskId: ScheduledTaskId) => void;
+
 export function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
   preset,
   onClose,
+  onCreated,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   /** Starting values for a new automation, such as a starter's trigger. */
   readonly preset?: ScheduledTaskDraftPreset | undefined;
   readonly onClose: () => void;
+  readonly onCreated?: OnAutomationCreated | undefined;
 }) {
   const [saving, setSaving] = useState(false);
   const inSettings = useOptionalSettingsScope() !== null;
@@ -1748,6 +1752,7 @@ export function ScheduledTaskEditorDialog({
       saving={saving}
       onSavingChange={setSaving}
       onClose={onClose}
+      onCreated={onCreated}
     />
   );
   return (
@@ -1966,6 +1971,7 @@ function ScheduledTaskEditorForm({
   saving,
   onSavingChange: setSaving,
   onClose,
+  onCreated,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
@@ -1973,6 +1979,7 @@ function ScheduledTaskEditorForm({
   readonly saving: boolean;
   readonly onSavingChange: (saving: boolean) => void;
   readonly onClose: () => void;
+  readonly onCreated: OnAutomationCreated | undefined;
 }) {
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
@@ -2249,6 +2256,7 @@ function ScheduledTaskEditorForm({
         return;
       }
       onClose();
+      if (task === null) onCreated?.(environmentId, result.value.task.id);
     };
     const target = draft.editingId
       ? { id: draft.editingId as ScheduledTaskId, requireExisting: true }

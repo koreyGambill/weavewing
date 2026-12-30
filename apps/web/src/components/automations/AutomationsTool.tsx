@@ -119,6 +119,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
     task: ScheduledTask | null;
     preset?: ScheduledTaskDraftPreset;
   } | null>(null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const utc = useSideToolPreferences((preferences) => preferences.utc);
   const setUtc = useSideToolPreferences((preferences) => preferences.setUtc);
   const nowMs = minuteTickMs(useNowMinute());
@@ -176,6 +177,15 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       preset: { threadId: scopeRef.threadId, threadMode: "continue" },
     });
   };
+  /** Opens what was just created, and lets the list behind it show it too. */
+  const showCreated = (environmentId: EnvironmentId, taskId: string) => {
+    if (scopeRef !== null && editor?.preset?.threadId !== scopeRef.threadId) setScope(false);
+    setSearch("");
+    setStatus("all");
+    setTab("rules");
+    setCreatedId(taskId);
+    useThreadContextSidebarStore.getState().selectAutomation({ environmentId, taskId });
+  };
   const openSettings = () =>
     void navigate({
       to: "/settings/scheduled-tasks",
@@ -223,6 +233,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
         environmentId={selection.environmentId as EnvironmentId}
         taskId={selection.taskId}
         thread={scoped?.environmentId === selection.environmentId ? scoped.context : thread}
+        isNew={createdId === selection.taskId}
         onBack={() => backToList(listRef, selectedKey)}
         onEdit={(task) =>
           setEditor({ environmentId: selection.environmentId as EnvironmentId, task })
@@ -473,6 +484,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
             task={editor.task}
             preset={editor.preset}
             onClose={() => setEditor(null)}
+            onCreated={showCreated}
           />
         </Suspense>
       ) : null}

@@ -205,6 +205,24 @@ it("opens a new automation's editor from New without a Settings scope", async ()
   await expect.element(editor().getByRole("heading", { name: "New automation" })).toBeVisible();
 });
 
+it("opens an automation once it is created, whatever the list was filtered to", async () => {
+  setup([existing]);
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  await userEvent.click(screen.getByRole("button", { name: "Filter automations" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Paused" }));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByText("No automations match.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "New", exact: true }));
+  await userEvent.fill(editor().getByRole("textbox", { name: "Name" }), "Review issues");
+  await userEvent.fill(editor().getByRole("textbox", { name: "Prompt" }), "Review open issues");
+  await userEvent.click(editor().getByRole("button", { name: "Create automation" }));
+  await expect.element(screen.getByRole("heading", { name: "Review issues" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Back to automations" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Actions for Review issues" }))
+    .toBeVisible();
+});
+
 it("edits and saves an automation without a Settings scope", async () => {
   setup([existing]);
   await using screen = await render(<AutomationsTool threadRef={null} />);
