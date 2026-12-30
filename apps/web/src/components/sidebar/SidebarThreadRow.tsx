@@ -1520,7 +1520,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       : null;
   const timeText =
     wakeLabel !== null ? (
-      <span className="inline-flex items-center gap-1 text-info-foreground">
+      <span className="inline-flex items-center gap-1 text-info-foreground group-data-row-pill/sidebar-row:opacity-0">
         {/* The clock tells a wake time from an age at a glance. */}
         <AlarmClockIcon aria-hidden className="size-3" />
         {wakeLabel}
@@ -1529,6 +1529,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       <span
         className={cn(
           "min-w-6 text-end @max-[11rem]/thread-list:hidden",
+          // The pill covers a time whole, but only the end of longer words.
+          silence === null && "group-data-row-pill/sidebar-row:opacity-0",
           isBusy ? workStatusTextClass("working") : "text-sidebar-muted-foreground",
         )}
       >

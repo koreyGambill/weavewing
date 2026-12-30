@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
 /** How far the first button reaches into the row, over the time at its end. */
-const OVER_ROW = 38;
+const OVER_ROW = 36;
 const EDGE = 4;
 
 /**
@@ -102,7 +102,7 @@ export function SidebarRowPill({
       ref={pillRef}
       popover="manual"
       data-row-actions
-      className="fixed inset-auto top-0 left-0 m-0 h-5.5 overflow-hidden rounded-md border bg-popover p-0 text-muted-foreground shadow-md/10 open:flex"
+      className="fixed inset-auto top-0 left-0 m-0 h-5 overflow-hidden rounded-md border-0 bg-popover p-0 text-muted-foreground shadow-md/10 ring-1 ring-border open:flex"
       // The row under it opens the thread and starts a drag.
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
