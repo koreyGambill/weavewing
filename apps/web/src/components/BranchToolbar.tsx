@@ -1,3 +1,4 @@
+import { OnlyIn } from "../profiles/OnlyIn";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { formatFilePathForClipboard } from "@weave/client-runtime/media-actions";
 import { readLocalApi } from "../localApi";
@@ -45,7 +46,6 @@ import {
 } from "./BranchToolbarBranchSelector";
 import {
   BranchToolbarEnvironmentBadge,
-  BranchToolbarOnlyIn,
   BranchToolbarEnvironmentSelector,
 } from "./BranchToolbarEnvironmentSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
@@ -404,7 +404,7 @@ const RunContextSelector = memo(function RunContextSelector({
                       <EnvironmentMachineIcon kind={env.machine} className="size-3" />
                       <span className="min-w-0 truncate">{env.label}</span>
                       <BranchToolbarEnvironmentBadge environment={env} />
-                      <BranchToolbarOnlyIn environment={env} />
+                      <OnlyIn profileName={env.onlyIn} />
                     </span>
                   </MenuRadioItem>
                 ))}

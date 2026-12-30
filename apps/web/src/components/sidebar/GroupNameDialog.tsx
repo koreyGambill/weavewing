@@ -1,3 +1,5 @@
+import { OnlyIn } from "../../profiles/OnlyIn";
+import { useOnlyProfileOn } from "../../profiles/otherComputers";
 import { homeForNew } from "../../profiles/profiles";
 import { useAtomValue } from "@effect/atom-react";
 import { CommandId, GroupId, type ScopedProjectRef, type ThreadId } from "@weave/contracts";
@@ -24,7 +26,9 @@ export interface GroupCreationTarget {
 export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: () => void }) {
   const { kind, project, threadId, arcId } = props.target;
   const noun = kind === "group" ? "folder" : "arc";
-  const canCreate = useAtomValue(groupEnvironment.dispatch.permissionAtom(project.environmentId));
+  const onlyIn = useOnlyProfileOn()(project.environmentId);
+  const permitted = useAtomValue(groupEnvironment.dispatch.permissionAtom(project.environmentId));
+  const canCreate = permitted && onlyIn === null;
   const dispatch = useGroupMutation(`Could not create ${noun}`);
   const { list, choose } = useSidebarList();
   const [saving, setSaving] = useState(false);
@@ -99,6 +103,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
               Create
             </Button>
           </form>
+          <OnlyIn profileName={onlyIn} />
         </DialogPanel>
       </DialogPopup>
     </Dialog>

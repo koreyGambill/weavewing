@@ -1,5 +1,5 @@
 import { useProfiles } from "../profiles/profiles";
-import { scopeIn, threadsIn } from "../profiles/profiles.logic";
+import { onlyProfileOn, scopeIn, threadsIn } from "../profiles/profiles.logic";
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -3101,7 +3101,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newFolderProject = [
     routeRowThread && scopeProjectRef(routeRowThread.environmentId, routeRowThread.projectId),
     ...projects.map((project) => scopeProjectRef(project.environmentId, project.id)),
-  ].find((ref) => ref != null && serverGroups.writable.has(ref.environmentId));
+  ].find(
+    (ref) =>
+      ref != null &&
+      serverGroups.writable.has(ref.environmentId) &&
+      onlyProfileOn(ref.environmentId, primaryEnvironmentId, { profiles, open: openProfile }) ===
+        null,
+  );
   const createFolder = () => {
     if (newFolderProject) setGroupCreation({ kind: "group", project: newFolderProject });
   };

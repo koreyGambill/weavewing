@@ -22,6 +22,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
+import { GroupNameDialog } from "~/components/sidebar/GroupNameDialog";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import "~/index.css";
@@ -40,6 +42,7 @@ import {
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { canUseComputer } from "./otherComputers";
 import { askToCross, homeForNew, homeOn, openProfile, useCrossing } from "./profiles";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
@@ -414,6 +417,31 @@ it.each([
   await router.navigate({ to: "/settings/keybindings" });
   await expect.element(page.getByText("Next Thread That Needs You").first()).toBeVisible();
   expect(page.getByText("Next Profile").query() !== null).toBe(example.listed);
+});
+
+it("makes arcs only on this computer in every profile but the first", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { created } = await mount(stack, { open: PROFILES[1]! });
+  const project = {
+    environmentId: EnvironmentId.make("other-computer"),
+    projectId: ProjectId.make("cookbook"),
+  };
+  stack.use(
+    await render(
+      <AppAtomRegistryProvider>
+        <GroupNameDialog target={{ kind: "initiative", project }} onClose={() => {}} />
+      </AppAtomRegistryProvider>,
+      { router: false },
+    ),
+  );
+  const dialog = page.getByRole("dialog", { name: "New arc" });
+  await expect.element(dialog.getByText("Only in Work for now")).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Arc name" }).fill("Cookbook");
+  await expect.element(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
+  expect(created).not.toHaveBeenCalled();
+  // Automations and chats ask the same rule.
+  expect(canUseComputer(project.environmentId)).toBe(false);
+  expect(canUseComputer(ENVIRONMENT_ID)).toBe(true);
 });
 
 it("puts what the user starts into the open profile, and switches from the palette", async () => {

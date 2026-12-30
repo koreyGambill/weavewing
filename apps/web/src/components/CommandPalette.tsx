@@ -1,3 +1,4 @@
+import { useOnlyProfileOn } from "../profiles/otherComputers";
 import { profilePaletteItems } from "../profiles/paletteItems";
 import { confirmCloseArc } from "./initiative/closeArc";
 import { openInitiative } from "./initiative/openInitiative";
@@ -1441,9 +1442,14 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   };
+  const onlyProfileOn = useOnlyProfileOn();
   const targetProject =
-    currentProject ??
-    projects.find((project) => writableGroupEnvironments.has(project.environmentId));
+    currentProject && onlyProfileOn(currentProject.environmentId) === null
+      ? currentProject
+      : (projects.find(
+          ({ environmentId }) =>
+            writableGroupEnvironments.has(environmentId) && onlyProfileOn(environmentId) === null,
+        ) ?? currentProject);
   if (targetProject && writableGroupEnvironments.has(targetProject.environmentId)) {
     const kinds = initiativesEnabled ? (["group", "initiative"] as const) : (["group"] as const);
     for (const kind of kinds) {

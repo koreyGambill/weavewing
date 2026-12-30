@@ -52,6 +52,16 @@ export const threadHome = Effect.fn("profiles.threadHome")(function* (
   return (yield* readHomes(sql, threadId))?.homeProfileId;
 });
 
+/** The name of the first profile, whose threads alone can work on other computers. */
+export const firstProfileName = Effect.fn("profiles.firstProfileName")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const [row] = yield* sql<{ readonly name: string }>`
+    SELECT name FROM profiles WHERE is_first = 1
+  `;
+  return row?.name ?? "the first profile";
+});
+
 /** Whether there is a second profile, so that anything can be out of reach. */
 const hasProfiles = (sql: SqlClient.SqlClient) =>
   Effect.map(sql`SELECT 1 FROM profiles LIMIT 1`, (rows) => rows.length > 0);

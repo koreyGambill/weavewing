@@ -1,3 +1,5 @@
+import { OnlyIn } from "../../profiles/OnlyIn";
+import { refuseComputer, useOnlyProfileOn } from "../../profiles/otherComputers";
 import { homeForNew } from "../../profiles/profiles";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
@@ -999,8 +1001,9 @@ export function ScheduledTasksSettings(target: {
       environmentIdsKey(connectedEnvironments.map((entry) => entry.environmentId)),
     ),
   );
+  const onlyProfileOn = useOnlyProfileOn();
   const permittedEnvironments = connectedEnvironments.filter(
-    (_entry, index) => createPermissions[index],
+    (entry, index) => createPermissions[index] && onlyProfileOn(entry.environmentId) === null,
   );
   const creationEnvironment =
     permittedEnvironments.find(
@@ -2038,6 +2041,7 @@ function ScheduledTaskEditorForm({
           (entry, index) => createPermissions[index] || entry.environmentId === environmentId,
         )
       : connectedEnvironments;
+  const onlyProfileOn = useOnlyProfileOn();
   const upsertTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
     label: "scheduled task upsert",
   });
@@ -2245,6 +2249,7 @@ function ScheduledTaskEditorForm({
       );
       return;
     }
+    if (task === null && refuseComputer(environmentId)) return;
     const save = async (input: ScheduledTaskUpsertInput) => {
       // Lock before React renders, and keep successful creates locked until the form closes.
       submissionPending.current = true;
@@ -2388,6 +2393,7 @@ function ScheduledTaskEditorForm({
                       key={entry.environmentId}
                       value={entry.environmentId}
                       label={entry.label}
+                      disabled={task === null && onlyProfileOn(entry.environmentId) !== null}
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <EnvironmentMachineIcon
@@ -2400,6 +2406,9 @@ function ScheduledTaskEditorForm({
                             <span className="block max-w-72 truncate text-xs text-muted-foreground">
                               {secondary}
                             </span>
+                          ) : null}
+                          {task === null ? (
+                            <OnlyIn profileName={onlyProfileOn(entry.environmentId)} />
                           ) : null}
                         </span>
                       </span>
