@@ -7692,6 +7692,56 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
     );
 
+    it.effect.each([
+      ["approval-required", "ask"],
+      ["auto-accept-edits", "ask"],
+      ["auto", undefined],
+      ["full-access", undefined],
+    ] as const)("watches for subagents that ask less than a %s thread", ([runtimeMode, expected]) =>
+      Effect.gen(function* () {
+        const turn = yield* openPlanTurn(runtimeMode);
+        const outputs = yield* Effect.promise(() =>
+          Promise.all(
+            (turn.getOpenedOptions()?.hooks?.PreToolUse ?? [])
+              .filter(({ matcher }) => matcher === undefined)
+              .flatMap(({ hooks }) => hooks)
+              .map((hook) =>
+                hook(
+                  {
+                    hook_event_name: "PreToolUse",
+                    session_id: "session",
+                    transcript_path: "",
+                    cwd: "/workspace",
+                    tool_name: "Bash",
+                    tool_input: { command: "rm notes.txt" },
+                    tool_use_id: "call",
+                    agent_id: "helper",
+                    permission_mode: "auto",
+                  },
+                  "call",
+                  { signal: new AbortController().signal },
+                ),
+              ),
+          ),
+        );
+        assert.equal(outputs.length, expected === undefined ? 0 : 1);
+        if (expected !== undefined)
+          assert.deepNestedInclude(outputs[0], {
+            "hookSpecificOutput.permissionDecision": expected,
+          });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("allows all commands of one agent, except where a rule is or may be the reason", () =>
       Effect.gen(function* () {
         const turn = yield* openPlanTurn("auto");

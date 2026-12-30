@@ -4,6 +4,7 @@ import {
   makeStandingApprovals,
 } from "@weave/provider-core/server/standingApprovals";
 import { claudeStandingApproval } from "./claudeStandingApproval.ts";
+import { claudeSubagentModeHook } from "./claudeSubagentMode.ts";
 import { lockDownClaudeQuery } from "../../provider/Drivers/claudeToolFreeQuery.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -2582,6 +2583,8 @@ export function makeClaudeQueryOptions(input: {
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
   readonly onBeforeCommand?: HookCallback;
+  /** Runs before every tool call, unlike `onBeforeCommand`. */
+  readonly onBeforeTool?: HookCallback | undefined;
   readonly onUserPromptSubmit?: HookCallback;
   readonly onCompactedSessionStart?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
@@ -2788,6 +2791,7 @@ export function makeClaudeQueryOptions(input: {
     ...(deviceInstructions ||
     input.onStop !== undefined ||
     input.onBeforeCommand !== undefined ||
+    input.onBeforeTool !== undefined ||
     input.onUserPromptSubmit !== undefined ||
     input.onCompactedSessionStart !== undefined
       ? {
@@ -2796,11 +2800,12 @@ export function makeClaudeQueryOptions(input: {
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
-            ...(input.onBeforeCommand === undefined
-              ? {}
-              : {
-                  PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [input.onBeforeCommand] }],
-                }),
+            PreToolUse: [
+              ...(input.onBeforeCommand === undefined
+                ? []
+                : [{ matcher: "Bash|PowerShell", hooks: [input.onBeforeCommand] }]),
+              ...(input.onBeforeTool === undefined ? [] : [{ hooks: [input.onBeforeTool] }]),
+            ],
             ...(input.onUserPromptSubmit === undefined
               ? {}
               : { UserPromptSubmit: [{ hooks: [input.onUserPromptSubmit] }] }),
@@ -13789,6 +13794,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            onBeforeTool: claudeSubagentModeHook(
+              permissionModeForClaudeRuntimePolicy({
+                ...turnInput.runtimePolicy,
+                interactionMode: "default",
+              }),
+              turnInput.runtimePolicy.cwd,
+            ),
             // Full access asks only for the user's own rules and Claude's checks, which nothing covers.
             ...(queryPolicy.permissionMode === "bypassPermissions"
               ? {}

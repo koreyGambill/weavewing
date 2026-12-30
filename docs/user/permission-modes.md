@@ -88,6 +88,14 @@ asks first. Choose **Send and decline**, **Queue message** to keep the request w
 the turn ends, or **Answer tool call** to go back with your draft kept. A message you queue is sent
 without asking. A subagent with its own thread keeps its request when you message the parent.
 
+## Claude's own subagents
+
+An agent file, such as one in a project's `.claude/agents` folder, can give a Claude subagent a permission
+mode of its own. Where that mode asks less than a thread in **Supervised** or **Auto-accept edits**, the
+thread wins: Weavewing asks before what the subagent's mode would let through. It then asks even for what
+your own Claude settings allow, each time anew, except for plain reading in the thread's folder, such as
+`cat notes.txt`. In **Auto** and **Full access**, the agent file's mode applies.
+
 ## Plan mode with Claude
 
 An agent or a scheduled task can start a Claude thread in Plan mode, and Claude can switch to it by
