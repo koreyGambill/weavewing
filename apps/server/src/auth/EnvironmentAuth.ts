@@ -49,6 +49,7 @@ import * as ServerConfig from "../config.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import * as ServerProofs from "./ServerProofs.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import { verifyRequestDpopProof } from "./dpop.ts";
@@ -1700,7 +1701,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
   Layer.provideMerge(AuthAttemptBackoff.layer),
   Layer.provideMerge(PairingGrantStore.layer),
-  Layer.provideMerge(SessionStore.layer),
+  Layer.provideMerge(Layer.mergeAll(SessionStore.layer, ServerProofs.layer)),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),
 );
 

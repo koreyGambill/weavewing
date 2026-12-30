@@ -36,6 +36,24 @@ model. DPoP binds a token to a client's proof key; an invalid proof must fail
 rather than fall back to bearer authentication. The OAuth token-exchange
 vocabulary gives these grants a familiar meaning.
 
+### A server can prove that it issued a sign-in
+
+A bearer token is a readable description and a signature only its server can compute.
+`POST /api/auth/server-proof` takes the description and a random nonce. The server computes the
+signature again and answers with its own nonce and a check value, an HMAC keyed with the signature
+over a versioned label, its environment id, the description and both nonces. A client that holds the
+token can verify it. [serverProof](../../packages/shared/src/serverProof.ts) holds the format for
+both sides.
+
+Anyone may ask, so [ServerProofs](../../apps/server/src/auth/ServerProofs.ts) limits questions per
+address, apart from the count of failed sign-ins, and writes nothing. Whether the session is active,
+expired, revoked or unknown is inside the check value and not stated beside it: only the token's
+holder can read it, and to anyone else every answer looks the same. Cookies and socket tickets
+cannot be asked about.
+
+The proof says that the issuing server is reachable. It does not say that nothing sits between it
+and the client, and it does not encrypt.
+
 ### MCP clients are a separate audience
 
 Agents Weavewing did not launch sign in to `/mcp` through a narrow OAuth

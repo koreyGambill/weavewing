@@ -40,6 +40,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import * as ServerProofs from "./ServerProofs.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
@@ -172,7 +173,7 @@ export const withAuthenticatedBodyLimit = <A, E, R>(effect: Effect.Effect<A, E, 
   Effect.provideService(effect, HttpServerRequest.MaxBodySize, undefined);
 
 /** Answers 429 with `Retry-After` for an address the sign-in backoff is holding off. */
-export function failEnvironmentTooManyAttempts(error: AuthAttemptBackoff.AuthAttemptBackoffError) {
+export function failEnvironmentTooManyAttempts(error: { readonly retryAfterSeconds: number }) {
   const retryAfter = String(error.retryAfterSeconds);
   return Effect.all([
     currentEnvironmentTraceId,
@@ -415,6 +416,7 @@ export const layer = HttpApiBuilder.group(
       backoff,
     );
     const sessions = yield* SessionStore.SessionStore;
+    const serverProofs = yield* ServerProofs.ServerProofs;
 
     return handlers
       .handle(
@@ -450,6 +452,22 @@ export const layer = HttpApiBuilder.group(
             failEnvironmentInternal("internal_error", error),
           ),
         ),
+      )
+      .handle(
+        "serverProof",
+        // Unannotated: a failure would otherwise log a line for each question a stranger asks.
+        Effect.fn("environment.auth.serverProof")(function* (args) {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          yield* appendCredentialResponseHeaders;
+          return yield* serverProofs.answer(request, args.payload).pipe(
+            Effect.catchTags({
+              ServerProofRateLimitError: failEnvironmentTooManyAttempts,
+              ServerProofUnsupportedSessionError: () =>
+                failEnvironmentInvalidRequest("unsupported_session"),
+              ServerProofError: (error) => failEnvironmentInternal("internal_error", error),
+            }),
+          );
+        }),
       )
       .handle(
         "browserSession",

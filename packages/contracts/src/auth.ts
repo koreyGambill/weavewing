@@ -238,6 +238,26 @@ export const AuthClientPresentationMetadata = Schema.Struct({
 });
 export type AuthClientPresentationMetadata = typeof AuthClientPresentationMetadata.Type;
 
+const ServerProofBytes = Schema.String.check(Schema.isPattern(/^[\w-]{43}$/));
+
+/**
+ * Asks a server to prove that it issued a saved sign-in. `session` is the sign-in's readable part;
+ * its signature is never sent. Anyone may ask, so both fields are bounded.
+ */
+export const AuthServerProofRequest = Schema.Struct({
+  version: Schema.Literal(1),
+  session: Schema.String.check(Schema.isPattern(/^[\w-]{1,4096}$/)),
+  clientNonce: ServerProofBytes,
+});
+export type AuthServerProofRequest = typeof AuthServerProofRequest.Type;
+
+/** Looks the same for every session, known or not; see `@weave/shared/serverProof`. */
+export const AuthServerProofResult = Schema.Struct({
+  serverNonce: ServerProofBytes,
+  proof: ServerProofBytes,
+});
+export type AuthServerProofResult = typeof AuthServerProofResult.Type;
+
 export const AuthTokenExchangeRequest = Schema.Struct({
   grant_type: Schema.Literal(AuthTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString,

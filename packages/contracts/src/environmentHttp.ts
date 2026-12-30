@@ -34,6 +34,8 @@ import {
   AuthRevokePairingLinkInput,
   AuthEnvironmentScope,
   AuthTokenExchangeRequest,
+  AuthServerProofRequest,
+  AuthServerProofResult,
   AuthSessionState,
   AuthWebSocketTicketParams,
   AuthWebSocketTicketResult,
@@ -106,6 +108,7 @@ const OptionalDpopProofHeaders = Schema.Struct({
 
 export const EnvironmentRequestInvalidReason = Schema.Literals([
   "invalid_scope",
+  "unsupported_session",
   "scope_not_granted",
   "invalid_command",
   "invalid_history_cursor",
@@ -525,6 +528,17 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       payload: AuthTokenExchangeRequest,
       success: AuthAccessTokenResult,
       error: EnvironmentTokenExchangeErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("serverProof", "/api/auth/server-proof", {
+      payload: AuthServerProofRequest,
+      success: AuthServerProofResult,
+      error: [
+        EnvironmentRequestInvalidError,
+        EnvironmentTooManyAttemptsError,
+        EnvironmentInternalError,
+      ],
     }),
   )
   .add(
