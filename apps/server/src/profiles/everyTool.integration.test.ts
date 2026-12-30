@@ -720,6 +720,42 @@ it.live("alerts, labels, approvals and kept posts stay in their profile", () =>
       assert.include(yield* asAgent(caller), "Harbour closed");
       yield* move("personal");
 
+      // A command line names its thread, and its key means only the alerts of that profile.
+      const raises = (threadId: ThreadId, title: string, resolved = false) =>
+        callAs(
+          threadId,
+          "weave_channel_alert",
+          {
+            title,
+            dedupeKey: "pump",
+            importance: "urgent",
+            ...(resolved ? { resolved } : {}),
+          },
+          {
+            thread: undefined,
+            client: {
+              label: "weave",
+              sessionId: "cli",
+              postingIdentity: McpInvocationContext.localCliIdentity(threadId),
+            } as never,
+          },
+        );
+      yield* raises(hidden, `Pump of ${SECRET}`);
+      assert.notInclude(yield* raises(caller, "Office pump"), SECRET);
+      assert.notInclude(yield* asAgent(caller), SECRET);
+      assert.include(yield* asAgent(peer), `Pump of ${SECRET}`);
+      yield* raises(caller, "Office pump again", true);
+      const pumps = yield* sql<{ home: string | null; ended_at: string | null }>`
+        SELECT author_profile_id AS home, ended_at FROM incidents
+          WHERE incident_key LIKE '%pump' ORDER BY ended_at IS NOT NULL`;
+      assert.deepEqual(
+        pumps.map(({ home, ended_at }) => [home, ended_at === null]),
+        [
+          ["personal", true],
+          [null, false],
+        ],
+      );
+
       // Labels are words of the threads that have them.
       const label = (threadId: ThreadId, more: object) =>
         callAs(threadId, "weave_thread_update", { action: "add_label", threadId, ...more });

@@ -1077,6 +1077,15 @@ const make = Effect.gen(function* () {
     yield* settlePost(open.channel_id, open.channel_sequence, now);
   });
 
+  /**
+   * Whose alerts a program's key names. Agents of every profile sign in as the same command line, so
+   * each other profile has keys of its own.
+   */
+  const keyOwner = Effect.fnUntraced(function* (sourceIdentity: string) {
+    const home = (yield* agentHome(sql))?.homeProfileId;
+    return home === undefined ? sourceIdentity : `${sourceIdentity}\n${home}`;
+  });
+
   const resolveAlert = Effect.fn("NotificationService.resolveAlert")(
     function* (
       raw: {
@@ -1096,7 +1105,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const open = yield* incidents.openByKey(
             ALERTS_ID,
-            `${sourceIdentity}\n${raw.dedupeKey.trim()}`,
+            `${yield* keyOwner(sourceIdentity)}\n${raw.dedupeKey.trim()}`,
           );
           if (open === undefined) return undefined;
           // The key belongs to one sender, so its alert says who that is.
@@ -1965,7 +1974,10 @@ const make = Effect.gen(function* () {
           ? "outside"
           : (options?.origin ?? (author.kind === "user" ? "here" : "outside"));
       const sourceJson = yield* encodeSource({ ...source, origin });
-      const identity = options?.sourceIdentity ?? sourceKey(source);
+      const identity =
+        options?.sourceIdentity === undefined
+          ? sourceKey(source)
+          : yield* keyOwner(options.sourceIdentity);
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
           const existing =
