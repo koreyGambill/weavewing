@@ -5,7 +5,12 @@ import {
   EMPTY_TERMINAL_BUFFER_STATE,
   type KnownTerminalSession,
 } from "@weave/client-runtime/state/terminal";
-import { DROPDOWN_TERMINAL_THREAD_ID, EnvironmentId, ThreadId } from "@weave/contracts";
+import {
+  DROPDOWN_TERMINAL_THREAD_ID,
+  EnvironmentId,
+  isDropdownTerminalThreadId,
+  ThreadId,
+} from "@weave/contracts";
 import { isMacPlatform } from "@weave/shared/keybindings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -49,6 +54,8 @@ const fixture = vi.hoisted(() => {
     projects: [] as ReadonlyArray<EnvironmentProject>,
     projectThreads: [] as ReadonlyArray<EnvironmentThreadShell>,
     sent: [] as unknown[],
+    /** Every thread asked for since the file started, because an answer can be kept. */
+    askedThreads: [] as string[],
     /** The only folder that a typed path finds. */
     folder: "/srv/data",
     subscribe(listener: () => void) {
@@ -108,6 +115,20 @@ vi.mock("../state/entities", async (load) => ({
       updatedAt: "2026-01-01T00:00:00.000Z",
     })),
 }));
+vi.mock("../state/threads", async (load) => {
+  const actual = await load<typeof import("../state/threads")>();
+  const { quietThreadAtom } = actual.environmentThreadDetails;
+  return {
+    ...actual,
+    environmentThreadDetails: {
+      ...actual.environmentThreadDetails,
+      quietThreadAtom: (ref: Parameters<typeof quietThreadAtom>[0]) => {
+        fixture.askedThreads.push(ref.threadId);
+        return quietThreadAtom(ref);
+      },
+    },
+  };
+});
 vi.mock("../state/terminalSessions", async (load) => {
   const { Atom } = await import("effect/reactivity");
   const { applyTerminalAttachStreamEvent, EMPTY_TERMINAL_SESSION_STATE } =
@@ -1019,6 +1040,14 @@ it("opens the chooser as a tab where the tile is too narrow to split, and holds 
   await userEvent.keyboard("c");
   await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
   expect(tabsIn(ref)).toEqual(["terminal:term-1", "terminal:term-2 view:calendar"]);
+});
+
+it("asks the server for no thread under the id of a drop-down tab", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  expect(fixture.askedThreads.filter(isDropdownTerminalThreadId)).toEqual([]);
 });
 
 it("picks no area with a key that is still held down", async () => {
