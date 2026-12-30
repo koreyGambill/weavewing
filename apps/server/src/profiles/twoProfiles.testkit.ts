@@ -22,7 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { actingFor } from "./callerHome.ts";
 import * as ServerConfig from "../config.ts";
 import * as Decisions from "../decisions/Decisions.ts";
-import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { ServerEnvironment, ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { toolHandlerServices } from "../mcp/toolHandlerServices.testkit.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
@@ -36,6 +36,8 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadReplies from "../orchestration-v2/ThreadReplies.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import { CalendarService } from "../calendar/CalendarService.ts";
 import * as CommentService from "../comments/CommentService.ts";
@@ -43,7 +45,7 @@ import { DevelopmentEnvironmentCheckouts } from "../developmentEnvironments/Deve
 import { DevelopmentEnvironmentHolds } from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
-import { ProjectService } from "../project/ProjectService.ts";
+import { ProjectService, layer as projectServiceLayer } from "../project/ProjectService.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import { TerminalManager } from "../terminal/Manager.ts";
 import { WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
@@ -167,6 +169,16 @@ export const makeLayer = (root: string) => {
     comments,
     notifications,
     ThreadSearch.layer.pipe(Layer.provide(base)),
+    ThreadReplies.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          base,
+          threads,
+          Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+          Layer.mock(ServerEnvironment)({ getEnvironmentId: Effect.succeed(environmentId) }),
+        ),
+      ),
+    ),
     DevelopmentEnvironments.layer.pipe(
       Layer.provide(threads),
       Layer.provide(

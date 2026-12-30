@@ -126,6 +126,7 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
     "a branch is renamed for every thread in its folder",
   ],
   "orchestration-v2/ThreadPullRequestService.ts": ["finds the pull requests of every thread"],
+  "orchestration-v2/ThreadReplies.ts": ["waits for the end of an asked thread"],
   "orchestration-v2/ThreadSettlementService.ts": [
     "settles the finished threads of every profile",
     "a settled helper leaves its lead's folder alone",

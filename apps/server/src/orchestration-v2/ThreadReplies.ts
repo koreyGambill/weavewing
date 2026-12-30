@@ -46,7 +46,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
-import { ActsFor, actingFor } from "../profiles/callerHome.ts";
+import { ActsFor, actingFor, theServer } from "../profiles/callerHome.ts";
 import { makeStoreReads, threadHome, threadsElsewhere } from "../profiles/homes.ts";
 import { whileUnmoved } from "../profiles/moves.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -657,22 +657,24 @@ const make = Effect.gen(function* () {
         const answered = end !== undefined && "run" in end && outcomeOf(end.run) === "completed";
         return answered || before === "answered" ? "answered" : undefined;
       };
-      const asked = yield* Effect.forEach(
-        new Set([...earlier.keys(), ...requests.keys(), ...targets]),
-        (threadId) =>
-          threads.getThreadShell(threadId).pipe(
-            Effect.map((shell) => {
-              const state = stateOf(threadId);
-              return {
-                threadId,
-                title:
-                  shell === null
-                    ? (earlier.get(threadId)?.title ?? shownTitle(""))
-                    : shownTitle(shell.title),
-                ...(state === undefined ? {} : { state }),
-              };
-            }),
-          ),
+      const all = new Set([...earlier.keys(), ...requests.keys(), ...targets]);
+      // The user may ask any thread, but this note is also read by the agent of the asking one.
+      const elsewhere = yield* threadsElsewhere(sql, yield* threadHome(sql, collector), [...all]);
+      const asked = yield* Effect.forEach(all, (threadId) =>
+        threads.getThreadShell(threadId).pipe(
+          Effect.map((shell) => {
+            const state = stateOf(threadId);
+            return {
+              threadId,
+              title: elsewhere.has(threadId)
+                ? "A thread"
+                : shell === null
+                  ? (earlier.get(threadId)?.title ?? shownTitle(""))
+                  : shownTitle(shell.title),
+              ...(state === undefined ? {} : { state }),
+            };
+          }),
+        ),
       );
       const titles = (entries: typeof asked) =>
         entries.map(({ title }) => quotedText(title)).join(", ");
@@ -860,7 +862,9 @@ const make = Effect.gen(function* () {
     return "done" as const;
   });
   const passOn = (request: ThreadReplyRequest, whole: boolean) =>
-    collecting.withPermits(1)(whileUnmoved(sql)((begunAt) => passOnAt(begunAt, request, whole)));
+    collecting
+      .withPermits(1)(whileUnmoved(sql)((begunAt) => passOnAt(begunAt, request, whole)))
+      .pipe(actingFor({ threadId: request.senderThreadId }));
 
   /** Returns once a Stop holds the message back, so nothing reads it unless someone resumes it. */
   const awaitStopped = Effect.fn("ThreadReplies.awaitStopped")(function* (
@@ -1141,7 +1145,10 @@ const make = Effect.gen(function* () {
       following.add(request.messageId);
       return Effect.gen(function* () {
         if (request.remote === undefined)
-          yield* collectionOf(request.messageId) === undefined ? follow(request) : collect(request);
+          // The asked thread can move while it is awaited. What the asker hears is written for it.
+          yield* (
+            collectionOf(request.messageId) === undefined ? follow(request) : collect(request)
+          ).pipe(actingFor(theServer("waits for the end of an asked thread")));
         else {
           const remote = request.remote;
           yield* followRemote(request, remote, accepted).pipe(
