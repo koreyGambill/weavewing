@@ -52,7 +52,12 @@ export function sortSidebarByRecency<T extends SidebarArcThread>(input: {
   readonly sectionOf: ((thread: T) => { readonly key: string; readonly label: string }) | null;
   readonly threadOrder: readonly string[];
   readonly scope: SidebarSortScope;
-}): { threadOrder: string[]; entryOrder: string[] } {
+}): {
+  threadOrder: string[];
+  entryOrder: string[];
+  /** Whose hand place each thread outside the arcs now has, where headings stay. */
+  placeOf: Map<string, string>;
+} {
   const { sectionOf, scope } = input;
   const layout = { ...input.layout, heldOrder: null };
   const byRecency = sidebarThreadKeysByRecency(layout.threads, layout.runStartsMove);
@@ -65,16 +70,23 @@ export function sortSidebarByRecency<T extends SidebarArcThread>(input: {
       threadOrder: fillPlaces(input.threadOrder, byRecency),
       // Recency lists every thread below the headings, so none keeps a place among them.
       entryOrder: [...recentIds, ...layout.entryOrder.filter((id) => !sorted.has(id))],
+      placeOf: new Map(),
     };
   }
 
   const shown = levelsOf(layoutSidebarArcs({ ...layout, order: "fixed" }));
   const swapped = new Map<string, string>();
+  const placeOf = new Map<string, string>();
   const below: string[] = [];
   for (const [folderId, level] of shown) {
     const families = familiesOf(recent.get(folderId)?.threads ?? []);
     const places = level.entries.filter(({ kind }) => kind === "thread");
     for (const [index, { id }] of places.entries()) swapped.set(id, keyOf(families[index]![0]!));
+    const byHand = [
+      ...places.map(({ id }) => id),
+      ...familiesOf(level.threads).map(([head]) => keyOf(head!)),
+    ];
+    for (const [index, [head]] of families.entries()) placeOf.set(keyOf(head!), byHand[index]!);
     if (sectionOf === null) continue;
     const sections = new Map(
       sectionSidebarFamilies(families, sectionOf).map(({ key, items }) => [key, items]),
@@ -93,5 +105,6 @@ export function sortSidebarByRecency<T extends SidebarArcThread>(input: {
       .map(({ entries }) => entries.map(({ id }) => id))
       .reduce(placeShownEntries, [...layout.entryOrder])
       .map((id) => swapped.get(id) ?? id),
+    placeOf,
   };
 }

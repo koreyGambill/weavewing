@@ -138,6 +138,12 @@ describe("sorting only threads", () => {
     ]);
   });
 
+  it("says whose hand place each thread outside the headings has", () => {
+    const { placeOf } = list().sort("threads");
+    // By hand it is x, then y and z below the headings; by recency y, z, x.
+    expect(["y", "z", "x"].map((id) => placeOf.get(key(id)))).toEqual(["x", "y", "z"].map(key));
+  });
+
   it("keeps a heading whose place follows its first thread", () => {
     const { sort } = setup({
       threads: [thread("a", 1), thread("b", 5), thread("c", 9), thread("d", 3)],

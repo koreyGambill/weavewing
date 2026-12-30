@@ -63,8 +63,11 @@ button and the eye button close them either way.
   arcs, whatever the list is grouped by. It can also hold other folders, one level deep. It does not
   change where files are on disk. Choose the button beside Show and Hide to make one.
 - **Density** switches between **Compact**, with one line for most threads, and **Detailed**.
-- **Order** is **Recency** or **Fixed**. Recency raises a thread when you write to it, when its
-  work ends, or when it asks you something. Fixed keeps the order you drag things into, and lets
+- **Order** is **Recency**, **Fixed folders** or **Fixed**. Recency raises a thread when you write to
+  it, when its work ends, or when it asks you something, and its folder or arc with it. **Fixed
+  folders** keeps folders, arcs and other headings where you put them, while the threads in and
+  outside them follow recency. You can still drag a thread into a folder, but not to a place in it.
+  Fixed keeps the order you drag things into, and lets
   you choose whether new threads go to the top or the bottom.
 - **Sort by recency** is there while the order is Fixed. It sorts the list once, and Fixed then keeps
   the result. **Threads** sorts the threads inside each heading, and those outside among their own
@@ -105,7 +108,7 @@ A thick edge runs beside everything in a folder, and a thinner colored line besi
 A folder that already holds another cannot go into one.
 **Move to folder…** in an arc's or folder's menu does the same, and **No folder** there takes it
 out. With **Recency**, the folder you are over is highlighted, because recent activity decides the
-place inside it. With **Fixed**, a line shows where it will land. Arcs, folders and the threads
+place inside it. With **Fixed folders** that is so for threads. With **Fixed**, a line shows where it will land. Arcs, folders and the threads
 outside arcs share one order there, so any of them can sit above or below another. Press Escape to
 cancel a drag. A folder's menu also renames and deletes it. Deleting a folder keeps its threads and
 arcs.

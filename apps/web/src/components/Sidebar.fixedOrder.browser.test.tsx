@@ -375,6 +375,42 @@ it("sorts once by recency, and gives the order from before back", async () => {
     .not.toBeInTheDocument();
 });
 
+it("holds the folders while threads follow recency, and keeps the hand order for Fixed", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, outside, groupId, byTitle } = await setup(stack, {
+    group: "arcs",
+    order: "fixed",
+    inFolder: true,
+    wroteOn: [1, 2, 3],
+  });
+  const all = [...threads, outside];
+  const [oldest, middle, latest] = threads.map(({ title }) => title);
+  __setClientSettingsForTests({
+    ...getClientSettings(),
+    sidebarThreadOrder: all.map(keyOf),
+    sidebarArcOrder: [keyOf(outside), groupId],
+  });
+  await using _sidebar = await mountSidebar(stack, all);
+  const byHand = [outside.title, oldest, middle, latest];
+  const followed = [outside.title, latest, middle, oldest];
+  expect(shownOrder(all)).toEqual(byHand);
+  await choose("Thread list options");
+  await choose("Fixed folders");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(followed));
+  // Recency decides the place in a folder, so a drop there changes nothing.
+  await dragAbove(byTitle(oldest), byTitle(latest));
+  expect(shownOrder(all)).toEqual(followed);
+
+  const folder = page
+    .getByTestId("sidebar-area-heading")
+    .getByRole("button", { name: "Demo", exact: true });
+  await userEvent.click(folder, { button: "right" });
+  await userEvent.click(page.getByText("Move up", { exact: true }));
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual([latest, middle, oldest, outside.title]));
+  await choose("Fixed");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual([oldest, middle, latest, outside.title]));
+});
+
 it("leaves Ungrouped in send order when dragged under Recency", async () => {
   await using stack = new AsyncDisposableStack();
   const { threads, byTitle } = await setup(stack, { group: "none", order: "recency" });

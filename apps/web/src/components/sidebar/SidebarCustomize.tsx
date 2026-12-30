@@ -36,6 +36,15 @@ import type { SidebarSortScope } from "./sortSidebar.logic";
 const MORE_GROUPS = SidebarGroupBy.literals.filter(
   (id): id is Exclude<SidebarGroupBy, "none" | "named"> => id !== "none" && id !== "named",
 );
+const ORDERS = [
+  { id: "recency", label: "Recency", says: "The latest activity comes first, folders too." },
+  {
+    id: "folders",
+    label: "Fixed folders",
+    says: "Folders and arcs stay put. Threads follow activity.",
+  },
+  { id: "fixed", label: "Fixed", says: "Everything stays where you put it." },
+] as const;
 const SORTS = [
   { scope: "threads", label: "Threads", hint: "Sort once. Folders and arcs stay in place." },
   { scope: "everything", label: "All", hint: "Sort once. Folders and arcs move too." },
@@ -71,6 +80,7 @@ export function SidebarCustomize(props: {
   });
   // The view being renamed, or null while a new one is being named.
   const [naming, setNaming] = useState<Naming>(null);
+  const order = list.order === "fixed" && list.threadsByRecency === true ? "folders" : list.order;
   const more = list.group === "arcs" || list.group === "none" ? null : list.group;
   const changed = SIDEBAR_FIELDS.some(({ id }) => isChanged(id));
   return (
@@ -85,7 +95,7 @@ export function SidebarCustomize(props: {
         side="right"
         align="start"
         sideOffset={12}
-        width="md"
+        width="lg"
         padding="none"
         aria-label="Thread list options"
         onPointerDownCapture={onPointerDownCapture}
@@ -184,17 +194,20 @@ export function SidebarCustomize(props: {
             />
             <PanelChoice
               label="Order"
-              value={list.order}
-              options={[
-                { id: "recency", label: "Recency" },
-                { id: "fixed", label: "Fixed" },
-              ]}
-              onChange={(order) => {
-                if (order === "fixed") props.onChooseFixed();
-                choose({ order });
+              value={order}
+              options={ORDERS}
+              onChange={(id) => {
+                if (id !== "recency") props.onChooseFixed();
+                choose({
+                  order: id === "recency" ? "recency" : "fixed",
+                  threadsByRecency: id === "folders",
+                });
               }}
             />
-            {list.order === "fixed" ? (
+            <p className="text-xs text-muted-foreground">
+              {ORDERS.find(({ id }) => id === order)?.says}
+            </p>
+            {order === "fixed" ? (
               <PanelChoice
                 label="New threads"
                 value={list.newThreads}
@@ -208,7 +221,7 @@ export function SidebarCustomize(props: {
                 }}
               />
             ) : null}
-            {list.order === "fixed" ? (
+            {order === "fixed" ? (
               <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
                 Sort by recency
                 <span className="flex items-center gap-1">

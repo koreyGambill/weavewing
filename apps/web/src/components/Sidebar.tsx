@@ -886,6 +886,8 @@ function useSidebarThreads(input: {
     readonly manualOrder: readonly string[];
     readonly entryOrder: readonly string[];
     readonly placesThreads: boolean;
+    // Fixed holds only the headings, and the threads follow recency around them.
+    readonly threadsByRecency: boolean;
     readonly heldOrder: readonly string[] | null;
     readonly chosenArcs: Readonly<Record<string, string>>;
     readonly runStartsMove: boolean;
@@ -998,12 +1000,25 @@ function useSidebarThreads(input: {
     ? snoozedThreads
     : routeThreadOnly(snoozedThreads, routeRowThreadKey);
   const { closedIds } = input.layout;
-  const layout = layoutSidebarArcs({
+  const byHand = {
     ...input.layout,
     order: threadOrder,
     threads: activeThreads,
     listedElsewhere: [...pinnedThreads, ...snoozedThreads],
-  });
+  };
+  const followed = input.layout.threadsByRecency
+    ? sortSidebarByRecency({
+        layout: byHand,
+        sectionOf,
+        threadOrder: byHand.manualOrder,
+        scope: "threads",
+      })
+    : null;
+  const layout = layoutSidebarArcs(
+    followed === null
+      ? byHand
+      : { ...byHand, manualOrder: followed.threadOrder, entryOrder: followed.entryOrder },
+  );
   // What the list shows under a folder, or outside every folder, that no arc lists.
   const bodyOf = (folderId: string | null, threads: readonly EnvironmentThreadShell[]) => {
     const scope = folderId === null ? "" : `${folderId}/`;
@@ -1160,6 +1175,8 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     layout,
+    /** Whose place in the hand order an entry on screen has. */
+    handPlaceOf: (id: string) => followed?.placeOf.get(id) ?? id,
     /** The hand orders after sorting once by recency, along with what a filter hides. */
     sortedByRecency: (
       scope: SidebarSortScope,
@@ -1555,6 +1572,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     list.group === "arcs" || list.group === "none" ? "none" : list.group;
   const compactView = list.density === "compact";
   const threadOrder = list.order;
+  const threadsByRecency = threadOrder === "fixed" && list.threadsByRecency === true;
+  const placesThreadsByHand = threadOrder === "fixed" && !threadsByRecency;
   const threadHandOrder = useClientSettings((settings) => settings.sidebarThreadOrder) ?? NO_IDS;
   const arcManualOrder = useClientSettings((settings) => settings.sidebarArcOrder) ?? NO_IDS;
   const collapsedArcIds = useClientSettings((settings) => settings.sidebarClosedArcs) ?? NO_IDS;
@@ -2479,6 +2498,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     layout: listLayout,
+    handPlaceOf,
     sortedByRecency,
     filteredOutThreads,
     placesAfter,
@@ -2574,6 +2594,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : [...new Set([...threadHandOrder, ...memberOrder])],
       entryOrder: arcManualOrder,
       placesThreads: arcView,
+      threadsByRecency,
       heldOrder: heldArcOrder,
       chosenArcs,
       runStartsMove: list.group !== "arcs",
@@ -2702,7 +2723,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   // Entries are ordered among their neighbours, so each level is placed on its own.
   const placedEntryOrder = (current: readonly string[] = NO_IDS) =>
-    levels.reduce(placeShownEntries, [...current]);
+    levels.map((ids) => ids.map(handPlaceOf)).reduce(placeShownEntries, [...current]);
   // Fixed starts from what is on screen, so choosing it, or where new threads go, moves nothing.
   const keepShownOrder = () => {
     const shown = containers.map(({ hiddenThreads, threads }) =>
@@ -2733,8 +2754,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     beside: SidebarEntryDrop["beside"],
   ) => {
     setHeldArcOrder(null);
+    const { entries, below } = levelIds(folderId);
     updateSidebarSetting("sidebarArcOrder", (current) =>
-      moveSidebarEntries(placedEntryOrder(current), ids, beside, levelIds(folderId)),
+      moveSidebarEntries(
+        placedEntryOrder(current),
+        ids,
+        beside && { ...beside, id: handPlaceOf(beside.id) },
+        { entries: entries.map(handPlaceOf), below: below.map(handPlaceOf) },
+      ),
     );
   };
   /** Puts threads below the arcs of their folder again. */
@@ -2961,8 +2988,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- offers this list's sort to the command palette while Fixed is on
   useEffect(
-    () => (threadOrder === "fixed" ? registerSidebarSort(sortSidebar) : undefined),
-    [sortSidebar, threadOrder],
+    () => (placesThreadsByHand ? registerSidebarSort(sortSidebar) : undefined),
+    [sortSidebar, placesThreadsByHand],
   );
   const selectProjectFolder = useStableCallback(
     (group: SidebarProjectSnapshot, mode: "toggle" | "range" | "clear") => {
@@ -3038,7 +3065,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const readSectionByThreadKey = useStableCallback(() => sectionByThreadKey);
   /** Moves a thread one place, among the arcs too; null at either end. */
   const threadStep = (threadKey: string, delta: -1 | 1, containerId?: string) => {
-    if (threadOrder !== "fixed") return null;
+    if (!placesThreadsByHand) return null;
     const container = containers.find(({ id }) => id === containerId);
     const siblings = levelEntries(container?.folderId ?? null).map(({ id }) => id);
     const plain = dragArrangement.groups.find(
@@ -3930,7 +3957,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : activeStart.getBoundingClientRect().top -
             listTop +
             // Fixed takes drops above the first row, so there Pinned keeps to its own space.
-            (threadOrder === "fixed" ? 0 : PIN_REACH_PX),
+            (placesThreadsByHand ? 0 : PIN_REACH_PX),
       settledTop: settled === null ? null : settled.getBoundingClientRect().top - listTop,
     };
   };
@@ -3997,7 +4024,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return takesPlace ? { ...mark, plan: { move: filing.change, save } } : chooseFolder(toId);
     };
     // Recency decides the place, so a drop only chooses the folder.
-    if (threadOrder !== "fixed") {
+    if (!placesThreadsByHand) {
       const folderId = folderAt(places, listY);
       return folderId === undefined ? null : chooseFolder(folderId);
     }
@@ -5007,7 +5034,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           isRunning: !threadRuntimeCanArchive(thread.runtime),
           canChangeFolder: true,
           order:
-            sectionByThreadKeyRef.current.get(threadKey) !== "active" || threadOrder !== "fixed"
+            sectionByThreadKeyRef.current.get(threadKey) !== "active" || !placesThreadsByHand
               ? null
               : {
                   canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
