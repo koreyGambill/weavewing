@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 
 import { ConcurrencyGroup, type Context, definePipeline, workDir } from "@sparkwing/sdk";
 
-import { type Checkout, checkoutArgs, checkoutAt, evidencePath, git } from "../lib/checkout.ts";
+import { type Checkout, checkoutArgs, checkoutAt, evidencePath, git, testWorkersArg } from "../lib/checkout.ts";
 import {
   everySuite,
   isSuiteName,
@@ -59,6 +59,7 @@ definePipeline({
     { name: "suite", type: "string", description: "web, server or packages" },
     { name: "full", type: "bool", description: "Run web, server and packages one after another" },
     { name: "install", type: "bool", description: "Install and test this Sparkwing branch checkout (confirm-main's child)" },
+    { ...testWorkersArg, description: `${testWorkersArg.description}; web and server only` },
   ],
   plan(p, run) {
     // Discovery plans without arguments, so an invalid choice fails when the job runs.

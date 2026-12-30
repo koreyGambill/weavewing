@@ -14,6 +14,8 @@ import {
   comparisonBase,
   definitionDigest,
   logged,
+  testWorkersArg,
+  testWorkersEnv,
   toolchainVersions,
 } from "../lib/checkout.ts";
 
@@ -66,6 +68,7 @@ definePipeline({
   args: [
     ...checkoutArgs,
     { name: "ref", type: "string", description: "Compare against the merge base with this ref" },
+    testWorkersArg,
   ],
   plan(p) {
     p.job("pipelines", async (ctx) => {
@@ -99,7 +102,10 @@ definePipeline({
       const before: CheckChangedInputs = NodeFS.existsSync(keyFile(co.evidence))
         ? JSON.parse(NodeFS.readFileSync(keyFile(co.evidence), "utf8"))
         : checkChangedInputs(co.root, base, checksEnv(co));
-      const log = await logged(ctx, co, "check-changed", ["vp", "run", "check:changed", ...(ref ? [ref] : [])], checkChangedEnv);
+      const log = await logged(ctx, co, "check-changed", ["vp", "run", "check:changed", ...(ref ? [ref] : [])], {
+        ...checkChangedEnv,
+        ...testWorkersEnv(ctx.args),
+      });
       const after = checkChangedInputs(co.root, base, checksEnv(co));
       if (after.sources !== before.sources)
         throw new Error("The worktree changed during the gate, so this pass is not recorded; rerun the gate.");

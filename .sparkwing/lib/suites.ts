@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import type { Context } from "@sparkwing/sdk";
 
-import { type Checkout, git, isCommittedCheckout, logged } from "./checkout.ts";
+import { type Checkout, git, isCommittedCheckout, logged, testWorkersEnv } from "./checkout.ts";
 
 /**
  * The workspace's own tasks, from the `  [package#]task: command` lines `vp run` prints without a
@@ -74,13 +74,12 @@ interface Suite {
   readonly run: (ctx: Context, co: Checkout) => Promise<void>;
 }
 
-// vp run passes tasks only its own short list of variables, so VITEST_MAX_WORKERS never reaches
-// vitest, which then starts a worker per core; the worker counts go on the command line instead.
-const WEB_WORKERS = 4;
+// Naming a reporter drops Vitest's own, which "agent" prints like.
+const reporters = (co: Checkout) => ["--reporter=agent", `--reporter=${NodePath.join(co.root, "scripts/lib/test-progress-reporter.ts")}`];
 
 /** Runs the package tests selected by CI, or the full package suite when no selection is given. */
 export function testPackages(ctx: Context, co: Checkout, names = packageTestNames(co)): Promise<void> {
-  return eachPackage(ctx, co, "packages", names, ["test", "--maxWorkers=1"], 2);
+  return eachPackage(ctx, co, "packages", names, ["test"], 2);
 }
 
 /** The full suites ci runs, each reporting every failing file or package in one pass. */
@@ -89,9 +88,8 @@ export const SUITES = {
   web: {
     cores: 8,
     run: async (ctx, co) => {
-      const web = await logged(ctx, co, "test-web", [
-        "vp", "run", "--filter", "@weave/web", "test", `--maxWorkers=${WEB_WORKERS}`,
-      ]).then(() => undefined, (error: unknown) => ({ error }));
+      const web = await logged(ctx, co, "test-web", ["vp", "run", "--filter", "@weave/web", "test", ...reporters(co)], testWorkersEnv(ctx.args))
+        .then(() => undefined, (error: unknown) => ({ error }));
       // The web test script leaves out the render scenarios, which need this script's report directory.
       await logged(ctx, co, "test-renders", ["node", "scripts/render-metrics.ts", "run", "--runs", "1"]);
       if (web) throw web.error;
@@ -101,11 +99,11 @@ export const SUITES = {
   server: {
     cores: 6,
     run: async (ctx, co) => {
-      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", "--maxWorkers=4"]);
+      await logged(ctx, co, "test-server", ["vp", "run", "--filter", "weave", "test", ...reporters(co)], testWorkersEnv(ctx.args));
     },
   },
   packages: {
-    // Each package uses CPU in its launcher and runner as well as its Vitest worker.
+    // Each package uses CPU in its launcher and runner as well as its two Vitest workers.
     cores: 7,
     run: testPackages,
   },

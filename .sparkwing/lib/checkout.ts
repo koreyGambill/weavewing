@@ -84,6 +84,25 @@ export function checkoutAt(ctx: Context, root: string): Checkout {
   };
 }
 
+const MOST_TEST_FILES_AT_ONCE = 4;
+
+export const testWorkersArg: ArgSpec = {
+  name: "workers",
+  type: "string",
+  description: `Test files to run at once, 1 to ${MOST_TEST_FILES_AT_ONCE} (default ${MOST_TEST_FILES_AT_ONCE}); lower it on a crowded computer`,
+};
+
+/**
+ * The environment that lets Vitest run --workers test files at once. Vitest reads this variable last,
+ * so it overrides --maxWorkers and the server's fileParallelism: false.
+ */
+export function testWorkersEnv(args: { readonly workers?: string }): Record<string, string> {
+  const workers = args.workers || String(MOST_TEST_FILES_AT_ONCE);
+  if (!/^\d+$/.test(workers) || Number(workers) < 1 || Number(workers) > MOST_TEST_FILES_AT_ONCE)
+    throw new Error(`--workers must be 1 to ${MOST_TEST_FILES_AT_ONCE}, got "${workers}"`);
+  return { VITEST_MAX_WORKERS: workers };
+}
+
 /** Runs argv under nice in the checkout, teeing combined output to <evidence>/<name>.log. */
 export async function logged(
   ctx: Context,

@@ -1,6 +1,6 @@
 import { definePipeline } from "@sparkwing/sdk";
 
-import { checkout, checkoutArgs, logged } from "../lib/checkout.ts";
+import { checkout, checkoutArgs, logged, testWorkersArg } from "../lib/checkout.ts";
 
 definePipeline({
   name: "Test",
@@ -14,13 +14,14 @@ definePipeline({
       description: "Comma-separated test files or directories, relative to the worktree",
     },
     { name: "ref", type: "string", description: "Compare against the merge base with this ref (gate only)" },
+    { ...testWorkersArg, description: `${testWorkersArg.description} (gate only)` },
   ],
   plan(p, run) {
     if (run.args.files === undefined) {
       p.job("gate", async (ctx) => {
-        const { worktree, evidence, ref } = ctx.args;
+        const { worktree, evidence, ref, workers } = ctx.args;
         const result = await ctx.runPipeline<{ log: string }>("gate", "check-changed", {
-          args: { worktree: worktree ?? "", ...(evidence ? { evidence } : {}), ...(ref ? { ref } : {}) },
+          args: { worktree: worktree ?? "", ...(evidence ? { evidence } : {}), ...(ref ? { ref } : {}), ...(workers ? { workers } : {}) },
         });
         ctx.log.info("Changed-files gate passed", result);
         return result;
