@@ -75,6 +75,8 @@ import {
   setHearsOutside,
   stopListenersOutside,
 } from "../scheduledTasks/FeedListeners.ts";
+import { channelPostMarks } from "./channelPostMarks.ts";
+import { channelReading } from "./channelReading.ts";
 import { storeChannelWake } from "./ChannelWakes.ts";
 import { ALERTS_ID, belongsTo, partiesJson, storeParties } from "../profiles/channels.ts";
 import {
@@ -187,9 +189,7 @@ export class NotificationService extends Context.Service<
       ReadonlyArray<{ readonly slug: string; readonly guidance: string }>,
       ChannelError
     >;
-    readonly listChannels: (
-      includeOverrideAlerts?: boolean,
-    ) => Effect.Effect<ChannelList, ChannelError>;
+    readonly listChannels: (inApp?: boolean) => Effect.Effect<ChannelList, ChannelError>;
     readonly subscribeChannels: () => Stream.Stream<ChannelList, ChannelError>;
     readonly pageChannel: (
       input: ChannelPostsInput,
@@ -252,6 +252,11 @@ export class NotificationService extends Context.Service<
       taskId: ScheduledTaskId,
       problem: string,
     ) => Effect.Effect<void, ChannelError>;
+    /** What a post says, for a mark on it. Null when it is gone. */
+    readonly markedPost: (
+      channelId: string,
+      postId: number,
+    ) => Effect.Effect<{ readonly text: string } | null, ChannelError>;
     /** Whether a stored post shows this page. */
     readonly hasPage: (attachmentId: string) => Effect.Effect<boolean, ChannelError>;
     readonly dispatchChannel: (
@@ -333,12 +338,15 @@ interface ReplyRow {
 }
 
 interface Row {
+  /** The automation that keeps the post, or `mark:<id>` while a mark of the user does. */
   readonly kept_by: string | null;
   readonly kept_at: string | null;
   readonly kept_failed_at: string | null;
   readonly kept_problem: string | null;
   readonly outcome: string;
   readonly flagged: number;
+  /** Read only with a page of posts. */
+  readonly mark?: string | null;
   readonly channel_notify_suppressed: number;
   readonly acknowledged_by: string | null;
   readonly channel_id: string;
@@ -483,6 +491,8 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const withSql = Effect.provideService(SqlClient.SqlClient, sql);
   const incidents = yield* incidentStore.pipe(withSql);
+  const reading = yield* channelReading.pipe(withSql);
+  const marks = yield* channelPostMarks.pipe(withSql);
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
   const channelChanges = yield* PubSub.sliding<ChannelList>(1);
@@ -576,16 +586,6 @@ const make = Effect.gen(function* () {
       SELECT 1 FROM channel_replies own WHERE own.notification_id = n.id AND own.id < r.id
         AND ${authorKind(sql`own.source_json`)} = 'user'
     ))`;
-  /**
-   * Moves a channel's read position forward to a post, but never past one that is snoozed, which
-   * would then wake as read. Checked where it is stored, since a device may not know of the snooze.
-   */
-  const readTo = (channelId: string, postId: Statement.Fragment, now: string) =>
-    sql`UPDATE channels SET read_through = max(read_through, min(${postId}, coalesce((
-        SELECT min(n.channel_sequence) - 1 FROM notifications n
-        WHERE n.channel_id = channels.id AND n.channel_sequence > channels.read_through
-          AND NOT ${awake(now, sql`n.snoozed_until`)}
-      ), ${postId}))) WHERE id = ${channelId}`;
   const pruneChannel = Effect.fn("NotificationService.pruneChannel")(function* (
     channelId: string,
     now: string,
@@ -617,6 +617,13 @@ const make = Effect.gen(function* () {
   const isOverrideAlert = (column = sql`id`) =>
     sql`${column} GLOB ${OVERRIDE_NOTIFICATION_PREFIX + "*"}`;
   const overrideAlert = isOverrideAlert();
+  /**
+   * What only the app shows: override alerts, and reminders of a channel's message, which would tell
+   * agents and programs of the user's marks. Reminders of a thread's message have always shown.
+   */
+  const onlyInApp = sql`(${overrideAlert} OR CASE WHEN json_valid(source_json) THEN
+    json_extract(source_json, '$.kind') = 'bookmark'
+      AND json_extract(source_json, '$.messageId') GLOB 'channel-post:*' ELSE 0 END)`;
   const recentWindow = sql`SELECT * FROM notifications WHERE ${delivered}
       AND (id IN (
         SELECT id FROM notifications WHERE ${delivered} AND ${overrideAlert} AND read_at IS NULL
@@ -634,9 +641,9 @@ const make = Effect.gen(function* () {
       count: number;
     }>`SELECT severity, count(*) AS count FROM notifications
       WHERE ${unread(now)} AND (${ringing} OR ${overrideAlert}) AND ${retained(now)} AND ${legacy}
-      AND (channel_id = ${ALERTS_ID} OR channel_sequence > (
+      AND (channel_id = ${ALERTS_ID} OR (seen IS NOT 1 AND channel_sequence > (
         SELECT read_through FROM channels WHERE channels.id = notifications.channel_id
-      )) GROUP BY severity`;
+      ))) GROUP BY severity`;
     let maxUnreadSeverity: NotificationSeverity | null = null;
     for (const row of rows) {
       if (
@@ -1383,7 +1390,7 @@ const make = Effect.gen(function* () {
           const [row] = yield* sql<{ count: number }>`SELECT changes() AS count`;
           const count = row?.count ?? 0;
           if (count > 0) {
-            yield* readTo(ALERTS_ID, sql`last_sequence`, now);
+            yield* reading.readTo(ALERTS_ID, sql`last_sequence`, now);
           }
           return { count, preview };
         }),
@@ -1484,6 +1491,7 @@ const make = Effect.gen(function* () {
       body: channelBody(row.body),
       outcome: row.outcome,
       flagged: row.flagged === 1,
+      ...(row.mark == null ? {} : { mark: row.mark }),
       ...(row.incident_open === 1 ? { incidentOpen: true } : {}),
       ...(row.channel_notify_suppressed === 1 ? { notificationSuppressed: true } : {}),
       acknowledgedAt: row.read_at,
@@ -1555,28 +1563,32 @@ const make = Effect.gen(function* () {
 
   /** All channels, as the user sees them, or those `reader` reads. */
   const readChannels = Effect.fn("NotificationService.listChannels")(
-    function* (
-      includeOverrideAlerts: boolean,
-      reader?: { readonly homeProfileId: ProfileId | undefined },
-    ) {
+    function* (inApp: boolean, reader?: { readonly homeProfileId: ProfileId | undefined }) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       CASE WHEN ${mutedChannel} THEN 'muted' ELSE c.unread_dot END AS unread_dot,
+      nullif(c.unread_dot, 'muted') AS dot_when_unmuted,
       c.muted_until, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
       c.subscriptions_json, c.banner_json,
       EXISTS (SELECT 1 FROM channel_profiles WHERE channel_id = c.id AND listener_wakes = 0)
         AS own_profile_wakes_only,
       ${partiesJson(sql, sql`c.id`)} AS parties_json,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
+      c.marks_revision AS marksRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE WHEN n.read_at IS NULL AND ${isOverrideAlert(sql`n.id`)} THEN n.id END) AS pendingOverrideCount,
       count(CASE
         WHEN n.channel_notify_suppressed = 0 AND c.slug = 'alerts' AND n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)} THEN n.id
-        WHEN n.channel_notify_suppressed = 0 AND c.slug <> 'alerts' AND n.channel_sequence > c.read_through THEN n.id
+        WHEN n.channel_notify_suppressed = 0 AND c.slug <> 'alerts' AND n.channel_sequence > c.read_through
+          AND n.seen IS NOT 1 THEN n.id
       END) AS unreadCount,
+      count(CASE WHEN n.channel_notify_suppressed = 0 AND ${awake(now, sql`n.snoozed_until`)}
+        AND ${reading.isNew} THEN n.id END) AS newPostCount,
+      count(CASE WHEN n.channel_notify_suppressed = 0 AND ${awake(now, sql`n.snoozed_until`)}
+        AND ${reading.isNew} AND n.outcome IN ('warn', 'fail') THEN n.id END) AS newIssueCount,
       count(CASE WHEN n.channel_notify_suppressed = 0 AND c.slug <> 'alerts' AND n.channel_sequence > c.read_through
-        AND n.outcome IN ('warn', 'fail') THEN n.id END) AS unreadIssues,
+        AND n.seen IS NOT 1 AND n.outcome IN ('warn', 'fail') THEN n.id END) AS unreadIssues,
       count(CASE WHEN n.read_at IS NULL AND n.dismissed_at IS NULL AND ${awake(now, sql`n.snoozed_until`)}
         AND (n.channel_notify_suppressed = 0 OR c.must_acknowledge = 1 OR c.slug = 'alerts') THEN n.id END) AS unacknowledgedCount,
       count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL
@@ -1586,7 +1598,7 @@ const make = Effect.gen(function* () {
       count(CASE WHEN n.channel_notify_suppressed = 0 AND n.read_at IS NULL AND n.dismissed_at IS NULL
         AND ${awake(now, sql`n.snoozed_until`)} AND n.severity <> 'critical' THEN n.id END) AS important
       FROM channels c LEFT JOIN (SELECT * FROM notifications WHERE ${delivered} AND ${retained(now)}
-        AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))
+        AND (${inApp && reader === undefined} OR NOT ${onlyInApp})
         AND ${reader === undefined ? sql`1 = 1` : sql`(channel_id <> ${ALERTS_ID} OR ${alertOf(reader.homeProfileId)})`}) n
         ON n.channel_id = c.id
       WHERE ${reader === undefined ? sql`1 = 1` : belongsTo(sql, sql`c.id`, reader.homeProfileId)}
@@ -1597,6 +1609,12 @@ const make = Effect.gen(function* () {
         FROM ${newAnswers} WHERE n.id IN (
           SELECT id FROM notifications WHERE ${delivered} AND ${retained(now)}
         ) GROUP BY n.channel_id`;
+      const single = yield* sql<{ id: string; post: number; seen: number }>`
+        SELECT channel_id AS id, channel_sequence AS post, seen FROM notifications
+        WHERE seen IS NOT NULL AND ${delivered} AND ${retained(now)}
+          AND (${inApp && reader === undefined} OR NOT ${onlyInApp})
+        ORDER BY channel_id, channel_sequence`;
+      const singles = Map.groupBy(single, ({ id }) => id);
       const unreadAnswers = new Map(unseen.map(({ id, ...answers }) => [id, answers]));
       const withoutFolder = yield* feedsWithoutFolder().pipe(withSql);
       const listeners = yield* listenerStates().pipe(withSql);
@@ -1623,6 +1641,7 @@ const make = Effect.gen(function* () {
             settings: {
               ...(subscriptions === undefined ? {} : { subscriptions }),
               unreadDot: row.unread_dot,
+              ...(row.dot_when_unmuted === null ? {} : { dotWhenUnmuted: row.dot_when_unmuted }),
               notify: row.notify,
               historyDays: row.history_days,
               raiseBell: row.raise_bell === 1,
@@ -1641,6 +1660,12 @@ const make = Effect.gen(function* () {
             ...(row.muted_until === null ? {} : { mutedUntil: row.muted_until }),
             unreadHasIssues: Number(row.unreadIssues) > 0,
             ...profilesOf(yield* decodeParties(row.parties_json)),
+            seenPosts: (singles.get(String(row.id)) ?? []).flatMap(({ post, seen }) =>
+              seen === 1 ? [post] : [],
+            ),
+            unreadPosts: (singles.get(String(row.id)) ?? []).flatMap(({ post, seen }) =>
+              seen < 0 ? [{ postId: post, mark: seen }] : [],
+            ),
             ...(row.unread_dot !== "muted" && unreadAnswers.has(String(row.id))
               ? { unreadAnswers: unreadAnswers.get(String(row.id)) }
               : {}),
@@ -1665,10 +1690,10 @@ const make = Effect.gen(function* () {
     },
     Effect.catch(failChannelStorage("list")),
   );
-  const listChannels = (includeOverrideAlerts = true) =>
+  const listChannels = (inApp = true) =>
     agentHome(sql).pipe(
       Effect.catch(failChannelStorage("list")),
-      Effect.flatMap((caller) => readChannels(includeOverrideAlerts, caller)),
+      Effect.flatMap((caller) => readChannels(inApp, caller)),
     );
 
   // Decoding runs per row under the span for the page.
@@ -1799,7 +1824,7 @@ const make = Effect.gen(function* () {
   });
 
   const pageChannel = Effect.fn("NotificationService.pageChannel")(
-    function* (input: ChannelPostsInput, includeOverrideAlerts = true) {
+    function* (input: ChannelPostsInput, inApp = true) {
       if (!(yield* reaches(input.channelId)))
         return yield* new ChannelError({ reason: "channel-not-found" });
       const reader = yield* agentHome(sql);
@@ -1810,15 +1835,17 @@ const make = Effect.gen(function* () {
       const notificationMatch =
         input.notificationId === undefined ? sql`1 = 1` : sql`id = ${input.notificationId}`;
       const now = DateTime.formatIso(yield* DateTime.now);
-      const rows = yield* sql<Row>`SELECT *, ${hasOpenIncident} AS incident_open FROM notifications
+      const rows =
+        yield* sql<Row>`SELECT *, ${hasOpenIncident} AS incident_open, ${marks.mark} AS mark FROM notifications
       WHERE channel_id = ${input.channelId} AND ${delivered}
-        AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))
+        AND (${inApp && reader === undefined} OR NOT ${onlyInApp})
         AND (channel_id <> ${ALERTS_ID} OR ${reader === undefined ? sql`1 = 1` : alertOf(reader.homeProfileId)})
         AND ${notificationMatch}
         AND (${before} IS NULL OR channel_sequence < ${before})
         AND (${postId} IS NULL OR channel_sequence = ${postId})
         AND (${input.unacknowledged !== true} OR (read_at IS NULL AND dismissed_at IS NULL AND ${awake(now)}))
         AND (${input.flagged !== true} OR flagged = 1)
+        AND (${input.todo !== true} OR ${marks.isOpenTodo})
         AND (${threadId} IS NULL OR thread_id = ${threadId} OR CASE WHEN json_valid(source_json)
           THEN json_extract(source_json, '$.authorKind') = 'agent'
             AND json_extract(source_json, '$.authorId') = ${threadId}
@@ -2503,6 +2530,15 @@ const make = Effect.gen(function* () {
     (effect) => serialized(effect).pipe(Effect.catch(failChannelStorage("mark kept post"))),
   );
 
+  const markedPost = Effect.fn("NotificationService.markedPost")(
+    function* (channelId: string, postId: number) {
+      const [post] = yield* sql<{ title: string }>`SELECT title FROM notifications
+        WHERE channel_id = ${channelId} AND channel_sequence = ${postId} AND ${delivered}`;
+      return post ? { text: post.title } : null;
+    },
+    Effect.catch(failChannelStorage("marked post")),
+  );
+
   const hasPage = Effect.fn("NotificationService.hasPage")(
     function* (attachmentId: string) {
       const rows = yield* sql`SELECT 1 FROM notifications
@@ -2637,16 +2673,26 @@ const make = Effect.gen(function* () {
           }
           const subscriptions = yield* subscriptionsColumn(settings.subscriptions);
           const now = DateTime.formatIso(yield* DateTime.now);
-          const keep = input.keepUnreadDot === true;
+          const keepNotify = input.keepNotify === true;
+          const keep = keepNotify || input.keepUnreadDot === true;
           const muted = settings.unreadDot === "muted";
+          // Null leaves what showed before.
+          const dot = keepNotify
+            ? null
+            : keep || muted
+              ? (settings.dotWhenUnmuted ?? null)
+              : settings.unreadDot;
           yield* sql.withTransaction(
             Effect.gen(function* () {
               // "Muted" keeps what showed before. A client that only saw it saves it back.
               yield* sql`UPDATE channels SET
-          muted_until = CASE WHEN ${keep} THEN muted_until WHEN ${!muted} THEN NULL
-            WHEN unread_dot = 'muted' THEN muted_until ELSE coalesce(muted_until, 'forever') END,
-          unread_dot = CASE WHEN ${keep || muted} THEN unread_dot ELSE ${settings.unreadDot} END,
-          notify = ${settings.notify}, history_days = ${settings.historyDays},
+          muted_until = CASE WHEN ${!keep && !muted} THEN NULL
+            WHEN unread_dot = 'muted' AND ${dot === null} THEN muted_until
+            WHEN unread_dot = 'muted' OR ${!keep} THEN coalesce(muted_until, 'forever')
+            ELSE muted_until END,
+          unread_dot = coalesce(${dot}, unread_dot),
+          notify = CASE WHEN ${keepNotify} THEN notify ELSE ${settings.notify} END,
+          history_days = ${settings.historyDays},
           posts_revision = posts_revision + CASE WHEN history_days < ${settings.historyDays}
             OR (must_acknowledge = 0 AND ${settings.mustAcknowledge}) THEN 1 ELSE 0 END,
           raise_bell = ${settings.raiseBell}, must_acknowledge = ${settings.mustAcknowledge},
@@ -2679,9 +2725,31 @@ const make = Effect.gen(function* () {
           const post = yield* sql`SELECT 1 FROM notifications
             WHERE channel_id = ${input.channelId} AND channel_sequence = ${input.postId}`;
           if (post.length === 0) return yield* new ChannelError({ reason: "post-not-found" });
-          yield* readTo(input.channelId, sql`${input.postId}`, now);
+          yield* sql.withTransaction(
+            reading.readTo(input.channelId, sql`${input.postId}`, now, {
+              everything: input.everything === true,
+              decidedAt: DateTime.formatIso(
+                DateTime.subtract(yield* DateTime.now, { milliseconds: input.decidedMsAgo ?? 0 }),
+              ),
+            }),
+          );
           break;
         }
+        case "channel.mark-seen":
+          yield* sql.withTransaction(
+            reading.markSeen(input.channelId, input.posts, DateTime.formatIso(yield* DateTime.now)),
+          );
+          break;
+        case "channel.mark-post":
+          yield* sql.withTransaction(
+            reading.markPost(
+              input.channelId,
+              input.postId,
+              input.seen,
+              DateTime.formatIso(yield* DateTime.now),
+            ),
+          );
+          break;
         case "channel.mark-answers-read": {
           const posts = sql`SELECT id FROM notifications
             WHERE channel_id = ${input.channelId}
@@ -2967,6 +3035,7 @@ const make = Effect.gen(function* () {
     markTaken,
     keepPost,
     keptPostFailed,
+    markedPost,
     hasPage,
     dispatchChannel,
     postEvent,
@@ -3051,6 +3120,7 @@ const make = Effect.gen(function* () {
       "subscribeWakes",
       "update",
       "markAllRead",
+      "markedPost",
       "subscribe",
     ],
     ofNobody: [

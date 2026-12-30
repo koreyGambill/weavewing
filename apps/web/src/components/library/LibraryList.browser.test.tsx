@@ -238,7 +238,7 @@ it.each([
   },
 );
 
-it("explains a missing file and shows the source conversation", async () => {
+it("explains a missing file and goes to the source conversation", async () => {
   using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
     Effect.succeed({ entries: [null] }),
   );
@@ -250,8 +250,9 @@ it("explains a missing file and shows the source conversation", async () => {
   await expect
     .element(page.getByText("The file is no longer available in the source workspace."))
     .toBeVisible();
-  await expect.element(page.getByRole("tab", { name: elsewhere.title })).toBeVisible();
-  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect
+    .poll(() => router.state.location.pathname)
+    .toBe(`/${ENVIRONMENT_ID}/${elsewhere.id}`);
 });
 
 it("opens another thread's artifact over the list and comes back to the same place", async () => {

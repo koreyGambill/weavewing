@@ -45,7 +45,7 @@ import { settleAndAdvance } from "../../settleAndAdvance";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { type SetStateAction, useRef, useState } from "react";
+import { type SetStateAction, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -80,6 +80,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@weave/client-runtime/state/thread-execution";
 import { Atom } from "effect/reactivity";
 import { environmentThreadDetails } from "../../state/threads";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { findSubagent, openRelatedThread } from "../../lib/openRelatedThread";
 import type { useLocalDispatchState } from "./useLocalDispatchState";
 import { holdBusySwitch, holdSwitchForReview } from "./holdSwitchForReview";
@@ -489,24 +490,27 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     }
   };
   const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
-  const openRelatedThreadGenerationRef = useRef(0);
   // A task delegated to a linked environment opens there; the default is this thread's own.
   const onOpenRelatedThread = async (
     threadId: ThreadId,
     threadEnvironmentId: EnvironmentId = environmentId,
     relation?: "subagent",
     title?: string,
+    beside = false,
   ) => {
-    const generation = ++openRelatedThreadGenerationRef.current;
     const location = router.latestLocation;
     await openRelatedThread(workspaceThreadRef, scopeThreadRef(threadEnvironmentId, threadId), {
       delegator: { environmentId, projection: input.projection },
       subagent: relation === "subagent",
       ...(title ? { title } : {}),
+      beside,
+      go: (thread) =>
+        void router.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(thread),
+        }),
       isCurrent: () =>
-        generation === openRelatedThreadGenerationRef.current &&
-        currentRouteThreadKeyRef.current === routeThreadKey &&
-        router.latestLocation === location,
+        currentRouteThreadKeyRef.current === routeThreadKey && router.latestLocation === location,
     });
   };
   const onOpenRelatedThreadStable = useStableCallback(onOpenRelatedThread);
@@ -518,7 +522,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     parentAwaitingUser: Boolean(
       activePendingApproval || activePendingUserInput || activeThreadShell?.hasPendingUserInput,
     ),
-    onOpenThread: onOpenRelatedThreadStable,
+    // The line lists only this thread's own children, also where their shells don't name the parent.
+    onOpenThread: (threadId, threadEnvironmentId) =>
+      void onOpenRelatedThreadStable(threadId, threadEnvironmentId, undefined, undefined, true),
   });
 
   const sendStandaloneCommand = async (text: string, failureMessage: string) => {

@@ -328,7 +328,20 @@ vi.mock("../../components/ui/Button", () => ({
     <button onClick={onPress}>{label}</button>
   ),
 }));
-vi.mock("../../components/ui/SegmentedControl", () => ({ SegmentedControl: () => null }));
+vi.mock("../../components/ui/SegmentedControl", () => ({
+  SegmentedControl: ({
+    options,
+    onSelect,
+  }: {
+    options: readonly { value: string; label: string }[];
+    onSelect: (value: string) => void;
+  }) =>
+    options.map(({ value, label }) => (
+      <button key={value} onClick={() => onSelect(value)}>
+        {label}
+      </button>
+    )),
+}));
 vi.mock("../../components/ui/Menu", () => ({
   Menu: ({
     children,
@@ -1241,6 +1254,50 @@ it("names the post and the channel in their delete confirmations", async () => {
   registry.dispose();
 });
 
+it("saves one choice of what counts and pops up", async () => {
+  vi.mocked(updateFeed).mockClear();
+  const shown = {
+    ...channel,
+    settings: { ...channel.settings, unreadDot: "bell-and-list" as const },
+  };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <FeedSettings
+        environmentId={EnvironmentId.make("test-environment")}
+        channel={shown}
+        onDone={() => {}}
+        onDelete={() => {}}
+      />,
+    ),
+  );
+  const buttons = () => [...container.querySelectorAll("button")];
+  const press = (label: string) =>
+    act(async () =>
+      buttons()
+        .find((button) => button.textContent === label)!
+        .click(),
+    );
+  expect(buttons().map((button) => button.textContent)).not.toContain("Raise the bell · Off");
+  await press("Only for me");
+  await press("Desktop notifications · Off");
+  await press("Save");
+  expect(updateFeed).toHaveBeenCalledWith(
+    "test-environment",
+    expect.objectContaining({
+      type: "channel.set-settings",
+      settings: expect.objectContaining({
+        unreadDot: "list-only",
+        dotWhenUnmuted: "list-only",
+        notify: "failures-and-warnings",
+        raiseBell: channel.settings.raiseBell,
+      }),
+    }),
+  );
+  await act(async () => root.unmount());
+});
+
 it("says why messages wait, lets the thread go on and opens the one without a folder", async () => {
   const environmentId = EnvironmentId.make("test-environment");
   const onThread = vi.fn();
@@ -1987,7 +2044,12 @@ it("marks all posts read, goes to the newest, and never acknowledges one", async
   expect(scroller()?.dataset.startsAt).toBe("2");
   vi.mocked(updateFeed).mockResolvedValue(true);
   await act(async () => button()?.click());
-  const read = { type: "channel.mark-read", channelId: alertChannel.id, postId: 4 };
+  const read = {
+    type: "channel.mark-read",
+    channelId: alertChannel.id,
+    postId: 4,
+    everything: true,
+  };
   expect(vi.mocked(updateFeed).mock.calls).toEqual([
     [environmentId, read, false],
     [environmentId, read, false],
@@ -2440,7 +2502,7 @@ it("settles a new answer that the lines under its post hold, and leaves a way to
   feed.sent();
   await feed.press("Mark all read");
   expect(feed.sent()).toEqual([
-    { type: "channel.mark-read", channelId: channel.id, postId: 2 },
+    { type: "channel.mark-read", channelId: channel.id, postId: 2, everything: true },
     answersRead(7),
   ]);
 });

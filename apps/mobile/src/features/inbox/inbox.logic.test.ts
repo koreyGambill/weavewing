@@ -364,6 +364,17 @@ describe("inboxSourceLabel", () => {
     const names = { threadTitle: "Fix the build", taskTitle: "Nightly sweep" };
     const task = ScheduledTaskId.make("task-1");
     expect(inboxSourceLabel(notification("a"), names)).toBe("Agent · Fix the build");
+    const saved = notification("a", {
+      source: {
+        kind: "bookmark",
+        bookmarkId: "mark-1",
+        messageId: MessageId.make("channel-post:backups:7"),
+      },
+      threadId: null,
+    });
+    expect(inboxSourceLabel(saved, { threadTitle: null, taskTitle: null })).toBe(
+      "Saved message · Channels",
+    );
     expect(inboxSourceLabel(notification("a"), { threadTitle: null, taskTitle: null })).toBe(
       "Agent · thread",
     );

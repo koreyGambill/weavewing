@@ -176,6 +176,7 @@ import Migration0163 from "./Migrations/163_ChannelMutedUntil.ts";
 import Migration0164 from "./Migrations/164_Scripts.ts";
 import Migration0165 from "./Migrations/165_KeptPosts.ts";
 import Migration0166 from "./Migrations/166_StorageCleanupRemovals.ts";
+import Migration0167 from "./Migrations/167_ChannelPostSeen.ts";
 import Migration0168 from "./Migrations/168_Profiles.ts";
 
 const migrationEntries = [
@@ -346,6 +347,7 @@ const migrationEntries = [
   [164, "Scripts", Migration0164, false],
   [165, "KeptPosts", Migration0165, false],
   [166, "StorageCleanupRemovals", Migration0166, false],
+  [167, "ChannelPostSeen", Migration0167, false],
   [168, "Profiles", Migration0168, false],
 ] as const;
 

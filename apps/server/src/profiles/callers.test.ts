@@ -298,6 +298,14 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "wakes of listeners, each then read for its automation",
   ],
   "notifications/DeletedPostPages.ts": ["2 f106a9c8", "files of deleted posts"],
+  "notifications/channelPostMarks.ts": [
+    "2 818e21cb",
+    "the user's marks, asked for by NotificationService",
+  ],
+  "notifications/channelReading.ts": [
+    "12 3bf9e45b",
+    "what the user has read, asked for by NotificationService",
+  ],
   "notifications/Incidents.ts": ["21 b3d392c4", "behind NotificationService, which asks the wall"],
   "orchestration-v2/CompactionReplacement.ts": ["1 a0dbf547", "only the user's app"],
   "orchestration-v2/EffectOutbox.ts": ["1 45d71f83", "stored work, each run for its own thread"],

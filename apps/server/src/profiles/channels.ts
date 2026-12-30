@@ -71,3 +71,20 @@ export const storeParties = Effect.fn("profiles.storeChannelParties")(function* 
       VALUES (${channelId}, 'profile', ${id}, ${wakes}) ON CONFLICT DO NOTHING`;
   return true;
 });
+
+/**
+ * The home of what the server itself says about a channel, such as a reminder of a post the user
+ * marked: the first of its profiles. Undefined is the first profile of all.
+ */
+export const channelOwner = Effect.fn("profiles.channelOwner")(function* (
+  sql: SqlClient.SqlClient,
+  channelId: string,
+) {
+  const [owner] = yield* sql<{ readonly id: ProfileId; readonly is_first: number }>`
+    SELECT profile.profile_id AS id, profile.is_first FROM channel_profiles AS party
+    JOIN profiles AS profile ON party.party_kind = 'all'
+      OR (party.party_kind = 'profile' AND party.party_id = profile.profile_id)
+    WHERE party.channel_id = ${channelId}
+    ORDER BY profile.is_first DESC, profile.sort_order, profile.profile_id LIMIT 1`;
+  return owner === undefined || owner.is_first === 1 ? undefined : owner.id;
+});

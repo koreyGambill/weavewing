@@ -88,7 +88,7 @@ export function BookmarkRail({
               className={cn(
                 "h-0.5 rounded-full",
                 current ? "w-5" : "w-3.5",
-                allDone ? "bg-warning/40" : "bg-warning",
+                allDone ? "bg-primary/40" : "bg-primary",
               )}
             />
           );
@@ -106,7 +106,7 @@ export function BookmarkRail({
                     />
                   }
                 >
-                  <span className="text-3xs leading-none font-medium text-warning tabular-nums">
+                  <span className="text-3xs leading-none font-medium text-primary tabular-nums">
                     {bar.bookmarks.length}
                   </span>
                   {mark}

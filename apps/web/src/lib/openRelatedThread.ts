@@ -1,16 +1,22 @@
 import type { ThreadStructure } from "@weave/client-runtime/state/models";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
+import { resolveListedAncestorThreadRef } from "@weave/client-runtime/state/threads";
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 
 import { toastManager } from "../components/ui/toast";
+import { rightPanelHostRef } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readThreadShell, waitForThreadShell } from "../state/entities";
+import { readThreadShell, readThreadShells, waitForThreadShell } from "../state/entities";
 import { threadTitlesRead } from "../state/orchestration";
 import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
-import { openThreadInWorkspace } from "./sideChatPane";
+import { makeRoomBesideSideArea } from "../toolSidebarStore";
+import { openThreadInWorkspace, resolveThreadOpenRoute } from "./sideChatPane";
 
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
+/** Counts openings, so one that waited for a lookup gives way to any later click. */
+let latestOpening = 0;
 
 /** The delegated task in `projection`, a thread of `environmentId`, whose child is `thread`. */
 export function findSubagent(
@@ -18,33 +24,59 @@ export function findSubagent(
   environmentId: EnvironmentId,
   thread: ScopedThreadRef,
 ) {
-  return projection?.subagents.find((candidate) =>
-    thread.environmentId === environmentId
-      ? candidate.childThreadId === thread.threadId
-      : candidate.remoteChild?.environmentId === thread.environmentId &&
-        candidate.remoteChild.threadId === thread.threadId,
+  return projection?.subagents.find(
+    ({ childThreadId, remoteChild }) =>
+      (thread.environmentId === environmentId && childThreadId === thread.threadId) ||
+      (remoteChild?.environmentId === thread.environmentId &&
+        remoteChild.threadId === thread.threadId),
+  );
+}
+
+interface Delegator {
+  readonly environmentId: EnvironmentId;
+  readonly projection: Pick<ThreadStructure, "subagents"> | null | undefined;
+}
+
+/**
+ * Whether a link to `target` opens beside the chat of `from` rather than in its place: the chat's
+ * own thread, a child `delegator` delegated, or a subagent, delegated task or side chat the sidebar
+ * shows under the same thread as the chat.
+ */
+export function opensBeside(
+  from: ScopedThreadRef,
+  target: ScopedThreadRef,
+  delegator: Delegator,
+): boolean {
+  const host = rightPanelHostRef(from);
+  if (scopedThreadKey(host) === scopedThreadKey(target)) return true;
+  if (findSubagent(delegator.projection, delegator.environmentId, target)) return true;
+  const threads = readThreadShells();
+  const home = scopedThreadKey(resolveListedAncestorThreadRef(target, threads));
+  return (
+    home !== scopedThreadKey(target) &&
+    home === scopedThreadKey(resolveListedAncestorThreadRef(host, threads))
   );
 }
 
 /**
- * Opens `target` in `host`'s tiles unless it was deleted. A child `delegator` delegated opens as a
- * subagent under its task's title. The live shell leaves archived threads and idle children out,
- * so a thread missing from it is looked up by title, which only deleted threads lack. After any
- * wait, it opens only while `isCurrent` still holds.
+ * Opens `target`, unless it was deleted, in `host`'s tiles when it {@link opensBeside} or `beside`
+ * asks for it. Any other goes through `go`, the one way a link leaves the thread
+ * on screen. The shell omits archived threads and idle children, so those are looked up by title.
  */
 export async function openRelatedThread(
   host: ScopedThreadRef,
   target: ScopedThreadRef,
   options: {
-    readonly delegator: {
-      readonly environmentId: EnvironmentId;
-      readonly projection: Pick<ThreadStructure, "subagents"> | null | undefined;
-    };
+    readonly delegator: Delegator;
     readonly subagent?: boolean;
     readonly title?: string;
+    readonly beside?: boolean;
+    readonly go: (thread: ScopedThreadRef) => void;
     readonly isCurrent?: () => boolean;
   },
 ) {
+  const opening = ++latestOpening;
+  const isCurrent = () => opening === latestOpening && options.isCurrent?.() !== false;
   const isEnvironmentLive = () =>
     appAtomRegistry.get(environmentShell.stateValueAtom(target.environmentId)).status === "live";
   const shellOmitsChildren =
@@ -53,7 +85,7 @@ export async function openRelatedThread(
   // A just-launched child can reach a link before its shell syncs.
   if (!shellOmitsChildren && isEnvironmentLive() && readThreadShell(target) === null) {
     await waitForThreadShell(target, RELATED_THREAD_SHELL_WAIT_MS);
-    if (options.isCurrent?.() === false) return;
+    if (!isCurrent()) return;
   }
   const shell = readThreadShell(target);
   if (shell?.deletedAt != null) {
@@ -66,7 +98,7 @@ export async function openRelatedThread(
       environmentId: target.environmentId,
       input: { threadIds: [target.threadId] },
     });
-    if (options.isCurrent?.() === false) return;
+    if (!isCurrent()) return;
     // A failed lookup proves nothing, so the tile opens and shows what the thread's route finds.
     if (titles._tag === "Success") {
       storedTitle = titles.value[target.threadId];
@@ -77,6 +109,11 @@ export async function openRelatedThread(
     }
   }
   const { delegator } = options;
+  if (!options.beside && !opensBeside(host, target, delegator)) {
+    makeRoomBesideSideArea();
+    options.go(resolveThreadOpenRoute(target, shell));
+    return;
+  }
   const agent = findSubagent(delegator.projection, delegator.environmentId, target);
   const title = agent?.title ?? storedTitle ?? options.title;
   openThreadInWorkspace(host, target, shell, {

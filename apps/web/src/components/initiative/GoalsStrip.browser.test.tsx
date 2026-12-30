@@ -2312,47 +2312,44 @@ it.effect("shows a goal’s recorded changes on its full card without opening an
   }),
 );
 
-it.effect(
-  "opens a decision's cited source beside the chat apart from the turn that recorded it",
-  () =>
-    Effect.gen(function* () {
-      using fixture = yield* setup({ decisionSource: true });
-      yield* Effect.promise(async () => {
-        const threadUrl = `/${ENVIRONMENT_ID}/${fixture.lead.id}`;
-        await using app = await openApp(threadUrl);
-        const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
-        act(() => useComposerDraftStore.getState().setPrompt(thread, "Draft in progress"));
-        const timeline = document.querySelector("[data-timeline-root]");
-        expect(timeline).not.toBeNull();
-        await goalsButton().click();
-        await goalLine("First goal").click();
-        const strip = page.getByRole("region", { name: "Arc goals" });
-        await openTab("First goal", "Phases", strip);
-        await strip.getByRole("button", { name: "Every change", exact: true }).click();
-        const history = strip.getByRole("region", { name: "Every change" });
-        const entry = history.getByRole("listitem").first();
-        await expect.element(entry.getByRole("link", { name: "Recording turn" })).toBeVisible();
-        await entry.getByText("Change details", { exact: true }).click();
-        const source = entry.getByText(/^Decision source/).element().parentElement!;
-        expect(source.textContent).toBe("Decision source · Q3 · Source message · Helper thread");
-        expect(source.querySelectorAll("a")).toHaveLength(3);
+it.effect("goes to a decision's cited source, apart from the turn that recorded it", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ decisionSource: true });
+    yield* Effect.promise(async () => {
+      const threadUrl = `/${ENVIRONMENT_ID}/${fixture.lead.id}`;
+      await using app = await openApp(threadUrl);
+      const thread = { environmentId: ENVIRONMENT_ID, threadId: fixture.lead.id };
+      act(() => useComposerDraftStore.getState().setPrompt(thread, "Draft in progress"));
+      const timeline = document.querySelector("[data-timeline-root]");
+      expect(timeline).not.toBeNull();
+      await goalsButton().click();
+      await goalLine("First goal").click();
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      await openTab("First goal", "Phases", strip);
+      await strip.getByRole("button", { name: "Every change", exact: true }).click();
+      const history = strip.getByRole("region", { name: "Every change" });
+      const entry = history.getByRole("listitem").first();
+      await expect.element(entry.getByRole("link", { name: "Recording turn" })).toBeVisible();
+      await entry.getByText("Change details", { exact: true }).click();
+      const source = entry.getByText(/^Decision source/).element().parentElement!;
+      expect(source.textContent).toBe("Decision source · Q3 · Source message · Helper thread");
+      expect(source.querySelectorAll("a")).toHaveLength(3);
 
-        entry.getByRole("link", { name: "Source message" }).element().focus();
-        await userEvent.keyboard("{Enter}");
-        await expect.element(page.getByText("helper: question 0")).toBeVisible();
-        expect(app.appRouter.state.location.pathname).toBe(threadUrl);
-        expect(app.appRouter.state.location.hash).toMatch(/^message=/);
-        expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
+      await entry.getByRole("link", { name: "Recording turn" }).click();
+      expect(app.appRouter.state.location.pathname).toBe(threadUrl);
+      expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
 
-        await entry.getByRole("link", { name: "Recording turn" }).click();
-        expect(app.appRouter.state.location.pathname).toBe(threadUrl);
-        expect(document.querySelector("[data-timeline-root]")).toBe(timeline);
-        expect(useComposerDraftStore.getState().getComposerDraft(thread)?.prompt).toBe(
-          "Draft in progress",
-        );
-        expect(fixture.commands).toEqual([]);
-      });
-    }),
+      entry.getByRole("link", { name: "Source message" }).element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByText("helper: question 0")).toBeVisible();
+      expect(app.appRouter.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/helper`);
+      expect(app.appRouter.state.location.hash).toMatch(/^message=/);
+      expect(useComposerDraftStore.getState().getComposerDraft(thread)?.prompt).toBe(
+        "Draft in progress",
+      );
+      expect(fixture.commands).toEqual([]);
+    });
+  }),
 );
 
 it.effect("compares separate completions of the same goal without changing the current note", () =>
@@ -2541,7 +2538,9 @@ it.effect("recovers the completion note from older history in Arc and Goals", ()
         .element(report.getByText("The new navigation is ready.", { exact: false }))
         .toBeVisible();
       await report.getByRole("link", { name: "Helper thread" }).click();
-      await expect.element(page.getByRole("tab", { name: "Helper thread" })).toBeVisible();
+      await expect
+        .poll(() => app.appRouter.state.location.pathname)
+        .toBe(`/${ENVIRONMENT_ID}/helper`);
     });
   }),
 );

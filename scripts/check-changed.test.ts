@@ -24,6 +24,7 @@ import {
   ignoredCheckInputs,
   makeOutputTail,
   runSteps,
+  splitImportingTests,
   splitTests,
   summarizeTypecheck,
   unfinishedTestFiles,
@@ -228,6 +229,16 @@ describe("check:changed", () => {
     assert.strictEqual(tail.read(), "abcd");
     tail.append("efghij");
     assert.strictEqual(tail.read(), "[2 earlier characters dropped]\ncdefghij");
+  });
+
+  it("leaves browser tests that only import a change to the nightly run", () => {
+    const changed = "apps/web/src/components/ChatView.browser.test.tsx";
+    const unit = "apps/web/src/session-logic.test.ts";
+    const importing = "apps/web/src/components/library/LibraryList.browser.test.tsx";
+    assert.deepStrictEqual(splitImportingTests([changed, unit, importing], new Set([changed])), {
+      now: [changed, unit],
+      tonight: [importing],
+    });
   });
 
   it("runs node:test files with node --test, not vitest", () => {

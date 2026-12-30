@@ -1,6 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import {
+  ChannelId,
+  type ChannelProfiles,
+  channelPostMark,
+  markedChannel,
+  markSource,
   MessageId,
+  ProfileId,
   ThreadId,
   type MessageFollowUpUpdateInput,
   type NotificationStreamEvent,
@@ -10,13 +16,17 @@ import {
 } from "@weave/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { actingFor } from "../profiles/callerHome.ts";
+import { ALERTS_ID } from "../profiles/channels.ts";
 import { unstatedCallers } from "../profiles/unstatedCallers.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import * as Notifications from "../notifications/NotificationService.ts";
@@ -620,4 +630,406 @@ it.effect("says which kept questions are gone, and lets them be removed", () =>
     yield* update("t1", "thread-question:Q3", "unflag", { bookmarkId: kept!.id! });
     assert.lengthOf(yield* list("t1", true, ["question"]), 2);
   }).pipe(Effect.provide(testLayer), Effect.ensuring(Effect.sync(() => missing.clear()))),
+);
+
+const aPost = Effect.gen(function* () {
+  const notifications = yield* NotificationService;
+  const post = yield* notifications.postChannel(
+    { name: "Deploys", title: "The shop is live", body: "All checks passed." },
+    { kind: "system", id: "script" },
+  );
+  const { threadId, messageId } = channelPostMark(post.channelId, post.id);
+  return {
+    post,
+    act: (
+      action: MessageFollowUpUpdateInput["action"],
+      target: { readonly todo?: boolean; readonly remindAt?: string } = {},
+    ) => update(threadId, messageId, action, target),
+    shown: notifications
+      .pageChannel({ channelId: post.channelId })
+      .pipe(Effect.map(({ posts }) => [posts[0]?.mark, posts[0]?.flagged])),
+    todos: notifications
+      .pageChannel({ channelId: post.channelId, todo: true })
+      .pipe(Effect.map(({ posts }) => posts.length)),
+  };
+});
+
+it("names a channel's post so that nothing takes it for a thread's message", () => {
+  const { threadId, messageId } = channelPostMark("c1", 12);
+  assert.deepStrictEqual(markSource(messageId), {
+    kind: "channel-post",
+    channelId: "c1",
+    postId: 12,
+  });
+  assert.strictEqual(markedChannel(threadId), "c1");
+  for (const id of ["thread:c1", "mcp:c1", "t1"]) assert.isNull(markedChannel(id));
+});
+
+// Each request is what a button of the page sends. See reading.browser.test.tsx.
+it.effect("marks a channel's post as saved or to do, one replacing the other", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const { act, shown, todos } = yield* aPost;
+    const saved = yield* act("flag", { todo: false });
+    assert.deepInclude(saved, {
+      threadTitle: "# Deploys",
+      excerpt: "The shop is live",
+      todo: false,
+    });
+    assert.deepStrictEqual(yield* shown, ["saved", true]);
+    yield* act("unflag");
+    assert.deepStrictEqual(yield* shown, [undefined, false]);
+    yield* act("flag", { todo: true });
+    assert.deepStrictEqual(yield* shown, ["todo", false]);
+    assert.strictEqual(yield* todos, 1);
+    yield* act("done");
+    assert.deepStrictEqual(yield* shown, ["done", false]);
+    assert.strictEqual(yield* todos, 0);
+    yield* act("reopen");
+    assert.deepStrictEqual(yield* shown, ["todo", false]);
+    yield* act("unflag");
+    assert.deepStrictEqual(yield* shown, [undefined, false]);
+    yield* act("flag", { todo: true });
+    yield* act("flag", { todo: false });
+    assert.deepStrictEqual(yield* shown, ["saved", true]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("raises a reminder of a post for the channel's profiles, and tells no agent", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-01-01T00:00:00.000Z";
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, ${at}, ${at}),
+      ('personal', 'Personal', 's', 'c', 1, 0, ${at}, ${at}),
+      ('study', 'Study', 's', 'c', 2, 0, ${at}, ${at})`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = '{"homeProfileId":"personal"}' WHERE thread_id = 't2'`;
+    const { act, post } = yield* aPost;
+    const notifications = yield* NotificationService;
+    const events = yield* inbox;
+    const user = { kind: "user", id: "user" } as const;
+    const alerts = notifications
+      .pageChannel({ channelId: ChannelId.make(ALERTS_ID) })
+      .pipe(Effect.map(({ posts }) => posts.map(({ title }) => title)));
+    const owners = [];
+    for (const belongsTo of [
+      { kind: "profiles", ids: [ProfileId.make("study"), ProfileId.make("personal")] },
+      { kind: "profiles", ids: [ProfileId.make("personal"), ProfileId.make("work")] },
+      { kind: "all" },
+    ] satisfies ReadonlyArray<ChannelProfiles>) {
+      yield* notifications.dispatchChannel(
+        { type: "channel.set-profiles", channelId: post.channelId, belongsTo },
+        user,
+      );
+      yield* act("flag", { todo: false });
+      yield* act("remind", { remindAt: yield* inHours(1) });
+      yield* TestClock.adjust("1 hour");
+      yield* Queue.take(events);
+      const [raised] = yield* sql<{ home: string | null }>`
+        SELECT author_profile_id AS home FROM notifications
+        WHERE channel_id = ${ALERTS_ID} ORDER BY updated_at DESC, channel_sequence DESC LIMIT 1`;
+      owners.push(raised?.home);
+      assert.include(yield* alerts, "Reminder: saved message in a channel");
+      // Not even one that reads both the channel and the alerts of the reminder's profile.
+      for (const agent of ["t1", "t2"])
+        assert.deepStrictEqual(
+          yield* alerts.pipe(actingFor({ threadId: ThreadId.make(agent) })),
+          [],
+        );
+    }
+    assert.deepStrictEqual(owners, ["personal", null, null]);
+
+    // A reminder of a thread's message stays with that thread's profile.
+    yield* update("t2", "m3", "flag");
+    yield* update("t2", "m3", "remind", { remindAt: yield* inHours(1) });
+    yield* TestClock.adjust("1 hour");
+    yield* Queue.take(events);
+    const own = alerts.pipe(actingFor({ threadId: ThreadId.make("t2") }));
+    assert.deepStrictEqual(yield* own, ["Reminder: saved message"]);
+    assert.deepStrictEqual(yield* alerts.pipe(actingFor({ threadId: ThreadId.make("t1") })), []);
+    const marking = act("flag", { todo: false }).pipe(actingFor({ threadId: ThreadId.make("t1") }));
+    assert.strictEqual((yield* Effect.exit(marking))._tag, "Failure");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("tells every device of each change of a mark, through the channel", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const { act, post } = yield* aPost;
+    const notifications = yield* NotificationService;
+    const revision = notifications
+      .listChannels()
+      .pipe(
+        Effect.map((channels) => channels.find(({ id }) => id === post.channelId)?.marksRevision),
+      );
+    const seen = [yield* revision];
+    for (const change of [
+      act("flag", { todo: true }),
+      act("done"),
+      act("reopen"),
+      act("remind", { remindAt: yield* inHours(1) }),
+      act("unflag"),
+    ]) {
+      yield* change;
+      seen.push(yield* revision);
+    }
+    assert.deepStrictEqual(seen, [0, 1, 2, 3, 4, 5]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("saves a post and its mark together or not at all", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const { act, shown } = yield* aPost;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TRIGGER in_the_way BEFORE UPDATE OF posts_revision ON channels
+      BEGIN SELECT RAISE(ABORT, 'interrupted'); END`;
+    assert.strictEqual((yield* Effect.exit(act("flag", { todo: false })))._tag, "Failure");
+    yield* sql`DROP TRIGGER in_the_way`;
+    assert.deepStrictEqual(yield* shown, [undefined, false]);
+    assert.lengthOf(yield* list(undefined, true, ["channel-post"]), 0);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("lets nothing delete a post between finding and marking it", () => {
+  const found = Deferred.makeUnsafe<void>();
+  const slow = Layer.effect(
+    NotificationService,
+    Effect.map(NotificationService, (service) =>
+      NotificationService.of({
+        ...service,
+        markedPost: (...post) =>
+          service.markedPost(...post).pipe(
+            Effect.tap(() => Deferred.succeed(found, undefined)),
+            // Time enough for a deletion that does not have to wait.
+            Effect.tap(() => Effect.repeat(Effect.yieldNow, { times: 200 })),
+          ),
+      }),
+    ),
+  );
+  return Effect.gen(function* () {
+    yield* seed;
+    const { act, post } = yield* aPost;
+    const sql = yield* SqlClient.SqlClient;
+    const pruning = yield* Deferred.await(found).pipe(
+      Effect.andThen(sql`DELETE FROM notifications WHERE channel_id = ${post.channelId}`),
+      Effect.forkChild({ startImmediately: true }),
+    );
+    // The answer has the post's own time, so the post was still there.
+    assert.isDefined((yield* act("flag", { todo: true }))?.messageCreatedAt);
+    yield* Fiber.join(pruning);
+  }).pipe(Effect.provide(serviceLayer.pipe(Layer.provide(slow), Layer.provideMerge(inboxLayer))));
+});
+
+it.effect(
+  "sends marks on posts only to apps that can open them, and says when a post is gone",
+  () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const { act, post } = yield* aPost;
+      yield* act("flag", { todo: true });
+      yield* update("t1", "m1", "flag");
+      const listed = (sources?: ReadonlyArray<string>) =>
+        list(undefined, true, sources).pipe(
+          Effect.map((marks) =>
+            marks.map(({ messageId, sourceGone }): [string, true | undefined] => [
+              messageId,
+              sourceGone,
+            ]),
+          ),
+        );
+      const { messageId } = channelPostMark(post.channelId, post.id);
+      assert.deepStrictEqual(yield* listed(), [["m1", undefined]]);
+      assert.deepStrictEqual(yield* listed(["question"]), [["m1", undefined]]);
+      // Clients from before bookmarks ask without `bookmarks`.
+      assert.deepStrictEqual(
+        (yield* list()).map((mark) => mark.messageId),
+        ["m1"],
+      );
+      assert.sameDeepMembers(yield* listed(["channel-post"]), [
+        ["m1", undefined],
+        [messageId, undefined],
+      ]);
+      // Nor does a thread show them.
+      assert.lengthOf(yield* list("t1", true, ["channel-post"]), 1);
+
+      const notifications = yield* NotificationService;
+      const user = { kind: "user", id: "test" } as const;
+      yield* notifications.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId: post.channelId,
+          postId: post.id,
+          action: { type: "delete" },
+        },
+        user,
+      );
+      assert.deepInclude(yield* listed(["channel-post"]), [messageId, true]);
+      yield* notifications.dispatchChannel(
+        { type: "channel.delete", channelId: post.channelId },
+        user,
+      );
+      const [gone] = (yield* list(undefined, true, ["channel-post"])).filter(
+        (mark) => mark.messageId === messageId,
+      );
+      assert.deepInclude(gone, { threadTitle: "Deleted channel", sourceGone: true });
+      yield* act("unflag");
+      assert.deepStrictEqual(yield* listed(["channel-post"]), [["m1", undefined]]);
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("reminds of a post with an alert that belongs to no thread", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const { act, post } = yield* aPost;
+    yield* act("flag", { todo: true });
+    yield* act("remind", { remindAt: yield* inHours(1) });
+    yield* TestClock.adjust("1 hour");
+    const notifications = yield* NotificationService;
+    const alerts = (yield* notifications.listChannels()).find(({ kind }) => kind === "alerts")!;
+    const [alert] = (yield* notifications.pageChannel({ channelId: alerts.id })).posts;
+    assert.strictEqual(alert?.title, "Reminder: saved message in a channel");
+    assert.isNull(alert?.alert?.threadId);
+    assert.deepStrictEqual(alert?.reminder, {
+      messageId: channelPostMark(post.channelId, post.id).messageId,
+      excerpt: "The shop is live",
+    });
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("tells an open list of marks when a marked post goes, by hand or in a cleanup", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const { act, post } = yield* aPost;
+    const notifications = yield* NotificationService;
+    const revision = notifications
+      .listChannels()
+      .pipe(
+        Effect.map((channels) => channels.find(({ id }) => id === post.channelId)?.marksRevision),
+      );
+    const later = notifications.postChannel(
+      { name: "Deploys", title: "Another one" },
+      { kind: "system", id: "script" },
+    );
+    const deleted = (postId: number) =>
+      notifications.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId: post.channelId,
+          postId,
+          action: { type: "delete" },
+        },
+        { kind: "user", id: "test" },
+      );
+    yield* act("flag", { todo: true });
+    yield* act("done");
+    assert.strictEqual(yield* revision, 2);
+    yield* deleted((yield* later).id);
+    assert.strictEqual(yield* revision, 2);
+    // A finished to-do no longer keeps its post, so the cleanup before the next one takes it.
+    yield* TestClock.adjust("100 days");
+    const next = yield* later;
+    assert.strictEqual(yield* revision, 3);
+    const { threadId, messageId } = channelPostMark(post.channelId, next.id);
+    yield* update(threadId, messageId, "flag", { todo: false });
+    yield* deleted(next.id);
+    assert.strictEqual(yield* revision, 5);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("shows a reminder of a channel's message only in the app, not in counts or pages", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const { act } = yield* aPost;
+    const notifications = yield* NotificationService;
+    const raise = (title: string) =>
+      notifications.raise({
+        severity: "warning",
+        title,
+        source: { kind: "agent", threadId: ThreadId.make("t1") },
+        threadId: null,
+        projectId: null,
+      });
+    yield* raise("Before");
+    yield* act("flag", { todo: true });
+    yield* act("remind", { remindAt: yield* inHours(1) });
+    yield* TestClock.adjust("1 hour");
+    yield* raise("After");
+    const count = (inApp: boolean) =>
+      notifications.listChannels(inApp).pipe(
+        Effect.map((channels) => {
+          const alerts = channels.find(({ kind }) => kind === "alerts")!;
+          return [alerts.unacknowledgedCount, alerts.newPostCount];
+        }),
+      );
+    assert.deepStrictEqual(yield* count(true), [3, 3]);
+    assert.deepStrictEqual(yield* count(false), [2, 2]);
+    // As agents, the command line and outside programs read it.
+    const first = yield* notifications.pageChannelByName("alerts", { limit: 1 });
+    assert.deepStrictEqual(
+      first.posts.map(({ title }) => title),
+      ["After"],
+    );
+    const next = yield* notifications.pageChannelByName("alerts", {
+      limit: 1,
+      before: first.nextCursor!,
+    });
+    assert.deepStrictEqual([next.posts[0]?.title, next.nextCursor], ["Before", null]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("takes up no mark of a post that is gone, but finishes and removes it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const { act, post } = yield* aPost;
+    yield* act("flag", { todo: true });
+    const notifications = yield* NotificationService;
+    yield* notifications.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: post.channelId,
+        postId: post.id,
+        action: { type: "delete" },
+      },
+      { kind: "user", id: "test" },
+    );
+    const left = list(undefined, true, ["channel-post"]);
+    assert.isNotNull((yield* act("done"))?.doneAt);
+    for (const action of ["reopen", "untodo", "todo"] as const) {
+      const refused = yield* Effect.flip(act(action));
+      assert.strictEqual(
+        refused.message,
+        "This message was deleted. Its mark can only be finished or removed.",
+      );
+    }
+    assert.isNotNull((yield* left)[0]?.doneAt);
+    yield* act("unflag");
+    assert.lengthOf(yield* left, 0);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("does not remind of a post that is gone, nor lets one be set for it", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const { act, post } = yield* aPost;
+    yield* act("flag", { todo: true });
+    yield* act("remind", { remindAt: yield* inHours(1) });
+    const notifications = yield* NotificationService;
+    yield* notifications.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: post.channelId,
+        postId: post.id,
+        action: { type: "delete" },
+      },
+      { kind: "user", id: "test" },
+    );
+    yield* TestClock.adjust("2 hours");
+    const alerts = (yield* notifications.listChannels()).find(({ kind }) => kind === "alerts")!;
+    assert.lengthOf((yield* notifications.pageChannel({ channelId: alerts.id })).posts, 0);
+    const again = yield* Effect.flip(act("remind", { remindAt: yield* inHours(1) }));
+    assert.match(again.message, /only be finished or removed/);
+    yield* act("remind");
+  }).pipe(Effect.provide(testLayer)),
 );

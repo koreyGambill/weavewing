@@ -1244,8 +1244,12 @@ function ThreadFlow({
   };
 
   return (
-    <div role="group" aria-label="Thread flow" className="min-h-0 flex-1 overflow-auto p-3">
-      <div className="grid gap-3">
+    <div
+      role="group"
+      aria-label="Thread flow"
+      className="min-h-0 flex-1 scrollbar-gutter-both overflow-auto p-3"
+    >
+      <div className="mx-auto grid max-w-4xl gap-3">
         {edges.length > 0 ? (
           <div
             className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground"

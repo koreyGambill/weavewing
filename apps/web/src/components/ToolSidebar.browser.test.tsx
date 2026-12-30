@@ -133,6 +133,64 @@ it("covers the chat without changing the chat's or the thread list's width", asy
   expect(widths()).toEqual(before);
 });
 
+it("drags as far as the content keeps its room, and remembers the width for a wide window", async () => {
+  const { stack, screen } = await mountApp([threadWithHistory("wide-panel", 1)], 1900);
+  await using _app = stack;
+  await userEvent.click(
+    screen
+      .getByRole("toolbar", { name: "Side panel views" })
+      .getByRole("button", { name: "Channels", exact: true }),
+  );
+  const panel = screen.getByRole("complementary", { name: "Side panel" });
+  await expect.element(panel).toBeVisible();
+  const shown = () => Math.round(panel.element().getBoundingClientRect().width);
+  const edge = screen.getByRole("button", { name: "Resize side panel" });
+  const drag = (by: number) => {
+    const { left, top } = edge.element().getBoundingClientRect();
+    for (const [type, x] of [
+      ["pointerdown", left],
+      ["pointermove", left - by],
+      ["pointerup", left - by],
+    ] as const)
+      edge.element().dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          clientX: x,
+          clientY: top + 200,
+          isPrimary: true,
+          pointerId: 1,
+        }),
+      );
+  };
+  await act(() => drag(800));
+  await vi.waitFor(() => expect(shown()).toBe(1100));
+
+  await act(() => drag(2000));
+  const layout = document.querySelector("[data-tool-sidebar-layout]")!;
+  await vi.waitFor(() => expect(shown()).toBeGreaterThan(1100));
+  const widest = shown();
+  expect(panel.element().getBoundingClientRect().left).toBeCloseTo(
+    layout.getBoundingClientRect().left + 320,
+    0,
+  );
+  // At the limit, a key stores no more than what shows, so the way back answers at once.
+  edge.element().focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  expect(useToolSidebarStore.getState().width).toBe(widest);
+  await userEvent.keyboard("{ArrowRight}");
+  await vi.waitFor(() => expect(shown()).toBe(widest - 20));
+
+  await page.viewport(1100, 800);
+  await vi.waitFor(() => expect(shown()).toBeLessThan(800));
+  // A click on the edge is no drag, so it keeps the width meant for the wide window.
+  await act(() => drag(0));
+  await page.viewport(1900, 800);
+  await act(async () => useToolSidebarStore.persist.rehydrate());
+  await vi.waitFor(() => expect(shown()).toBe(widest - 20));
+});
+
 it("fills the workspace height and allows sending from the exposed composer while pinned", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("send-with-panel", 1)], 1280);
   await using _app = stack;

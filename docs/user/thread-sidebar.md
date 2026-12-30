@@ -364,6 +364,13 @@ at the foot of the side panel's view strip, and the command palette, save,
 apply, replace or manage tile layouts and choose where links and previews open.
 Links open in Tile 2 by default; when the thread has no second tile, one opens
 to the right of the chat. **Settings > Browser > Open in tile** changes that.
+
+A link to another thread goes to that thread, as choosing it in the sidebar does, and Back
+returns you. That holds wherever the link is: in a message, Marks, the Workmap, a feed or an
+alert. The subagents, delegated tasks and side chats of the thread on screen open in a tile
+beside it instead. To put any other thread beside the chat, hold Alt (Option on a Mac) and click
+its link, or choose **Open next to this chat** in the link's right-click menu.
+
 Saved tile layouts keep views of the thread itself and global views; a view
 locked to another thread is left out.
 
@@ -388,23 +395,34 @@ to see only that one. Channels with news come first. When two computers have a c
 name, the computer's name stands behind it.
 
 A channel with news opens at the line **New**, above the first message you have not read. **Jump to
-newest** goes to the end and marks nothing as read; **Mark all as read** stands at the line and in the
-**…** menu. A blue dot marks a message you have not read. It fades once you have had that message and
-all earlier ones of its channel on screen for a moment, in the window you work in; **Settings → Mark
-as read** can leave that to you. Your other devices show the same.
+newest** goes to the end and marks nothing as read. A line there says how many unread messages are
+above, and a click on it leads back to **New**. **Mark all as read** stands beside it, at **New** and in the
+**…** menu. A blue dot marks a message you have not read. It fades once you have had that message on
+screen for a moment, in the window you work in; **Settings → Mark as read** can leave that to you.
+Your other devices show the same.
 
-**Everything**, **Unread** and **Saved** choose what shows, and with Alerts open also **Waiting for
-you** and **Snoozed**. Where older messages of a channel are not loaded, a line in **All** says so and
+**Mark as unread** brings a message's dot back for later. It stays while you go on reading, and also
+when you leave and come back within a few seconds. Once you have closed Channels or had its window out
+of sight for longer than that, the message counts like any other: it is read when you see it again.
+Marked on another device while Channels is open here, it waits the same way. **Mark all as read**
+clears it too. The mobile app does not show it yet, but leaves it alone.
+
+**Everything**, **Unread**, **To do** and **Saved** choose what shows, and with Alerts open also
+**Waiting for you** and **Snoozed**. Where older messages of a channel are not loaded, a line in **All** says so and
 loads them. A message you began to write stays with its channel, and an answer with its message.
 
-Point at a message, or tap it, for its buttons: mark the channel as read up to there,
-save, answer, and **…** for the rest, such as snoozing an alert or opening the sender's thread. Each
-message says how long ago it came; point at that for the exact time.
+Point at a message, or tap it, for its buttons: mark it as read or unread, save it, take it as a to-do,
+answer, and **…** for the rest, such as snoozing an alert or opening the sender's thread. Each
+message says how long ago it came; point at that for the exact time. A to-do's button becomes
+**Done**. Saved messages and to-dos are [Marks](#marks) too, so **All** in Marks lists them under their
+channel, and they stay when the channel deletes old messages. A to-do that is done goes with the
+others. Only the app shows what you read, saved or took as a to-do: no agent sees it, and neither does the `weavewing` command. A computer with an older version has neither **Mark as unread** nor to-dos.
 
 Type in the search field to find messages. **Show only these** and **Hide these** keep a word, and
 you can add more. Enter keeps the word too, and a **-** before it hides what it finds.
 
-**Catch up** goes through the channels with news, one card each. Swipe right or press → to mark a
+**Catch up** goes through the channels with news, one card each. In a narrow panel its button shows only a symbol,
+and some of a message's buttons are in its **…** menu. Swipe right or press → to mark a
 channel as read, also the messages the card has no room for, and swipe left or press ← to keep it
 unread. **Undo** or Z takes a step back, and
 nothing is saved before you go **Back**.
@@ -426,6 +444,20 @@ sent by itself.
 The gear opens the settings: every channel at the left, and what the chosen one can do at the right.
 Choose **New channel** there or in the **…** menu to add one where you have permission.
 
+A channel's settings say what counts at the Channels button:
+
+- **All messages**: every new message.
+- **Only what is for me**: answers to you, failures and warnings. Other messages show in the list.
+
+**Desktop notifications** adds a pop-up for whatever counts. In a channel with **Must acknowledge**,
+messages that wait for you always count too, unless you mute it. Alerts has its own two settings:
+**Raise the bell** for the button, and which alerts pop up.
+
+In a channel you set up before this choice, everything that counted still counts. One that showed
+messages only in the list now counts failures and warnings too, or all messages if it notified for
+every one. One that notified for failures and warnings now also notifies you of answers to you.
+Messages that must be acknowledged count even where **Raise the bell** was off.
+
 To silence a channel, open **Mute** in its settings, right-click the channel, or search the command
 palette for "mute". On the phone, touch and hold the channel, or open its **…** menu. A muted channel
 shows no number at the Channels button, for new answers either. An urgent alert that is still open
@@ -437,10 +469,10 @@ in the conversation at its own time, with a line of what it answers. A message c
 alerts take none. An answer reaches an agent only through a thread that listens to the channel.
 
 When someone else answers a message you wrote or answered, the channel's number and the Channels
-button show it as new, also when the channel's posts show only in the list. A muted channel stays
+button show it as new, whatever counts there otherwise. A muted channel stays
 silent. The answer stops being new, on all your devices, once it was on your screen or you chose
-**Mark all as read**. On desktop you also get a notification if the channel notifies for every message
-and the answered one is among its ten newest.
+**Mark all as read**. On desktop you also get a notification if the channel's **Desktop notifications** are
+on and the answered message is among its ten newest.
 
 To have a thread listen, open the channel's settings and choose one under **Who listens here?**. A channel
 has at most one, on the same machine. Then choose what it hears:

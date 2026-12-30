@@ -178,6 +178,7 @@ const ctrlShift = (key: string, command: KeybindingCommand) => ({
   shortcut: { key, metaKey: false, ctrlKey: true, shiftKey: true, altKey: false, modKey: false },
 });
 const sideChatKeybindings: ResolvedKeybindingsConfig = [
+  ctrlShift("f", "chat.find"),
   ctrlShift("m", "modelPicker.toggle"),
   ctrlShift("x", "thread.stop"),
 ];
@@ -242,7 +243,10 @@ function SideChat(props: { toggles: string[]; stops: string[] }) {
     },
     branchToolbarRef: { current: null },
     closeThreadFind: () => {},
-    commands: { "thread.stop": () => void props.stops.push("stop") },
+    commands: {
+      "thread.stop": () => void props.stops.push("stop"),
+      "chat.find": () => void props.toggles.push("find"),
+    },
     fallback: () => undefined,
   });
   return (
@@ -255,17 +259,17 @@ function SideChat(props: { toggles: string[]; stops: string[] }) {
   );
 }
 
-it("runs a side chat's composer chords only from its composer, and never thread commands", async () => {
+it("runs a side chat's composer chords and find only from its composer, and never thread commands", async () => {
   const toggles: string[] = [];
   const stops: string[] = [];
   await using screen = await render(<SideChat toggles={toggles} stops={stops} />, options);
 
   await userEvent.click(screen.getByLabelText("Side chat composer"));
-  await userEvent.keyboard("{Control>}{Shift>}MX{/Shift}{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}MFX{/Shift}{/Control}");
   await userEvent.click(screen.getByLabelText("Main composer"));
-  await userEvent.keyboard("{Control>}{Shift>}M{/Shift}{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}MF{/Shift}{/Control}");
 
-  expect(toggles).toEqual(["model"]);
+  expect(toggles).toEqual(["model", "find"]);
   expect(stops).toEqual([]);
 });
 

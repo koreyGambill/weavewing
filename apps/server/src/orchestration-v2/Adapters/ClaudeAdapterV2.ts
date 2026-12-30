@@ -4,6 +4,7 @@ import {
   makeStandingApprovals,
 } from "@weave/provider-core/server/standingApprovals";
 import { claudeStandingApproval } from "./claudeStandingApproval.ts";
+import { claudeSubagentModeHook } from "./claudeSubagentMode.ts";
 import { lockDownClaudeQuery } from "../../provider/Drivers/claudeToolFreeQuery.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -2582,6 +2583,8 @@ export function makeClaudeQueryOptions(input: {
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
   readonly onBeforeCommand?: HookCallback;
+  /** The thread's mode outside Plan mode, which its subagents may not ask less than. */
+  readonly threadMode?: PermissionMode;
   readonly onUserPromptSubmit?: HookCallback;
   readonly onCompactedSessionStart?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
@@ -2611,6 +2614,19 @@ export function makeClaudeQueryOptions(input: {
   } = input.settings === undefined
     ? {}
     : parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags;
+  const permissionMode =
+    (launchArgPermissionMode as PermissionMode | null | undefined) ??
+    (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
+      ? "bypassPermissions"
+      : (input.permissionMode ?? "default"));
+  const onBeforeTool =
+    input.threadMode === undefined
+      ? undefined
+      : claudeSubagentModeHook(
+          permissionMode === "plan" ? input.threadMode : permissionMode,
+          permissionMode,
+          input.cwd,
+        );
   // Claude Code overwrites its CLI append text with the SDK's initialize
   // appendSystemPrompt, so launch-argument text has to travel in that value.
   // The CLI puts file text before inline text and trims one trailing newline.
@@ -2726,11 +2742,7 @@ export function makeClaudeQueryOptions(input: {
     // Weave names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
-    permissionMode:
-      (launchArgPermissionMode as PermissionMode | null | undefined) ??
-      (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
-        ? "bypassPermissions"
-        : (input.permissionMode ?? "default")),
+    permissionMode,
     includePartialMessages: true,
     promptSuggestions: input.promptSuggestions === true,
     ...(compiledSelection.effort === undefined
@@ -2788,6 +2800,7 @@ export function makeClaudeQueryOptions(input: {
     ...(deviceInstructions ||
     input.onStop !== undefined ||
     input.onBeforeCommand !== undefined ||
+    onBeforeTool !== undefined ||
     input.onUserPromptSubmit !== undefined ||
     input.onCompactedSessionStart !== undefined
       ? {
@@ -2796,11 +2809,12 @@ export function makeClaudeQueryOptions(input: {
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
-            ...(input.onBeforeCommand === undefined
-              ? {}
-              : {
-                  PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [input.onBeforeCommand] }],
-                }),
+            PreToolUse: [
+              ...(input.onBeforeCommand === undefined
+                ? []
+                : [{ matcher: "Bash|PowerShell", hooks: [input.onBeforeCommand] }]),
+              ...(onBeforeTool === undefined ? [] : [{ hooks: [onBeforeTool] }]),
+            ],
             ...(input.onUserPromptSubmit === undefined
               ? {}
               : { UserPromptSubmit: [{ hooks: [input.onUserPromptSubmit] }] }),
@@ -13789,6 +13803,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            threadMode: permissionModeForClaudeRuntimePolicy({
+              ...turnInput.runtimePolicy,
+              interactionMode: "default",
+            }),
             // Full access asks only for the user's own rules and Claude's checks, which nothing covers.
             ...(queryPolicy.permissionMode === "bypassPermissions"
               ? {}

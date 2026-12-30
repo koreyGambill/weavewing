@@ -3,7 +3,6 @@ import {
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   MAX_CHANNEL_BODY_BYTES,
-  ThreadId,
   WS_METHODS,
   type Channel,
   type ChannelPost,
@@ -35,8 +34,6 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { mountApp, channelTimestamp, alertChannel, alertPost } from "./ToolSidebar.testkit";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -192,14 +189,7 @@ it("copies a report and opens its link and source thread", async () => {
   await confirmation.getByRole("button", { name: "Open" }).click();
   expect(open).toHaveBeenCalledWith("https://example.com/report", "_blank", "noopener,noreferrer");
   await action("Open thread");
-  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("channel"));
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
-  ).toMatchObject({
-    kind: "related-thread",
-    threadRef: scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("channel-source")),
-  });
-  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel`);
+  await expect.poll(() => router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel-source`);
 });
 
 it("keeps a snoozed or dismissed alert in the list until it is deleted", async () => {
@@ -269,7 +259,10 @@ it("shows attention marks and saves channel settings to the owning environment",
   const { stack, screen } = await mountApp([threadWithHistory("feeds", 1)], 1280);
   await using _app = stack;
   const bell = screen.getByRole("button", { name: "Channels", exact: true });
-  await expect.element(bell.getByText("Unread channel posts", { exact: true })).toBeInTheDocument();
+  // They count whatever an older version stored for the bell.
+  await expect
+    .element(bell.getByText("3 posts need acknowledgment", { exact: true }))
+    .toBeInTheDocument();
   await bell.click();
   const channels = screen.getByRole("group", { name: "Channels", exact: true });
   await expect
@@ -282,11 +275,11 @@ it("shows attention marks and saves channel settings to the owning environment",
   await screen.getByRole("button", { name: "Channel settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
   await dialog.getByRole("switch", { name: "Must acknowledge" }).click();
-  await dialog.getByRole("switch", { name: "Raise the bell" }).click();
-  await dialog.getByRole("combobox", { name: "Unread messages show" }).click();
-  await page.getByRole("option", { name: "List only" }).click();
-  await dialog.getByRole("combobox", { name: "Notify me" }).click();
-  await page.getByRole("option", { name: "Failures and warnings" }).click();
+  await expect
+    .element(dialog.getByRole("switch", { name: "Raise the bell" }))
+    .not.toBeInTheDocument();
+  await dialog.getByRole("radio", { name: /^Only what is for me/ }).click();
+  await dialog.getByRole("switch", { name: "Desktop notifications" }).click();
   await dialog.getByRole("spinbutton", { name: "Keep messages (days)" }).fill("30");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await vi.waitFor(() => expect(save).toHaveBeenCalled());
@@ -297,11 +290,19 @@ it("shows attention marks and saves channel settings to the owning environment",
       mustAcknowledge: false,
       historyDays: 30,
       notify: "failures-and-warnings",
-      raiseBell: true,
+      raiseBell: false,
       unreadDot: "list-only",
+      dotWhenUnmuted: "list-only",
     },
     keepUnreadDot: false,
   });
+  // This older server could not keep a choice behind the mute.
+  await dialog.getByRole("button", { name: "# Quiet" }).click();
+  await expect.element(dialog.getByText(/needs an update to change this/)).toBeVisible();
+  await expect.element(dialog.getByRole("radio", { name: /^All messages/ })).toBeDisabled();
+  await expect
+    .element(dialog.getByRole("switch", { name: "Desktop notifications" }))
+    .toBeDisabled();
 });
 
 it("renders channel post file references without workspace chips or media loads", async () => {
@@ -555,7 +556,7 @@ it("marks important Alerts red and returns to a quiet badge when they clear", as
   await vi.waitFor(() => expect(mark()?.className).toContain("bg-muted-foreground"));
 });
 
-it("counts a suppressed unacknowledged post in its channel row without raising the bell", async () => {
+it("counts an unacknowledged post at the button also when it may not pop up", async () => {
   const feed: Channel = {
     id: "00000000-0000-4000-8000-000000000018" as Channel["id"],
     name: "Build reports",
@@ -597,7 +598,9 @@ it("counts a suppressed unacknowledged post in its channel row without raising t
     .toBeVisible();
   await expect.element(screen.getByRole("article", { name: "Nightly build failed" })).toBeVisible();
   const bell = screen.getByRole("button", { name: "Channels", exact: true });
-  expect(bell.element().querySelector("[data-view-mark]")).toBeNull();
+  await expect
+    .element(bell.getByText("1 post needs acknowledgment", { exact: true }))
+    .toBeInTheDocument();
 });
 
 it("keeps the overflow count inline and opens Channels from the Collaboration tool", async () => {

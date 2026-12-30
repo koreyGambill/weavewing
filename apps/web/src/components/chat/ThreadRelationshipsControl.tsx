@@ -101,6 +101,9 @@ import {
   RelatedThreadWorkspaceContext,
   type WorkspaceThreadHint,
 } from "../../lib/sideChatPane";
+import { opensBeside } from "../../lib/openRelatedThread";
+import { rightPanelHostRef } from "../../rightPanelStore";
+import { resolveThreadRouteRef } from "../../threadRoutes";
 import { useOpenThread } from "../ThreadOpenLink";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -293,7 +296,7 @@ function RemoteSubagentRow(props: {
   readonly agent: RemoteSubagent;
   readonly provider: ServerProvider | undefined;
   readonly anyInstanceBadge: boolean;
-  readonly workspaceThreadRef: ScopedThreadRef;
+  readonly onOpen: (thread: ScopedThreadRef, hint: WorkspaceThreadHint) => void;
 }) {
   const connected = useRemoteAgentConnected(props.agent.remoteChild.environmentId);
   const { remoteChild } = props.agent;
@@ -316,8 +319,7 @@ function RemoteSubagentRow(props: {
               aria-disabled={!connected || undefined}
               onClick={() => {
                 if (!connected) return;
-                const target = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
-                openThreadInWorkspace(props.workspaceThreadRef, target, readThreadShell(target), {
+                props.onOpen(scopeThreadRef(remoteChild.environmentId, remoteChild.threadId), {
                   relation: "subagent",
                   title,
                 });
@@ -566,6 +568,8 @@ export function ThreadRelationshipsPanel(props: {
       : null;
   const parentProjection = useQuietThreadProjection(parentRef)?.projection;
   const navigate = useNavigate();
+  const router = useRouter();
+  const openLinkedThread = useOpenThread();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const stopSession = useAtomCommand(threadEnvironment.stopSession);
@@ -786,16 +790,34 @@ export function ThreadRelationshipsPanel(props: {
     return props.empty ?? null;
   }
 
-  // Idle children can be omitted from the shell; opening one loads its own detail.
-  const openThread = (threadId: ThreadId, hint?: WorkspaceThreadHint) => {
-    const target = scopeThreadRef(props.environmentId, threadId);
-    openThreadInWorkspace(
-      workspaceThreadRef,
-      target,
-      graph.nodes.get(threadId)?.thread ?? null,
-      hint,
+  // The panel also shows threads other than the one on screen; their rows leave for them.
+  const isOnScreen = () => {
+    const route = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
+    const workspace = scopedThreadKey(rightPanelHostRef(workspaceThreadRef));
+    if (route !== null && scopedThreadKey(route) !== workspace) return false;
+    return (
+      scopedThreadKey(rightPanelHostRef(ref)) === workspace ||
+      opensBeside(workspaceThreadRef, ref, { environmentId: props.environmentId, projection })
     );
   };
+  // Idle children can be omitted from the shell; opening one loads its own detail.
+  const openRelated = (target: ScopedThreadRef, hint: WorkspaceThreadHint = {}) => {
+    const { relation, title } = hint;
+    if ((relation === "subagent" || relation === "side-chat") && isOnScreen()) {
+      const shell =
+        target.environmentId === props.environmentId
+          ? (graph.nodes.get(target.threadId)?.thread ?? null)
+          : readThreadShell(target);
+      openThreadInWorkspace(workspaceThreadRef, target, shell, hint);
+      return;
+    }
+    openLinkedThread(target, {
+      ...(relation === "subagent" ? { subagent: true } : {}),
+      ...(title === undefined ? {} : { title }),
+    });
+  };
+  const openThread = (threadId: ThreadId, hint?: WorkspaceThreadHint) =>
+    openRelated(scopeThreadRef(props.environmentId, threadId), hint);
 
   const merge = async () => {
     if (mergeTargetThreadId === null || busyAction !== null) return;
@@ -829,7 +851,12 @@ export function ThreadRelationshipsPanel(props: {
       });
       return;
     }
-    openThread(mergeTargetThreadId);
+    // Nobody clicked a link, so the merged thread comes beside the chat instead of replacing it.
+    openThreadInWorkspace(
+      workspaceThreadRef,
+      scopeThreadRef(props.environmentId, mergeTargetThreadId),
+      graph.nodes.get(mergeTargetThreadId)?.thread ?? null,
+    );
   };
 
   const detach = async () => {
@@ -1281,7 +1308,7 @@ export function ThreadRelationshipsPanel(props: {
                     <RemoteSubagentRow
                       key={row.remote.id}
                       agent={row.remote}
-                      workspaceThreadRef={workspaceThreadRef}
+                      onOpen={openRelated}
                       // Its provider instance belongs to the environment it runs in.
                       provider={providersByEnvironment
                         .get(row.remote.remoteChild.environmentId)
