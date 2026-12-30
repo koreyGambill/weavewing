@@ -137,21 +137,27 @@ export function suiteRan(dir: string, suite: SuiteName, packages: readonly strin
   );
 }
 
-/** Runs all three suites in sequence and collects their results. */
-export async function everySuite(ctx: Context, co: Checkout): Promise<Record<SuiteName, SuiteResult>> {
-  const results = {} as Record<SuiteName, SuiteResult>;
-  for (const [name, suite] of Object.entries(SUITES) as Array<[SuiteName, Suite]>) {
-    const passed = await suite.run(ctx, co).then(
+/**
+ * Admission cores for everySuite. Web and server together use about seven cores of their fourteen
+ * admitted ones, and a 16-core host never has fourteen free beside its reserve.
+ */
+export const EVERY_SUITE_CORES = 10;
+
+/** Runs web and server side by side, then the packages, and collects their results. */
+export async function everySuite(ctx: Context, co: Checkout, suites: Record<SuiteName, Suite> = SUITES, packageNames = packageTestNames): Promise<Record<SuiteName, SuiteResult>> {
+  const result = async (name: SuiteName): Promise<SuiteResult> => {
+    const passed = await suites[name].run(ctx, co).then(
       () => true,
       (error: unknown) => {
         ctx.log.error(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
         return false;
       },
     );
-    const packages = name === "packages" ? packageTestNames(co) : [];
-    results[name] = !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
-  }
-  return results;
+    const packages = name === "packages" ? packageNames(co) : [];
+    return !suiteRan(co.evidence, name, packages) ? "not-run" : passed ? "passed" : "failed";
+  };
+  const [web, server] = await Promise.all([result("web"), result("server")]);
+  return { web, server, packages: await result("packages") };
 }
 
 /** Evidence that every suite ran to a result against one committed tree. */

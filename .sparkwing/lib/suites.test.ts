@@ -6,7 +6,11 @@ import { test } from "node:test";
 
 import * as CP from "node:child_process";
 
+import type { Context } from "@sparkwing/sdk";
+
+import type { Checkout } from "./checkout.ts";
 import {
+  everySuite,
   failingTestFiles,
   parseTaskList,
   receiptFor,
@@ -185,6 +189,38 @@ test("only a run in a Sparkwing branch checkout writes a receipt, never a clean 
     assert.equal(recordReceipt(receipts, committed, results, tested, { ...tested, tree: "f".repeat(40) }), false);
     assert.equal(recordReceipt(receipts, committed, results, tested, tested), true);
     assert.equal(receiptFor(receipts, { tree: tested.tree })?.commit, tested.commit);
+  } finally {
+    FS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("web and server run side by side, packages wait for both, and one failure stops nothing", async () => {
+  const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "every-suite-"));
+  const events: string[] = [];
+  let release = () => {};
+  const bothStarted = new Promise<void>((resolve) => (release = resolve));
+  const suite = (name: string, logs: readonly string[], fails = false) => ({
+    cores: 1,
+    run: async () => {
+      events.push(`start ${name}`);
+      if (events.length === 2) release();
+      await bothStarted;
+      for (const log of logs) FS.writeFileSync(Path.join(dir, `${log}.log`), " Test Files  1 passed (1)\n");
+      events.push(`end ${name}`);
+      if (fails) throw new Error(`${name} broke`);
+    },
+  });
+  try {
+    const context = { log: { error: () => {} } } as unknown as Context;
+    const checkout = { root: dir, evidence: dir, env: {} } as Checkout;
+    const results = await everySuite(context, checkout, {
+      web: suite("web", ["test-web", "test-renders"], true),
+      server: suite("server", ["test-server"]),
+      packages: suite("packages", []),
+    }, () => []);
+    assert.deepEqual(results, { web: "failed", server: "passed", packages: "not-run" });
+    assert.deepEqual(events.slice(0, 2).sort(), ["start server", "start web"]);
+    assert.equal(events[4], "start packages");
   } finally {
     FS.rmSync(dir, { recursive: true, force: true });
   }
