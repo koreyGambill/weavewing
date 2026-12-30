@@ -1830,6 +1830,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   "flex h-5 min-w-0 items-center whitespace-nowrap gap-1.5 overflow-hidden text-sidebar-muted-foreground empty:hidden",
                   detailText,
                   fields.extraSmall ? "-my-1" : "-my-0.5",
+                  // As tall as the lines are apart, so none reaches into the line below.
+                  fields.extraSmall ? "**:data-row-filter:h-4" : "**:data-row-filter:h-4.5",
                   textIndent,
                 )}
               >
@@ -1839,6 +1841,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 <div
                   className={cn(
                     "flex h-5 min-w-0 items-center gap-1.5 whitespace-nowrap text-2xs text-sidebar-muted-foreground",
+                    fields.extraSmall ? "**:data-row-filter:h-4" : "**:data-row-filter:h-4.5",
                     thirdLineLabels.length === 0 && "-my-0.5",
                     textIndent,
                   )}

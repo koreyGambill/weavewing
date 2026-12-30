@@ -129,6 +129,20 @@ it("filters by a pressed symbol, and takes the filter off at the same spot", asy
   expect(app.router.state.location.pathname).toBe(path);
 });
 
+it("holds a row that the line of filters pushes down, though the list is too short to scroll", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  // No row above it goes away to make up for the line.
+  const first = shown().toSorted((a, b) => topOf(a) - topOf(b))[0]!;
+  const same = of(providers.get(first.id)!);
+  const top = await press(first);
+  await vi.waitFor(() => expect(shown()).toEqual(same));
+  expect(topOf(first)).toBe(top);
+  await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
+  await vi.waitFor(() => expect(topOf(first)).toBeGreaterThan(top));
+});
+
 it("gives back the space above the pressed row once the pointer leaves the list", async () => {
   await using stack = new AsyncDisposableStack();
   const { mount, of, shown } = await openList(stack);

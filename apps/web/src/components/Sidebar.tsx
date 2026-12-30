@@ -1771,7 +1771,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragLabelOffsetRef = useRef(0);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
   const shiftGuardRef = useRef<ReturnType<typeof createSidebarShiftGuard> | null>(null);
-  const [{ attachSpace, hold: holdRow, place: placeHeldRow }] = useState(createSidebarRowPlace);
+  const [{ attachSpace, attachRoom, hold: holdRow, place: placeHeldRow }] =
+    useState(createSidebarRowPlace);
   const [dragState, setDragState] = useState<{
     readonly activeKey: string;
     readonly activeSection: SidebarSection;
@@ -6353,6 +6354,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </DndContext>
             </TooltipProvider>
           ) : null}
+          <div
+            aria-hidden
+            ref={attachRoom}
+            className="h-0 shrink-0 transition-[height] duration-200 ease-out motion-reduce:transition-none"
+          />
         </SidebarGroup>
       </SidebarContent>
     </>
