@@ -1,6 +1,12 @@
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import type { UpcomingEvent } from "@weave/contracts";
-import { announcedEvents, eventTimeAndCalendar, joinLabel } from "@weave/shared/nextEvent";
+import {
+  announcedEvents,
+  eventTimeAndCalendar,
+  joinLabel,
+  meetingKey,
+  unjoinedFirst,
+} from "@weave/shared/nextEvent";
 import { CalendarIcon, MapPinIcon, VideoIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -12,6 +18,7 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { markJoined, useJoinedMeetings } from "./joinedMeetings";
 import { useUpcomingEvents } from "./useUpcomingEvents";
 
 /** Between the row's own content and the label, so the two never read as one. */
@@ -78,7 +85,8 @@ export function NextEvent() {
 function AnnouncedNextEvent() {
   const events = useUpcomingEvents();
   const now = minuteTickMs(useNowMinute());
-  const announced = events && announcedEvents(events, now);
+  const joined = useJoinedMeetings();
+  const announced = events && announcedEvents(unjoinedFirst(events, joined, now), now);
   return announced ? (
     <NextEventLabel key={announced.events[0]!.id} {...announced} now={now} />
   ) : null;
@@ -206,6 +214,7 @@ function EventDetails({ event, now }: { readonly event: UpcomingEvent; readonly 
             <Button
               size="xs"
               render={<a href={event.meetingUrl} target="_blank" rel="noreferrer" />}
+              onClick={() => markJoined(meetingKey(event))}
             >
               <VideoIcon />
               <span className="truncate">{joinLabel(event, event.meetingUrl)}</span>

@@ -35,14 +35,49 @@ export interface ContextMenuItem<T extends string = string> {
   children?: readonly ContextMenuItem<T>[];
 }
 
+// Written into the card's style sheet, so nothing may end the value it stands for.
+const CardColor = Schema.String.check(Schema.isPattern(/^[\w\s.,%/()+-]{1,120}$/));
+
+/** How the reminder that a meeting starts looks and sounds, taken from the window's own theme. */
+export const DesktopReminder = Schema.Struct({
+  silenced: Schema.Array(Schema.String),
+  theme: Schema.Struct({
+    dark: Schema.Boolean,
+    background: CardColor,
+    foreground: CardColor,
+    muted: CardColor,
+    border: CardColor,
+    primary: CardColor,
+    primaryForeground: CardColor,
+  }),
+  /** Null when it could not be read; the card then comes in silence. */
+  sound: Schema.NullOr(
+    Schema.String.check(
+      Schema.isMaxLength(100_000),
+      Schema.isPattern(/^data:audio\/[a-z0-9]+;base64,[a-z0-9+/]+={0,2}$/i),
+    ),
+  ),
+});
+export type DesktopReminder = typeof DesktopReminder.Type;
+
 /** What the desktop app itself announces. It carries on from the last list with no window open. */
 export const DesktopNextEvents = Schema.Struct({
   events: Schema.Array(UpcomingEvent).check(Schema.isMaxLength(2000)),
+  /** Whether a Mac's menu bar names the next event. */
+  showNext: Schema.Boolean,
+  /** Meetings already joined, by `meetingKey`. */
+  joined: Schema.Array(Schema.String),
+  /** Null leaves the reminder off. */
+  reminder: Schema.NullOr(DesktopReminder),
 });
 export type DesktopNextEvents = typeof DesktopNextEvents.Type;
 
 /** What the user chose there, for the window to carry out. */
-export type DesktopNextEventAction = { readonly type: "open-calendar" | "turn-off" };
+export type DesktopNextEventAction =
+  | { readonly type: "open-calendar" }
+  | { readonly type: "turn-off" }
+  | { readonly type: "joined"; readonly key: string }
+  | { readonly type: "silence"; readonly series: string };
 
 export type QuitShortcutHintEvent =
   | { readonly state: "down"; readonly mode: Exclude<QuitConfirmationMode, "direct"> }

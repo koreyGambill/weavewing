@@ -2,7 +2,14 @@ import type { CalendarEvent, CalendarSubscription } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { announcedEvents, eventTimeAndCalendar, upcomingEvents } from "./nextEvent.ts";
+import {
+  addSilenced,
+  announcedEvents,
+  eventTimeAndCalendar,
+  meetingKey,
+  unjoinedFirst,
+  upcomingEvents,
+} from "./nextEvent.ts";
 
 const NOW = Date.parse("2026-12-30T09:00:00.000Z");
 const at = (minutes: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + minutes * 60_000));
@@ -72,6 +79,15 @@ it("leaves out an event that ended since the list was made", () => {
   expect(announcedEvents(list, NOW + 4 * 60_000)?.title).toBe("Standup");
 });
 
+it("keeps the other of two meetings in view once the first is joined", () => {
+  const both = upcoming([event("Standup", 0, 15), event("Budget", -2, 60)]);
+  const joined = new Set([meetingKey(both[0]!)]);
+  const announce = (events: typeof both) =>
+    announcedEvents(unjoinedFirst(events, joined, NOW), NOW)?.title;
+  expect(announce(both)).toBe("Budget");
+  expect(announce(both.slice(0, 1))).toBe("Standup");
+});
+
 describe("upcomingEvents", () => {
   it("says nothing about a private event but its time, calendar and meeting link", () => {
     const [shown] = upcoming([
@@ -128,4 +144,11 @@ describe("upcomingEvents", () => {
     const [shown] = upcoming([event("Standup", 30, 60, { status: "tentative" })]);
     expect(eventTimeAndCalendar(shown!)).toMatch(/ · Office · Tentative$/);
   });
+});
+
+it("keeps each silenced series once, and the newest 200", () => {
+  expect(addSilenced(["a", "b"], "a")).toEqual(["b", "a"]);
+  const many = Array.from({ length: 200 }, (_, index) => `series-${index}`);
+  const added = addSilenced(many, "new");
+  expect([added.length, added[0], added.at(-1)]).toEqual([200, "series-1", "new"]);
 });

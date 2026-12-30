@@ -58,6 +58,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
+import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopManagedPolicy from "./DesktopManagedPolicy.ts";
 import * as DesktopPrimaryPaste from "./DesktopPrimaryPaste.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
@@ -100,6 +101,13 @@ it.effect.each([false, true])(
             resolveUserDataPath: Effect.succeed("/isolated/userdata"),
             configure: record("identity"),
           } as DesktopAppIdentity.DesktopAppIdentity["Service"]),
+          Effect.provideService(DesktopAssets.DesktopAssets, {
+            iconPaths: Effect.succeed({
+              ico: Option.none(),
+              icns: Option.none(),
+              png: Option.none(),
+            }),
+          } as DesktopAssets.DesktopAssets["Service"]),
           Effect.provideService(ElectronApp.ElectronApp, {
             setPath: () => Effect.void,
             whenReady: record("ready"),

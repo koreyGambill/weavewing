@@ -51,6 +51,19 @@ export function upcomingEvents(
   });
 }
 
+/** Names one event at one time, so one that moves counts as new. */
+export const meetingKey = ({ id, start }: Pick<UpcomingEvent, "id" | "start">) => `${id}@${start}`;
+
+/** A joined meeting gives way to another one, so joining the first of two never hides the second. */
+export function unjoinedFirst(
+  events: ReadonlyArray<UpcomingEvent>,
+  joined: ReadonlySet<string>,
+  now: number,
+): ReadonlyArray<UpcomingEvent> {
+  const others = events.filter((event) => !joined.has(meetingKey(event)));
+  return announcedEvents(others, now) ? others : events;
+}
+
 export interface AnnouncedEvents {
   /** Everything that starts at the same moment, never empty. */
   readonly events: ReadonlyArray<UpcomingEvent>;
@@ -101,14 +114,20 @@ export function announcedEvents(
   };
 }
 
-/** "10:00 – 10:15 · Office", in the reader's own time and notation. */
-export function eventTimeAndCalendar({ start, end, calendar, tentative }: UpcomingEvent): string {
-  return [
-    `${CLOCK.format(start)} – ${CLOCK.format(end)}`,
-    calendar,
-    ...(tentative ? ["Tentative"] : []),
-  ].join(" · ");
+/** "10:00 – 10:15", in the reader's own time and notation. */
+export const eventTime = ({ start, end }: Pick<UpcomingEvent, "start" | "end">) =>
+  `${CLOCK.format(start)} – ${CLOCK.format(end)}`;
+
+/** "10:00 – 10:15 · Office". */
+export function eventTimeAndCalendar(event: UpcomingEvent): string {
+  return [eventTime(event), event.calendar, ...(event.tentative ? ["Tentative"] : [])].join(" · ");
 }
+
+/** Adds a series to those that never remind, each once; the oldest go when the list is long. */
+export const addSilenced = (
+  silenced: ReadonlyArray<string>,
+  series: string,
+): ReadonlyArray<string> => [...silenced.filter((known) => known !== series), series].slice(-200);
 
 /** Names the address a join button opens, except for a private event. */
 export function joinLabel(event: Pick<UpcomingEvent, "private">, meetingUrl: string): string {
