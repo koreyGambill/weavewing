@@ -11,6 +11,7 @@ import {
   ProfileId,
   ProjectId,
   ThreadId,
+  type ThreadNotesGetInput,
   WS_METHODS,
 } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
@@ -23,6 +24,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
+import { EnvironmentNotes } from "~/components/notes/EnvironmentNotes";
 import { GroupNameDialog } from "~/components/sidebar/GroupNameDialog";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { groupEnvironment } from "~/state/groups";
@@ -480,6 +482,36 @@ it.each([
   expect(homeOn(ENVIRONMENT_ID, undefined)).toEqual({});
   // Another computer knows none of this one's profiles.
   expect(homeForNew(EnvironmentId.make("other-computer"))).toEqual({});
+});
+
+it("shows the open profile's Notes page in the drop-down", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.use(
+    answerRpc(WS_METHODS.threadNotesGet, ({ profileId }: ThreadNotesGetInput) =>
+      Effect.succeed({
+        threadId: null,
+        ...(profileId === undefined ? {} : { profileId }),
+        path: "/notes/Notes.md",
+        text: `page of ${profileId ?? "the first"}`,
+        revision: "1",
+        includeThreadId: false,
+        resumeCommand: null,
+        resumeExplanation: "",
+      }),
+    ),
+  );
+  const { row } = await mount(stack);
+  stack.use(
+    await render(
+      <AppAtomRegistryProvider>
+        <EnvironmentNotes />
+      </AppAtomRegistryProvider>,
+    ),
+  );
+  const notes = page.getByRole("textbox", { name: "Notes", exact: true });
+  await expect.element(notes).toHaveValue("page of the first");
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.element(notes).toHaveValue("page of personal");
 });
 
 it("switches from the palette", async () => {

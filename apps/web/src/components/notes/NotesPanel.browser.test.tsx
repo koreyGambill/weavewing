@@ -324,9 +324,14 @@ it("shows each profile its own page, and saves text to the page it was typed on"
     Atom.make(AsyncResult.success({ directory: "/notes" })).pipe(Atom.keepAlive),
   );
   state.save.mockReset();
-  state.save.mockImplementation(async (_environmentId, input: ThreadNotesSaveInput) =>
-    noteOf(input.profileId, input.text),
-  );
+  state.save.mockImplementation(async (_environmentId, input: ThreadNotesSaveInput) => {
+    const saved = noteOf(input.profileId, input.text);
+    appAtomRegistry.set(
+      input.profileId === personal ? pages.personal : pages.work,
+      AsyncResult.success(saved),
+    );
+    return saved;
+  });
   const show = (profile: { id: ProfileId | undefined; name: string }) => (
     <RegistryContext.Provider value={appAtomRegistry}>
       <NotesPanel
