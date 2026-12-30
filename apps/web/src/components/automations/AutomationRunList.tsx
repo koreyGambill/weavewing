@@ -1,3 +1,6 @@
+import type { TimestampFormat } from "@weave/contracts/settings";
+import { useClientSettings } from "~/hooks/useSettings";
+import { clockOption, formatShortTimestamp } from "~/timestampFormat";
 import { runOutcomeLabel } from "@weave/client-runtime/automations";
 import type { EnvironmentId, ScheduledTaskId, ScheduledTaskRun } from "@weave/contracts";
 import {
@@ -26,16 +29,15 @@ const RUN_ICONS: Record<string, { icon: ReactNode; tone: string }> = {
 };
 const FAILED_ICON = { icon: <XIcon />, tone: "text-destructive" };
 
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const weekdayFormat = new Intl.DateTimeFormat(undefined, { weekday: "short" });
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
-function runTimeLabel(iso: string): string {
+function runTimeLabel(iso: string, timestampFormat: TimestampFormat): string {
   const date = new Date(iso);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const days = Math.floor((today.getTime() - date.getTime()) / 86_400_000) + 1;
-  const time = timeFormat.format(date);
+  const time = formatShortTimestamp(iso, timestampFormat);
   if (date >= today) return `Today ${time}`;
   if (days <= 1) return `Yesterday ${time}`;
   if (days < 7) return `${weekdayFormat.format(date)} ${time}`;
@@ -51,6 +53,7 @@ export function AutomationRunList(props: {
 }) {
   const openThread = useOpenThread();
   const utc = useSideToolPreferences((preferences) => preferences.utc);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   return (
     <>
       <ul className="m-0 list-none space-y-0.5 p-0">
@@ -58,7 +61,9 @@ export function AutomationRunList(props: {
           const { icon, tone } = RUN_ICONS[run.status] ?? FAILED_ICON;
           const title =
             props.taskTitles && (props.taskTitles.get(run.taskId) ?? "Unknown automation");
-          const time = utc ? formatSideToolTime(run.startedAt, utc) : runTimeLabel(run.startedAt);
+          const time = utc
+            ? formatSideToolTime(run.startedAt, utc)
+            : runTimeLabel(run.startedAt, timestampFormat);
           const detail = [
             runOutcomeLabel(run),
             ...(title ? [time] : []),
@@ -87,10 +92,10 @@ export function AutomationRunList(props: {
                 <TooltipPopup side="right">
                   {title ? <span className="block">{title}</span> : null}
                   <span className="block">
-                    {new Date(run.startedAt).toLocaleString(
-                      undefined,
-                      utc ? { timeZone: "UTC", timeZoneName: "short" } : {},
-                    )}
+                    {new Date(run.startedAt).toLocaleString(undefined, {
+                      ...clockOption(timestampFormat),
+                      ...(utc ? { timeZone: "UTC", timeZoneName: "short" } : {}),
+                    })}
                   </span>
                   <span className="block">{detail}</span>
                 </TooltipPopup>

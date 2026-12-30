@@ -1,3 +1,4 @@
+import { TimeOfDay } from "../../ExactTime";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -90,11 +91,8 @@ export function FeedPostCodeForm({
           Send it privately. Their agent adds {serverLabel}'s MCP URL, signs in and enters this
           code. It may then post only to {(created.feedChannels ?? []).join(", ")}, as{" "}
           {created.label}. The code works once, until{" "}
-          {new Date(DateTime.toEpochMillis(created.expiresAt)).toLocaleTimeString([], {
-            hour: "numeric",
-            minute: "2-digit",
-          })}
-          . Remove its sign-in from this list to cut it off.
+          <TimeOfDay at={DateTime.toEpochMillis(created.expiresAt)} />. Remove its sign-in from this
+          list to cut it off.
         </p>
         <Button
           size="xs"

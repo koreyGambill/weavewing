@@ -47,7 +47,14 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
   useQuietThreadShell: ((ref: unknown) =>
     ref === null || (ref as { threadId: string }).threadId === "thread:gone"
       ? null
-      : { id: "thread:x", environmentId: "local", projectId: "project", lineage: {} }) as never,
+      : {
+          id: "thread:x",
+          environmentId: "local",
+          projectId: "project",
+          lineage: {},
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }) as never,
   useThreadTitles: () => new Map(),
 }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -121,6 +128,7 @@ import {
   usePanelThreadScopes,
 } from "../../panelThreadScope";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { useSideToolPreferences } from "../SideToolFrame";
 import { AutomationsTool } from "./AutomationsTool";
@@ -567,4 +575,41 @@ it("returns from a rule's detail on Escape outside the side panel, as on its pag
 
   await userEvent.keyboard("{Escape}");
   await expect.element(screen.getByRole("button", { name: /^Idle check-in/ })).toHaveFocus();
+});
+
+it.each([
+  ["new_thread", null, "Supervised, Plan mode"],
+  ["continue", "thread:x", "Full access, from the thread it runs in"],
+  ["fresh_session", "thread:x", "Full access, from the thread it runs in"],
+  ["continue", "thread:gone", "Those of the thread it runs in"],
+  ["triggering_thread", null, "Those of the thread that triggers it"],
+])(
+  "says which permissions the runs of a %s automation have",
+  async (threadMode, threadId, says) => {
+    using _now = setup();
+    state.tasks = [
+      task("Tidy up", {
+        threadMode,
+        threadId,
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+      }),
+    ];
+    await using screen = await render(<Host />);
+    await click(screen.getByRole("button", { name: /^Tidy up/ }));
+    const name = screen.getByText("Permissions", { exact: true });
+    await expect.element(name).toBeInTheDocument();
+    expect(name.element().nextElementSibling?.textContent).toBe(says);
+  },
+);
+
+it("lists runs on the clock chosen in Settings", async () => {
+  using _now = setup();
+  const previous = getClientSettings();
+  using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
+  __setClientSettingsForTests({ ...previous, timestampFormat: "24-hour" });
+  await using screen = await render(<Host />);
+  await click(screen.getByRole("button", { name: /^Idle check-in/ }));
+  const run = screen.getByText(/ \d\d:\d\d$/);
+  await expect.element(run).toBeInTheDocument();
 });

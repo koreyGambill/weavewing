@@ -135,7 +135,7 @@ const makeServerConfig = (providers: ReadonlyArray<unknown>): ServerConfig => ({
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
 // A server only leaves threads out of the shell when it serves their families.
 const serverConfig = (): ServerConfig =>
-  threads.some((thread) => thread.olderSettled)
+  threads.some((thread) => thread.olderSettled || thread.idleHelper)
     ? { ...baseServerConfig, shellThreadFamilies: true }
     : baseServerConfig;
 
@@ -267,6 +267,8 @@ export interface FakeThread {
   readonly deletedAt?: OrchestrationV2ThreadProjection["thread"]["deletedAt"];
   /** Leaves it out of the shell and of its family, as the server does, but keeps its title. */
   readonly archived?: true;
+  /** Leaves it out of the shell only, as the server does with a finished helper. */
+  readonly idleHelper?: true;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a delegated subagent child of that thread. */
@@ -487,6 +489,7 @@ function shellSnapshot(): Extract<OrchestrationV2ShellStreamItem, { kind: "snaps
       snapshotSequence: sequence,
       projects,
       threads: threads
+        .filter((thread) => !thread.idleHelper)
         .map(shellOf)
         .filter(
           (row) =>
@@ -628,7 +631,11 @@ const handlers: Record<string, (input: never) => unknown> = {
       ),
     ),
   [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
-    const rootOf = (thread: FakeThread) => thread.sideChatOf ?? thread.subagentOf ?? thread.id;
+    const rootOf = (thread: FakeThread): ThreadId => {
+      const parent = thread.sideChatOf ?? thread.subagentOf;
+      const found = threads.find(({ id }) => id === parent);
+      return found ? rootOf(found) : (parent ?? thread.id);
+    };
     const requested = threads.find((candidate) => candidate.id === input.threadId);
     return Effect.succeed({
       snapshotSequence: sequence,
