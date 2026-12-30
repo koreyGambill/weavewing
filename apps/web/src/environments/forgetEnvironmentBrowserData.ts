@@ -1,4 +1,8 @@
-import { type EnvironmentId, resolveBrowserProfiles } from "@weave/contracts";
+import {
+  DROPDOWN_BROWSER_PROFILE_ID,
+  type EnvironmentId,
+  resolveBrowserProfiles,
+} from "@weave/contracts";
 
 import { previewBridge } from "../components/preview/previewBridge";
 import { ensureClientSettingsHydrated, getClientSettings } from "../hooks/useSettings";
@@ -10,7 +14,10 @@ export async function forgetEnvironmentBrowserData(environmentId: EnvironmentId)
   // Before the settings are loaded, only the built-in profiles are known.
   await ensureClientSettingsHydrated();
   await Promise.all(
-    resolveBrowserProfiles(getClientSettings().browserProfiles).flatMap(({ id }) => [
+    [
+      ...resolveBrowserProfiles(getClientSettings().browserProfiles).map(({ id }) => id),
+      DROPDOWN_BROWSER_PROFILE_ID,
+    ].flatMap((id) => [
       bridge.clearCookies(environmentId, id),
       bridge.clearCache(environmentId, id),
     ]),

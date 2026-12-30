@@ -2987,6 +2987,12 @@ code {
 body:not(:has([data-slot$="backdrop"][data-open])) .incident-label-above-window {
   display: none;
 }
+/* A dialog shares the drop-down's layer, so a page above the drop-down steps behind both.
+   Floating Settings has no backdrop. */
+body:has([data-slot$="backdrop"][data-open]) [data-preview-over-dropdown],
+body:has([data-app-modal][data-open]) [data-preview-over-dropdown] {
+  z-index: 30 !important;
+}
 body:has([data-slot$="backdrop"][data-open]) [data-tool-sidebar-layout] [data-incident-label] {
   visibility: hidden;
 }

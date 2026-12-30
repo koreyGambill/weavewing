@@ -1,5 +1,7 @@
 import {
   DEFAULT_BROWSER_PROFILE_ID,
+  DROPDOWN_BROWSER_PROFILE_ID,
+  isDropdownTerminalThreadId,
   resolveBrowserProfiles,
   type BrowserProfile,
   type DesktopPreviewTabDefaults,
@@ -47,6 +49,10 @@ const toBrowserDefaults = (settings: {
       )?.id ?? DEFAULT_BROWSER_PROFILE_ID,
   };
 };
+
+/** The profile a new tab opens in: the drop-down has its own, every thread the default one. */
+export const newTabProfileId = (threadId: string, defaults: BrowserDefaults): string =>
+  isDropdownTerminalThreadId(threadId) ? DROPDOWN_BROWSER_PROFILE_ID : defaults.profileId;
 
 export function getBrowserDefaults(): BrowserDefaults {
   return toBrowserDefaults(getClientSettings());

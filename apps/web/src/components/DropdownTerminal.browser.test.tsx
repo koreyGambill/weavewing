@@ -24,9 +24,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { installFakeEnvironment } from "../../test/fakeEnvironment";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { act, render } from "../../test/render";
+import { useDropdownPageCloses } from "../browser/dropdownPageCloses";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownFilesStore } from "../dropdownFilesStore";
-import { useDropdownTerminalStore } from "../dropdownTerminalStore";
+import { activeDropdownWorkspace, useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { projectEnvironment } from "../state/projects";
@@ -220,6 +221,7 @@ function setup() {
   const readOnly = EnvironmentId.make("read-only");
   fixture.knownSessions = null;
   fixture.sent = [];
+  fixture.folder = "/srv/data";
   fixture.answer = null;
   fixture.threads = [];
   fixture.notesOffered = false;
@@ -738,6 +740,38 @@ it("asks before closing a session tab and keeps it when canceled", async () => {
     .toHaveAttribute("aria-pressed", "true");
 });
 
+it("closes a tab's browser and files with the tab", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  await using _screen = await renderOpenTerminal();
+  const terminal = dropdownTerminal();
+  const buildTab = await addBuildToolsTab();
+  const [session] = useDropdownTerminalStore.getState().tabs;
+  const ref = dropdownTerminalRef(local, activeDropdownWorkspace(session!).id);
+  useDropdownPageCloses.setState({ pages: [] });
+  // Behind another tab, so neither tile has to draw here.
+  await terminal.getByRole("button", { name: "Tab 1", exact: true }).click();
+  await act(() => {
+    useRightPanelStore.getState().openBrowser(ref, "page-1");
+    useRightPanelStore.getState().openFile(ref, "notes.md");
+  });
+  await userEvent.hover(buildTab);
+  await terminal.getByRole("button", { name: "Close tab Build tools", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Confirm close tab Build tools" })
+    .getByRole("button", { name: "Close tab", exact: true })
+    .click();
+  await expect.element(buildTab).not.toBeInTheDocument();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces,
+  ).toEqual([]);
+  // This computer is not connected, so its server closes the page later.
+  expect(useDropdownPageCloses.getState().pages).toEqual([
+    { ...ref, tabId: "page-1", serverEpoch: null },
+  ]);
+  useDropdownPageCloses.setState({ pages: [] });
+});
+
 it("asks before closing a session and keeps it when canceled", async () => {
   using _environment = installFakeEnvironment([]);
   setup();
@@ -1222,6 +1256,22 @@ it("shows Files in a folder of the session's computer, and starts the next one t
   await expect
     .element(dropdownTerminal().getByRole("button", { name: /^Folder: data/ }))
     .toBeVisible();
+
+  // Windows computers name folders by drive or by server.
+  for (const [windowsFolder, name] of [
+    ["C:\\Work", "Work"],
+    ["\\\\server\\share", "share"],
+  ] as const) {
+    fixture.folder = windowsFolder;
+    await dropdownTerminal()
+      .getByRole("button", { name: /^Folder: / })
+      .click();
+    await path.fill(windowsFolder);
+    await page.getByRole("option", { name: `Open ${windowsFolder}` }).click();
+    await expect
+      .element(dropdownTerminal().getByRole("button", { name: new RegExp(`^Folder: ${name}`) }))
+      .toBeVisible();
+  }
 });
 
 /** Files on a computer whose server knows only `/code/shop`, with the server's rules for saving. */
@@ -1602,6 +1652,10 @@ it("says what a computer does not offer, and keeps such a tile in its place", as
   await using _terminal = await renderOpenTerminal();
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
   await chooseArea("p");
+  // Only the desktop app shows a browser.
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: "Browser" }))
+    .toHaveAttribute("aria-disabled", "true");
   // This connection may not read it, so its letter does nothing.
   const throughput = dropdownTerminal().getByRole("button", { name: "Throughput" });
   await expect.element(throughput).toHaveAttribute("aria-disabled", "true");

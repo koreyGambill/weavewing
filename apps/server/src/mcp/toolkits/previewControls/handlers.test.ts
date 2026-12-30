@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
+  DROPDOWN_TERMINAL_THREAD_ID,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -61,6 +62,11 @@ it.effect.each([
       ),
     );
     const tab = yield* manager.open({ threadId, url: "http://localhost:3000" });
+    // The user's own tab in the drop-down belongs to no agent's thread.
+    const dropdown = yield* manager.open({
+      threadId: ThreadId.make(DROPDOWN_TERMINAL_THREAD_ID),
+      url: "http://localhost:4000",
+    });
     const layerDependencies = Layer.mergeAll(
       PreviewAutomationBroker.layer.pipe(
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -85,6 +91,12 @@ it.effect.each([
     const closed = yield* toolkit
       .handle("weave_preview_close", { tabId: tab.tabId })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+    yield* toolkit
+      .handle("weave_preview_close", { tabId: dropdown.tabId })
+      .pipe(Stream.unwrap, Stream.runDrain, Effect.exit, Effect.provide(layerDependencies));
+    expect(
+      (yield* manager.list({ threadId: ThreadId.make(DROPDOWN_TERMINAL_THREAD_ID) })).sessions,
+    ).toEqual([dropdown]);
     if (projectAccess) {
       expect(listed.at(-1)?.result).toMatchObject({ sessions: [tab], nextCursor: null });
       expect(closed.at(-1)?.result).toEqual({});
