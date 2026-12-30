@@ -233,8 +233,13 @@ it("follows another window's change to the computer's page, and keeps its own te
   state.save.mockRejectedValue(
     Object.assign(new Error("This note changed outside this editor."), {
       _tag: "ThreadNotesError",
+      code: "conflict",
     }),
   );
+  state.fetch.mockReset();
+  state.fetch.mockImplementation(async () => onServer);
+  const copy = vi.spyOn(navigator.clipboard, "writeText");
+  using _copy = { [Symbol.dispose]: () => copy.mockRestore() };
   await using _view = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <NotesPanel environmentId={environmentId} threadId={null} />
@@ -276,8 +281,19 @@ it("follows another window's change to the computer's page, and keeps its own te
   fromOtherWindow("theirs");
   await expect.element(page.getByRole("alert")).toMatchTextContent(/changed outside this editor/);
   await expect.element(field).toHaveValue("mine");
-  await page.getByRole("button", { name: "Reload saved note" }).click();
+  // Saving again could only fail, so there is one way on, and it takes the text along.
+  expect(page.getByRole("button", { name: "Retry save" }).elements()).toHaveLength(0);
+  const copyAndLoad = page.getByRole("button", { name: "Copy my text and load the saved note" });
+  copy.mockRejectedValue(new Error("blocked"));
+  await copyAndLoad.click();
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/Your text is still here/);
+  await expect.element(field).toHaveValue("mine");
+  copy.mockReset();
+  copy.mockResolvedValue();
+  await copyAndLoad.click();
   await expect.element(field).toHaveValue("theirs");
+  expect(copy).toHaveBeenCalledWith("mine");
+  await expect.element(field).toHaveFocus();
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
 });
 

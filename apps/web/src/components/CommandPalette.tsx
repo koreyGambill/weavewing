@@ -12,7 +12,8 @@ import {
   useLinksNeedingRenewal,
   usePeerLinkHosts,
 } from "../state/peerLinks";
-import { ArrowRightIcon, CircleCheckIcon, QrCodeIcon } from "lucide-react";
+import { ArrowDownWideNarrowIcon, ArrowRightIcon, CircleCheckIcon, QrCodeIcon } from "lucide-react";
+import { sidebarSort } from "./sidebar/sidebarSort";
 import { canHaveDelegates } from "@weave/client-runtime/state/thread-settled";
 import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
 import { projectSettleTargets } from "../state/delegateSettlement.logic";
@@ -2499,6 +2500,20 @@ function OpenCommandPaletteDialog(props: {
         useThreadContextSidebarStore.getState().show(threadView);
       },
     });
+  }
+
+  const sortSidebar = sidebarSort();
+  if (sortSidebar !== null) {
+    for (const scope of ["threads", "everything"] as const) {
+      actionItems.push({
+        kind: "action",
+        value: `action:sort-${scope}-by-recency`,
+        title: `Sort ${scope} by recency`,
+        searchTerms: ["thread list", "sidebar", "order", "reorder", "recent", "latest"],
+        icon: <ArrowDownWideNarrowIcon className={ITEM_ICON_CLASS} />,
+        run: async () => sortSidebar(scope),
+      });
+    }
   }
 
   if (activeThread !== null && canReadDecisions) {

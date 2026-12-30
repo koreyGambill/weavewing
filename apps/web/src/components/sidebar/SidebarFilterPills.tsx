@@ -89,7 +89,7 @@ export function SidebarFilterPills({
       {hidden > 0 ? (
         <Badge
           variant="info-outline"
-          aria-label={`${hidden} more filters on, show all`}
+          aria-label={`${hidden} more ${hidden === 1 ? "filter" : "filters"} on, show all`}
           render={<button type="button" onClick={onMore} />}
         >
           +{hidden}
