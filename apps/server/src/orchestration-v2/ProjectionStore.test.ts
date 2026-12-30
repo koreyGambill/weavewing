@@ -4196,6 +4196,47 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+
+    // With two profiles each one pages and counts what it lists: "c" lives in the second, and "a"
+    // visits it.
+    const sql = yield* SqlClient.SqlClient;
+    const [work, personal] = [ProfileId.make("work"), ProfileId.make("personal")];
+    for (const [place, profile] of [work, personal].entries())
+      yield* sql`INSERT INTO profiles VALUES (${profile}, ${profile}, 'home', 'indigo', ${place},
+        ${place === 0 ? 1 : 0}, '', '')`;
+    const set = (name: string, path: string, value: string) =>
+      sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, ${path}, json(${value}))
+        WHERE thread_id = ${id(name)}`;
+    yield* set("c", "$.homeProfileId", '"personal"');
+    yield* set("a", "$.shownInProfileIds", '["personal"]');
+    const listed = (profileId: ProfileId) =>
+      Effect.map(
+        store.listOlderSettledThreads({ before, profileId, limit: 25 }),
+        ({ threadIds }) => threadIds,
+      );
+    assert.deepEqual(yield* listed(personal), [id("a"), id("c")]);
+    assert.deepEqual(yield* listed(work), [id("a"), id("b"), id("d"), id("snoozed")]);
+    const { counts, countsByHome } = yield* list(before, 0);
+    assert.sameDeepMembers(
+      [...counts],
+      [
+        { projectId: ProjectId.make("project:a"), count: 4 },
+        { projectId: ProjectId.make("project:b"), count: 1 },
+      ],
+    );
+    assert.sameDeepMembers(
+      [...(countsByHome ?? [])],
+      [
+        { projectId: ProjectId.make("project:a"), count: 2 },
+        { projectId: ProjectId.make("project:a"), shownInProfileIds: [personal], count: 1 },
+        { projectId: ProjectId.make("project:a"), homeProfileId: personal, count: 1 },
+        { projectId: ProjectId.make("project:b"), count: 1 },
+      ],
+    );
+    const index = yield* store.listActiveShellIndex();
+    assert.equal(index.find((entry) => entry.id === id("c"))?.homeProfileId, personal);
+    assert.deepEqual(index.find((entry) => entry.id === id("a"))?.shownInProfileIds, [personal]);
   }).pipe(Effect.provide(layerTest)),
 );
 

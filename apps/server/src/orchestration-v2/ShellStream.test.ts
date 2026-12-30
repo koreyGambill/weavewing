@@ -7,6 +7,7 @@ import type {
 } from "@weave/contracts";
 import {
   OrchestrationV2ShellStreamItem as ShellStreamItemSchema,
+  ProfileId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -287,6 +288,15 @@ describe("omitOlderSettledShells", () => {
       counts: [
         { projectId: "project-a", count: 1 },
         { projectId: "project-b", count: 1 },
+      ],
+    });
+    const homeProfileId = ProfileId.make("personal");
+    const elsewhere = omit([...newest, row("old", 30), row("older", 31, { homeProfileId })]);
+    expect(elsewhere.olderSettled).toMatchObject({
+      counts: [{ projectId: "project-a", count: 2 }],
+      countsByHome: [
+        { projectId: "project-a", count: 1 },
+        { projectId: "project-a", homeProfileId, count: 1 },
       ],
     });
   });

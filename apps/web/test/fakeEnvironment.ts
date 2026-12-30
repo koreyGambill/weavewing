@@ -35,6 +35,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2ShellHttpSnapshot,
+  type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -362,7 +363,7 @@ export function threadWithQuestion(name: string, question: string): FakeThread {
   };
 }
 
-function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
+export function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
@@ -496,9 +497,11 @@ function shellSnapshot(): Extract<OrchestrationV2ShellStreamItem, { kind: "snaps
             row.archivedAt === null && !isOlderSettledThreadShell(row, Number.POSITIVE_INFINITY),
         ),
       archivedThreads: [],
+      ...(olderSettled === undefined ? {} : { olderSettled }),
     },
   };
 }
+let olderSettled: OrchestrationV2ShellSnapshot["olderSettled"];
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
 let threads: ReadonlyArray<FakeThread> = [];
 let dispatched: OrchestrationV2Command[] = [];
@@ -757,6 +760,8 @@ export function installFakeEnvironment(
     readonly groups?: FakeGroups;
     /** The user's profiles. Without them the server is one from before profiles. */
     readonly profiles?: ProfileList;
+    /** What the thread list's snapshot says of the settled threads it leaves out. */
+    readonly olderSettled?: OrchestrationV2ShellSnapshot["olderSettled"];
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
     readonly notifications?: boolean;
@@ -809,6 +814,7 @@ export function installFakeEnvironment(
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
   };
   fakeProfiles = options?.profiles ?? [];
+  olderSettled = options?.olderSettled;
   // The subscription outlives a test, and would keep the last test's profiles.
   for (const queue of profileSubscribers) Effect.runSync(Queue.offer(queue, fakeProfiles));
   if (

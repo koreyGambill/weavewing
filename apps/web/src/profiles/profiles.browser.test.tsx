@@ -4,6 +4,8 @@ import {
   EnvironmentId,
   type GroupProjection,
   ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2GetOlderSettledThreadsInput,
+  type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadLaunchInput,
   type Profile,
   ProfileId,
@@ -34,6 +36,7 @@ import {
   type FakeThread,
   installFakeEnvironment,
   setFakeServerSettings,
+  shellOf,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -76,6 +79,7 @@ async function mount(
     readonly path?: string;
     /** False for a server from before profiles. */
     readonly capability?: false;
+    readonly olderSettled?: OrchestrationV2ShellSnapshot["olderSettled"];
   } = {},
 ) {
   await page.viewport(1440, 900);
@@ -101,6 +105,7 @@ async function mount(
         acceptCommands: true,
         scopes: [...AuthStandardClientScopes],
         ...(options.capability === false ? {} : { profiles: options.profiles ?? PROFILES }),
+        ...(options.olderSettled ? { olderSettled: options.olderSettled } : {}),
         groups: {
           snapshot: NO_GROUPS,
           importGroups: () => NO_GROUPS,
@@ -286,7 +291,28 @@ it("switches where the browser refuses its storage", async () => {
   await expect.poll(at).toBe("recipes");
 });
 
-it("keeps a draft in the profile it was started in, and sends it there", async () => {
+/** Starts a thread in the project, and gives its draft. */
+async function startDraft(at: () => string | undefined, before?: string) {
+  await page.getByRole("button", { name: "New thread in render" }).first().click();
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await expect
+    .poll(() => at() !== before && useComposerDraftStore.getState().getDraftSession(draftAt(at)))
+    .toBeTruthy();
+  return draftAt(at);
+}
+const draftAt = (at: () => string | undefined) => DraftId.make(at() ?? "");
+
+async function mountForDrafts(stack: AsyncDisposableStack) {
+  stack.defer(() => {
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
+  });
+  const app = await mount(stack);
+  // Else a new thread waits for a project file that no server is there to read.
+  setFakeServerSettings({ defaultThreadEnvMode: "local" });
+  return app;
+}
+
+it("sends a new thread to the open profile, and keeps another's draft for the project", async () => {
   await using stack = new AsyncDisposableStack();
   const launches: OrchestrationV2ThreadLaunchInput[] = [];
   stack.use(
@@ -298,31 +324,32 @@ it("keeps a draft in the profile it was started in, and sends it there", async (
       },
     ),
   );
-  stack.defer(() => {
-    useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
-  });
-  const { listed, at, router, row } = await mount(stack);
-  // Else a new thread waits for a project file that no server is there to read.
-  setFakeServerSettings({ defaultThreadEnvMode: "local" });
-  // An empty draft of Work, prepared for a branch, is not in the way of one for the same project.
-  await page.getByRole("button", { name: "New thread in render" }).first().click();
-  await expect.poll(() => router.state.location.pathname).toMatch(/^\/draft\//);
-  const prepared = DraftId.make(at()!);
+  const { listed, at, row } = await mountForDrafts(stack);
+  // Empty, but prepared for a branch.
+  const prepared = await startDraft(at);
   await act(() =>
     useComposerDraftStore.getState().setDraftThreadContext(prepared, { branch: "new-seats" }),
   );
   await row.getByRole("button", { name: "Personal" }).click();
   await expect.poll(listed).toEqual(IN_PERSONAL);
-  await page.getByRole("button", { name: "New thread in render" }).first().click();
-  await expect.poll(() => router.state.location.pathname).toMatch(/^\/draft\//);
-  await expect.poll(at).not.toBe(prepared);
-  const draft = at();
+  await startDraft(at, prepared);
   expect(useComposerDraftStore.getState().getDraftSession(prepared)?.branch).toBe("new-seats");
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Book{Enter}");
+  await expect.poll(() => launches.length).toBe(1);
+  expect(launches[0]).toMatchObject({ homeProfileId: personal });
+});
+
+it("keeps a draft in the profile it was started in", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, at, row } = await mountForDrafts(stack);
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  const draft = await startDraft(at);
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("Book the train");
   const draftRow = page.getByTestId("sidebar-draft-row").filter({ hasText: "Book the train" });
-
   await row.getByRole("button", { name: "Work" }).click();
   await expect.poll(listed).toEqual(IN_WORK);
   await expect.poll(() => draftRow.elements().length).toBe(0);
@@ -330,10 +357,63 @@ it("keeps a draft in the profile it was started in, and sends it there", async (
   await row.getByRole("button", { name: "Personal" }).click();
   await expect.poll(at).toBe(draft);
   await expect.element(editor).toHaveTextContent("Book the train");
-  await userEvent.click(editor);
-  await userEvent.keyboard("{Enter}");
-  await expect.poll(() => launches.length).toBe(1);
-  expect(launches[0]).toMatchObject({ homeProfileId: personal });
+});
+
+it("counts and loads the older settled threads of the open profile alone", async () => {
+  await using stack = new AsyncDisposableStack();
+  const old = [
+    thread("old-checkout", "Old checkout", { settledOverride: "settled" }),
+    thread("old-trip", "Old trip", { settledOverride: "settled", homeProfileId: personal }),
+  ].map(shellOf);
+  const settled = old.map((row) => ({ ...row, settledAt: row.createdAt }));
+  const { projectId } = settled[0]!;
+  const counted = {
+    counts: [{ projectId, count: 2 }],
+    countsByHome: [
+      { projectId, count: 1 },
+      { projectId, homeProfileId: personal, count: 1 },
+    ],
+  };
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads,
+      ({ profileId, limit }: OrchestrationV2GetOlderSettledThreadsInput) =>
+        Effect.succeed({
+          snapshotSequence: 1,
+          threads: settled
+            .filter((row) => (row.homeProfileId ?? PROFILES[0]!.id) === profileId)
+            .slice(0, limit),
+          ...counted,
+        }),
+    ),
+  );
+  const { row } = await mount(stack, {
+    olderSettled: {
+      before: "2100-01-01T00:00:00.000Z",
+      asOfSequence: 1,
+      ...counted,
+    },
+  });
+  const shelf = page.getByRole("button", { name: /^Settled/ });
+  await expect.element(shelf).toHaveTextContent("Settled1");
+  await shelf.click();
+  await expect.element(page.getByText("Old checkout")).toBeVisible();
+  expect(page.getByText("Old trip").query()).toBeNull();
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.element(page.getByText("Old trip")).toBeVisible();
+  await expect.element(shelf).toHaveTextContent("Settled1");
+  expect(page.getByText("Old checkout").query()).toBeNull();
+});
+
+it.each([
+  { profiles: PROFILES, listed: true },
+  { profiles: [], listed: false },
+])("lists its shortcuts in Settings only with several profiles: $listed", async (example) => {
+  await using stack = new AsyncDisposableStack();
+  const { router } = await mount(stack, { profiles: example.profiles });
+  await router.navigate({ to: "/settings/keybindings" });
+  await expect.element(page.getByText("Next Thread That Needs You").first()).toBeVisible();
+  expect(page.getByText("Next Profile").query() !== null).toBe(example.listed);
 });
 
 it("puts what the user starts into the open profile, and switches from the palette", async () => {

@@ -1,3 +1,4 @@
+import type { OlderSettledScope } from "@weave/client-runtime/state/threads";
 import type { EnvironmentId, Group, GroupProjection, Profile, ProfileId } from "@weave/contracts";
 
 /** The user's profiles and the open one, which is null while there is only one. */
@@ -30,6 +31,20 @@ export const threadsIn = <T extends Homed>(
   profiles: ReadonlyArray<Profile>,
 ): ReadonlyArray<T> =>
   open === null ? threads : threads.filter((thread) => isShownIn(thread, open, profiles));
+
+/**
+ * The older settled threads a profile lists. Those of another computer know no profile of this
+ * one, so they are the first one's.
+ */
+export function scopeIn(
+  scope: OlderSettledScope,
+  open: Profile | null,
+  primary: EnvironmentId | null,
+): ReadonlyArray<OlderSettledScope> {
+  if (open === null) return [scope];
+  if (scope.environmentId !== primary) return open.first ? [scope] : [];
+  return [{ ...scope, profile: { id: open.id, first: open.first } }];
+}
 
 /** The arcs and folders of a profile. Those inside others follow the one at the top. */
 export function groupsIn(

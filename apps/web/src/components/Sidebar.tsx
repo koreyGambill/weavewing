@@ -1,5 +1,5 @@
 import { useProfiles } from "../profiles/profiles";
-import { threadsIn } from "../profiles/profiles.logic";
+import { scopeIn, threadsIn } from "../profiles/profiles.logic";
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -952,6 +952,8 @@ function useSidebarThreads(input: {
   });
 
   const { pinnedThreads, activeThreads, snoozedThreads, settledThreads } = partition;
+  const { open: openProfile } = useProfiles();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes(
@@ -959,7 +961,7 @@ function useSidebarThreads(input: {
         (id) => environmentScope === null || environmentScope.has(id),
       ),
       scopedProjectKeys,
-    ),
+    ).flatMap((scope) => scopeIn(scope, openProfile, primaryEnvironmentId)),
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });

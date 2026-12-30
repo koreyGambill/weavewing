@@ -3282,6 +3282,14 @@ export const OrchestrationV2OlderSettledCount = Schema.Struct({
 });
 export type OrchestrationV2OlderSettledCount = typeof OrchestrationV2OlderSettledCount.Type;
 
+/** The same threads again, split by where they are listed. Without a home it is the first profile. */
+export const OrchestrationV2OlderSettledHomeCount = Schema.Struct({
+  ...OrchestrationV2OlderSettledCount.fields,
+  homeProfileId: Schema.optionalKey(ProfileId),
+  shownInProfileIds: Schema.optionalKey(Schema.Array(ProfileId)),
+});
+export type OrchestrationV2OlderSettledHomeCount = typeof OrchestrationV2OlderSettledHomeCount.Type;
+
 /**
  * Snapshots that leave out older settled threads (`omitOlderSettled`) name the cut and count, per
  * project, every thread `isOlderSettledThreadShell` matches, sent or not. `asOfSequence` is the
@@ -3291,6 +3299,8 @@ export const OrchestrationV2OlderSettledThreads = Schema.Struct({
   before: IsoDateTime,
   asOfSequence: NonNegativeInt,
   counts: Schema.Array(OrchestrationV2OlderSettledCount),
+  /** Absent while every counted thread is listed in the first profile alone. */
+  countsByHome: Schema.optionalKey(Schema.Array(OrchestrationV2OlderSettledHomeCount)),
 });
 export type OrchestrationV2OlderSettledThreads = typeof OrchestrationV2OlderSettledThreads.Type;
 
@@ -5983,6 +5993,8 @@ export const OrchestrationV2GetOlderSettledThreadsInput = Schema.Struct({
   before: OrchestrationV2OlderSettledCursor,
   /** Every project when absent. */
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  /** Only the threads this profile lists; those of every profile when absent. */
+  profileId: Schema.optionalKey(ProfileId),
   /** 0 reads only the counts. */
   limit: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })),
 });
@@ -5998,6 +6010,7 @@ export const OrchestrationV2OlderSettledThreadsPage = Schema.Struct({
   snapshotSequence: NonNegativeInt,
   threads: Schema.Array(OrchestrationV2ThreadShell),
   counts: Schema.Array(OrchestrationV2OlderSettledCount),
+  countsByHome: Schema.optionalKey(Schema.Array(OrchestrationV2OlderSettledHomeCount)),
 });
 export type OrchestrationV2OlderSettledThreadsPage =
   typeof OrchestrationV2OlderSettledThreadsPage.Type;

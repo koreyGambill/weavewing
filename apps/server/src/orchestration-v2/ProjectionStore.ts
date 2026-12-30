@@ -61,7 +61,6 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DomainEvent,
-  OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderThread,
@@ -152,7 +151,14 @@ import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
 import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
-import { readThreadHome, threadsElsewhere } from "../profiles/homes.ts";
+import { type OlderSettledCounts, sumOlderSettled } from "./olderSettledCounts.ts";
+import {
+  decodeHomes,
+  homesIn,
+  readThreadHome,
+  storedHome,
+  threadsElsewhere,
+} from "../profiles/homes.ts";
 import { type DeclaredReads, makeReads } from "../profiles/declaredReads.ts";
 import { moveCount } from "../profiles/moves.ts";
 import { EarlierRequests, earlierRequestsAfter } from "../usage/turnRequests.ts";
@@ -583,6 +589,8 @@ export interface ActiveShellIndexEntry extends Pick<
   | "pinOrderKey"
   | "snoozedUntil"
   | "waitingCounts"
+  | "homeProfileId"
+  | "shownInProfileIds"
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
@@ -608,13 +616,14 @@ export type ActiveThreadListEntry = Pick<
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  /** Only the threads this profile lists. */
+  readonly profileId?: ProfileId | undefined;
   readonly limit: number;
 }
 
-export interface OlderSettledThreadsListing {
+/** The counts only for `limit: 0`. */
+export interface OlderSettledThreadsListing extends OlderSettledCounts {
   readonly threadIds: ReadonlyArray<ThreadId>;
-  /** Only for `limit: 0`. */
-  readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
 /** Rows of a thread's own that a replay leaves out. */
@@ -11501,10 +11510,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly waiting_answers: number | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
+        readonly home: ProfileId | null;
+        readonly shown: string | null;
       }>`
         SELECT
           t.thread_id,
           t.project_id,
+          ${homesIn(sql, "t.payload_json")},
           json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
           json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
           json_extract(t.payload_json, '$.lineage.rootThreadId') AS root_thread_id,
@@ -11576,7 +11588,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           AND t.archived_at IS NULL
         ORDER BY t.updated_at ASC, t.thread_id ASC
       `;
-      return rows.map((row): ActiveShellIndexEntry => ({
+      const homes = yield* Effect.forEach(rows, (row) => decodeHomes(row.home, row.shown));
+      return rows.map((row, index): ActiveShellIndexEntry => ({
+        ...homes[index],
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         lineage: shellIndexLineage(row),
@@ -11746,10 +11760,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
-    )(function* ({ before, projectIds, limit }) {
+    )(function* ({ before, projectIds, profileId, limit }) {
+      const home = (yield* storedHome(sql, profileId)) ?? null;
+      const listedThere =
+        profileId === undefined
+          ? sql``
+          : sql` AND (json_extract(t.payload_json, '$.homeProfileId') IS ${home} OR EXISTS (
+              SELECT 1 FROM json_each(t.payload_json, '$.shownInProfileIds') shown
+              WHERE shown.value = ${profileId}))`;
       // ISO strings in one format, so string order is time order.
       const older = sql`
         SELECT t.thread_id, t.project_id,
+          ${homesIn(sql, "t.payload_json")},
           json_extract(t.payload_json, '$.settledAt') AS settled_at
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
@@ -11759,7 +11781,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
           AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
             projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
-          }
+          }${listedThere}
       `;
       const belowCursor =
         before.threadId === undefined
@@ -11779,18 +11801,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       const countRows =
         limit !== 0
           ? []
-          : yield* sql<{ readonly project_id: string; readonly count: number }>`
+          : yield* sql<{
+              readonly project_id: string;
+              readonly home: ProfileId | null;
+              readonly shown: string | null;
+              readonly count: number;
+            }>`
               WITH older AS (${older})
-              SELECT older.project_id, COUNT(*) AS count FROM older
+              SELECT older.project_id, older.home, older.shown, COUNT(*) AS count FROM older
               WHERE ${belowCursor}
-              GROUP BY older.project_id
+              GROUP BY older.project_id, older.home, older.shown
             `;
       return {
         threadIds: pageRows.map((row) => ThreadId.make(row.thread_id)),
-        counts: countRows.map((row) => ({
-          projectId: ProjectId.make(row.project_id),
-          count: row.count,
-        })),
+        ...sumOlderSettled(
+          yield* Effect.forEach(countRows, (row) =>
+            Effect.map(decodeHomes(row.home, row.shown), (homes) => ({
+              projectId: ProjectId.make(row.project_id),
+              ...homes,
+              count: row.count,
+            })),
+          ),
+        ),
       };
     }, Effect.mapError(shellSnapshotReadError));
 

@@ -18,6 +18,18 @@ type Homes = Pick<OrchestrationV2AppThread, "homeProfileId" | "shownInProfileIds
 
 const decodeProfileIds = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(ProfileId)));
 
+/** Where a thread is listed, from its stored home and visits. */
+export const decodeHomes = Effect.fnUntraced(function* (
+  home: ProfileId | null,
+  shown: string | null,
+) {
+  const homes: Homes = {
+    ...(home === null ? {} : { homeProfileId: home }),
+    ...(shown === null ? {} : { shownInProfileIds: yield* decodeProfileIds(shown) }),
+  };
+  return homes;
+});
+
 const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 /** A home as it is stored: none for the first profile, and for one that no longer exists. */
@@ -132,26 +144,24 @@ export const makeStoreReads = <E>(
     notFound,
   });
 
-/** The stored home in `payload`, read only once a second profile exists. */
-const homeIn = (sql: SqlClient.SqlClient, payload: string) =>
+/**
+ * A thread's stored home and visits as `home` and `shown`, for `decodeHomes`. Read only once a
+ * second profile exists.
+ */
+export const homesIn = (sql: SqlClient.SqlClient, payload: string) =>
   sql.literal(
-    `CASE WHEN EXISTS (SELECT 1 FROM profiles) THEN json_extract(${payload}, '$.homeProfileId') END`,
+    `CASE WHEN EXISTS (SELECT 1 FROM profiles) THEN json_extract(${payload}, '$.homeProfileId') END AS home,
+     CASE WHEN EXISTS (SELECT 1 FROM profiles) THEN json_extract(${payload}, '$.shownInProfileIds') END AS shown`,
   );
 
 /* Runs for every stored thread event; the enclosing commit owns the span. */
 const readHomes = Effect.fnUntraced(function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
   const [row] = yield* sql<{ readonly home: ProfileId | null; readonly shown: string | null }>`
-    SELECT ${homeIn(sql, "payload_json")} AS home,
-      CASE WHEN EXISTS (SELECT 1 FROM profiles)
-        THEN json_extract(payload_json, '$.shownInProfileIds') END AS shown
+    SELECT ${homesIn(sql, "payload_json")}
     FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
   `;
   if (row === undefined) return undefined;
-  const homes: Homes = {
-    ...(row.home === null ? {} : { homeProfileId: row.home }),
-    ...(row.shown === null ? {} : { shownInProfileIds: yield* decodeProfileIds(row.shown) }),
-  };
-  return homes;
+  return yield* decodeHomes(row.home, row.shown);
 });
 
 /** A thread's id and home, for a check that needs nothing else of it; null when it is unknown. */

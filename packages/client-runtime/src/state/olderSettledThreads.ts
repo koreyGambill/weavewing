@@ -4,10 +4,12 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2OlderSettledCursor,
+  type OrchestrationV2OlderSettledHomeCount,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
+  type Profile,
   type ProjectId,
   type ThreadId,
 } from "@weave/contracts";
@@ -32,12 +34,29 @@ export interface OlderSettled {
   readonly before: string;
   readonly beforeMs: number;
   readonly counts: ReadonlyMap<ProjectId, number>;
+  /** Absent while every counted thread is listed in the first profile alone. */
+  readonly countsByHome?: ReadonlyArray<OrchestrationV2OlderSettledHomeCount> | undefined;
 }
 
 /** The scope's projects in one environment, or null for all of them. */
 export interface OlderSettledScope {
   readonly environmentId: EnvironmentId;
   readonly projectIds: ReadonlyArray<ProjectId> | null;
+  /** Only the threads this profile lists; those of every profile when absent. */
+  readonly profile?: Pick<Profile, "id" | "first"> | undefined;
+}
+
+/** The older settled threads per project that a scope's profile lists. */
+function countsIn(older: OlderSettled, profile: OlderSettledScope["profile"]) {
+  if (profile === undefined || (older.countsByHome === undefined && profile.first))
+    return older.counts;
+  const counts = new Map<ProjectId, number>();
+  for (const { projectId, homeProfileId, shownInProfileIds, count } of older.countsByHome ?? []) {
+    const isHome = homeProfileId === undefined ? profile.first : homeProfileId === profile.id;
+    if (isHome || shownInProfileIds?.includes(profile.id))
+      counts.set(projectId, (counts.get(projectId) ?? 0) + count);
+  }
+  return counts;
 }
 
 /**
@@ -72,7 +91,7 @@ export function sortOlderSettledScopes(
 ): ReadonlyArray<OlderSettledScope> {
   return scopes
     .map((scope) => ({
-      environmentId: scope.environmentId,
+      ...scope,
       projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
     }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
@@ -80,7 +99,7 @@ export function sortOlderSettledScopes(
 
 /**
  * Changes whenever the older count can: any removal (by largest sequence, so a repeat counts), an
- * older row that arrives, changes or moves project, or an old row arriving outside the set
+ * older row that arrives, changes or moves project or profile, or an old row arriving outside the set
  * (unsettled). Threads created after the cut never enter it, as threads settle after creation.
  * Archived-thread events arrive as removals too, each costing one count read.
  */
@@ -96,7 +115,8 @@ export function olderSettledCountKey(
     if (!isListedThreadLineage(thread.lineage)) continue;
     const older = isOlderSettledThreadShell(thread, beforeMs);
     if (older || DateTime.toEpochMillis(thread.createdAt) < beforeMs) {
-      rows.push(`${thread.id}:${thread.projectId}:${older ? 1 : 0}`);
+      const home = [thread.homeProfileId ?? "", ...(thread.shownInProfileIds ?? [])].join("+");
+      rows.push(`${thread.id}:${thread.projectId}:${older ? 1 : 0}${home && `:${home}`}`);
     }
   }
   return `${lastRemoval}|${rows.sort().join(",")}`;
@@ -171,10 +191,11 @@ export function unloadedOlderSettledCount(input: {
   for (const scope of input.scopes) {
     const older = input.olderSettled(scope.environmentId);
     if (older === null) continue;
+    const counts = countsIn(older, scope.profile);
     if (scope.projectIds === null) {
-      for (const count of older.counts.values()) unloaded += count;
+      for (const count of counts.values()) unloaded += count;
     } else {
-      for (const projectId of scope.projectIds) unloaded += older.counts.get(projectId) ?? 0;
+      for (const projectId of scope.projectIds) unloaded += counts.get(projectId) ?? 0;
     }
     for (const thread of input.threads) {
       if (
@@ -258,11 +279,13 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     execute: Effect.fn("OlderSettledThreads.readPage")(function* (input: {
       readonly generation: number;
       readonly projectIds: ReadonlyArray<ProjectId> | null;
+      readonly profileId?: Profile["id"] | undefined;
       readonly before: OrchestrationV2OlderSettledCursor;
     }) {
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: input.before,
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
+        ...(input.profileId === undefined ? {} : { profileId: input.profileId }),
         limit: OLDER_SETTLED_PAGE_SIZE,
       });
     }),
@@ -270,7 +293,11 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
 
   const countsOf = (source: {
     readonly counts: OrchestrationV2OlderSettledThreadsPage["counts"];
-  }) => new Map(source.counts.map(({ projectId, count }) => [projectId, count] as const));
+    readonly countsByHome?: OrchestrationV2OlderSettledThreadsPage["countsByHome"];
+  }) => ({
+    counts: new Map(source.counts.map(({ projectId, count }) => [projectId, count] as const)),
+    countsByHome: source.countsByHome,
+  });
 
   const olderSettledAtom = Atom.family((environmentId: EnvironmentId) => {
     let generation = -1;
@@ -290,7 +317,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         fromSnapshot = {
           before: cut.before,
           beforeMs: DateTime.toEpochMillis(DateTime.makeUnsafe(cut.before)),
-          counts: countsOf(cut),
+          ...countsOf(cut),
         };
       }
       // Most shell updates move only the cursor; the key needs new rows or removals.
@@ -315,7 +342,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       );
       if (read !== null && read !== lastReadPage) {
         lastReadPage = read;
-        lastRead = { ...fromSnapshot, counts: countsOf(read) };
+        lastRead = { ...fromSnapshot, ...countsOf(read) };
       }
       return lastRead ?? fromSnapshot;
     }).pipe(Atom.withLabel(`environment-older-settled:${environmentId}`));
@@ -326,14 +353,17 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       scope.environmentId,
       scope.projectIds === null ? null : [...scope.projectIds].sort(),
       pages,
+      scope.profile?.id,
     ]);
 
   const pagesAtom = Atom.family((key: string) => {
-    const [environmentId, projectIds, pages] = JSON.parse(key) as [
+    const [environmentId, projectIds, pages, profile] = JSON.parse(key) as [
       EnvironmentId,
       ReadonlyArray<ProjectId> | null,
       number,
+      Profile["id"] | null,
     ];
+    const inProfile = profile === null ? {} : { profileId: profile };
     let previous = NO_PAGES;
     const keep = (next: OlderSettledPages): OlderSettledPages => {
       const same =
@@ -359,7 +389,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         const result = get(
           pageReadAtom({
             environmentId,
-            input: { generation: state.generation, projectIds, before: frontier },
+            input: { generation: state.generation, projectIds, ...inProfile, before: frontier },
           }),
         );
         const page = selectEnvironmentQueryData(result);
@@ -467,6 +497,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         input: {
           generation: state.generation,
           projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
+          ...(scope.profile === undefined ? {} : { profileId: scope.profile.id }),
           before: result.frontier,
         },
       }),
