@@ -258,6 +258,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "show-next-event",
+    title: "Show the next event",
+    to: "/settings/calendar",
+    scope: "environment",
+    searchTerms: ["calendar upcoming meeting invite countdown title bar menu bar mac join"],
+  },
+  {
     id: "storage-delete-now",
     title: "Delete now",
     to: "/settings/maintenance",

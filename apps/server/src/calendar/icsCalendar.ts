@@ -2,6 +2,8 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import ICAL from "ical.js";
 
+import { findMeetingUrl } from "./meetingUrl.ts";
+
 /**
  * Parsing and range expansion for iCalendar (RFC 5545) feeds. ical.js reads the text (line
  * folding, escaping, VTIMEZONE, RRULE, EXDATE, RDATE); this module decides the instants. A TZID
@@ -29,6 +31,8 @@ interface ParsedEvent {
   readonly location: string | undefined;
   readonly description: string | undefined;
   readonly url: string | undefined;
+  readonly private: boolean;
+  readonly meetingUrl: string | undefined;
   readonly status: IcsEventStatus;
   readonly allDay: boolean;
   readonly start: IcalTime;
@@ -56,6 +60,8 @@ export interface IcsOccurrence {
   readonly location: string | undefined;
   readonly description: string | undefined;
   readonly url: string | undefined;
+  readonly private: boolean;
+  readonly meetingUrl: string | undefined;
   readonly status: Exclude<IcsEventStatus, "cancelled">;
   readonly allDay: boolean;
   /** `YYYY-MM-DD` when `allDay`, else ISO instants. `end` is exclusive. */
@@ -302,6 +308,11 @@ function statusOf(component: IcalComponent): IcsEventStatus {
   return status === "CANCELLED" ? "cancelled" : status === "TENTATIVE" ? "tentative" : "confirmed";
 }
 
+function isPrivate(component: IcalComponent): boolean {
+  const value = component.getFirstPropertyValue("class");
+  return typeof value === "string" && /^(private|confidential)$/i.test(value.trim());
+}
+
 // ── Parsing ─────────────────────────────────────────────────────────────────
 
 function readEvent(component: IcalComponent): ParsedEvent | undefined {
@@ -345,6 +356,13 @@ function readEvent(component: IcalComponent): ParsedEvent | undefined {
     location: textValue(component, "location"),
     description: textValue(component, "description"),
     url: textValue(component, "url"),
+    private: isPrivate(component),
+    // The whole text, because a long description is cut before the link some services put last.
+    meetingUrl: findMeetingUrl(
+      ["x-google-conference", "x-microsoft-skypeteamsmeetingurl", "url", "location", "description"]
+        .map((name) => component.getFirstPropertyValue(name))
+        .filter((value) => typeof value === "string"),
+    ),
     status: statusOf(component),
     allDay,
     start: start.time,
@@ -438,6 +456,8 @@ export function expandIcs(
       location: event.location,
       description: event.description,
       url: event.url,
+      private: event.private,
+      meetingUrl: event.meetingUrl,
       status: event.status,
       recurring,
     };

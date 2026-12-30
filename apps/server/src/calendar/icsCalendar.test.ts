@@ -194,6 +194,32 @@ describe("parseIcs and expandIcs", () => {
     expect(standup?.recurring).toBe(true);
   });
 
+  it("reads the private mark, and a meeting link that the shortened description has lost", () => {
+    const event = (...lines: ReadonlyArray<string>) => {
+      const feed = ics(
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "UID:meeting@acme",
+        "DTSTART:20261104T120000Z",
+        ...lines,
+        "END:VEVENT",
+        "END:VCALENDAR",
+      );
+      const options = { startDate: "2026-11-04", endDate: "2026-11-05", timeZone: "UTC" };
+      return expandIcs(parseIcs(feed), options)[0];
+    };
+    expect(event()).toMatchObject({ private: false, meetingUrl: undefined });
+    expect(event("CLASS:PUBLIC")?.private).toBe(false);
+    expect(event("CLASS:PRIVATE")?.private).toBe(true);
+    expect(event("CLASS:Confidential")?.private).toBe(true);
+    const long = event(
+      `DESCRIPTION:${"Notes ".repeat(500)}https://meet.google.com/abc-defg-hij`,
+      "LOCATION:Room Lighthouse",
+    );
+    expect(long?.description).not.toContain("meet.google.com");
+    expect(long?.meetingUrl).toBe("https://meet.google.com/abc-defg-hij");
+  });
+
   it("counts events and skips the unreadable ones", () => {
     const parsed = parseIcs(
       ics(

@@ -7,12 +7,14 @@ import { useState } from "react";
 import { APP_BASE_NAME } from "~/branding";
 import { cn } from "~/lib/utils";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { persistClientSettingsPatch, useClientSettings } from "../../hooks/useSettings";
 import {
   calendarDelete,
   calendarRefresh,
   calendarSubscriptions,
   calendarUpsert,
 } from "../../state/calendar";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -21,6 +23,7 @@ import {
   nextCalendarColor,
   subscriptionStatusLabel,
 } from "../calendar/calendar.logic";
+import { announcesInMenuBar } from "../calendar/NextEvent";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -34,8 +37,10 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { RefreshIcon } from "../ui/refresh-icon";
+import { Switch } from "../ui/switch";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
+import { searchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 
@@ -149,6 +154,7 @@ function EnvironmentCalendarSettings({
           />
         ))}
       </SettingsSection>
+      {subscriptions.length > 0 && <AnnouncementSettings environmentId={environmentId} />}
       <SettingsSection title="Finding a calendar's iCal link">
         <CalendarLinkHelp />
       </SettingsSection>
@@ -164,6 +170,31 @@ function EnvironmentCalendarSettings({
         />
       )}
     </SettingsPageContainer>
+  );
+}
+
+function AnnouncementSettings({ environmentId }: { environmentId: EnvironmentId }) {
+  const primary = usePrimaryEnvironmentId() === environmentId;
+  const showNextEvent = useClientSettings((settings) => settings.showNextEvent);
+  if (!primary) return null;
+  return (
+    <SettingsSection title="On this device">
+      <SettingsRow
+        {...searchableSetting("show-next-event")}
+        description={`From an hour before, says what comes next and when ${
+          announcesInMenuBar() ? "in the menu bar" : "at the end of the title bar"
+        }. An event its calendar marks as private shows as “Private event”.`}
+        control={
+          <Switch
+            checked={showNextEvent}
+            onCheckedChange={(checked) =>
+              void persistClientSettingsPatch({ showNextEvent: checked })
+            }
+            aria-label="Show the next event"
+          />
+        }
+      />
+    </SettingsSection>
   );
 }
 

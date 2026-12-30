@@ -27,6 +27,10 @@
       "types": "./src/messageReactions.ts",
       "import": "./src/messageReactions.ts"
     },
+    "./nextEvent": {
+      "types": "./src/nextEvent.ts",
+      "import": "./src/nextEvent.ts"
+    },
     "./personalTodos": {
       "types": "./src/personalTodos.ts",
       "import": "./src/personalTodos.ts"

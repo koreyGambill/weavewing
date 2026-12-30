@@ -34,6 +34,21 @@ minutes. Select **Refresh** in the view or in Settings to fetch now; calendar pr
 a while to publish changes to their iCal feeds. If a fetch fails, Settings and the view say why
 and keep showing the events from the last successful fetch.
 
+## The next event in the title bar
+
+Once a calendar is subscribed, **Settings > Calendar > Show the next event** says at the end of the
+title bar what comes next, such as "Platform standup in 53m". It is off by default and set for each
+device. The text appears an hour before an event, stays for the first 10 minutes after it begins,
+and gives way when the title needs the room. While an incident is open, its label takes the place.
+
+Select it for the time, place and calendar, and to join. **Join** appears for links to known meeting
+services, such as Google Meet, Zoom, Microsoft Teams and Webex, and names the address it opens.
+
+- All-day events are never announced.
+- An event its calendar marks as private shows as "Private event", without its place.
+- A calendar feed doesn't say which guest you are, so events you declined are announced too.
+- With several computers connected, only the main one's calendars count, as in the Calendar view.
+
 ## Agents
 
 Agents on the same environment can read your agenda with the `calendar_agenda` tool, which
