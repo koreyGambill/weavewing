@@ -14,6 +14,15 @@ describe("formatNextScheduledTaskRun", () => {
     expect(formatNextScheduledTaskRun(at(59.5), now)).toBe("Next run in 1 hour");
     expect(formatNextScheduledTaskRun(at(150), now)).toBe("Next run in 3 hours");
   });
+
+  it("names a day of the coming week by itself, and the same weekday a week on by its date", () => {
+    const now = new Date(2026, 10, 3, 10, 0, 0).getTime();
+    const on = (day: number) =>
+      formatNextScheduledTaskRun(new Date(2026, 10, day, 9, 0, 0).toISOString(), now);
+    expect(on(4)).toMatch(/^Next run tomorrow at /);
+    expect(on(6)).toMatch(/^Next run Friday at /);
+    expect(on(10)).toMatch(/^Next run Nov 10 at /);
+  });
 });
 
 describe("webhookDeliveryLabel", () => {
