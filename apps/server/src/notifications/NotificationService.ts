@@ -423,6 +423,7 @@ const decodeVerification = Schema.decodeUnknownEffect(
   Schema.fromJsonString(NotificationVerification),
 );
 const encodeSource = Schema.encodeEffect(Schema.fromJsonString(NotificationSource));
+const encodeKey = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const encodeVerification = Schema.encodeEffect(Schema.fromJsonString(NotificationVerification));
 
 const SEVERITY_RANK: Record<NotificationSeverity, number> = { info: 0, warning: 1, critical: 2 };
@@ -850,8 +851,9 @@ const make = Effect.gen(function* () {
     channelId: string,
     key: string,
     now: string,
+    from?: { readonly home: ProfileId | undefined },
   ) {
-    const open = yield* incidents.openByKey(channelId, key);
+    const open = yield* incidents.openByKey(channelId, key, from);
     if (open === undefined || !(yield* incidents.isForgotten(open, now))) return open;
     yield* closeIncident(open, now);
     return undefined;
@@ -1083,8 +1085,11 @@ const make = Effect.gen(function* () {
    */
   const keyOwner = Effect.fnUntraced(function* (sourceIdentity: string) {
     const home = (yield* agentHome(sql))?.homeProfileId;
-    return home === undefined ? sourceIdentity : `${sourceIdentity}\n${home}`;
+    return { home, identity: home === undefined ? sourceIdentity : `${sourceIdentity}\n${home}` };
   });
+  /** Lines part the owner from the key, so a key of several lines is encoded as one. */
+  const ownedKey = (identity: string, key: string) =>
+    `${identity}\n${key.includes("\n") ? encodeKey(key) : key}`;
 
   const resolveAlert = Effect.fn("NotificationService.resolveAlert")(
     function* (
@@ -1103,9 +1108,11 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const open = yield* sql.withTransaction(
         Effect.gen(function* () {
+          const owner = yield* keyOwner(sourceIdentity);
           const open = yield* incidents.openByKey(
             ALERTS_ID,
-            `${yield* keyOwner(sourceIdentity)}\n${raw.dedupeKey.trim()}`,
+            ownedKey(owner.identity, raw.dedupeKey.trim()),
+            owner,
           );
           if (open === undefined) return undefined;
           // The key belongs to one sender, so its alert says who that is.
@@ -1974,10 +1981,9 @@ const make = Effect.gen(function* () {
           ? "outside"
           : (options?.origin ?? (author.kind === "user" ? "here" : "outside"));
       const sourceJson = yield* encodeSource({ ...source, origin });
-      const identity =
-        options?.sourceIdentity === undefined
-          ? sourceKey(source)
-          : yield* keyOwner(options.sourceIdentity);
+      const owner =
+        options?.sourceIdentity === undefined ? undefined : yield* keyOwner(options.sourceIdentity);
+      const identity = owner?.identity ?? sourceKey(source);
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
           const existing =
@@ -2053,13 +2059,13 @@ const make = Effect.gen(function* () {
           // The incident comes first, because replacing a forgotten one retires the post to fold into.
           const linkedReport = !isAlert && input.link !== undefined;
           const dedupeKey = isAlert
-            ? `${identity}\n${input.dedupeKey ?? input.title}`
+            ? ownedKey(identity, input.dedupeKey ?? input.title)
             : linkedReport
               ? `link\n${identity}\n${authorJson}\n${input.link}`
               : id;
           // An automation that may not notify and an outside poster's grant open no incident.
           const mayOpen = feedGrant === undefined && options?.suppressNotification !== true;
-          const incidentKey = isAlert ? dedupeKey : `${identity}\n${input.link ?? input.title}`;
+          const incidentKey = isAlert ? dedupeKey : ownedKey(identity, input.link ?? input.title);
           const follows =
             existing !== undefined &&
             (isAlert ||
@@ -2069,8 +2075,8 @@ const make = Effect.gen(function* () {
           const incident = !follows
             ? undefined
             : mayOpen && severity === "critical"
-              ? yield* incidentOfFailure(existing.id, incidentKey, now)
-              : yield* incidents.openByKey(existing.id, incidentKey);
+              ? yield* incidentOfFailure(existing.id, incidentKey, now, owner)
+              : yield* incidents.openByKey(existing.id, incidentKey, owner);
           const [latestReport] =
             linkedReport && existing !== undefined
               ? yield* sql<{
@@ -2101,6 +2107,7 @@ const make = Effect.gen(function* () {
             ? yield* sql<{ id: string; pending: number }>`SELECT id,
                 (read_at IS NULL AND dismissed_at IS NULL) AS pending FROM notifications
                 WHERE channel_id = ${ALERTS_ID} AND dedupe_key = ${dedupeKey} AND ${delivered}
+                  AND ${owner === undefined ? sql`1 = 1` : sql`author_profile_id IS ${owner.home ?? null}`}
                   AND (created_at > ${windowStart} OR channel_sequence = ${incident?.channel_sequence ?? null})
                 ORDER BY created_at DESC LIMIT 1`
             : [];

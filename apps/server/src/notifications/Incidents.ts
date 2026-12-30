@@ -150,9 +150,15 @@ export const toIncident = Effect.fnUntraced(function* (row: IncidentRow) {
 export const incidentStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  const openByKey = Effect.fnUntraced(function* (channelId: string, key: string) {
+  const openByKey = Effect.fnUntraced(function* (
+    channelId: string,
+    key: string,
+    /** The profile it must have come from, when a program names it by a key of its own choice. */
+    from?: { readonly home: ProfileId | undefined },
+  ) {
     const [row] = yield* sql<IncidentRow>`SELECT * FROM incidents
-      WHERE channel_id = ${channelId} AND incident_key = ${key} AND ended_at IS NULL`;
+      WHERE channel_id = ${channelId} AND incident_key = ${key} AND ended_at IS NULL
+        AND ${from === undefined ? sql`1 = 1` : sql`author_profile_id IS ${from.home ?? null}`}`;
     return row;
   });
 

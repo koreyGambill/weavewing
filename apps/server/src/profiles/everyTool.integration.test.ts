@@ -776,13 +776,13 @@ it.live("alerts, labels, approvals and kept posts stay in their profile", () =>
       yield* move("personal");
 
       // A command line names its thread, and its key means only the alerts of that profile.
-      const raises = (threadId: ThreadId, title: string, resolved = false) =>
+      const raises = (threadId: ThreadId, title: string, resolved = false, dedupeKey = "pump") =>
         callAs(
           threadId,
           "weave_channel_alert",
           {
             title,
-            dedupeKey: "pump",
+            dedupeKey,
             importance: "urgent",
             ...(resolved ? { resolved } : {}),
           },
@@ -810,6 +810,14 @@ it.live("alerts, labels, approvals and kept posts stay in their profile", () =>
           [null, false],
         ],
       );
+
+      // Nor does a key of two lines, which spells the other profile's, reach its alert.
+      const crafted = "personal\npump";
+      assert.notInclude(yield* raises(caller, "Office over", true, crafted), SECRET);
+      yield* raises(caller, "Office again", false, crafted);
+      assert.include(yield* asAgent(peer), `Pump of ${SECRET}`);
+      assert.notInclude(yield* asAgent(peer), "Office again");
+      assert.include(yield* raises(caller, "Office done", true, crafted), "Office again");
 
       // Labels are words of the threads that have them.
       const label = (threadId: ThreadId, more: object) =>
