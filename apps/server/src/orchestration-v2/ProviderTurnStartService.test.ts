@@ -6723,6 +6723,28 @@ effectIt.effect.each(["queued", "running"] as const)(
     }),
 );
 
+effectIt.effect.each([false, true])(
+  "hands a side chat nothing its parent did once that moves just before the prompt leaves: %s",
+  (leaves) =>
+    Effect.gen(function* () {
+      let moves = 0;
+      const harness = makeLocalCommandHarness({
+        text: "What is the main thread doing?",
+        sideChat: { contextRun: "current" },
+        moveCount: () => moves,
+        homeOf: (id) => (moves > 0 && id !== threadId ? ProfileId.make("personal") : undefined),
+      });
+      const write = harness.writeIfRunCurrent.getMockImplementation()!;
+      harness.writeIfRunCurrent.mockImplementation((given) =>
+        Effect.tap(write(given), () => Effect.sync(() => void (moves = leaves ? 1 : 0))),
+      );
+      yield* Effect.exit(harness.start);
+      const sent = harness.startTurn.mock.calls.map(([turn]) => turn.message.text).join();
+      if (leaves) expect(sent).not.toContain("SIDE_CHAT_CONTEXT");
+      else expect(sent).toContain("SIDE_CHAT_CONTEXT");
+    }),
+);
+
 effectIt.effect("makes the prompt again when a thread changed its profile during startup", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({ text: "Continue", failReadsAfterRunning: true });
