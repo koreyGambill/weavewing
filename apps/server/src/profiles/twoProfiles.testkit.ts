@@ -36,6 +36,7 @@ import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as Preview from "../preview/Manager.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadReplies from "../orchestration-v2/ThreadReplies.ts";
@@ -174,6 +175,7 @@ export const makeLayer = (root: string) => {
     comments,
     notifications,
     ThreadSearch.layer.pipe(Layer.provide(base)),
+    Preview.layer.pipe(Layer.provide(base)),
     GoalLanes.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -423,6 +425,10 @@ export const seed = Effect.fnUntraced(function* (root: string) {
   yield* sql`UPDATE channels SET id = ${hiddenChannel} WHERE slug = 'hidden-channel'`;
   yield* sql`UPDATE channel_profiles SET channel_id = ${hiddenChannel}`;
   yield* sql`UPDATE notifications SET channel_id = ${hiddenChannel} WHERE title = ${SECRET}`;
+  yield* (yield* Preview.PreviewManager).open({
+    threadId: hidden,
+    url: `http://localhost:3000/${SECRET}`,
+  });
   const { upsert } = yield* ScheduledTasks.ScheduledTaskService;
   const { task } = yield* upsert({
     title: SECRET,
