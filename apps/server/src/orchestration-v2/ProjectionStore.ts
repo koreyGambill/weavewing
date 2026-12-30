@@ -1582,6 +1582,8 @@ type ShellThreadRow = {
   readonly prior_cache_model: string | null;
   readonly cache_compacted: number;
   readonly latest_run_reply_text: string | null;
+  readonly earlier_run_completed_at: string | null;
+  readonly earlier_run_reply_text: string | null;
   readonly latest_run_stop_requested: string | null;
   readonly latest_run_helpers_stopped: string | null;
   readonly latest_run_background_wake: number;
@@ -2288,6 +2290,24 @@ function unreadReplyLineField(
   return unreadReplyLine === null ? {} : { unreadReplyLine };
 }
 
+/** The same for the newest completed run behind a latest run that has not completed. */
+function unreadEarlierReplyField(
+  thread: OrchestrationV2ThreadProjection["thread"],
+  completedAt: DateTime.Utc | null,
+  reply: string,
+): Pick<OrchestrationV2ThreadShell, "unreadEarlierReply"> {
+  if (
+    completedAt === null ||
+    thread.lastVisitedAt == null ||
+    DateTime.toEpochMillis(completedAt) <= DateTime.toEpochMillis(thread.lastVisitedAt) ||
+    thread.settledOverride === "settled" ||
+    thread.lineage.relationshipToParent === "subagent" ||
+    isReactionOnlyAssistantText(reply)
+  )
+    return {};
+  return { unreadEarlierReply: replyLine(reply.slice(0, REPLY_LINE_SOURCE_CHARS)) ?? "" };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2403,28 +2423,29 @@ export function threadShellFromProjection(
     runs,
     pullRequests: projection.thread.pullRequests,
   });
-  const rootReplyNodes =
-    latestRun?.status === "completed"
-      ? new Set(
-          projection.nodes
-            .filter((node) => node.rootNodeId === latestRun.rootNodeId)
-            .map((node) => node.id),
+  const rootReply = (run: OrchestrationV2Run) => {
+    const nodes = new Set(
+      projection.nodes.filter((node) => node.rootNodeId === run.rootNodeId).map((node) => node.id),
+    );
+    return (
+      projection.turnItems
+        .filter(
+          (item) =>
+            item.runId === run.id &&
+            item.type === "assistant_message" &&
+            (item.nodeId === run.rootNodeId || item.nodeId === null || nodes.has(item.nodeId)),
         )
-      : undefined;
-  const latestReply =
-    latestRun?.status === "completed"
-      ? (projection.turnItems
-          .filter(
-            (item) =>
-              item.runId === latestRun.id &&
-              item.type === "assistant_message" &&
-              (item.nodeId === latestRun.rootNodeId ||
-                item.nodeId === null ||
-                rootReplyNodes?.has(item.nodeId)),
-          )
-          .toSorted((left, right) => right.ordinal - left.ordinal)
-          .map((item) => (item.type === "assistant_message" ? item.text : ""))[0] ?? "")
-      : "";
+        .toSorted((left, right) => right.ordinal - left.ordinal)
+        .map((item) => (item.type === "assistant_message" ? item.text : ""))[0] ?? ""
+    );
+  };
+  const latestReply = latestRun?.status === "completed" ? rootReply(latestRun) : "";
+  const earlierRun =
+    latestRun == null || latestRun.status === "completed"
+      ? undefined
+      : runs
+          .filter((run) => run.status === "completed" && run.id !== latestRun.id)
+          .toSorted((left, right) => right.ordinal - left.ordinal)[0];
   return {
     ...(projection.thread.continuedFrom && { continuedFrom: projection.thread.continuedFrom }),
     ...(projection.thread.continuedOn && { continuedOn: projection.thread.continuedOn }),
@@ -2480,6 +2501,8 @@ export function threadShellFromProjection(
     ...(cacheOutcome === undefined ? {} : { cacheOutcome }),
     latestRunReactionOnly: isReactionOnlyAssistantText(latestReply),
     ...unreadReplyLineField(projection.thread, latestRun?.completedAt ?? null, latestReply),
+    ...(earlierRun &&
+      unreadEarlierReplyField(projection.thread, earlierRun.completedAt, rootReply(earlierRun))),
     latestRunStopRequested:
       latestRun != null &&
       projection.turnItems.some(
@@ -2668,6 +2691,7 @@ type ShellThreadState = {
   readonly cacheOutcome: OrchestrationV2ThreadShell["cacheOutcome"];
   readonly latestRunReactionOnly: boolean;
   readonly unreadReplyLine: string | undefined;
+  readonly unreadEarlierReply: string | undefined;
   readonly latestRunStopRequested: boolean;
   readonly latestRunStoppedByUserAt: DateTime.Utc | undefined;
   readonly latestRunHelpersStoppedByUserAt: DateTime.Utc | undefined;
@@ -2881,6 +2905,9 @@ function shellFromState(input: {
     ...(input.state.unreadReplyLine === undefined
       ? {}
       : { unreadReplyLine: input.state.unreadReplyLine }),
+    ...(input.state.unreadEarlierReply === undefined
+      ? {}
+      : { unreadEarlierReply: input.state.unreadEarlierReply }),
     latestRunStopRequested: input.state.latestRunStopRequested,
     ...(input.state.latestRunStoppedByUserAt === undefined
       ? {}
@@ -9927,6 +9954,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const isIdleCompactionMessage = (alias: string) => isIdleCompactionMessageSql(sql, alias);
     const isSilentShellRun = (alias: string) => isSilentShellRunSql(sql, alias);
+    /** The rest of a SELECT over the last answer a run gave itself, as `reply`. */
+    const fromRootReply = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`
+        FROM orchestration_v2_projection_turn_items reply
+        WHERE reply.run_id = ${run}.run_id AND reply.type = 'assistant_message'
+          AND (reply.node_id = json_extract(${run}.payload_json, '$.rootNodeId') OR reply.node_id IS NULL
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_nodes node
+              WHERE node.node_id = reply.node_id
+                AND node.root_node_id = json_extract(${run}.payload_json, '$.rootNodeId')
+            ))
+        ORDER BY reply.ordinal DESC, reply.turn_item_id DESC
+        LIMIT 1
+      `;
+    };
     const messageHeldByRestart = (threadId: Statement.Fragment) =>
       messageHeldByRestartSql(sql, threadId);
     const presentedShellRunId = (threadId: Statement.Fragment) =>
@@ -10034,17 +10077,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
                   THEN json_quote(substr(json_extract(reply.payload_json, '$.text'), 1, ${REPLY_LINE_SOURCE_CHARS}))
                   END
-                FROM orchestration_v2_projection_turn_items reply
-                WHERE reply.run_id = presented.run_id AND reply.type = 'assistant_message'
-                  AND (reply.node_id = json_extract(presented.payload_json, '$.rootNodeId') OR reply.node_id IS NULL
-                    OR EXISTS (
-                      SELECT 1 FROM orchestration_v2_projection_nodes node
-                      WHERE node.node_id = reply.node_id
-                        AND node.root_node_id = json_extract(presented.payload_json, '$.rootNodeId')
-                    ))
-                ORDER BY reply.ordinal DESC, reply.turn_item_id DESC
-                LIMIT 1
+                ${fromRootReply("presented")}
               ) END AS latest_run_reply_text,
+              earlier.completed_at AS earlier_run_completed_at,
+              CASE WHEN earlier.run_id IS NOT NULL THEN (
+                SELECT json_quote(substr(json_extract(reply.payload_json, '$.text'), 1, ${REPLY_LINE_SOURCE_CHARS}))
+                ${fromRootReply("earlier")}
+              ) END AS earlier_run_reply_text,
               ${userStopTime(sql, "presented")} AS latest_run_stop_requested,
               ${userHelperStopTime(sql, "presented")} AS latest_run_helpers_stopped,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
@@ -10272,6 +10311,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             )
             LEFT JOIN orchestration_v2_projection_runs presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+            -- Mirrors unreadEarlierReplyField, read only where a later run has not completed.
+            LEFT JOIN orchestration_v2_projection_runs earlier
+              ON earlier.run_id = CASE
+                WHEN presented.status <> 'completed'
+                  AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+                  AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                THEN (
+                  SELECT completed.run_id FROM orchestration_v2_projection_runs completed
+                    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                  WHERE completed.thread_id = t.thread_id AND completed.status = 'completed'
+                    AND completed.completed_at > json_extract(t.payload_json, '$.lastVisitedAt')
+                    AND NOT ${isSilentShellRun("completed")}
+                  ORDER BY completed.ordinal DESC
+                  LIMIT 1
+                ) END
             LEFT JOIN orchestration_v2_projection_provider_turns cache_turn
               ON cache_turn.provider_turn_id = (
                 SELECT first_turn.provider_turn_id
@@ -11038,6 +11092,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           latestRunReactionOnly: isReactionOnlyAssistantText(latestReply),
           unreadReplyLine: unreadReplyLineField(thread, latestRunCompletedAt, latestReply)
             .unreadReplyLine,
+          unreadEarlierReply: unreadEarlierReplyField(
+            thread,
+            row.earlier_run_completed_at === null
+              ? null
+              : DateTime.makeUnsafe(row.earlier_run_completed_at),
+            row.earlier_run_reply_text === null
+              ? ""
+              : yield* decodeReplyText(row.earlier_run_reply_text),
+          ).unreadEarlierReply,
           latestRunStopRequested,
           latestRunStoppedByUserAt:
             row.latest_run_stop_requested && latestRunId === row.latest_run_id

@@ -5,8 +5,18 @@ import {
   EMPTY_TERMINAL_BUFFER_STATE,
   type KnownTerminalSession,
 } from "@weave/client-runtime/state/terminal";
-import { DROPDOWN_TERMINAL_THREAD_ID, EnvironmentId, ThreadId } from "@weave/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  DROPDOWN_TERMINAL_THREAD_ID,
+  EnvironmentId,
+  type OutsideWorkspaceEditGrant,
+  type ProjectReadFileInput,
+  type ProjectReadFileResult,
+  type ProjectWriteFileInput,
+  ThreadId,
+} from "@weave/contracts";
 import { isMacPlatform } from "@weave/shared/keybindings";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -17,7 +27,9 @@ import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownFilesStore } from "../dropdownFilesStore";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
-import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { appAtomRegistry, AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { projectEnvironment } from "../state/projects";
+import { serverEnvironment } from "../state/server";
 import {
   selectThreadRightPanelState,
   selectThreadTileLayout,
@@ -49,6 +61,9 @@ const fixture = vi.hoisted(() => {
     projects: [] as ReadonlyArray<EnvironmentProject>,
     projectThreads: [] as ReadonlyArray<EnvironmentThreadShell>,
     sent: [] as unknown[],
+    /** Answers a command in place of the empty success. */
+    answer: null as ((input: unknown) => Promise<unknown> | undefined) | null,
+    notesOffered: false,
     /** The only folder that a typed path finds. */
     folder: "/srv/data",
     subscribe(listener: () => void) {
@@ -108,6 +123,27 @@ vi.mock("../state/entities", async (load) => ({
       updatedAt: "2026-01-01T00:00:00.000Z",
     })),
 }));
+vi.mock(import("../state/threadNotes"), async (load) => {
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const answer =
+    <A,>(value: A) =>
+    () =>
+      Atom.make(AsyncResult.success(value));
+  return {
+    ...(await load()),
+    environmentNotesOfferedAtom: Atom.family(() => Atom.make(() => fixture.notesOffered)) as never,
+    threadNotesSettings: answer({ directory: "/notes" }) as never,
+    threadNoteGet: answer({
+      threadId: null,
+      path: "/notes/Notes.md",
+      text: "Buy milk",
+      revision: "first",
+      includeThreadId: false,
+      resumeCommand: null,
+      resumeExplanation: "",
+    }) as never,
+  };
+});
 vi.mock("../state/terminalSessions", async (load) => {
   const { Atom } = await import("effect/reactivity");
   const { applyTerminalAttachStreamEvent, EMPTY_TERMINAL_SESSION_STATE } =
@@ -156,7 +192,7 @@ vi.mock("../state/use-atom-query-runner", () => ({
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async (input: unknown) => {
     fixture.sent.push(input);
-    return { _tag: "Success", value: undefined };
+    return (await fixture.answer?.(input)) ?? { _tag: "Success", value: undefined };
   },
 }));
 
@@ -167,7 +203,9 @@ function setup() {
   const readOnly = EnvironmentId.make("read-only");
   fixture.knownSessions = null;
   fixture.sent = [];
+  fixture.answer = null;
   fixture.threads = [];
+  fixture.notesOffered = false;
   fixture.projects = [];
   fixture.projectThreads = [];
   useDropdownFilesStore.setState({ last: {}, shown: {} });
@@ -1021,6 +1059,32 @@ it("opens the chooser as a tab where the tile is too narrow to split, and holds 
   expect(tabsIn(ref)).toEqual(["terminal:term-1", "terminal:term-2 view:calendar"]);
 });
 
+it("opens the computer's notes with one letter, ready to type", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  fixture.notesOffered = true;
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("n");
+  const notes = dropdownTerminal().getByRole("textbox", { name: "Notes" });
+  await expect.element(notes).toHaveValue("Buy milk");
+  await expect.element(notes).toHaveFocus();
+  expect(tabsIn(dropdownTerminalRef(local)).join(" ")).toContain("view:notes");
+
+  // The terminal needs its computer; the page stays readable without it, cursor included.
+  (notes.element() as HTMLTextAreaElement).setSelectionRange(3, 3);
+  await act(() => {
+    fixture.environments = fixture.environments.filter(
+      ({ environmentId }) => environmentId !== local,
+    );
+    fixture.publish();
+  });
+  await expect.element(dropdownTerminal().getByText("Disconnected")).toBeVisible();
+  await expect.element(notes).toHaveValue("Buy milk");
+  expect((notes.element() as HTMLTextAreaElement).selectionStart).toBe(3);
+  expect(notes.element().closest('[data-dropdown-area="notes"]')).not.toBeNull();
+});
+
 it("picks no area with a key that is still held down", async () => {
   using _environment = installFakeEnvironment([]);
   const { local } = setup();
@@ -1133,6 +1197,158 @@ it("shows Files in a folder of the session's computer, and starts the next one t
   await expect
     .element(dropdownTerminal().getByRole("button", { name: /^Folder: data/ }))
     .toBeVisible();
+});
+
+/** Files on a computer whose server knows only `/code/shop`, with the server's rules for saving. */
+function installHostFiles(files: Map<string, string>) {
+  using stack = new DisposableStack();
+  const root = "/code/shop";
+  let grants: ReadonlyArray<OutsideWorkspaceEditGrant> = [];
+  const config = () => ({
+    environment: { platform: { os: "linux" }, capabilities: {} },
+    settings: { ...DEFAULT_SERVER_SETTINGS, outsideWorkspaceEditGrants: grants },
+  });
+  const configAtom = Atom.make(config()).pipe(Atom.keepAlive);
+  const canGrantAtom = Atom.make(true).pipe(Atom.keepAlive);
+  const grantFor = (path: string) =>
+    grants.find((grant) => grant.kind === "file" && grant.path === path);
+  const setGrants = (next: typeof grants) => {
+    grants = next;
+    appAtomRegistry.set(configAtom, config());
+  };
+  const read = ({ cwd, relativePath }: ProjectReadFileInput): ProjectReadFileResult => {
+    const full = relativePath.startsWith("/");
+    const path = full ? relativePath : `${cwd}/${relativePath}`;
+    const contents = files.get(path) ?? "";
+    const editGrant = grantFor(path);
+    return {
+      relativePath,
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+      ...(full && cwd === root
+        ? {
+            grantTarget: { path, workspaceRoot: root },
+            ...(editGrant ? { writable: true, editGrant } : { canGrantEdit: true }),
+          }
+        : {}),
+    };
+  };
+  const readAtom = Atom.family((key: string) =>
+    Atom.make(() => AsyncResult.success(read(JSON.parse(key) as ProjectReadFileInput))).pipe(
+      Atom.keepAlive,
+    ),
+  );
+  const saved: Array<ProjectWriteFileInput> = [];
+  stack.use(
+    vi
+      .spyOn(projectEnvironment, "readFile")
+      .mockImplementation((({ input }: { input: ProjectReadFileInput }) =>
+        readAtom(JSON.stringify({ cwd: input.cwd, relativePath: input.relativePath }))) as never),
+  );
+  stack.use(
+    vi.spyOn(projectEnvironment.writeFile, "run").mockImplementation((async (
+      _registry: unknown,
+      { input }: { input: ProjectWriteFileInput },
+    ) => {
+      const { cwd, relativePath, contents } = input;
+      if (cwd !== root || (relativePath.startsWith("/") && !grantFor(relativePath)))
+        return AsyncResult.fail(`'${cwd}' is not a registered project.`);
+      saved.push(input);
+      files.set(relativePath.startsWith("/") ? relativePath : `${cwd}/${relativePath}`, contents);
+      return AsyncResult.success({ relativePath });
+    }) as never),
+  );
+  stack.use(
+    vi
+      .spyOn(projectEnvironment.allowOutsideEdits, "permissionAtom")
+      .mockReturnValue(canGrantAtom as never),
+  );
+  stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(configAtom as never));
+  fixture.answer = (request) => {
+    const { input } = request as {
+      input?: { cwd?: string; relativePath?: string; scope?: string; grant?: { path: string } };
+    };
+    if (input?.scope === "file" && input.cwd === root && input.relativePath)
+      setGrants([...grants, { kind: "file", path: input.relativePath }]);
+    else if (input?.grant) setGrants(grants.filter(({ path }) => path !== input.grant!.path));
+    return undefined;
+  };
+  const owned = stack.move();
+  return {
+    saved,
+    setCanGrant: (value: boolean) => appAtomRegistry.set(canGrantAtom, value),
+    [Symbol.dispose]: () => owned.dispose(),
+  };
+}
+
+it("asks before a file outside every project can be edited, saves it, and takes that back", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  const path = "/home/local/notes.txt";
+  const files = new Map([
+    [path, "Buy milk"],
+    ["/code/shop/todo.txt", "Ship it"],
+  ]);
+  using server = installHostFiles(files);
+  fixture.projects = [project(local, "shop")];
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("e");
+  await dropdownTerminal()
+    .getByRole("option", { name: /Home folder/ })
+    .click();
+  await act(() => useRightPanelStore.getState().openFile(ref, "notes.txt"));
+
+  const tile = dropdownTerminal();
+  const editor = tile.getByLabelText("File contents");
+  const reason = tile.getByText(
+    "This file is outside every project, so it opens read-only until you allow editing.",
+  );
+  await expect.element(tile.getByText("Buy milk")).toBeVisible();
+  await expect.element(reason).toBeVisible();
+  await expect.element(editor).not.toBeInTheDocument();
+
+  // Without the right to run terminals there is nothing to allow, and it says so.
+  await act(() => server.setCanGrant(false));
+  await expect
+    .element(tile.getByText(/Editing it needs a connection that can write files and run terminals/))
+    .toBeVisible();
+  await act(() => server.setCanGrant(true));
+
+  await tile.getByRole("button", { name: "Read-only" }).click();
+  await page.getByRole("button", { name: "Allow editing…" }).click();
+  const question = page.getByRole("alertdialog");
+  await expect.element(question.getByText(/outside every project/)).toBeVisible();
+  // That would be given to a project the user did not choose here.
+  await expect
+    .element(question.getByRole("button", { name: "Allow any file on this machine" }))
+    .not.toBeInTheDocument();
+  await question.getByRole("button", { name: "Allow this file" }).click();
+
+  await expect.element(editor).toBeInTheDocument();
+  await expect.element(reason).not.toBeInTheDocument();
+  await act(() => (editor.element() as HTMLElement).focus());
+  await vi.waitFor(() => {
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    expect((active as HTMLElement | null)?.isContentEditable).toBe(true);
+  });
+  await userEvent.keyboard("Today: ");
+  await vi.waitFor(() => expect(files.get(path)).toBe("Today: Buy milk"));
+  expect(server.saved.at(-1)).toMatchObject({ cwd: "/code/shop", relativePath: path });
+
+  await tile.getByRole("button", { name: "Editable outside your projects" }).click();
+  await page.getByRole("button", { name: "Turn off editing" }).click();
+  await expect.element(editor).not.toBeInTheDocument();
+  await expect.element(reason).toBeVisible();
+  expect(files.get(path)).toBe("Today: Buy milk");
+
+  // A project's own file needs no permission.
+  await act(() => useRightPanelStore.getState().openFile(ref, "/code/shop/todo.txt"));
+  await expect.element(tile.getByText("Ship it")).toBeVisible();
+  await expect.element(editor).toBeInTheDocument();
 });
 
 it("asks whose Library to show, and Escape leads back to the areas", async () => {
@@ -1365,6 +1581,9 @@ it("says what a computer does not offer, and keeps such a tile in its place", as
   const throughput = dropdownTerminal().getByRole("button", { name: "Throughput" });
   await expect.element(throughput).toHaveAttribute("aria-disabled", "true");
   await expect.element(throughput).toHaveAccessibleDescription("Not available on this computer");
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: "Notes" }))
+    .toHaveAttribute("aria-disabled", "true");
   await userEvent.keyboard("c");
   await vi.waitFor(() => expect(keyboardIn()).toBe("view:calendar"));
   await act(() => useRightPanelStore.getState().openView(ref, "throughput", null));

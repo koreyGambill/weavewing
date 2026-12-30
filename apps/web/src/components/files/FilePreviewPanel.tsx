@@ -64,7 +64,7 @@ import {
   SquareArrowOutUpRightIcon,
   WrapTextIcon,
 } from "lucide-react";
-import { OutsideEditAccess } from "./OutsideEditAccess";
+import { OutsideEditAccess, OutsideProjectsNotice } from "./OutsideEditAccess";
 import { hostEditState } from "./OutsideEditAccess.logic";
 import * as Schema from "effect/Schema";
 import {
@@ -134,6 +134,7 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { latestRequest, resolveFilesRoot, workspacePathOf } from "./filesRoot";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, joinHostPath, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+import type { FileTarget } from "./fileTarget";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import {
   type FileCommentAnnotationEntry,
@@ -182,7 +183,7 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@weave/shared/markdownTaskList";
-import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
+import { changeFileSaveSession, type FileSaveTarget, useFileSaveSession } from "./fileSaveSessions";
 import { revisionedQuery } from "@weave/client-runtime/state/revisioned-query";
 import {
   getOptimisticProjectFileQueryData,
@@ -225,6 +226,8 @@ interface FilePreviewPanelProps {
   onOpenFilesTab: (root: string | null) => void;
   /** Stands before the path, where the host lets people choose the workspace folder itself. */
   folderPicker?: ReactNode;
+  /** Where the open file is read and saved, when `cwd` may be a folder the server does not know. */
+  fileTarget?: FileTarget | undefined;
 }
 
 const MermaidFilePreview = lazy(() =>
@@ -1211,6 +1214,7 @@ function RenderedMarkdownSurface({
   environmentId,
   cwd,
   relativePath,
+  saveTarget,
   contents,
   threadRef,
   workspaceMutationId,
@@ -1228,6 +1232,7 @@ function RenderedMarkdownSurface({
   | "onPostRender"
   | "onEditorChange"
 > & {
+  saveTarget: FileSaveTarget;
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
@@ -1235,7 +1240,6 @@ function RenderedMarkdownSurface({
   findRequestId: number | null;
   onCloseFind: () => void;
 }) {
-  const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
 
@@ -1255,15 +1259,23 @@ function RenderedMarkdownSurface({
                   ? undefined
                   : ({ markerOffset, checked }) => {
                       const currentContents =
-                        getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)
-                          ?.contents ?? contents;
+                        getOptimisticProjectFileQueryData(
+                          environmentId,
+                          saveTarget.cwd,
+                          saveTarget.relativePath,
+                        )?.contents ?? contents;
                       const nextContents = setMarkdownTaskChecked(
                         currentContents,
                         markerOffset,
                         checked,
                       );
                       if (nextContents === currentContents) return;
-                      setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+                      setProjectFileQueryData(
+                        environmentId,
+                        saveTarget.cwd,
+                        saveTarget.relativePath,
+                        nextContents,
+                      );
                       changeFileSaveSession(saveTarget, nextContents);
                     }
               }
@@ -1327,9 +1339,15 @@ export default function FilePreviewPanel({
   onChangeFilesRoot,
   onOpenFilesTab,
   folderPicker,
+  fileTarget,
 }: FilePreviewPanelProps) {
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
+  const target = {
+    cwd: fileTarget?.cwd ?? cwd,
+    relativePath: relativePath === null ? null : (fileTarget?.relativePath ?? relativePath),
+  };
+  const outside = relativePath === null ? undefined : fileTarget?.outside;
   const draft = composerDraftTarget === null || typeof composerDraftTarget === "string";
   const resolvedTheme = useRenderedAppearance();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
@@ -1372,8 +1390,8 @@ export default function FilePreviewPanel({
   const terminalActions = useThreadTerminalActions(threadRef);
   const file = useProjectFileQuery(
     environmentId,
-    cwd,
-    relativePath,
+    target.cwd,
+    target.relativePath,
     attachment === undefined && relativePath !== null,
   );
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
@@ -1445,8 +1463,11 @@ export default function FilePreviewPanel({
   const hostEdit = hostEditState(
     file.data ?? {},
     serverConfig?.settings.outsideWorkspaceEditGrants,
+    outside !== undefined,
   );
-  const readOnlyHost = isHostFile && !hostEdit.writable;
+  const needsGrant = fileTarget ? outside !== undefined : isHostFile;
+  const readOnlyHost = needsGrant && !hostEdit.writable;
+  const canGrantEdit = file.data?.canGrantEdit === true || file.data?.editGrant !== undefined;
   // A chat-linked folder reads as a file until its read settles, and revealing a
   // folder selects it in its parent instead of opening it, so reveal waits.
   const revealsInFileManager =
@@ -1758,12 +1779,12 @@ export default function FilePreviewPanel({
   useAtomMount(
     canReadFiles &&
       attachment === undefined &&
-      relativePath !== null &&
+      target.relativePath !== null &&
       // Skip mutation reads for media and documents; folders still detect conversion to files.
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
       !selectedFilePending
       ? revisionedQuery(
-          getProjectFileQueryAtom(environmentId, cwd, relativePath),
+          getProjectFileQueryAtom(environmentId, target.cwd, target.relativePath),
           workspaceMutationId,
         )
       : NO_FILE_REVISION_ATOM,
@@ -1922,18 +1943,19 @@ export default function FilePreviewPanel({
               />
             </div>
           </ScrollArea>
-          {isHostFile &&
+          {needsGrant &&
           attachment === undefined &&
-          relativePath !== null &&
+          target.relativePath !== null &&
           file.data !== null &&
           !isFolder &&
           (readOnlyHost || hostEdit.editGrant !== undefined) ? (
             <OutsideEditAccess
               environmentId={environmentId}
-              cwd={cwd}
-              relativePath={relativePath}
+              cwd={target.cwd}
+              relativePath={target.relativePath}
               editGrant={hostEdit.editGrant}
-              canGrantEdit={file.data.canGrantEdit === true || file.data.editGrant !== undefined}
+              canGrantEdit={canGrantEdit}
+              outside={outside}
               onChange={file.refresh}
             />
           ) : null}
@@ -2061,6 +2083,13 @@ export default function FilePreviewPanel({
           Read-only connection. Unsaved edits are kept until write access returns.
         </div>
       ) : null}
+      {outside && readOnlyHost && file.data !== null && !isFolder ? (
+        <OutsideProjectsNotice
+          environmentId={environmentId}
+          canGrantEdit={canGrantEdit}
+          outside={outside}
+        />
+      ) : null}
       {previewPath &&
       attachment === undefined &&
       !isMedia &&
@@ -2122,7 +2151,7 @@ export default function FilePreviewPanel({
                     </code>
                   </p>
                 ) : null}
-                {!isHostFile ? (
+                {!isHostFile && !outside ? (
                   <p className="text-muted-foreground">
                     Workspace folder:{" "}
                     <code className="break-all font-mono select-all">
@@ -2254,6 +2283,11 @@ export default function FilePreviewPanel({
                 environmentId={environmentId}
                 cwd={cwd}
                 relativePath={relativePath}
+                saveTarget={{
+                  environmentId,
+                  cwd: target.cwd,
+                  relativePath: target.relativePath ?? relativePath,
+                }}
                 threadRef={threadRef}
                 contents={file.data.contents}
                 workspaceMutationId={workspaceMutationId}
@@ -2283,8 +2317,8 @@ export default function FilePreviewPanel({
                   key={`${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}
-                  cwd={cwd}
-                  relativePath={relativePath}
+                  cwd={target.cwd}
+                  relativePath={target.relativePath ?? relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
                   resolvedTheme={resolvedTheme}

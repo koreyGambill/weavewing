@@ -50,7 +50,7 @@ export function BranchToolbarEnvironmentBadge({
 }) {
   if (!environment || environment.isPrimary) return null;
   return (
-    <Badge variant={environment.onThisComputer ? "secondary" : "warning"} size="sm">
+    <Badge variant={environment.onThisComputer ? "success" : "secondary"} size="sm">
       {environment.onThisComputer ? "This computer" : "External"}
     </Badge>
   );

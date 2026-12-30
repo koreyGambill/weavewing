@@ -3129,6 +3129,12 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    * has to open: absent once visited, on settled threads and subagents, and from older servers.
    */
   unreadReplyLine: Schema.optional(Schema.String),
+  /**
+   * The start of the newest reply the user has not opened, once a later run has begun and not
+   * completed; empty when that reply has no line. Absent when nothing is unread behind the latest
+   * run, on settled threads and subagents, and from older servers.
+   */
+  unreadEarlierReply: Schema.optional(Schema.String),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),

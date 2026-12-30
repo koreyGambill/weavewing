@@ -184,6 +184,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   sideChatAutoContext: Schema.optionalKey(Schema.Boolean),
   /** Side chats can fork from an assistant selection and can contain side chats. */
   anchoredSideChats: Schema.optionalKey(Schema.Boolean),
+  /** Notes without a thread: the environment's one page, read and saved with a null `threadId`. */
+  environmentNotes: Schema.optionalKey(Schema.Boolean),
   /** Comments on chat messages, answered by a quick session and checked by a hidden fork. */
   comments: Schema.optionalKey(Schema.Boolean),
   workspaceVersion: Schema.optionalKey(Schema.Literal(2)),

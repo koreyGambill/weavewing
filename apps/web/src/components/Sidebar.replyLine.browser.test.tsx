@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { AuthStandardClientScopes, RuntimeRequestId } from "@weave/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, type SidebarList } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
@@ -10,6 +10,7 @@ import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import "~/index.css";
+import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -54,7 +55,22 @@ const opened = (thread: FakeThread): FakeThread => {
   return { ...thread, shell: { ...shell, lastVisitedAt: at("12:00") } };
 };
 
-async function mountList(stack: AsyncDisposableStack, threads: ReadonlyArray<FakeThread>) {
+/** Turns on the lines that say what a thread needs or replied. */
+const WITH_LINES = {
+  ...DEFAULT_SIDEBAR_LIST,
+  changes: { compact: { need: true, reply: true }, detailed: {} },
+} as const;
+const WITH_LABELS = {
+  ...DEFAULT_SIDEBAR_LIST,
+  density: "detailed",
+  changes: { compact: { labels: true }, detailed: { labels: true } },
+} as const;
+
+async function mountList(
+  stack: AsyncDisposableStack,
+  threads: ReadonlyArray<FakeThread>,
+  sidebarList: SidebarList = WITH_LINES,
+) {
   await page.viewport(1440, 900);
   const chat = threadWithHistory("chat", 1);
   stack.use(
@@ -66,6 +82,7 @@ async function mountList(stack: AsyncDisposableStack, threads: ReadonlyArray<Fak
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    sidebarList,
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${chat.id}`] }),
@@ -150,4 +167,72 @@ it("moves no row while the list scrolls", async () => {
   expect(top("last")).toBe(before);
   await expect.element(line).not.toBeInTheDocument();
   expect(top("last")).toBeLessThan(before);
+});
+
+it("adds a row's label line only once the pointer leaves the list", async () => {
+  await using stack = new AsyncDisposableStack();
+  const quiet = (name: string, tags: string[] = []) => opened(finished(name, "", { tags }));
+  await mountList(stack, [quiet("first"), quiet("last")], WITH_LABELS);
+  await expect.element(row("last")).toBeVisible();
+  const lower = top("first") < top("last") ? "last" : "first";
+  const upper = lower === "last" ? "first" : "last";
+  await userEvent.hover(row(upper));
+  const before = top(lower);
+  await act(() => emitThreadShell(quiet(upper, ["boop"])));
+  await expect.element(row(upper)).toHaveAccessibleName(/Labels: boop$/);
+  expect(top(lower)).toBe(before);
+
+  await userEvent.hover(page.getByTestId("composer-editor"));
+  await expect.element(row(upper).getByText("boop")).toBeVisible();
+  expect(top(lower)).toBeGreaterThan(before);
+});
+
+it("keeps a row's labels on one line and counts those that do not fit", async () => {
+  await using stack = new AsyncDisposableStack();
+  const tags = ["sidebar", "bug", "needs design", "web", "phone", "customer", "release-4"];
+  await mountList(stack, [opened(finished("many", "", { tags }))], WITH_LABELS);
+  const rest = row("many").getByRole("img", { name: /^Also labeled/ });
+  await expect.element(rest).toBeVisible();
+  const read = () => {
+    const chips = [...row("many").element().querySelectorAll("[data-label-chip]")];
+    const shown = chips.filter((chip) => getComputedStyle(chip).visibility === "visible");
+    const count = rest.element().getBoundingClientRect();
+    return {
+      total: shown.length + Number(rest.element().textContent),
+      oneLine: new Set(shown.map((chip) => chip.getBoundingClientRect().top)).size === 1,
+      fits: count.right <= rest.element().parentElement!.getBoundingClientRect().right,
+      shown: shown.length,
+    };
+  };
+  const wide = read();
+  expect(wide).toMatchObject({ total: tags.length, oneLine: true, fits: true });
+  const wrapper = document.querySelector<HTMLElement>("[style*='--sidebar-width']")!;
+  wrapper.style.setProperty("--sidebar-width", "170px");
+  await vi.waitFor(() => expect(read().shown).toBeLessThan(wide.shown));
+  expect(read()).toMatchObject({ total: tags.length, oneLine: true, fits: true });
+});
+
+it("says on its signs, not on a line, what a thread asks and replied", async () => {
+  await using stack = new AsyncDisposableStack();
+  const question = (key: string, title: string) =>
+    ({ kind: "question", ref: key, key, title, state: "open" }) as const;
+  const asked = finished("asked", "All five texts are done.", {
+    waiting: [question("Q1", "Which price?"), question("Q2", "Who signs?")],
+    waitingCounts: { question: 2, task: 0 },
+  });
+  await mountList(stack, [asked, opened(finished("quiet", ""))], DEFAULT_SIDEBAR_LIST);
+  const sign = row("asked").getByRole("img", { name: "Needs you: 2 questions for you" });
+  const dot = row("asked").getByRole("img", { name: "New reply" });
+  await expect.element(sign).toBeVisible();
+  await expect.element(row("asked")).toHaveAccessibleDescription("Which price?");
+  const box = (locator: typeof sign) => locator.element().getBoundingClientRect();
+  expect(box(sign).right).toBeLessThan(box(dot).left);
+  expect(box(row("asked")).height).toBe(box(row("quiet")).height);
+
+  await userEvent.hover(sign);
+  await expect.element(page.getByText("Who signs?")).toBeVisible();
+  // The row's own card stays away while a sign has the pointer.
+  expect(document.querySelectorAll('[data-slot="tooltip-popup"]')).toHaveLength(1);
+  await userEvent.hover(dot);
+  await expect.element(page.getByText("All five texts are done.")).toBeVisible();
 });
