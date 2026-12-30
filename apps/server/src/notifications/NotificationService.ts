@@ -2382,6 +2382,7 @@ const make = Effect.gen(function* () {
       ],
       "picks the readers by the profile the news comes from": ["postEvent", "raise"],
       "answers yes or no to an id": ["hasPage"],
+      "reads for the thread it names, whoever starts its turn": ["channelGuidance"],
     },
     forServer: [
       "subscribeChannels",

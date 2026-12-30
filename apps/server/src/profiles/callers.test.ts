@@ -178,6 +178,7 @@ const CHECKS_ITSELF: Readonly<Record<string, Readonly<Record<string, ReadonlyArr
     ],
     "picks the readers by the profile the news comes from": ["postEvent", "raise"],
     "answers yes or no to an id": ["hasPage"],
+    "reads for the thread it names, whoever starts its turn": ["channelGuidance"],
   },
   "orchestration-v2/ThreadReplies.ts": {
     "hands nothing over once the two threads are in different profiles": [
