@@ -37,7 +37,7 @@ import {
   usePanelAnimationSettings,
   usePanelNavigationSuppression,
 } from "../panelAnimations";
-import { moveToAlert } from "./channels/alertFocus";
+import { moveToAlert, shownAlert } from "./channels/alertFocus";
 import { DropdownTerminalButton, DropdownTerminalOverflowItem } from "./DropdownTerminal";
 import { ToolSidebarLayout } from "./ToolSidebar";
 import { WorkspaceStripControlsHost } from "./WorkspaceTitlebar";
@@ -189,7 +189,7 @@ export function registerNavigationHistoryCommands(router: AnyRouter): () => void
 }
 
 // Capture phase, so F6 also leaves widgets that swallow keys, such as the terminal.
-function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
+export function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
   const move = (direction: 1 | -1) => (event: KeyboardEvent) => {
     if (event.isComposing) return false;
     // Inside a dialog the move is refused, but the key is still consumed.
@@ -203,6 +203,7 @@ function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
       {
         capture: true,
         context: () => readRoutePanelsOpen(router),
+        whileConfirming: () => shownAlert() !== undefined,
       },
     ),
     // A focused desktop browser forwards the keys; its renderer focus is stale.

@@ -20,8 +20,8 @@ dialogs and form popups retain focus; a thread context menu closes when an area 
 moves focus away.
 
 While an [urgent alert](./thread-sidebar.md#feed) shows, `F6` leads from an open window to the
-alert first, and the next press goes on from where you were. A dialog that asks you to confirm
-something blocks this key like every other shortcut.
+alert first, and the next press goes on from where you were. That also works in a dialog that
+asks you to confirm something, which blocks every other shortcut.
 
 In a browser, plain `F6` may move to the browser's own toolbar. Use `mod+F6` and
 `mod+Shift+F6` instead (`mod` is Command on macOS and Ctrl elsewhere). **Focus Next

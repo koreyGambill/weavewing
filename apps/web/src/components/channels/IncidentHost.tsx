@@ -17,6 +17,7 @@ import {
   goBackFromAlert,
   keepFocusInWindow,
   leaveAlert,
+  moveToAlert,
   shownAlert,
   windowStays,
 } from "./alertFocus";
@@ -163,8 +164,10 @@ export function IncidentHost() {
       count={open.length + leftOut}
       urgent={open.every(({ view }) => view.color === "red")}
       onShow={() => {
+        const byMouseOverWindow = focusInWindow() !== null;
         flushSync(() => setBroughtBack(away.view.id));
-        if (!focusInWindow()) shownAlert()?.focus();
+        // The label gave the focus back to a window it was reached from.
+        if (!byMouseOverWindow && !moveToAlert()) shownAlert()?.focus();
       }}
     />
   ) : null;
@@ -173,10 +176,11 @@ export function IncidentHost() {
       <IncidentAnnouncer incident={shown?.view ?? null} others={others} />
       {labelHost ? createPortal(label, labelHost) : null}
       <div
-        // Not hidden from a screen reader while a window is open, like the banner below.
+        // Like the banner below: not hidden from a screen reader while a window is open, and on a
+        // touch screen above the layer that takes every tap beside a popover.
         aria-live="off"
         className={cn(
-          "pointer-events-none fixed inset-x-0 top-(--workspace-controls-top) z-[125] flex h-(--workspace-topbar-height) items-center justify-center sm:left-auto sm:right-(--workspace-tools-controls-right)",
+          "pointer-events-none fixed inset-x-0 top-(--workspace-controls-top) z-[125] pointer-coarse:z-[131] flex h-(--workspace-topbar-height) items-center justify-center sm:left-auto sm:right-(--workspace-tools-controls-right)",
           labelHost && "incident-label-above-window",
         )}
       >
@@ -200,7 +204,7 @@ export function IncidentHost() {
           }
           onBlur={() => setFocused(null)}
           // Beside a docked side panel, unless that leaves less than 30rem.
-          className="pointer-events-none fixed left-0 right-[min(var(--side-area-cover-right,0px),max(0px,(100vw-var(--side-area-cover-right,0px)-30rem)*1000))] top-(--workspace-topbar-height) z-[125] flex justify-center px-2 py-2 transition-[opacity,translate] duration-200 motion-reduce:transition-none sm:px-4 starting:-translate-y-2 starting:opacity-0"
+          className="pointer-events-none fixed left-0 right-[min(var(--side-area-cover-right,0px),max(0px,(100vw-var(--side-area-cover-right,0px)-30rem)*1000))] top-(--workspace-topbar-height) z-[125] pointer-coarse:z-[131] flex justify-center px-2 py-2 transition-[opacity,translate] duration-200 motion-reduce:transition-none sm:px-4 starting:-translate-y-2 starting:opacity-0"
         >
           <IncidentBanner
             // New controls for each incident, so a key pressed for one never acts on the next.

@@ -5,7 +5,7 @@ import { cn } from "~/lib/utils";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { keepFocusInWindow, leaveAlert, useWindowStays } from "./alertFocus";
+import { givesFocusBack, keepFocusInWindow, leaveAlert, useWindowStays } from "./alertFocus";
 import type { IncidentView } from "./incidentView";
 
 type Tone = "red" | "neutral" | "amber" | "recovered";
@@ -204,6 +204,7 @@ export function IncidentBanner({
       detail > 1 ? undefined : act(detail === 0);
   return (
     <section
+      ref={givesFocusBack}
       aria-label="Alert"
       tabIndex={-1}
       data-incident-size={incident.size}
@@ -367,6 +368,7 @@ export function IncidentLabel({
       <TooltipTrigger
         render={
           <button
+            ref={givesFocusBack}
             data-incident-label=""
             type="button"
             aria-label={label}

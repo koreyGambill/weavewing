@@ -3,6 +3,7 @@ import { useSyncExternalStore, type KeyboardEvent } from "react";
 // What can lie over the page and hold the keyboard.
 const WINDOW = '[role="dialog"], [role="alertdialog"], [data-dropdown-terminal]';
 const ALERT = "[data-incident-size], [data-incident-label]";
+const OPEN_DIALOG = ':is([role="dialog"], [role="alertdialog"])[data-open]';
 // Settings, Usage and the command palette give way to the feed. These stay, or typed text is lost.
 const STAYS =
   ':is([data-slot="dialog-popup"]:not([data-app-modal]), [data-slot="alert-dialog-popup"], [data-slot="sheet-popup"])[data-open]';
@@ -33,7 +34,7 @@ export const keepFocusInWindow = (event: { preventDefault: () => void }) => {
 export const shownAlert = () =>
   ["[data-incident-size]", ".incident-label-above-window [data-incident-label]", ALERT]
     .map((alert) => document.querySelector<HTMLElement>(alert))
-    .find((alert) => alert?.checkVisibility());
+    .find((alert) => alert?.checkVisibility()) ?? undefined;
 
 // Where the focus was in the window below, to go back there.
 let cameFrom: HTMLElement | null = null;
@@ -41,10 +42,18 @@ let cameFrom: HTMLElement | null = null;
 export function goBackFromAlert() {
   const place = cameFrom;
   cameFrom = null;
-  if (!place?.isConnected) return false;
-  place.focus({ preventScroll: true });
-  return true;
+  if (place === null) return false;
+  const usable = place.isConnected && place.checkVisibility() && !place.matches(":disabled");
+  // The place went away with what was typed or chosen there, but its window may still be open.
+  const back = usable ? place : [...document.querySelectorAll<HTMLElement>(OPEN_DIALOG)].at(-1);
+  back?.focus({ preventScroll: true });
+  return back !== undefined;
 }
+
+/** A ref for what can hold the keyboard. Before it goes, the window below gets the focus back. */
+export const givesFocusBack = (alert: HTMLElement | null) => {
+  if (alert) return () => void (alert.contains(document.activeElement) && goBackFromAlert());
+};
 
 /**
  * Tab stays inside an open window, so the key that moves between areas leads from there to the

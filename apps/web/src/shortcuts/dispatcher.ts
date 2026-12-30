@@ -21,6 +21,8 @@ export interface CommandScopeOptions {
   /** When-clause context the dispatcher cannot know (terminalOpen, previewOpen), read at event time. */
   readonly context?: () => Partial<ShortcutMatchContext>;
   readonly keybindings?: () => ResolvedKeybindingsConfig;
+  /** A question to confirm holds back every command, except where this allows the scope's own. */
+  readonly whileConfirming?: () => boolean;
   /** For shortcuts that are not keybinding commands (Escape, "/"); runs before command lookup. */
   readonly onKeyDown?: CommandHandler;
   /**
@@ -102,7 +104,7 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
   if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
   const handler = scopeCommandHandler(scope, event);
   if (handler === undefined) return false;
-  if (isInsideConfirmation(event.target)) {
+  if (isInsideConfirmation(event.target) && !options.whileConfirming?.()) {
     event.preventDefault();
     return true;
   }

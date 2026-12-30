@@ -489,8 +489,7 @@ shows no pop-up in the app beside it.
 
 The banner and its label show above Settings, dialogs, the command palette and the drop-down terminal.
 What you type there goes on undisturbed. Press `F6` to go from an open window to the alert (`mod+F6`
-in a terminal), and `Escape` to go back; in a dialog that asks you to confirm something, use the
-mouse. **Open** closes Settings, Usage or the command palette to show the feed. Another dialog stays
+in a terminal), and `Escape` to go back. **Open** closes Settings, Usage or the command palette to show the feed. Another dialog stays
 open, so nothing you typed is lost, and the feed is there once you close it.
 
 Once you have acknowledged an alert, no agent works on it and nobody has reported on it for 12

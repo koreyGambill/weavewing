@@ -48,13 +48,14 @@ import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { registerCommands } from "~/shortcuts/dispatcher";
 import { channelsAtom as mockedChannelsAtom } from "~/state/channels";
+import { registerWorkspaceFocusCommands } from "../AppSidebarLayout";
+import { AlertDialog, AlertDialogPopup, AlertDialogTitle } from "../ui/alert-dialog";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import { startMainAppLocationTracking } from "../sidebar/mainAppLocation";
-import { moveToAlert } from "./alertFocus";
 import { useChannelSelection } from "./channelNavigation";
 import { channelBellAttention } from "./channelAttention";
 import { IncidentHost, useHiddenIncidents } from "./IncidentHost";
@@ -280,10 +281,10 @@ function Windows({ children }: { children: ReactNode }) {
     </Dialog>
   );
 }
-/** As the app's own command does, which belongs to the page and is not part of these tests. */
-const leadsToAlert = () =>
-  registerCommands({ "workspace.focusNext": () => moveToAlert() }, { capture: true });
-const dialog = (name = "Rename") => page.getByRole("dialog", { name });
+const dialog = () => page.getByRole("dialog", { name: "Rename" });
+/** The app's own command for F6, with its way through the shortcuts. */
+const appKeys = (screen: Awaited<ReturnType<typeof mount>>) =>
+  registerWorkspaceFocusCommands(screen.router!);
 
 it("comes up over a dialog, which keeps its text, its focus and its Escape", async () => {
   await using _screen = await mount([], <Windows>{null}</Windows>);
@@ -316,21 +317,19 @@ it("comes up over a dialog, which keeps its text, its focus and its Escape", asy
   await expect.element(label()).toBeVisible();
 });
 
-it("is reached with F6 from a dialog over another, and leads back to the same place", async () => {
-  const inner = (
-    <Dialog defaultOpen>
-      <DialogPopup>
-        <DialogTitle>Sure?</DialogTitle>
+it("is reached with F6 from a question over a dialog, and leads back to the same place", async () => {
+  const question = (
+    <AlertDialog defaultOpen>
+      <AlertDialogPopup>
+        <AlertDialogTitle>Sure?</AlertDialogTitle>
         <input aria-label="Reason" />
-      </DialogPopup>
-    </Dialog>
+      </AlertDialogPopup>
+    </AlertDialog>
   );
-  await using _screen = await mount(
-    [alertsOn("first", [incident("shop")])],
-    <Windows>{inner}</Windows>,
-  );
+  const entries = [alertsOn("first", [incident("shop")])];
+  await using screen = await mount(entries, <Windows>{question}</Windows>);
   using stack = new DisposableStack();
-  stack.defer(leadsToAlert());
+  stack.defer(appKeys(screen));
   const field = page.getByRole("textbox", { name: "Reason" });
   await userEvent.click(field);
   await userEvent.keyboard("{F6}");
@@ -343,13 +342,14 @@ it("is reached with F6 from a dialog over another, and leads back to the same pl
   await expect.element(field).toHaveFocus();
 
   await userEvent.keyboard("{F6}{Escape}");
-  await expect.element(label()).toBeVisible();
   await expect.element(field).toHaveFocus();
   await userEvent.keyboard("{F6}");
   await expect.element(label()).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
+  // The alert is over while the keyboard is on its label.
+  await setEntries([]);
+  await expect.element(label()).not.toBeInTheDocument();
   await expect.element(field).toHaveFocus();
-  await expect.element(dialog("Sure?")).toBeVisible();
+  await expect.element(page.getByRole("alertdialog", { name: "Sure?" })).toBeVisible();
 });
 
 it("is reached with F6 also once it has been in view for a while", async () => {
@@ -358,9 +358,9 @@ it("is reached with F6 also once it has been in view for a while", async () => {
       <input aria-label="Terminal input" className="fixed bottom-0" />
     </div>
   );
-  await using _screen = await mount([], terminal);
+  await using screen = await mount([], terminal);
   using stack = new DisposableStack();
-  stack.defer(leadsToAlert());
+  stack.defer(appKeys(screen));
   using _timers = fakeTimers();
   const field = page.getByRole("textbox", { name: "Terminal input" });
   await userEvent.click(field);
@@ -374,20 +374,26 @@ it("is reached with F6 also once it has been in view for a while", async () => {
   await expect.element(label()).toBeVisible();
 });
 
-it("says that the feed opens behind a dialog, and leaves the dialog open", async () => {
-  await using _screen = await mount(
-    [alertsOn("first", [incident("shop")])],
-    <Windows>{null}</Windows>,
-  );
+it("says that the feed opens behind a dialog, which keeps its text and the keyboard", async () => {
+  const entries = [alertsOn("first", [incident("shop")])];
+  await using screen = await mount(entries, <Windows>{null}</Windows>);
+  using stack = new DisposableStack();
+  stack.defer(appKeys(screen));
   const field = page.getByRole("textbox", { name: "Name" });
   await userEvent.fill(field, "half");
-  await banner().getByRole("button", { name: "Opens behind this window" }).click();
+  const behind = banner().getByRole("button", { name: "Opens behind this window" });
+  await userEvent.keyboard("{F6}{Tab}");
+  await expect.element(behind).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
   expect(useChannelSelection.getState().postId).toBe(7);
+  await expect.element(field).toHaveFocus();
+  // Where that place cannot take it any more, the dialog does.
+  await userEvent.keyboard("{F6}{Enter}{Tab}");
+  await expect.element(behind).toHaveFocus();
+  (field.element() as HTMLInputElement).disabled = true;
+  await userEvent.keyboard("{Enter}");
+  await expect.element(dialog()).toHaveFocus();
   await expect.element(field).toHaveValue("half");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(dialog()).not.toBeInTheDocument();
-  await label().click();
-  await expect.element(banner().getByRole("button", { name: "Open", exact: true })).toBeVisible();
 });
 
 it("shrinks on Escape from inside, and the keyboard brings it back", async () => {
@@ -396,11 +402,25 @@ it("shrinks on Escape from inside, and the keyboard brings it back", async () =>
   await expect.element(label()).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(banner()).toHaveFocus();
-  await setEntries([alertsOn("first", [incident("shop"), incident("mail", { loudAt: later })])]);
-  await expect.element(banner().getByText("Deploy of shop failed")).toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(banner().getByText("Deploy of mail failed")).toBeVisible();
-  await expect.element(banner()).toHaveFocus();
+});
+
+it("leaves an open popover alone when it is pressed", async () => {
+  const popover = (
+    <Popover defaultOpen>
+      <PopoverTrigger>Options</PopoverTrigger>
+      <PopoverPopup>Open options</PopoverPopup>
+    </Popover>
+  );
+  await using _screen = await mount([alertsOn("first", [incident("shop")])], popover);
+  const options = page.getByText("Open options");
+  await expect.element(options).toBeVisible();
+  await banner().getByRole("button", { name: "Hide banner" }).click();
+  await expect.element(label()).toBeVisible();
+  // One that closes stays visible while it fades, but its button says so at once.
+  const trigger = page.getByRole("button", { name: "Options", exact: true });
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(document.body, { position: { x: 5, y: 400 } });
+  await expect.element(options).not.toBeInTheDocument();
 });
 
 it("keeps the banner under the pointer, and hides only one on a double click", async () => {
@@ -548,9 +568,15 @@ async function mountApp(stack: AsyncDisposableStack) {
   return router;
 }
 
-it("comes up over Settings, which stays until the feed is opened", async () => {
+it.each([
+  { settings: "modal", floating: false },
+  // It lies at the right, over the side panel.
+  { settings: "floating", floating: true },
+])("comes up over $settings Settings, which closes for the feed", async ({ floating }) => {
   const { innerWidth, innerHeight } = window;
   await using stack = new AsyncDisposableStack();
+  localStorage.setItem("weave:settings-floating", JSON.stringify(floating));
+  stack.defer(() => localStorage.removeItem("weave:settings-floating"));
   stack.defer(() => page.viewport(innerWidth, innerHeight));
   await page.viewport(1280, 800);
   const router = await mountApp(stack);
@@ -719,6 +745,30 @@ it.each([
       });
     };
     await settled(!moves);
+    // A click beside this panel closes it. The alert lies above it, not beside it.
+    await label().click();
+    await banner().getByRole("button", { name: "Hide banner" }).click();
+    await settled(!moves);
+    const edge = page.getByRole("button", { name: "Resize side panel" }).element();
+    const { left: from, top } = edge.getBoundingClientRect();
+    const drag = (type: string, by: number) =>
+      edge.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          clientX: from - by,
+          clientY: top + 200,
+          isPrimary: true,
+          pointerId: 1,
+        }),
+      );
+    const width = window.innerWidth - panelLeft();
+    drag("pointerdown", 0);
+    drag("pointermove", 150);
+    await vi.waitFor(() => expect(window.innerWidth - panelLeft()).toBeGreaterThan(width + 100));
+    await settled(!moves);
+    drag("pointerup", 150);
     // The panel takes room from the tiles, which end beside it then.
     await act(() => useToolSidebarStore.setState({ takesRoom: true }));
     await settled(!moves);

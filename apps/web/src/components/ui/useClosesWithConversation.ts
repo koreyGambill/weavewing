@@ -2,6 +2,12 @@ import { useContext, useEffect, useRef, type RefObject } from "react";
 
 import { OutgoingConversationCheck, threadHandoffStore } from "../../threadHandoff";
 
+interface ChangeDetails {
+  readonly reason: string;
+  readonly event: Event;
+  readonly cancel: () => void;
+}
+
 interface PopupRootProps {
   open?: boolean | undefined;
   defaultOpen?: boolean | undefined;
@@ -32,6 +38,10 @@ export function useClosesWithConversation<Props extends PopupRootProps>(props: P
     ...props,
     actionsRef,
     onOpenChange: (open: boolean, details: never) => {
+      // An alert lies above every popup, so a press on it is not one beside the popup.
+      const { reason, event, cancel } = details as ChangeDetails;
+      if (reason === "outside-press" && event.target instanceof Element)
+        if (event.target.closest("[data-incident-size], [data-incident-label]")) return cancel();
       uncontrolledOpen.current = open;
       onOpenChange?.(open, details);
     },

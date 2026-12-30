@@ -1,6 +1,6 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
-import { barLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
+import { barLabelPlace, besideLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
 import { useLibraryFileHistory } from "./library/libraryFileHistory";
@@ -193,7 +193,7 @@ const EXPANDED_STRIP_WIDTH_PX = 176;
 // Popups and dialogs portal outside the side area, and the drop-down terminal sits beside it;
 // using any of them is not a click outside it.
 const LAYER_SELECTOR =
-  '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-context-menu], [data-side-area-toggle], [data-side-area-strip], [data-dropdown-terminal], [data-dropdown-terminal-toggle]';
+  '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-context-menu], [data-side-area-toggle], [data-side-area-strip], [data-dropdown-terminal], [data-dropdown-terminal-toggle], [data-incident-size], [data-incident-label]';
 
 function threadKey(ref: ScopedThreadRef | null) {
   return ref ? `${ref.environmentId}:${ref.threadId}` : null;
@@ -469,10 +469,10 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
       </div>
       {labelBeside ? (
         <div
-          ref={barLabelPlace}
+          ref={besideLabelPlace}
           data-incident-label-beside
           className="pointer-events-none absolute top-(--workspace-controls-top) z-[32] flex h-(--workspace-topbar-height) items-center"
-          style={{ right: stripWidth + panelWidth }}
+          style={{ right: `var(--side-area-cover-right, ${stripWidth + panelWidth}px)` }}
         />
       ) : null}
       <div
