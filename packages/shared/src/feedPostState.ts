@@ -1,4 +1,4 @@
-import type { ChannelPost, ChannelPostsPage, ChannelReply } from "@weave/contracts";
+import type { Channel, ChannelPost, ChannelPostsPage, ChannelReply } from "@weave/contracts";
 
 /** Checks whether the post's snooze ends after the given instant. */
 export function isChannelPostSnoozed(post: ChannelPost, nowMs: number): boolean {
@@ -23,6 +23,45 @@ export function alertReadThrough(
   }
   return next;
 }
+
+/**
+ * What of a channel's posts is read: all up to `position`, except `unread`, which the user marked as
+ * unread, and also `seen` after it. `single` is false on a server that knows only the position.
+ */
+export type ChannelReadState = {
+  position: number;
+  seen: ReadonlySet<number>;
+  /** Each with the number of its mark. */
+  unread: ReadonlyMap<number, number>;
+  single: boolean;
+};
+
+/** A server that cannot say where reading stopped counts what is unread at least. */
+export function channelReadState(
+  channel: Pick<Channel, "readThroughPostId" | "unreadCount" | "seenPosts" | "unreadPosts">,
+): ChannelReadState {
+  const { readThroughPostId, unreadCount, seenPosts, unreadPosts } = channel;
+  return {
+    position:
+      readThroughPostId === undefined && unreadCount === 0 ? Infinity : (readThroughPostId ?? 0),
+    seen: new Set(seenPosts),
+    unread: new Map(unreadPosts?.map(({ postId, mark }) => [postId, mark])),
+    single: seenPosts !== undefined,
+  };
+}
+
+export const isPostRead = (id: number, { position, seen, unread }: ChannelReadState) =>
+  !unread.has(id) && (id <= position || seen.has(id));
+
+/** The last post before anything unread, so that a channel can open right after it. */
+export const readUpTo = ({ position, unread }: ChannelReadState) =>
+  Math.min(position, ...[...unread.keys()].map((id) => id - 1));
+
+/** How many posts are unread. An older server counts what waits in Alerts instead. */
+export const unreadPostCount = ({
+  newPostCount,
+  unreadCount,
+}: Pick<Channel, "newPostCount" | "unreadCount">) => newPostCount ?? unreadCount;
 
 /** The answers under a post that the user has not seen, from its `newAnswersFrom` on. */
 export const newAnswers = (replies: readonly ChannelReply[] = [], from = Infinity) =>

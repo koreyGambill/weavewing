@@ -166,6 +166,7 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { canForkFromBusySource } from "./ThreadForkService.ts";
+import { ThreadsMovedError } from "../profiles/moves.ts";
 import {
   isRestartNoteContinuation,
   pendingRestartCancelledBackgroundWork,
@@ -240,6 +241,12 @@ const refusedBeforePrompt = (error: unknown): boolean =>
     error.driver === CLAUDE_PROVIDER &&
     error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
   (Predicate.hasProperty(error, "cause") && refusedBeforePrompt(error.cause));
+
+/** How often a prompt is made again because threads moved before it left. */
+const MAX_PROMPT_REBUILDS = 2;
+const decodeExcerptSource = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ threadId: ThreadId })),
+);
 
 /** Missing execution records cannot be repaired by retrying a start. */
 export class ProviderTurnStartRunStateMissingError extends Schema.TaggedError<ProviderTurnStartRunStateMissingError>()(
@@ -1224,6 +1231,149 @@ export const layer: Layer.Layer<
       };
     };
 
+    /**
+     * The handoffs that hold words of a thread in another profile. The history a fork began with is
+     * its own, but not what was brought back to it, nor what a side chat's parent did later.
+     */
+    const handoffsElsewhere = Effect.fn("ProviderTurnStartService.handoffsElsewhere")(function* (
+      { thread, contextTransfers }: TurnStartProjection,
+      handoffs: ReadonlyArray<OrchestrationV2ContextHandoff | undefined>,
+    ) {
+      const found = new Set<OrchestrationV2ContextHandoff>();
+      const borrowed = handoffs.flatMap((handoff) => {
+        if (handoff === undefined) return [];
+        const from = ContextHandoffService.isSideChatContextHandoff(handoff)
+          ? [thread.lineage.parentThreadId]
+          : handoff.strategy === "fork_delta_summary"
+            ? [
+                contextTransfers.find(({ id }) => id === handoff.transferId)?.sourceThreadId,
+                ...(handoff.history?.sources ?? []).map(({ threadId }) => threadId),
+              ]
+            : [];
+        return [...new Set(from)].flatMap((id) => (id == null ? [] : [{ handoff, id }]));
+      });
+      if (borrowed.length === 0 || !(yield* projectionStore.hasProfiles)) return found;
+      const home = (yield* projectionStore.getThreadHome(thread.id))?.homeProfileId;
+      for (const { handoff, id } of borrowed) {
+        const source = yield* projectionStore.getThreadHome(id);
+        if (source === null || source.homeProfileId !== home) found.add(handoff);
+      }
+      return found;
+    });
+
+    /** Takes back the words of handoffs that are out of reach, wherever the thread keeps them. */
+    const withdrawHandoffs = Effect.fn("ProviderTurnStartService.withdrawHandoffs")(function* (
+      { thread, contextTransfers }: TurnStartProjection,
+      handoffs: ReadonlySet<OrchestrationV2ContextHandoff>,
+    ) {
+      if (handoffs.size === 0) return;
+      const now = yield* DateTime.now;
+      const withoutSummary = ({
+        summary: _summary,
+        ...item
+      }: Extract<OrchestrationV2TurnItem, { readonly type: "handoff" }>) => ({
+        ...item,
+        status: "failed" as const,
+        updatedAt: now,
+      });
+      const changes = yield* Effect.forEach(
+        handoffs,
+        Effect.fnUntraced(function* (handoff) {
+          // It can belong to an earlier turn, which failed before it was sent.
+          const item = yield* projectionStore.getTurnItem({
+            threadId: thread.id,
+            itemId: idAllocator.derive.runSignalTurnItem({
+              runId: handoff.targetRunId,
+              signal: `context-handoff:${handoff.id}`,
+            }),
+          });
+          const { history: _words, ...record } = handoff;
+          const transfer = contextTransfers.find(
+            ({ id, type }) => id === handoff.transferId && type === "merge_back",
+          );
+          return [
+            {
+              type: "context-handoff.updated" as const,
+              payload: { ...record, status: "failed" as const, summaryText: "", updatedAt: now },
+            },
+            ...(item?.type === "handoff"
+              ? [
+                  {
+                    type: "turn-item.updated" as const,
+                    payload: withoutSummary(item),
+                  },
+                ]
+              : []),
+            // So that it can be brought back once both share a profile again.
+            ...(transfer === undefined
+              ? []
+              : [
+                  {
+                    type: "context-transfer.updated" as const,
+                    payload: {
+                      ...transfer,
+                      status: "failed" as const,
+                      error: ContextHandoffService.HANDOFF_OUT_OF_REACH,
+                      updatedAt: now,
+                    },
+                  },
+                ]),
+          ];
+        }),
+      );
+      yield* eventSink.write({
+        events: yield* Effect.forEach(changes.flat(), (change) =>
+          Effect.map(idAllocator.allocate.event({ threadId: thread.id }), (id) => ({
+            ...change,
+            id,
+            threadId: thread.id,
+            occurredAt: now,
+          })),
+        ),
+      });
+    });
+
+    const readTurnHandoffInputs = Effect.fn("ProviderTurnStartService.readTurnHandoffInputs")(
+      function* (projection: TurnStartProjection, run: OrchestrationV2Run) {
+        const inputs = turnHandoffInputs(projection, run);
+        const elsewhere = yield* handoffsElsewhere(projection, [
+          ...inputs.handoffs,
+          inputs.sideChatHandoff,
+        ]);
+        return {
+          ...inputs,
+          handoffs: inputs.handoffs.filter((handoff) => !elsewhere.has(handoff)),
+          sideChatHandoff:
+            inputs.sideChatHandoff !== undefined && elsewhere.has(inputs.sideChatHandoff)
+              ? undefined
+              : inputs.sideChatHandoff,
+          elsewhere,
+          /** This turn only brings back what is out of reach now. */
+          outOfReach: inputs.handoffs.some(
+            (handoff) => handoff.targetRunId === run.id && elsewhere.has(handoff),
+          ),
+        };
+      },
+    );
+
+    /** The excerpts a queued message brought whose chats still share the thread's profile. */
+    const excerptsWithin = Effect.fn("ProviderTurnStartService.excerptsWithin")(function* (
+      threadId: ThreadId,
+      excerpts: string,
+    ) {
+      if (!(yield* projectionStore.hasProfiles)) return excerpts;
+      const home = (yield* projectionStore.getThreadHome(threadId))?.homeProfileId;
+      const kept = yield* Effect.filter(excerpts.split("\n"), (line) => {
+        const source = decodeExcerptSource(line);
+        return Option.isNone(source)
+          ? Effect.succeed(false)
+          : projectionStore
+              .getThreadHome(source.value.threadId)
+              .pipe(Effect.map((thread) => thread !== null && thread.homeProfileId === home));
+      });
+      return kept.length === 0 ? undefined : kept.join("\n");
+    });
+
     /** Related-chat excerpts a prompted turn carries, read the same way for planning and delivery. */
     const relatedChatRefresh = Effect.fn("ProviderTurnStartService.relatedChatRefresh")(function* ({
       projection,
@@ -1272,9 +1422,12 @@ export const layer: Layer.Layer<
           }
         }
       }
+      const asked = explicitRefresh !== undefined;
+      if (explicitRefresh !== undefined)
+        explicitRefresh = yield* excerptsWithin(projection.thread.id, explicitRefresh);
       let automaticRefresh: string | undefined;
       if (
-        explicitRefresh === undefined &&
+        !asked &&
         projection.thread.lineage.sideChat !== true &&
         projection.thread.lineage.relationshipToParent !== "subagent" &&
         projection.contextTransfers.some(
@@ -1637,7 +1790,8 @@ export const layer: Layer.Layer<
       return { readSources, handoffContextForThread, prepareRetryHandoff };
     };
 
-    const RUNTIME_MODE_CHANGED_DURING_START = "runtime-mode-changed-during-start" as const;
+    /** The thread changed its access level, or some thread its profile, before the prompt left. */
+    const CHANGED_DURING_START = "changed-during-start" as const;
     const start = Effect.fn("orchestrationV2.providerTurnStart.start")(function* (
       input: {
         readonly threadId: ThreadId;
@@ -1648,6 +1802,7 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
       const { runId } = input;
+      let begunAt = yield* projectionStore.getMoveCount;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
       const run = projection.runs.find((candidate) => candidate.id === runId);
       if (run === undefined) {
@@ -1672,7 +1827,9 @@ export const layer: Layer.Layer<
         handoffs,
         sideChatHandoff,
         rewindSummaryFor,
-      } = turnHandoffInputs(projection, run);
+        elsewhere,
+        outOfReach,
+      } = yield* readTurnHandoffInputs(projection, run);
       const nativeForkTransfer = projection.contextTransfers.find(
         (transfer) =>
           transfer.type === "fork" &&
@@ -1815,6 +1972,15 @@ export const layer: Layer.Layer<
           });
           return;
         }
+      }
+      yield* withdrawHandoffs(projection, elsewhere);
+      if (outOfReach) {
+        yield* settleStartFailure({
+          signal: "handoff-out-of-reach",
+          title: "Nothing was brought back",
+          error: new Error(ContextHandoffService.HANDOFF_OUT_OF_REACH),
+        });
+        return;
       }
       const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
       if (recreateResult._tag === "Failure") {
@@ -2068,19 +2234,7 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const {
-        renderInput,
-        userText,
-        goalCommand,
-        noteContinuation,
-        guidanceDigest,
-        recordDeliveryKey,
-        promptFor,
-        replayCompaction,
-        recoverDocuments,
-        documentCompactionFor,
-        measuredPrompt,
-      } = yield* preparePrompt({
+      const promptInput = {
         policy: {
           ...resolvedRuntimePolicy,
           sandboxPolicy: documentRecoverySandboxPolicy(
@@ -2101,7 +2255,18 @@ export const layer: Layer.Layer<
         sideChatHandoff,
         rewindSummaryFor,
         getHandoffs: () => effectiveHandoffs,
-      });
+      };
+      // Made again when something moves before it leaves, so what follows reads it from here.
+      let prompts = yield* preparePrompt(promptInput);
+      const {
+        renderInput,
+        userText,
+        goalCommand,
+        noteContinuation,
+        recordDeliveryKey,
+        replayCompaction,
+        documentCompactionFor,
+      } = prompts;
       const { readSources, handoffContextForThread, prepareRetryHandoff } = makeHandoffPlanning({
         projection,
         run,
@@ -2480,7 +2645,7 @@ export const layer: Layer.Layer<
           const compact = isCompactionCommandMessage(providerMessage);
           // Related-chat excerpts are read once the session is loaded, so the preflight leaves them out.
           const preflightPrompt = (target: OrchestrationV2ProviderThread) =>
-            measuredPrompt({ target, compact, resume, refresh: undefined });
+            prompts.measuredPrompt({ target, compact, resume, refresh: undefined });
           const fits = yield* previewContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff],
             providerThread: { ...resumed.success, id: providerThread.id },
@@ -2686,7 +2851,7 @@ export const layer: Layer.Layer<
         return;
       }
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
-      const { refreshBefore, explicitRefresh, automaticRefresh } = yield* relatedChatRefresh({
+      const readRefresh = relatedChatRefresh({
         projection,
         run,
         attempt,
@@ -2694,6 +2859,7 @@ export const layer: Layer.Layer<
         providerMessage,
         now,
       });
+      const { refreshBefore, explicitRefresh, automaticRefresh } = yield* readRefresh;
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -2849,10 +3015,13 @@ export const layer: Layer.Layer<
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
           expectedThreadRuntimeMode: projection.thread.runtimeMode,
+          // The prompt was made of what this thread's profile held when the start began.
+          begunAt,
           events,
         }),
       );
-      if (runningWrite.runtimeModeChanged === true) return RUNTIME_MODE_CHANGED_DURING_START;
+      if (runningWrite.runtimeModeChanged === true || runningWrite.threadsMoved === true)
+        return CHANGED_DURING_START;
       if (!runningWrite.committed) {
         return;
       }
@@ -3260,14 +3429,40 @@ export const layer: Layer.Layer<
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const allHandoffs = [...effectiveHandoffs, ...retryHandoff];
+          let refresh = explicitRefresh ?? automaticRefresh;
+          let rebuilds = 0;
+          /**
+           * Reads again all that other threads hold, once one has moved. What is left is the
+           * thread's own: its conversation, and what it inherited from the one it continues.
+           */
+          const rereadAfterMove = Effect.gen(function* () {
+            for (let reread = false; ; reread = true) {
+              const now = yield* projectionStore.getMoveCount;
+              if (now === begunAt) return reread;
+              if (rebuilds >= MAX_PROMPT_REBUILDS) return yield* new ThreadsMovedError();
+              rebuilds += 1;
+              begunAt = now;
+              // The run counts as running by now, so it fails and the user sends again. That
+              // message goes out without these words.
+              const gone = yield* handoffsElsewhere(projection, [...allHandoffs, sideChatHandoff]);
+              if (gone.size > 0) {
+                yield* withdrawHandoffs(projection, gone);
+                return yield* new ThreadsMovedError();
+              }
+              const current = yield* readRefresh;
+              refresh = current.explicitRefresh ?? current.automaticRefresh;
+              prompts = yield* preparePrompt(promptInput);
+            }
+          });
+          yield* rereadAfterMove;
           const promptShape = {
             target: runningProviderThread,
             compact,
             resume: turnInput.resume === true,
-            refresh: explicitRefresh ?? automaticRefresh,
+            refresh,
             retryingHandoff: retryHandoff.length > 0,
           };
-          const measured = measuredPrompt(promptShape);
+          const measured = prompts.measuredPrompt(promptShape);
           // The adapter measures the prompt as it will send it, with whatever it appends.
           const promptCharsLeft =
             session.promptCharsLeft === undefined
@@ -3326,10 +3521,13 @@ export const layer: Layer.Layer<
                 ? {}
                 : {
                     inject: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
-                      session.injectHistory!({
-                        providerThread: runningProviderThread,
-                        ...history,
-                      }).pipe(
+                      Effect.andThen(
+                        rereadAfterMove,
+                        session.injectHistory!({
+                          providerThread: runningProviderThread,
+                          ...history,
+                        }),
+                      ).pipe(
                         Effect.map((accepted) => {
                           if (accepted) {
                             injectedHistoryTokens = historyCost(history.messages, history.context);
@@ -3430,69 +3628,77 @@ export const layer: Layer.Layer<
                 );
               }
             }
-            let deliveredPrompt: Parameters<typeof promptFor>[0] = {
-              ...promptShape,
-              history: delivery.context,
-              historyInjected: delivery.injected || adopted.length > 0,
-              injectedHistoryTokens,
-              handoffs: [
-                ...adopted,
-                ...(!delivery.injected && delivery.context === ""
-                  ? []
-                  : allHandoffs.filter((handoff) => !settledHere(handoff))),
-              ],
-            };
-            const promptCharsLeftFor = session.promptCharsLeft;
-            let prompt = promptFor(
-              promptCharsLeftFor === undefined
-                ? deliveredPrompt
-                : { ...deliveredPrompt, replayCharsLeft: 0 },
-            );
-            if (
-              prompt.transferredIdentityDue &&
-              promptCharsLeftFor !== undefined &&
-              (yield* promptCharsLeftFor({ ...turnInput.message, text: prompt.text })) < 0
-            ) {
-              deliveredPrompt = { ...deliveredPrompt, omitTransferredGoalIdentity: true };
-              prompt = promptFor({ ...deliveredPrompt, replayCharsLeft: 0 });
-            }
-            if (prompt.canReplay && promptCharsLeftFor !== undefined) {
-              const replayCharsLeft = yield* promptCharsLeftFor({
-                ...turnInput.message,
-                text: prompt.text,
-              });
-              const candidate = promptFor({ ...deliveredPrompt, replayCharsLeft });
-              if (
-                candidate.replayCost > 0 &&
-                (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
-              ) {
-                prompt = candidate;
-              }
-            }
-            const recoveredDocuments = yield* recoverDocuments({
-              ...deliveredPrompt,
-              prompt: prompt.text,
-              inlineRoom:
+            const compose = Effect.gen(function* () {
+              let deliveredPrompt: Parameters<typeof prompts.promptFor>[0] = {
+                ...promptShape,
+                refresh,
+                history: delivery.context,
+                historyInjected: delivery.injected || adopted.length > 0,
+                injectedHistoryTokens,
+                handoffs: [
+                  ...adopted,
+                  ...(!delivery.injected && delivery.context === ""
+                    ? []
+                    : allHandoffs.filter((handoff) => !settledHere(handoff))),
+                ],
+              };
+              const promptCharsLeftFor = session.promptCharsLeft;
+              let prompt = prompts.promptFor(
                 promptCharsLeftFor === undefined
-                  ? Effect.succeed(Infinity)
-                  : promptCharsLeftFor({ ...turnInput.message, text: prompt.text }),
-              sizing: sizingFor(prompt.text),
-            });
-            let acceptDocuments: (() => void) | undefined;
-            if (recoveredDocuments !== undefined) {
-              let included = false;
-              if (recoveredDocuments.context !== "") {
-                const candidate = prompt.withDocuments(recoveredDocuments.context);
+                  ? deliveredPrompt
+                  : { ...deliveredPrompt, replayCharsLeft: 0 },
+              );
+              if (
+                prompt.transferredIdentityDue &&
+                promptCharsLeftFor !== undefined &&
+                (yield* promptCharsLeftFor({ ...turnInput.message, text: prompt.text })) < 0
+              ) {
+                deliveredPrompt = { ...deliveredPrompt, omitTransferredGoalIdentity: true };
+                prompt = prompts.promptFor({ ...deliveredPrompt, replayCharsLeft: 0 });
+              }
+              if (prompt.canReplay && promptCharsLeftFor !== undefined) {
+                const replayCharsLeft = yield* promptCharsLeftFor({
+                  ...turnInput.message,
+                  text: prompt.text,
+                });
+                const candidate = prompts.promptFor({ ...deliveredPrompt, replayCharsLeft });
                 if (
-                  promptCharsLeftFor === undefined ||
+                  candidate.replayCost > 0 &&
                   (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
                 ) {
-                  prompt = { ...prompt, ...candidate };
-                  included = true;
+                  prompt = candidate;
                 }
               }
-              acceptDocuments = () => recoveredDocuments.accept(included);
-            }
+              const recoveredDocuments = yield* prompts.recoverDocuments({
+                ...deliveredPrompt,
+                prompt: prompt.text,
+                inlineRoom:
+                  promptCharsLeftFor === undefined
+                    ? Effect.succeed(Infinity)
+                    : promptCharsLeftFor({ ...turnInput.message, text: prompt.text }),
+                sizing: sizingFor(prompt.text),
+              });
+              let acceptDocuments: (() => void) | undefined;
+              if (recoveredDocuments !== undefined) {
+                let included = false;
+                if (recoveredDocuments.context !== "") {
+                  const candidate = prompt.withDocuments(recoveredDocuments.context);
+                  if (
+                    promptCharsLeftFor === undefined ||
+                    (yield* promptCharsLeftFor({ ...turnInput.message, text: candidate.text })) >= 0
+                  ) {
+                    prompt = { ...prompt, ...candidate };
+                    included = true;
+                  }
+                }
+                acceptDocuments = () => recoveredDocuments.accept(included);
+              }
+              return { prompt, acceptDocuments };
+            });
+            let composed = yield* compose;
+            // The last moment before the prompt leaves. Sizing it and reading documents take time.
+            while (yield* rereadAfterMove) composed = yield* compose;
+            const { prompt, acceptDocuments } = composed;
             const {
               context,
               text: renderedText,
@@ -3625,7 +3831,7 @@ export const layer: Layer.Layer<
                         .noteGuidanceDelivery(
                           recordDeliveryKey(runningProviderThread),
                           deliveredGuidanceOrdinal,
-                          guidanceDigest,
+                          prompts.guidanceDigest,
                         )
                         .pipe(
                           Effect.catch((cause) =>
@@ -3950,7 +4156,7 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.context.deliversChannelGuidance === true ||
         isDelegatedAppThread(projection.thread)
           ? ""
-          : yield* readChannelGuidance(notifications);
+          : yield* readChannelGuidance(notifications, projection.thread.id);
       const guidanceDigest = channelGuidance === "" ? "" : channelGuidanceDigest(channelGuidance);
       const brief =
         workspacePreview === undefined
@@ -4804,7 +5010,9 @@ export const layer: Layer.Layer<
         );
         const run = projection.runs.find((candidate) => candidate.id === runId);
         if (run === undefined) return yield* failPlan(`Run ${runId} was not planned.`);
-        const inputs = turnHandoffInputs(projection, run);
+        const inputs = yield* readTurnHandoffInputs(projection, run).pipe(
+          Effect.mapError(failPlan),
+        );
         const { attempt, providerThread, message, providerMessage, resume } = inputs;
         if (
           attempt === undefined ||
@@ -5253,18 +5461,14 @@ export const layer: Layer.Layer<
                     path.resolve(cwd),
                     withWorkspaceLease(path.resolve(cwd), start(input, captureStartingRun)),
                   );
-            const MAX_RUNTIME_MODE_START_RETRIES = 8;
+            const MAX_CHANGED_START_RETRIES = 8;
             let providerTurn = yield* startOnce;
-            // Nothing reached the provider, so starting again resolves the thread's new mode.
-            for (
-              let retries = 0;
-              providerTurn === RUNTIME_MODE_CHANGED_DURING_START;
-              retries += 1
-            ) {
-              if (retries >= MAX_RUNTIME_MODE_START_RETRIES) {
+            // Nothing reached the provider, so starting again resolves the new mode or profile.
+            for (let retries = 0; providerTurn === CHANGED_DURING_START; retries += 1) {
+              if (retries >= MAX_CHANGED_START_RETRIES) {
                 return yield* new ProviderTurnStartError({
                   runId: input.runId,
-                  cause: "Thread access level kept changing while starting the turn.",
+                  cause: "Thread access levels or profiles kept changing while starting the turn.",
                 });
               }
               providerTurn = yield* startOnce;

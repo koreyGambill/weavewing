@@ -1,3 +1,5 @@
+import { useProfiles } from "../profiles/profiles";
+import { onlyProfileOn, scopeIn, threadsIn } from "../profiles/profiles.logic";
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -967,6 +969,8 @@ function useSidebarThreads(input: {
   });
 
   const { pinnedThreads, activeThreads, snoozedThreads, settledThreads } = partition;
+  const { open: openProfile } = useProfiles();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes(
@@ -974,7 +978,7 @@ function useSidebarThreads(input: {
         (id) => environmentScope === null || environmentScope.has(id),
       ),
       scopedProjectKeys,
-    ),
+    ).flatMap((scope) => scopeIn(scope, openProfile, primaryEnvironmentId)),
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
@@ -1895,7 +1899,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
-  const threads = useQuietThreadShells();
+  const everyThread = useQuietThreadShells();
+  const { profiles, open: openProfile } = useProfiles();
+  const threads = threadsIn(everyThread, openProfile, profiles);
   const hiddenProjectGroups = projectGroups.filter(({ projectKey }) =>
     resolveSidebarProjectScopeKeys({
       groups: projectGroups,
@@ -2040,6 +2046,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           isOpen: draftKey === routeDraftIdForRows,
           scopedProjectKeys,
           environmentScope,
+          inProfile: { profiles, open: openProfile },
         })
       ) {
         continue;
@@ -3207,7 +3214,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newFolderProject = [
     routeRowThread && scopeProjectRef(routeRowThread.environmentId, routeRowThread.projectId),
     ...projects.map((project) => scopeProjectRef(project.environmentId, project.id)),
-  ].find((ref) => ref != null && serverGroups.writable.has(ref.environmentId));
+  ].find(
+    (ref) =>
+      ref != null &&
+      serverGroups.writable.has(ref.environmentId) &&
+      onlyProfileOn(ref.environmentId, primaryEnvironmentId, { profiles, open: openProfile }) ===
+        null,
+  );
   const createFolder = () => {
     if (newFolderProject) setGroupCreation({ kind: "group", project: newFolderProject });
   };

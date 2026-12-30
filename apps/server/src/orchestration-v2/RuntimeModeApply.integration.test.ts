@@ -83,6 +83,9 @@ interface RestartAdapterState {
   readonly failedReplacementOpen: boolean;
   /** Reported by the session as background work it would lose on release. */
   readonly backgroundWork?: boolean;
+  /** The session takes a new access level, but that work keeps the one it started with. */
+  readonly workKeepsAccessLevel?: true;
+  readonly workBeyondStop?: true;
   /** Records active steer attempts when testing restart-precedence over deliveryIntent. */
   readonly steered?: ReadonlyArray<string>;
   /** Records providerTurnIds sent to interruptTurn. */
@@ -205,6 +208,15 @@ function makeRestartAdapter(
           hasPendingBackgroundWork: Ref.get(state).pipe(
             Effect.map((current) => current.backgroundWork === true),
           ),
+          ...((yield* Ref.get(state)).workKeepsAccessLevel === true
+            ? {
+                workKeepsAccessLevel: true as const,
+                hasWorkBeyondStop: () =>
+                  Ref.get(state).pipe(Effect.map((current) => current.workBeyondStop === true)),
+                hasPendingBackgroundWorkForThread: () =>
+                  Ref.get(state).pipe(Effect.map((current) => current.backgroundWork === true)),
+              }
+            : {}),
           ensureThread: (threadInput) =>
             Effect.gen(function* () {
               const createdAt = yield* DateTime.now;
@@ -534,6 +546,65 @@ it.live.each([
         assert.equal(permission._tag, refused ? "Failure" : "Success");
       }).pipe(Effect.provide(scenario.layer));
     }),
+);
+
+it.live("refuses only a stricter level while work would keep the wider one", () =>
+  Effect.gen(function* () {
+    const scenario = yield* runtimeModeScenario("work-keeps-level", pooledCapabilities);
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* Ref.update(scenario.state, (current) => ({
+        ...current,
+        workKeepsAccessLevel: true as const,
+      }));
+      yield* scenario.create;
+      yield* scenario.until(
+        (event) => event.type === "run.updated" && event.payload.status === "completed",
+        scenario.send("first", { model: seedSelection.model }),
+      );
+      const threadId = (yield* scenario.projection).thread.id;
+      const setPlan = (interactionMode: "plan" | "default", id: string) =>
+        orchestrator.dispatch({
+          type: "thread.interaction-mode.set",
+          commandId: CommandId.make(`command:${threadId}:${id}`),
+          threadId,
+          interactionMode,
+        });
+      const working = (backgroundWork: boolean) =>
+        Ref.update(scenario.state, (current) => ({ ...current, backgroundWork }));
+      const modes = scenario.projection.pipe(
+        Effect.map(({ thread }) => [thread.runtimeMode, thread.interactionMode]),
+      );
+
+      yield* working(true);
+      const stricter = yield* Effect.exit(scenario.applyMode("auto"));
+      assert.include(JSON.stringify(stricter), "still running background agents or commands");
+      const plan = yield* Effect.exit(setPlan("plan", "plan-during-work"));
+      assert.include(JSON.stringify(plan), "Plan mode cannot change now");
+      assert.include(JSON.stringify([stricter, plan]), "press Stop");
+      yield* Ref.update(scenario.state, (current) => ({
+        ...current,
+        workBeyondStop: true as const,
+      }));
+      const unreachable = JSON.stringify(
+        yield* Effect.exit(scenario.applyMode("auto-accept-edits")),
+      );
+      assert.include(unreachable, "restart Weavewing");
+      assert.notInclude(unreachable, "press Stop");
+      assert.deepEqual(yield* modes, ["full-access", "default"]);
+
+      yield* working(false);
+      yield* scenario.applyMode("approval-required");
+      yield* setPlan("plan", "plan-when-idle");
+      assert.deepEqual(yield* modes, ["approval-required", "plan"]);
+
+      yield* working(true);
+      yield* scenario.applyMode("full-access");
+      yield* setPlan("default", "plan-off-during-work");
+      assert.deepEqual(yield* modes, ["full-access", "default"]);
+      assert.equal((yield* Ref.get(scenario.state)).closedSessionCount, 0);
+    }).pipe(Effect.provide(scenario.layer));
+  }),
 );
 
 it.live.each([

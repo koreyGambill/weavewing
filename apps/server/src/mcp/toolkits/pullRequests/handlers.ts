@@ -444,6 +444,7 @@ const make = Effect.gen(function* () {
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const located = yield* locateAll(input.pullRequests);
+        let shared = false;
         const guides = yield* Effect.forEach(
           located,
           (entry) =>
@@ -474,6 +475,11 @@ const make = Effect.gen(function* () {
                 };
               }
               return yield* reviewGuides.generate(guideReference(entry.project, entry.target)).pipe(
+                Effect.tap((result) =>
+                  Effect.sync(() => {
+                    shared ||= result.readByEveryProfile === true;
+                  }),
+                ),
                 Effect.map((result) => ({
                   ...identity,
                   outcome:
@@ -498,7 +504,10 @@ const make = Effect.gen(function* () {
             }),
           { concurrency: 4 },
         );
-        return { guides };
+        return {
+          guides,
+          ...(shared ? { note: "Agents of every profile can read these guides." } : {}),
+        };
       }),
     ),
     read_pull_request_guide: McpToolAccess.reads((input) =>

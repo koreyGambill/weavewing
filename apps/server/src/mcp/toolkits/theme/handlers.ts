@@ -7,7 +7,7 @@ import * as EnvironmentTheme from "../../../environmentTheme.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { unavailable } from "../../threadAccess.ts";
+import { requireFirstProfile, unavailable } from "../../threadAccess.ts";
 import { ThemeToolkit } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(ThemeToolkit, {
@@ -56,6 +56,7 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
       const set = Effect.gen(function* () {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
+        yield* requireFirstProfile();
         yield* themes.apply(input).pipe(
           Effect.catchTags({
             EnvironmentThemeRefusedError: (error) =>

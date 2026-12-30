@@ -347,6 +347,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         dispatchMode: { type: "start_immediately" },
         createdBy: "agent",
         creationSource: "server",
+        wordsOf: { by: "restart continuation", threadId: input.threadId },
         restartContinuationOfRunId: input.sourceRunId,
       })
       .pipe(

@@ -1,3 +1,4 @@
+import { refuseComputer } from "../../profiles/otherComputers";
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -114,6 +115,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
           return (
+            candidate.onlyIn === undefined &&
             environment?.connection.phase === "connected" &&
             (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
             referencedThreadContexts.every(
@@ -240,7 +242,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       return;
     }
     loadBalancing.refresh(
-      logicalProjectEnvironments.map((environment) => environment.environmentId),
+      logicalProjectEnvironments
+        .filter(({ onlyIn }) => onlyIn === undefined)
+        .map((environment) => environment.environmentId),
     );
     setDraftThreadContext(draftId, {
       environmentSelection: "auto",
@@ -297,6 +301,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     if (envLocked || !draftId || sendInFlightRef.current) return;
     const originalDraft = getDraftSession(draftId);
     if (!originalDraft || originalDraft.promotedTo) return;
+    if (refuseComputer(nextEnvironmentId)) return;
     const target = logicalProjectEnvironments.find(
       (env) => env.environmentId === nextEnvironmentId,
     );

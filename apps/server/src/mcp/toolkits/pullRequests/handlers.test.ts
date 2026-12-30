@@ -665,6 +665,27 @@ describe("listThreadPullRequests", () => {
 });
 
 describe("pull request guide tools", () => {
+  it.effect.each([true, undefined] as const)(
+    "tells who reads the guides only once there is a second profile: %s",
+    (readByEveryProfile) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          generate: () =>
+            Effect.succeed({
+              ...NO_GUIDE,
+              started: true,
+              ...(readByEveryProfile === undefined ? {} : { readByEveryProfile }),
+            }),
+        });
+        const result = yield* harness.call("write_pull_request_guides", {
+          pullRequests: [{ repository: "t3tools/t3code", number: 7 }],
+        });
+        expect(result.note).toBe(
+          readByEveryProfile ? "Agents of every profile can read these guides." : undefined,
+        );
+      }),
+  );
+
   it.effect("reports that a historical guide requires confirmation in the app", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

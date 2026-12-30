@@ -100,6 +100,47 @@ const threeStopGuide: PullRequestReviewGuide = {
   })),
 };
 
+it.each([
+  { shared: false, guide: null },
+  { shared: true, guide: null },
+  { shared: false, guide: threeStopGuide },
+  { shared: true, guide: threeStopGuide },
+])("says who reads a guide only once there is a second profile ($shared)", async (input) => {
+  vi.mocked(useReviewGuideWriter).mockReturnValue({
+    query: { isPending: false, error: null } as never,
+    data: {
+      guide: input.guide,
+      run: null,
+      currentHeadSha: "head",
+      ...(input.shared ? { readByEveryProfile: true as const } : {}),
+    },
+    running: false,
+    canWrite: true,
+    write: async () => {},
+  });
+  await using screen = await render(
+    <PullRequestGuideTab
+      environmentId={EnvironmentId.make("environment")}
+      reference={reference}
+      title="Test pull request"
+      workspaceRoot="/workspace"
+      active
+      canComment={false}
+      rangeComments={false}
+      completionScope={null}
+      onAskAboutLines={null}
+      onAskAboutStop={null}
+      onFinishReview={null}
+      onOpenFile={() => {}}
+    />,
+  );
+  const shown = input.guide === null ? "No review guide yet" : "Prose for the first stop.";
+  await expect.element(screen.getByText(shown)).toBeVisible();
+  const line = screen.getByText(/You and your agents can read them in every profile/);
+  if (input.shared) await expect.element(line).toBeVisible();
+  else expect(line.query()).toBeNull();
+});
+
 function ChatBeside({
   composerKeys,
   maximizedAway,

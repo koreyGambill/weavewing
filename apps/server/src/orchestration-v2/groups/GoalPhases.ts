@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeStoreReads } from "../../profiles/homes.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { readDecisionSources } from "./decisionSources.ts";
@@ -297,7 +298,7 @@ export const layer = Layer.effect(
     const toGroupError = (cause: unknown) =>
       isGroupError(cause) ? cause : new GroupError({ reason: "storage", cause });
 
-    return GoalPhases.of({
+    const store = GoalPhases.of({
       read: Effect.fn("GoalPhases.read")(function* ({ goalId, limit = GOAL_PHASE_PAGE }) {
         const goal = yield* readGoal(sql, goalId);
         const arc = goal && (yield* readGoalArc(sql, goalId));
@@ -345,6 +346,10 @@ export const layer = Layer.effect(
         const questions = yield* readQuestions(new Set(sourceThreads(goal)));
         return { decisions: yield* basesOf(goal.decisions ?? [], questions) };
       }, Effect.mapError(toGroupError)),
+    });
+    const failed = (cause: unknown) => new GroupError({ reason: "storage", cause });
+    return makeStoreReads(sql, failed).declareStore(store, {
+      forServer: ["read", "decisionSources"],
     });
   }),
 );

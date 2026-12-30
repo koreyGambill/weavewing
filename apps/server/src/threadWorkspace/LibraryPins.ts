@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeStoreReads } from "../profiles/homes.ts";
 import * as LibrarySearch from "./LibrarySearch.ts";
 
 const MAX_TITLE_CHARS = 500;
@@ -140,7 +141,8 @@ const make = Effect.gen(function* () {
     Effect.catchTags({ SqlError: (cause) => Effect.fail(storageError(cause)) }),
   );
 
-  return LibraryPins.of({ list, update });
+  const store = LibraryPins.of({ list, update });
+  return makeStoreReads(sql, storageError).declareStore(store, { forServer: ["list", "update"] });
 });
 
 export const layer = Layer.effect(LibraryPins, make).pipe(

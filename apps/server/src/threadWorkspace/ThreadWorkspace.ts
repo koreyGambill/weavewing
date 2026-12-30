@@ -89,9 +89,13 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import { makeReads } from "../profiles/declaredReads.ts";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import type { ProjectionRunOutline } from "../orchestration-v2/ProjectionStore.ts";
+import {
+  ProjectionStoreV2,
+  type ProjectionRunOutline,
+} from "../orchestration-v2/ProjectionStore.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import {
   changeUserTask,
@@ -757,6 +761,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStoreV2;
   const tracker = yield* TicketTracker.TicketTracker;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const targets = yield* Effect.serviceOption(QuestionTargets.QuestionTargets);
@@ -1719,7 +1724,7 @@ const make = Effect.gen(function* () {
       });
     else if (keptFlags !== flags) yield* saveWorkspace(current, { ...current, flags: keptFlags });
   }, lock.withPermit);
-  return ThreadWorkspace.of({
+  const store = ThreadWorkspace.of({
     get,
     updateBrief: Effect.fn("ThreadWorkspace.updateBrief")(function* (input, caller) {
       yield* requireThread(input.threadId);
@@ -3251,6 +3256,19 @@ const make = Effect.gen(function* () {
           : [];
       });
     }, lock.withPermit),
+  });
+  const wall = makeReads({
+    getHome: (threadId) => Effect.mapError(projections.getThreadHome(threadId), storage),
+    hasProfiles: Effect.mapError(projections.hasProfiles, storage),
+    elsewhere: () => Effect.die("Its lists read thread by thread."),
+    notFound: () => new ThreadWorkspaceError({ code: "not_found", message: "Thread unavailable." }),
+  });
+  return wall.declareStore(store, {
+    checksItself: {
+      "reads each thread through the wall first": ["listRead", "asksRead", "userTurnAges"],
+    },
+    forServer: ["timedSnoozeWakes", "waitingThreads"],
+    ofNobody: ["changes", "followQuestionDeliveries"],
   });
 });
 export const layer = Layer.effect(ThreadWorkspace, make);

@@ -530,7 +530,11 @@ const ChannelReadTool = Tool.make("weave_channel_read", {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
-  dependencies: [NotificationService.NotificationService, SecureRandom.SecureRandom],
+  dependencies: [
+    NotificationService.NotificationService,
+    SecureRandom.SecureRandom,
+    McpInvocationContext.McpInvocationContext,
+  ],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.OpenWorld, false);

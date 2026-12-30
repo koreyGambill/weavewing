@@ -1,3 +1,4 @@
+import { learnHome, livesElsewhere } from "../profiles/profiles";
 import type { ThreadStructure } from "@weave/client-runtime/state/models";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
@@ -112,9 +113,14 @@ export async function openRelatedThread(
     }
   }
   const { delegator } = options;
-  const relatives = shell === null && shellOmitsChildren ? await readThreadRelatives(target) : [];
+  await learnHome(target);
   if (!isCurrent()) return;
-  if (!options.beside && !opensBeside(host, target, delegator, relatives)) {
+  // A thread of another profile never opens beside this one: `go` asks whether to switch.
+  const elsewhere = livesElsewhere(target);
+  const relatives =
+    !elsewhere && shell === null && shellOmitsChildren ? await readThreadRelatives(target) : [];
+  if (!isCurrent()) return;
+  if (elsewhere || (!options.beside && !opensBeside(host, target, delegator, relatives))) {
     makeRoomBesideSideArea();
     options.go(resolveThreadOpenRoute(target, shell));
     return;

@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { agentHome, makeStoreReads } from "../profiles/homes.ts";
 import { approvalAction, approvalReason } from "./approvalAction.ts";
 
 const PAGE_ROWS = 50;
@@ -21,8 +22,8 @@ export class ApprovalHistory extends Context.Service<
   {
     /**
      * Approvals that no longer wait, the last ended first, from threads that are not deleted. It
-     * never returns a full command. It checks no caller: an agent's tool drops the threads that
-     * agent may not read.
+     * never returns a full command. An agent gets those of its own profile, and its tool drops the
+     * threads that agent may not read.
      */
     readonly list: (
       input: ApprovalHistoryInput,
@@ -91,6 +92,12 @@ const make = Effect.gen(function* () {
   const list = Effect.fn("ApprovalHistory.list")(
     function* (input: ApprovalHistoryInput) {
       const threads = input.threadId === undefined ? null : yield* family(input.threadId);
+      const caller = yield* agentHome(sql);
+      const readable = (thread: "t" | "lead") =>
+        caller === undefined
+          ? sql`1 = 1`
+          : sql`(NOT EXISTS (SELECT 1 FROM profiles) OR json_extract(${sql.literal(thread)}.payload_json,
+              '$.homeProfileId') IS ${caller.homeProfileId ?? null})`;
       const query = input.query?.trim().toLowerCase() ?? "";
       const kinds = ProviderRequestKind.literals.filter((kind) =>
         APPROVAL_KIND_LABEL[kind].toLowerCase().includes(query),
@@ -114,8 +121,8 @@ const make = Effect.gen(function* () {
         LEFT JOIN orchestration_v2_projection_threads lead
           ON lead.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
           AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-          AND lead.deleted_at IS NULL
-        WHERE r.status <> 'pending' AND ${sql.in("r.kind", ProviderRequestKind.literals)}
+          AND lead.deleted_at IS NULL AND ${readable("lead")}
+        WHERE r.status <> 'pending' AND ${readable("t")} AND ${sql.in("r.kind", ProviderRequestKind.literals)}
           ${threads === null ? sql`` : sql`AND ${sql.in("r.thread_id", threads)}`}
           ${
             query === ""
@@ -187,7 +194,11 @@ const make = Effect.gen(function* () {
     Effect.mapError((cause) => new ApprovalHistoryError({ cause })),
   );
 
-  return ApprovalHistory.of({ list });
+  const failed = (cause: unknown) => new ApprovalHistoryError({ cause });
+  const store = ApprovalHistory.of({ list });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    checksItself: { "leaves out hidden threads": ["list"] },
+  });
 });
 
 export const layer = Layer.effect(ApprovalHistory, make);

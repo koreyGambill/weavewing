@@ -405,7 +405,7 @@ function TimelineList({
       (markAll === null ||
         (await updateFeed(
           environmentId,
-          { type: "channel.mark-read", channelId, postId: markAll },
+          { type: "channel.mark-read", channelId, postId: markAll, everything: true },
           false,
         ))) &&
       (newest === undefined ||

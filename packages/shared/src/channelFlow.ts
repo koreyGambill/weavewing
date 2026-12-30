@@ -1,6 +1,6 @@
 import type { ChannelPost, ChannelReply } from "@weave/contracts";
 
-import { newAnswers } from "./feedPostState.ts";
+import { isPostRead, newAnswers, type ChannelReadState } from "./feedPostState.ts";
 
 /** Further apart than this, messages of one sender each show their own time. */
 const TOGETHER_MS = 60 * 60_000;
@@ -65,13 +65,13 @@ export function continuesFlow(previous: FlowMessage | undefined, message: FlowMe
 export const isOwnMessage = ({ author, origin }: Pick<ChannelReply, "author" | "origin">) =>
   author.kind === "user" && origin !== "outside";
 
-/** Whether the user has yet to read a message, where the channel is read up to `readThrough`. */
+/** Whether the user has yet to read a message of a channel. */
 export function isUnreadMessage(
   { post, reply }: Pick<FlowMessage, "post" | "reply">,
-  readThrough: number,
+  state: ChannelReadState,
 ): boolean {
   if (isOwnMessage(reply ?? post)) return false;
-  return reply ? newAnswers([reply], post.newAnswersFrom).length > 0 : post.id > readThrough;
+  return reply ? newAnswers([reply], post.newAnswersFrom).length > 0 : !isPostRead(post.id, state);
 }
 
 /** Words a search shows only, or hides. */

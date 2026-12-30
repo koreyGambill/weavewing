@@ -38,6 +38,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeStoreReads } from "../profiles/homes.ts";
 import * as ServerConfig from "../config.ts";
 import { readPageText } from "../htmlRender/pageText.ts";
 import { unreachableRunMessageCondition } from "../orchestration-v2/messageSearchIndex.ts";
@@ -964,7 +965,11 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  return LibrarySearch.of({ search, counts, current });
+  const store = LibrarySearch.of({ search, counts, current });
+  const failed = (cause: unknown) => new LibraryError({ reason: "query", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    forServer: ["search", "counts", "current"],
+  });
 });
 
 export const layer = Layer.effect(LibrarySearch, make);

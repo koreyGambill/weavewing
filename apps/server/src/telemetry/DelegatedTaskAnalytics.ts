@@ -14,6 +14,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import { crossProvider, providerDimensions } from "./ProviderDimensions.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 type SubagentEvent = Extract<OrchestrationV2DomainEvent, { readonly type: "subagent.updated" }>;
 
@@ -72,7 +73,8 @@ const make = Effect.gen(function* () {
       // Only after recording: a failed lookup leaves the next final update to report it.
       reported.add(task.id);
     },
-    (effect) => effect.pipe(Effect.ignoreCause),
+    (effect) =>
+      effect.pipe(Effect.ignoreCause, actingFor(theServer("counts helpers, without their words"))),
   );
 
   yield* forkParked(
