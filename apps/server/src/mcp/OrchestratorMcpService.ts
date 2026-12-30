@@ -130,6 +130,7 @@ import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2Pend
 import { latestExecutedRun, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import { truncateAtWord } from "@weave/shared/String";
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@weave/shared/threadPullRequests";
 import { approvalSummary, waitingApprovals } from "@weave/shared/waitingApprovals";
@@ -1128,14 +1129,7 @@ function threadTitle(input: {
 }): string {
   const detail = input.title?.trim() || input.prompt?.trim();
   if (!detail) return placeholderThreadTitle(input.parentTitle, input.index);
-  if (detail.length <= 80) return detail;
-  let end = 77;
-  const previous = detail.charCodeAt(end - 1);
-  const next = detail.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${detail.slice(0, end)}...`;
+  return truncateAtWord(detail, 80);
 }
 
 function threadSettlement(

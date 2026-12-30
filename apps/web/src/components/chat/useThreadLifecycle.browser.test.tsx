@@ -3,6 +3,7 @@ import { Atom } from "effect/reactivity";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { EnvironmentId, NodeId, ProviderDriverKind, ThreadId } from "@weave/contracts";
+import { truncateAtWord } from "@weave/shared/String";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -114,12 +115,13 @@ it.each([
 
 it.each([
   { remote: false, nested: false, explicit: true },
+  { remote: false, nested: false, explicit: true, older: true },
   { remote: true, nested: false, explicit: true },
   { remote: false, nested: false, explicit: false },
   { remote: true, nested: true, explicit: true },
 ])(
   "recovers the full approval title (remote: $remote, nested: $nested, explicit: $explicit)",
-  async ({ remote, nested, explicit }) => {
+  async ({ remote, nested, explicit, older }) => {
     setup();
     const parent = threadInput("parent", "main");
     const childEnvironmentId = remote ? EnvironmentId.make("remote") : environmentId;
@@ -131,7 +133,7 @@ it.each([
       {
         id: childId,
         environmentId: childEnvironmentId,
-        title: fullTitle.slice(0, 69) + "...",
+        title: older ? `${fullTitle.slice(0, 69)}...` : truncateAtWord(fullTitle, 72),
         hasPendingApprovals: true,
         lineage: remote
           ? { parentThreadId: null }
