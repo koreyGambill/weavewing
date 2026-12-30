@@ -160,7 +160,7 @@ describe("a question's chip", () => {
   it("says what the user answered, and shortens the question before the answer", () => {
     expect(label(["a"])).toBe("Q14 · Who may… · Alex");
     expect(label(["b"], "Not on Mondays")).toBe("Q14 · Who may… · Sam, while on call at… · note");
-    expect(label([], "Ask Kim")).toBe("Q14 · Who may… · note only");
+    expect(label([], "Ask Kim")).toBe("Q14 · Who may… · Ask Kim");
     expect(contextRecordChipLabel(undefined)).toBeNull();
   });
 

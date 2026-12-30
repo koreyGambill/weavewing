@@ -527,7 +527,7 @@ describe("thread questions", () => {
     expect(ref).toBe("Q1");
     expect(
       threadQuestionChipLabel(record, composerQuestionAnswer("t1", record, questions), ref),
-    ).toEqual({ text: "Q1 · Prompt Q1 · note only", note: false });
+    ).toEqual({ text: "Q1 · Prompt Q1 · New answer", note: false });
     expect(record.questionId).toBe("Q3");
 
     const discussion = threadQuestionDiscussRecord("t1", latest)!;
@@ -572,10 +572,13 @@ describe("thread questions", () => {
       text: "Q1 · Which checks should block a… · Type check",
       note: false,
     });
-    expect(label(asked(draft([], "Only a note", 3)))).toEqual({
-      text: "Q1 · Which checks should block a… · note only",
+    expect(label(asked(draft([], "Block on\nlint, and leave the rest advisory", 3)))).toEqual({
+      text: "Q1 · Which checks should block a… · Block on lint, and leave…",
       note: false,
     });
+    // An image has no words to show.
+    expect(label(asked(draft([], "[Q1 image 1]", 3)))?.text).toMatch(/ · note only$/u);
+    expect(label(asked(draft([], "Like this: [Q1 image 1]", 3)))?.text).toMatch(/ · Like this:$/u);
     expect(label(asked(draft([], "", 3)))).toEqual({
       text: "Q1 · Which checks should block a… · no answer yet",
       note: false,
@@ -634,7 +637,7 @@ describe("thread questions", () => {
         /^Q2 · Retry policy\? · Lint[,;:]? (· )?Unit tests…$/u,
       );
     expect(threadQuestionChipLabel({ ...record, choice: "" }, { status: "unknown" })).toEqual({
-      text: "Q2 · Retry policy? · note only",
+      text: "Q2 · Retry policy? · why",
       note: false,
     });
     expect(threadQuestionChipLabel({ ...record, choice: "", note: " " }, null)).toEqual({
