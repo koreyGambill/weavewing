@@ -32,13 +32,14 @@ the chats says so.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. On mobile the labels appear at the bottom of its row. On web and desktop, turn
-on **Labels** under Fields to see them there. A new label gets a color that your
+on **Labels** under Fields: Detailed shows them in their colors on a line of their own, with a number for those that
+do not fit, and Compact shows small colored tags beside the title while the list is wide enough. A new label gets a color that your
 other labels do not have, as long as there are enough colors, and keeps it on this device. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
 have given that environment a [color](./appearance.md#environment-colors). Open the thread filter
 and choose a label to see threads with that label. Under
 **Group → More → Label** (**Group by → Label** on mobile), an active thread appears once, under the
-first heading that is one of its labels. Its other labels stay on the row as small colored tags; point
-at the thread's title to read them. Every label is a heading, from A to Z, until you choose some under **Headings**.
+first heading that is one of its labels. Its other labels stay on the row, even with **Labels** off; point
+at the thread's title to read them all. Every label is a heading, from A to Z, until you choose some under **Headings**.
 Drag the chosen ones, or use their arrows, to set the order. Threads with none of them are under
 **Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
 touch and hold a heading in the list. A saved view remembers its headings.
@@ -68,6 +69,13 @@ button and the eye button close them either way.
   you choose whether new threads go to the top or the bottom.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back.
+
+In Detailed, the line under the title starts with the computer, then names the project and the branch. An
+arc's name stands with the labels on the line below.
+
+In the desktop app, a list with threads from this computer and from others marks each with an arrow: a green
+one pointing in for this computer, a gray one pointing out for another. Turn it off with **Computer arrow**
+under **Fields**. **Machine** shows the computer's symbol before it.
 
 A thread with a new reply shows the start of that reply on a second line until you open the thread.
 A thread that needs you shows what it asks there instead, and one that failed says so. While you

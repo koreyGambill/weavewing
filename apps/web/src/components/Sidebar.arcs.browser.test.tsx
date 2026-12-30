@@ -518,6 +518,10 @@ it("keeps a row's mark in reach under the pointer, away from snooze and settle",
   const box = mark.element().getBoundingClientRect();
   expect([box.left, box.top]).toEqual([before.left, before.top]);
   expect(settle.element().getBoundingClientRect().right).toBeLessThanOrEqual(box.left);
+  const title = row.getByText(loose.title, { exact: true }).element().getBoundingClientRect();
+  expect(title.right).toBeLessThanOrEqual(
+    settle.element().parentElement!.getBoundingClientRect().left,
+  );
   const under = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
   expect(mark.element().contains(under)).toBe(true);
   await expect

@@ -711,6 +711,8 @@ function ThreadRenameInput(props: {
 
 // Glyph, a short title, the pull request icon and the time, with their gaps and padding.
 const ROW_MIN_WIDTH = 156;
+/** Takes only the room the project and the symbols leave. A shrinking text would cut the project too. */
+const LEFTOVER_ROOM = "min-w-0 max-w-max grow basis-0";
 /** The widest of the buttons that show over a row's end. */
 const ROW_ACTION_WIDTH = 26;
 
@@ -1464,14 +1466,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     <>
       {compact ? null : computerMark}
       {!compact && showsProject && props.project ? (
-        <span className="flex min-w-0 items-center gap-1">
+        <span className="flex min-w-3.5 items-center gap-1 overflow-hidden">
           <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
           <span className="truncate @max-[11rem]/thread-list:hidden">{projectDisplayName}</span>
         </span>
       ) : null}
       {props.environmentDistinction ? (
         <>
-          <span className="min-w-0 shrink-10 truncate">{props.environmentDistinction}</span>
+          <span className={cn(LEFTOVER_ROOM, "truncate")}>{props.environmentDistinction}</span>
           {/* This line is there anyway, so the title keeps its room. */}
           {props.environmentSilentFor !== null ? (
             <span className="shrink-0">No answer for {props.environmentSilentFor}</span>
@@ -1483,7 +1485,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           {ownBranch ? (
             <span
               className={cn(
-                "flex min-w-0 shrink-100 overflow-hidden",
+                LEFTOVER_ROOM,
+                "flex overflow-hidden",
                 showsProject && "@max-[14rem]/thread-list:hidden",
               )}
             >
