@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   ProjectId,
   ProviderInstanceId,
@@ -196,6 +197,7 @@ const makeLayer = (input: {
           const repository = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository;
           return {
             get: repository.get,
+            hasProfiles: repository.hasProfiles,
             put: (key, guide) =>
               repository
                 .put(key, guide)
@@ -918,6 +920,36 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       );
       const result = yield* Effect.flip(service.generate(reference));
       assert.include(result.message, "in another repository");
+    }),
+  );
+
+  it.effect("says that every profile reads a guide only once there is a second one", () =>
+    Effect.gen(function* () {
+      const repositories = yield* makeRepositories;
+      const sql = yield* SqlClient.SqlClient;
+      const context = yield* Layer.build(
+        makeLayer({
+          ...repositories,
+          stored: yield* Deferred.make<void>(),
+          generate: () => Effect.succeed({ stops: [] }),
+        }),
+      );
+      const service = Context.get(
+        context,
+        PullRequestReviewGuideService.PullRequestReviewGuideService,
+      );
+      assert.notProperty(yield* service.get(reference), "readByEveryProfile");
+      yield* Effect.acquireUseRelease(
+        sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`,
+        () =>
+          Effect.gen(function* () {
+            assert.isTrue((yield* service.get(reference)).readByEveryProfile);
+            assert.isTrue((yield* service.generate(reference)).readByEveryProfile);
+          }),
+        // The tests here share one database.
+        () => sql`DELETE FROM profiles`.pipe(Effect.orDie),
+      );
     }),
   );
 });

@@ -267,6 +267,7 @@ const withService = <A, E>(
       Layer.succeed(RepositoryIdentityResolver, (input.identities ?? {}) as never),
       Layer.succeed(PullRequestReviewGuideRepository, {
         get: () => Effect.succeedNone,
+        hasProfiles: Effect.succeed(false),
       } as never),
       Layer.succeed(GitVcsDriver, (input.git ?? {}) as never),
     );

@@ -37,6 +37,7 @@ export class PullRequestReviewGuideRepository extends Context.Service<
       key: ThreadPullRequestKey,
       guide: PullRequestReviewGuide,
     ) => Effect.Effect<void, PullRequestReviewGuideRepositoryError>;
+    readonly hasProfiles: Effect.Effect<boolean, PullRequestReviewGuideRepositoryError>;
   }
 >()("weave/persistence/PullRequestReviewGuides/PullRequestReviewGuideRepository") {}
 
@@ -109,10 +110,16 @@ const make = Effect.gen(function* () {
         Effect.asVoid,
       );
     }),
+    hasProfiles: sql`SELECT 1 FROM profiles LIMIT 1`.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError((cause) => new PersistenceSqlError({ operation: "hasProfiles", cause })),
+    ),
   });
   const failed = (cause: unknown) => new PersistenceSqlError({ operation: "readHomes", cause });
   return makeStoreReads(sql, failed).declareStore(store, {
     checksItself: { "belongs to a pull request, which all profiles read": ["get", "put"] },
+    ofNobody: ["hasProfiles"],
   });
 });
 
