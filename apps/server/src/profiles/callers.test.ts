@@ -115,7 +115,7 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "profiles/declaredReads.ts": ["reason"],
   "project/ProjectService.ts": [
     "finds the project of a folder, whichever thread uses it",
-    "a deleted project takes the threads of every profile with it",
+    "a project and its threads of every profile change together",
   ],
   "scheduledTasks/AutomationLimits.ts": ["holds the automations of every profile to their limits"],
   "scheduledTasks/ScheduledTaskService.ts": ["starts the automations of every profile"],

@@ -12,6 +12,12 @@ export type DeclaredReads<Shape> = { readonly [Name in keyof Shape]: Declared<Sh
 type Method = (...args: ReadonlyArray<never>) => unknown;
 type Result<Read extends Method> =
   ReturnType<Read> extends Effect.Effect<infer A, unknown, unknown> ? A : never;
+/** A read whose first argument names the thread. Any other would pass the wall unasked. */
+type OfThread<Read extends Method> = Parameters<Read>[0] extends
+  | ThreadId
+  | { readonly threadId: ThreadId }
+  ? Read
+  : never;
 interface Homed {
   readonly homeProfileId?: ProfileId;
 }
@@ -35,13 +41,18 @@ export const makeReads = <E>(wall: {
   type Anything = Effect.Effect<unknown, E>;
   const admits = Effect.fnUntraced(function* (threadId: ThreadId | undefined) {
     const caller = yield* callerHome(wall.getHome, wall.hasProfiles, threadId);
-    if (caller === undefined || threadId === undefined || caller.threadId === threadId) return true;
+    if (caller === undefined) return true;
+    if (threadId === undefined) return yield* Effect.die("A read for an agent names no thread.");
+    if (caller.threadId === threadId) return true;
     const thread = yield* wall.getHome(threadId);
     return thread === null || thread.homeProfileId === caller.homeProfileId;
   });
   return {
     /** Of one thread. Behind the wall it is as unknown as one that does not exist. */
-    ofThread: <Read extends Method>(read: Read, ...absent: ReadonlyArray<Result<Read>>) =>
+    ofThread: <Read extends Method>(
+      read: OfThread<Read> & Read,
+      ...absent: ReadonlyArray<Result<Read>>
+    ) =>
       ((...args) => {
         const threadId = named(args[0]);
         return Effect.flatMap(admits(threadId), (admitted) =>
@@ -66,7 +77,7 @@ export const makeReads = <E>(wall: {
               ),
         )) as Read as Declared<Read>,
     /** `ofThread` for a stream. */
-    ofThreadStream: <Read extends Method>(read: Read) =>
+    ofThreadStream: <Read extends Method>(read: OfThread<Read> & Read) =>
       ((...args) =>
         Stream.unwrap(
           Effect.flatMap(admits(named(args[0])), (admitted) =>

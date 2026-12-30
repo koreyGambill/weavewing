@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { ProfileId, ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 
 import { actingFor, theServer, theUser } from "./callerHome.ts";
 import { type DeclaredReads, makeReads } from "./declaredReads.ts";
@@ -77,6 +78,20 @@ it.effect("reads no home for an agent's own thread, nor while there is one profi
         .pipe(actingFor({ threadId: mine }));
       assert.deepEqual(homesRead, []);
     }
+  }),
+);
+
+it.effect("lets no agent's work through a read that names no thread", () =>
+  Effect.gen(function* () {
+    const { reads } = world();
+    const read = (input: { readonly threadId?: ThreadId }) => Effect.succeed(input.threadId);
+    // @ts-expect-error -- its input may leave the thread out.
+    const nameless = reads.ofThread(read) as typeof read;
+    // @ts-expect-error -- a stream has to name one too.
+    reads.ofThreadStream((title: string) => Stream.succeed(title));
+    const asked = yield* Effect.exit(nameless({}).pipe(actingFor({ threadId: office })));
+    assert.equal(asked._tag, "Failure");
+    assert.isUndefined(yield* nameless({}).pipe(actingFor(theUser)));
   }),
 );
 

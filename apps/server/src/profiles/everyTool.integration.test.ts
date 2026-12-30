@@ -20,6 +20,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -28,7 +30,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 import { McpSchema, McpServer } from "effect/ai";
 
-import { actingFor } from "./callerHome.ts";
+import { actingFor, theUser } from "./callerHome.ts";
 import * as ServerConfig from "../config.ts";
 import * as Decisions from "../decisions/Decisions.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -49,7 +51,15 @@ import * as CommentService from "../comments/CommentService.ts";
 import { DevelopmentEnvironmentCheckouts } from "../developmentEnvironments/DevelopmentEnvironmentCheckouts.ts";
 import { DevelopmentEnvironmentHolds } from "../developmentEnvironments/DevelopmentEnvironmentHolds.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
-import { ProjectService } from "../project/ProjectService.ts";
+import { ProjectEnrichmentService } from "../project/ProjectEnrichmentService.ts";
+import {
+  ProjectService,
+  layer as projectServiceLayer,
+  PROJECT_USED_ELSEWHERE,
+} from "../project/ProjectService.ts";
+import { isCheckpointRestoreIsolated } from "../orchestration-v2/CheckpointRestoreSafety.ts";
+import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { TerminalManager } from "../terminal/Manager.ts";
 import { WorktreeRemovalOwnership } from "../vcs/worktreeRemoval.ts";
 import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
@@ -191,6 +201,12 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
   thread_brief_write: [{ text: "Taken over", expectedRevision: 0 }],
   artifact_write: [{ title: "T", format: "markdown", content: "C", expectedRevision: 0 }],
   artifact_read: [{ id: "A1" }],
+  weave_project_read: [{ projectId }],
+  weave_project_update: [
+    { projectId, archived: true },
+    { projectId, workspaceRoot: "/elsewhere" },
+  ],
+  weave_project_delete: [{ projectId }, { projectId, force: true }],
 };
 
 /** Why a call says nothing about what the tool would have shown. */
@@ -222,16 +238,13 @@ const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
     "preview_recording_stop",
     "preview_snapshot",
     "preview_status",
-    "read_pull_request_guide",
     "terminal_list",
     "weave_environment_link",
     "weave_environment_links",
     "weave_environment_preferences_update",
     "weave_environment_read",
     "weave_preview_list",
-    "weave_project_list",
     "weave_theme_read",
-    "weave_worktree_status",
     "weave_xwing_environment_list",
   ],
   "called without valid arguments": [
@@ -268,9 +281,6 @@ const UNPROVEN: Readonly<Record<string, ReadonlyArray<string>>> = {
     "weave_preview_close",
     "weave_project_clone",
     "weave_project_create",
-    "weave_project_delete",
-    "weave_project_read",
-    "weave_project_update",
     "weave_thread_launch",
     "weave_worktree_handoff",
     "weave_xwing_environment_pull",
@@ -316,6 +326,12 @@ const mcpClient = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
+
+const enrichment = {
+  repositoryIdentity: null,
+  faviconPath: null,
+  repositoryIdentityResolved: true,
+};
 
 const makeLayer = (root: string) => {
   const database = SqlitePersistence.layerFromPath(`${root}/state.sqlite`).pipe(
@@ -397,8 +413,34 @@ const makeLayer = (root: string) => {
           Layer.mock(TerminalManager)({}),
           Layer.mock(DevelopmentEnvironmentHolds)({}),
           Layer.mock(WorkspacePaths)({}),
-          Layer.mock(GitVcsDriver)({}),
+          Layer.mock(GitVcsDriver)({
+            removeWorktree: (_input, beforeRemove) => (beforeRemove ?? Effect.void) as never,
+          }),
           Layer.succeed(WorktreeRemovalOwnership, {} as never),
+        ),
+      ),
+    ),
+    Layer.mock(ManagedProjectFolders)({
+      namedProjectsRoot: "/projects",
+      isScratchProject: () => Effect.succeed(false),
+    }),
+    projectServiceLayer.pipe(
+      Layer.provide(LegacyV1ThreadImporter.layer),
+      Layer.provide(IdAllocator.layer),
+      Layer.provide(threads),
+      Layer.provide(
+        Layer.mergeAll(
+          base,
+          settings,
+          Layer.mock(ProjectEnrichmentService)({
+            getAvailable: () => Effect.succeed(enrichment),
+            peek: () => Effect.succeed(enrichment),
+            readRepositoryIdentity: () => Effect.succeed(null),
+            invalidate: () => Effect.void,
+          }),
+          Layer.mock(WorkspacePaths)({
+            normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
+          }),
         ),
       ),
     ),
@@ -864,6 +906,70 @@ it.live("a comment's next check hands its words to no fork that moved to another
       const [tried] = yield* sql<{ check_state: string }>`SELECT check_state
         FROM orchestration_v2_projection_comments WHERE comment_id = 'C2'`;
       assert.notEqual(tried!.check_state, "queued", "it was the wall, not a missing slot");
+    }).pipe(Effect.provide(makeLayer(root)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("a refusal for the sake of another profile tells only that there is one", () =>
+  Effect.gen(function* () {
+    const root = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "weave-refusals-",
+    });
+    yield* Effect.gen(function* () {
+      yield* seed(root);
+      const { callAs } = yield* toolCaller;
+      const sql = yield* SqlClient.SqlClient;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const projections = yield* ProjectionStoreV2;
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      const { worktreesDir } = yield* ServerConfig.ServerConfig;
+      const refusals: Array<string> = [];
+      for (const [name, args] of [
+        ["weave_project_delete", { projectId, force: true }],
+        ["weave_project_update", { projectId, archived: true }],
+        ["weave_project_update", { projectId, workspaceRoot: "/elsewhere" }],
+      ] as const) {
+        const answer = yield* callAs(caller, name, args);
+        assert.include(answer, PROJECT_USED_ELSEWHERE, name);
+        refusals.push(answer);
+      }
+
+      // The private thread works in this folder, and so does the caller at first.
+      const shared = path.join(worktreesDir, "app", SECRET);
+      const own = path.join(worktreesDir, "app", "own");
+      for (const folder of [shared, own])
+        yield* fileSystem.makeDirectory(folder, { recursive: true });
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.worktreePath', ${shared}, '$.branch', ${SECRET})
+        WHERE thread_id = ${hidden}`;
+      const removal = yield* (yield* DevelopmentEnvironments.DevelopmentEnvironments)
+        .removeUnusedWorktree({ cwd: root, path: shared })
+        .pipe(actingFor({ threadId: caller }), Effect.flip);
+      assert.include(removal.message, "Another thread uses this worktree.");
+      refusals.push(removal.message.replaceAll(shared, ""));
+      const mayRestore = (worktreePath: string) =>
+        isCheckpointRestoreIsolated(
+          { id: caller, worktreePath },
+          { cwd: worktreePath },
+          { fileSystem, path, projections, projects },
+        ).pipe(actingFor({ threadId: caller }));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.worktreePath', ${own})
+        WHERE thread_id IN (${caller}, ${peer})`;
+      assert.isFalse(yield* mayRestore(shared));
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.worktreePath', ${shared})
+        WHERE thread_id = ${peer}`;
+      assert.isTrue(yield* mayRestore(own), "threads of another profile elsewhere are no obstacle");
+      for (const refusal of refusals)
+        for (const told of [SECRET, hidden, peer, "Garden", "personal", "Personal", "profile"])
+          assert.notInclude(refusal, told);
+
+      // The user may still delete it, with the threads of both.
+      const deletion = { commandId: CommandId.make("delete-project"), projectId, force: true };
+      yield* (yield* ProjectService).delete(deletion).pipe(actingFor(theUser));
+      assert.lengthOf((yield* projections.getShellSnapshot().pipe(actingFor(theUser))).threads, 0);
     }).pipe(Effect.provide(makeLayer(root)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

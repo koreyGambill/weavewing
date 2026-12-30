@@ -46,7 +46,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import { ActsFor } from "../profiles/callerHome.ts";
+import { ActsFor, actingFor } from "../profiles/callerHome.ts";
 import { moveCount } from "../profiles/moves.ts";
 import { wakeReason } from "./WakeState.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -3629,12 +3629,16 @@ it.effect("a project whose thread listens to a feed is known by it", () =>
       Effect.gen(function* () {
         const reports = yield* createChannel("reports");
         yield* service.upsert(yield* channelPostTask(reports));
-        const has = (id: string) => service.hasFeedListener(ProjectId.make(id));
-        expect(yield* has("project:test")).toBe(false);
+        const keeps = (id: string) => service.keepsProject(ProjectId.make(id));
+        expect(yield* keeps("project:test")).toBeNull();
         yield* service.upsert(yield* listenerTask(reports));
-        expect(yield* has("project:test")).toBe(true);
-        expect(yield* has("project:moved")).toBe(true);
-        expect(yield* has("project:other")).toBe(false);
+        expect(yield* keeps("project:test")).toBe("listens");
+        expect(yield* keeps("project:moved")).toBe("listens");
+        expect(yield* keeps("project:other")).toBeNull();
+        // An agent of another profile hears only that somebody else uses it.
+        const elsewhere = actingFor({ homeProfileId: ProfileId.make("personal") });
+        expect(yield* keeps("project:moved").pipe(elsewhere)).toBe("used-elsewhere");
+        expect(yield* keeps("project:other").pipe(elsewhere)).toBeNull();
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),

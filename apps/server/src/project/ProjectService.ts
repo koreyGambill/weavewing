@@ -43,7 +43,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { actingFor, theServer } from "../profiles/callerHome.ts";
+import { actingFor, callerHome, theServer } from "../profiles/callerHome.ts";
 
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
@@ -124,6 +124,10 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
     return `Project operation '${this.operation}' failed${this.projectId === undefined ? "" : ` for ${this.projectId}`}.`;
   }
 }
+
+/** All an agent learns of a project that another profile uses too. */
+export const PROJECT_USED_ELSEWHERE =
+  "This project is used elsewhere too, so only the user can delete, archive or move it.";
 
 export type ProjectServiceError =
   | ProjectNotFoundError
@@ -438,6 +442,31 @@ export const make = Effect.gen(function* () {
     return Option.isNone(row) ? Option.none() : Option.some(yield* hydrate(row.value));
   });
 
+  /** Refuses an agent once a thread of another profile is in the project. */
+  const readThreadsToChange = Effect.fn("ProjectService.readThreadsToChange")(
+    function* (projectId: ProjectId) {
+      const snapshot = yield* threadProjections
+        .getShellSnapshot({ projectId })
+        .pipe(actingFor(theServer("a project and its threads of every profile change together")));
+      const threads = [...snapshot.threads, ...snapshot.archivedThreads];
+      const { getThreadHome, hasProfiles } = threadProjections;
+      const caller = yield* callerHome(getThreadHome, hasProfiles);
+      if (
+        caller !== undefined &&
+        (yield* hasProfiles) &&
+        threads.some(({ homeProfileId }) => homeProfileId !== caller.homeProfileId)
+      )
+        return yield* new ProjectInvalidError({ projectId, detail: PROJECT_USED_ELSEWHERE });
+      return threads;
+    },
+    (effect, projectId) =>
+      Effect.mapError(effect, (cause) =>
+        cause._tag === "ProjectInvalidError"
+          ? cause
+          : new ProjectOperationError({ operation: "list-threads", projectId, cause }),
+      ),
+  );
+
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
       const workspaceRoot = yield* normalizeWorkspaceRoot({
@@ -484,6 +513,8 @@ export const make = Effect.gen(function* () {
       if (workspaceRoot !== previousRoot) {
         yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
       }
+      if (workspaceRoot !== previousRoot || input.archived === true)
+        yield* readThreadsToChange(input.projectId);
       yield* commit({
         type: "project.meta.update",
         commandId: input.commandId,
@@ -572,14 +603,8 @@ export const make = Effect.gen(function* () {
     input: ProjectDeleteInput,
   ) {
     const { projectId } = input;
-    const snapshot = yield* threadProjections.getShellSnapshot({ projectId }).pipe(
-      Effect.mapError(
-        (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
-      ),
-      actingFor(theServer("a deleted project takes the threads of every profile with it")),
-    );
     // Newest first: a source deleted while its fork lives keeps the pages that fork shows.
-    const projectThreads = [...snapshot.threads, ...snapshot.archivedThreads].sort(
+    const projectThreads = (yield* readThreadsToChange(projectId)).sort(
       (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
     );
     if (projectThreads.length > 0 && input.force !== true) {

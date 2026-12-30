@@ -418,8 +418,10 @@ export class ScheduledTaskService extends Context.Service<
       input: ScheduledTaskDeleteInput,
       options?: { readonly byAgent?: boolean },
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
-    /** Whether a thread in this project listens to a feed. */
-    readonly hasFeedListener: (projectId: ProjectId) => Effect.Effect<boolean, ScheduledTaskError>;
+    /** What keeps an agent from deleting a project: an automation of another profile, or a listener. */
+    readonly keepsProject: (
+      projectId: ProjectId,
+    ) => Effect.Effect<"used-elsewhere" | "listens" | null, ScheduledTaskError>;
     /** Deletes only tasks that still target this thread, including their webhook deliveries. */
     readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>;
     /**
@@ -3656,17 +3658,22 @@ export const layer = Layer.effect(
       };
     });
 
-    const hasFeedListener: ScheduledTaskService["Service"]["hasFeedListener"] = Effect.fn(
-      "ScheduledTaskService.hasFeedListener",
-    )(function* (projectId) {
-      const rows = yield* sql`SELECT 1 FROM scheduled_tasks s
-        LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
-        WHERE json_extract(s.schedule_json, '$.listen') IS NOT NULL
-          AND ${projectId} IN (s.project_id, t.project_id) LIMIT 1`.pipe(
-        Effect.mapError((cause) => taskError("Could not read the feeds' listeners.", { cause })),
-      );
-      return rows.length > 0;
-    });
+    const keepsProject: ScheduledTaskService["Service"]["keepsProject"] = Effect.fn(
+      "ScheduledTaskService.keepsProject",
+    )(
+      function* (projectId) {
+        const caller = yield* agentHome(sql);
+        const rows = yield* sql<
+          Pick<ScheduledTaskRow, "home_profile_id"> & { readonly listens: number }
+        >`SELECT s.home_profile_id, json_extract(s.schedule_json, '$.listen') IS NOT NULL AS listens
+          FROM scheduled_tasks s
+          LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+          WHERE ${projectId} IN (s.project_id, t.project_id)`;
+        if (rows.some((row) => !reaches(caller, row))) return "used-elsewhere";
+        return rows.some(({ listens }) => listens === 1) ? "listens" : null;
+      },
+      Effect.mapError((cause) => taskError("Could not read the project's automations.", { cause })),
+    );
 
     const deleteForThread = Effect.fn("ScheduledTaskService.deleteForThread")(function* (
       threadId: ThreadId,
@@ -4584,7 +4591,7 @@ export const layer = Layer.effect(
       setThreadEnabled,
       delete: deleteTask,
       deleteForThread,
-      hasFeedListener,
+      keepsProject,
       runNow,
       rotateWebhookToken,
       listRuns,

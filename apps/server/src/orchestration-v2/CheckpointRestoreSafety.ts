@@ -45,9 +45,7 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
       const worktreeCwd = yield* resolve(worktreePath);
       shared = cwd !== worktreeCwd;
       if (!shared) {
-        const shell = yield* projections
-          .getShellSnapshot()
-          .pipe(actingFor(theServer("files are restored only while no other thread shares them")));
+        const shell = yield* projections.getShellSnapshot();
         const checkedPaths = new Set<string>();
         for (const otherThread of [...shell.threads, ...shell.archivedThreads]) {
           if (otherThread.id === thread.id || otherThread.deletedAt !== null) continue;
@@ -106,4 +104,5 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
     }
     return !shared;
   },
+  actingFor(theServer("files are restored only while no other thread shares them")),
 );
