@@ -115,12 +115,25 @@ export type ChannelMessageProps = {
   openChannel: (key: string) => void;
 };
 
+/** How far the buttons stand out above a message in a narrow panel. */
+const TOOLS_ABOVE_PX = 36;
+
 // Takes channel fields rather than the entry, which each channel list update replaces.
 export const ChannelMessage = memo(function ChannelMessage(props: ChannelMessageProps) {
   const { environmentId, post, reply, continued, unread, canWrite, utc } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   // The buttons cost more to draw than the message, so they wait until someone reaches for it.
   const [reached, setReached] = useState(false);
+  // At the top edge of the list there is no room for them above the message.
+  const [atTop, setAtTop] = useState(false);
+  const reach = (row: HTMLElement) => {
+    setReached(true);
+    const list = row.closest("[data-feed-scroller]");
+    setAtTop(
+      list !== null &&
+        row.getBoundingClientRect().top - list.getBoundingClientRect().top < TOOLS_ABOVE_PX,
+    );
+  };
   const feedThread = useContext(FeedThreadContext);
   // A post reaches pull requests only through its own environment's access.
   const links = useFeedLink(feedThread?.environmentId === environmentId ? feedThread : null);
@@ -134,8 +147,8 @@ export const ChannelMessage = memo(function ChannelMessage(props: ChannelMessage
       aria-label={reply ? `Answer to ${post.title}` : post.title}
       // Lets a tap or the arrow keys bring the buttons up without a pointer.
       tabIndex={props.quiet ? undefined : 0}
-      onPointerEnter={() => setReached(true)}
-      onFocus={() => setReached(true)}
+      onPointerEnter={(event) => reach(event.currentTarget)}
+      onFocus={(event) => reach(event.currentTarget)}
       className={cn(
         "group/message relative grid min-w-0 grid-cols-[2.125rem_minmax(0,1fr)] gap-x-2.5 pe-3 ps-4 outline-none hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         continued ? "py-0.5" : "pt-1.5 pb-0.5",
@@ -191,11 +204,14 @@ export const ChannelMessage = memo(function ChannelMessage(props: ChannelMessage
         <div
           data-thread-find-ignore
           className={cn(
-            "absolute end-3 -top-3.5 z-10 flex rounded-lg border bg-popover p-0.5 shadow-md transition-opacity duration-100",
+            "absolute end-3 z-10 flex rounded-lg border bg-popover p-0.5 shadow-md transition-opacity duration-100",
             "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100",
             "has-focus-visible:pointer-events-auto has-focus-visible:opacity-100 group-focus-visible/message:pointer-events-auto group-focus-visible/message:opacity-100",
             "pointer-coarse:group-focus-within/message:pointer-events-auto pointer-coarse:group-focus-within/message:opacity-100",
             menuOpen && "pointer-events-auto opacity-100",
+            // In a narrow panel the name and the time reach under them.
+            atTop ? "top-7" : "bottom-[calc(100%-0.25rem)]",
+            "@min-[420px]/side-tool:-top-3.5 @min-[420px]/side-tool:bottom-auto",
           )}
         >
           <MessageTools {...props} onMenu={setMenuOpen} onOpenLink={links.follow} />
@@ -562,6 +578,9 @@ function ToolButton({
   );
 }
 
+/** Left to the menu in a narrow panel, which has them at every width. */
+const WIDE_ONLY = "hidden @min-[420px]/side-tool:contents";
+
 function MessageTools({
   environmentId,
   post,
@@ -634,22 +653,27 @@ function MessageTools({
     post.goalCheck?.threadId ??
     null;
   const link = reply ? null : parseFeedDestination(post.link);
+  const canAnswer = canWrite && !post.alert;
+  const canSetReading =
+    single && reply === null
+      ? !isOwnMessage(post) && !isChannelPostSnoozed(post, now)
+      : unread && (reply !== null || !post.alert);
+  const reading =
+    !canWrite || !canSetReading
+      ? null
+      : !single || reply !== null
+        ? { label: "Mark as read up to here", Icon: CheckIcon, act: markRead }
+        : unread
+          ? { label: "Mark as read", Icon: MailOpenIcon, act: () => markSeen(true) }
+          : { label: "Mark as unread", Icon: MailIcon, act: () => markSeen(false) };
   return (
     <>
-      {single && reply === null ? (
-        !canWrite || isOwnMessage(post) || isChannelPostSnoozed(post, now) ? null : unread ? (
-          <ToolButton label="Mark as read" onClick={() => markSeen(true)}>
-            <MailOpenIcon aria-hidden />
+      {reading ? (
+        <span className={WIDE_ONLY}>
+          <ToolButton label={reading.label} onClick={reading.act}>
+            <reading.Icon aria-hidden />
           </ToolButton>
-        ) : (
-          <ToolButton label="Mark as unread" onClick={() => markSeen(false)}>
-            <MailIcon aria-hidden />
-          </ToolButton>
-        )
-      ) : unread && canWrite && (reply !== null || !post.alert) ? (
-        <ToolButton label="Mark as read up to here" onClick={markRead}>
-          <CheckIcon aria-hidden />
-        </ToolButton>
+        </span>
       ) : null}
       {changeable ? (
         <ToolButton
@@ -677,10 +701,12 @@ function MessageTools({
           <FlagIcon aria-hidden />
         </ToolButton>
       )}
-      {canWrite && !post.alert ? (
-        <ToolButton label="Answer" onClick={() => answer(channelKey, post)}>
-          <ReplyIcon aria-hidden />
-        </ToolButton>
+      {canAnswer ? (
+        <span className={WIDE_ONLY}>
+          <ToolButton label="Answer" onClick={() => answer(channelKey, post)}>
+            <ReplyIcon aria-hidden />
+          </ToolButton>
+        </span>
       ) : null}
       <Menu
         onOpenChange={(open) => {
@@ -701,6 +727,8 @@ function MessageTools({
           <EllipsisIcon aria-hidden />
         </MenuTrigger>
         <MenuPopup align="end">
+          {reading ? <MenuItem onClick={reading.act}>{reading.label}</MenuItem> : null}
+          {canAnswer ? <MenuItem onClick={() => answer(channelKey, post)}>Answer</MenuItem> : null}
           {thread ? (
             <MenuItem
               onClick={() => openThread(scopeThreadRef(environmentId, ThreadId.make(thread)))}

@@ -690,3 +690,45 @@ it("says nothing at the newest message while all that is new is on screen", asyn
   await using opened = await open(single({ newPostCount: 2 }), [post(1), post(2), post(3)]);
   expect(opened.screen.getByRole("group", { name: "Unread messages above" }).query()).toBeNull();
 });
+
+it("leaves the name and the time free in a narrow panel, with the other actions in the menu", async () => {
+  using _time = visits();
+  await using opened = await open(
+    single(),
+    [1, 2, 3, 4].map((id) => post(id, { author: { kind: "system", id: `A longer name ${id}` } })),
+  );
+  const { screen } = opened;
+  const panel = screen.getByRole("region", { name: "Channels", exact: true }).element();
+  const catchUp = screen.getByRole("button", { name: "Catch up" }).element();
+  const filters = screen.getByRole("group", { name: "Messages to show" }).element();
+  const inOneLine = () => filters.getBoundingClientRect().height < 40;
+  panel.parentElement!.style.width = "300px";
+  await vi.waitFor(() => expect(panel.getBoundingClientRect().width).toBe(300));
+  expect(catchUp.textContent).toBe("Catch up");
+  expect(inOneLine()).toBe(true);
+  for (const id of [1, 3]) {
+    const row = screen.getByRole("article", { name: `Report ${id}`, exact: true });
+    await row.hover();
+    const more = row.getByRole("button", { name: "More" });
+    await expect.element(more).toBeVisible();
+    await expect.element(row.getByRole("button", { name: "To do" })).toBeVisible();
+    await expect.element(row.getByRole("button", { name: "Answer" })).not.toBeInTheDocument();
+    const bar = more.element().closest("[data-thread-find-ignore]")!.getBoundingClientRect();
+    const list = document.querySelector("[data-feed-scroller]")!.getBoundingClientRect();
+    expect(bar.top).toBeGreaterThanOrEqual(list.top);
+    for (const part of row.element().querySelectorAll("[class*=items-baseline] > *")) {
+      const { left, right, top, bottom } = part.getBoundingClientRect();
+      const apart =
+        right <= bar.left || left >= bar.right || bottom <= bar.top + 1 || top >= bar.bottom - 1;
+      expect(
+        apart || right - left < 2,
+        `${part.textContent} ends at ${bottom} and begins at ${top}, the buttons at ${bar.top} to ${bar.bottom}`,
+      ).toBe(true);
+    }
+  }
+  const row = screen.getByRole("article", { name: "Report 3", exact: true });
+  await row.getByRole("button", { name: "More" }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Answer" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Mark as read" }).click();
+  expect(fixture.dispatched).toEqual([byHand(3, true)]);
+});

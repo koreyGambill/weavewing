@@ -421,7 +421,8 @@ others. Only the app shows what you read, saved or took as a to-do: no agent see
 Type in the search field to find messages. **Show only these** and **Hide these** keep a word, and
 you can add more. Enter keeps the word too, and a **-** before it hides what it finds.
 
-**Catch up** goes through the channels with news, one card each. Swipe right or press → to mark a
+**Catch up** goes through the channels with news, one card each. In a narrow panel its button shows only a symbol,
+and some of a message's buttons are in its **…** menu. Swipe right or press → to mark a
 channel as read, also the messages the card has no room for, and swipe left or press ← to keep it
 unread. **Undo** or Z takes a step back, and
 nothing is saved before you go **Back**.

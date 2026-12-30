@@ -41,6 +41,7 @@ import {
   ArrowUpIcon,
   ChevronDownIcon,
   EllipsisIcon,
+  LayersIcon,
   SettingsIcon,
   XIcon,
 } from "lucide-react";
@@ -441,13 +442,17 @@ function ChannelsPage({
                 ref={catchUpButton}
                 size="xs"
                 variant="outline"
+                aria-label="Catch up"
+                title="Catch up"
                 onFocus={() => setOnCatchUp(true)}
                 onBlur={() => setOnCatchUp(false)}
                 onClick={() => {
                   if (news) setCatchingUp(true);
                 }}
               >
-                Catch up
+                {/* In a narrow panel the word would need a line of its own. */}
+                <LayersIcon aria-hidden className="@min-[360px]/side-tool:hidden" />
+                <span className="hidden @min-[360px]/side-tool:inline">Catch up</span>
               </Button>
             </div>
           ) : null}
