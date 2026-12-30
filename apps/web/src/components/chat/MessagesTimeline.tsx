@@ -217,7 +217,10 @@ import {
   McpAppTimelineRow,
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
-import { startTimelinePositionRestore } from "./useTimelinePositionRestore";
+import {
+  ensureTimelineOpensAtEnd,
+  startTimelinePositionRestore,
+} from "./useTimelinePositionRestore";
 import { useRememberedRowHistory } from "./useRememberedRowHistory";
 import {
   attachTimelineViewport,
@@ -1586,6 +1589,26 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onSizeChanged: handleAnchorSizeChanged,
       }
     : undefined;
+  const followsEndNow = useStableCallback(
+    () =>
+      liveFollowEnabled && !restoringThreadPosition && !citationPositioning && !anchoredEndSpace,
+  );
+  const hasRows = rows.length > 0;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- checks with timers that LegendList's opening scroll reached the thread's end
+  useEffect(() => {
+    const list = listRef.current;
+    const viewport = viewportRef.current;
+    if (inFlow || !hasRows || !list || !viewport) return;
+    return ensureTimelineOpensAtEnd(list, viewport, followsEndNow);
+  }, [
+    followsEndNow,
+    hasRows,
+    inFlow,
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each thread the list shows opens anew.
+    listIdentityKey,
+    listRef,
+    viewportRef,
+  ]);
   const maintainVisibleContentPosition = {
     data: true,
     size: true,

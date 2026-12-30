@@ -2,8 +2,9 @@ import { artifactHtmlDocument } from "@weave/contracts";
 import DOMPurify from "dompurify";
 import { MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { useTheme } from "~/hooks/useTheme";
+import { use, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type TileAppearance, TileAppearanceContext } from "~/hooks/tileAppearance";
+import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { observeResize } from "~/lib/observeResize";
 import { type PageSelection, watchPageSelection } from "./pageQuote";
 
@@ -105,12 +106,19 @@ export function sanitizeDocumentHtml(source: string, markup = false): string {
   return container.innerHTML;
 }
 
-function documentColors() {
+function windowColors() {
   const style = getComputedStyle(document.documentElement);
   return ["background", "foreground", "card", "border"].map((token) =>
     style.getPropertyValue(`--${token}`),
   );
 }
+
+const tileColors = ({ canvas, text, surface, border }: TileAppearance["colors"]) => [
+  canvas,
+  text,
+  surface,
+  border,
+];
 
 export default function DocumentPages(props: {
   readonly html: string;
@@ -126,12 +134,15 @@ export default function DocumentPages(props: {
     props.onSelection?.(frame, selection),
   );
   const { theme, resolvedTheme, themeHalves } = useTheme();
-  const [colors, setColors] = useState(documentColors);
+  const appearance = useRenderedAppearance();
+  const tile = use(TileAppearanceContext);
+  const [colorsOfWindow, setColorsOfWindow] = useState(windowColors);
+  const colors = tile ? tileColors(tile.colors) : colorsOfWindow;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Read the host DOM's applied theme tokens so the sandboxed document receives the current palette.
   useEffect(() => {
     // The iframe cannot inherit the host palette across its sandbox boundary.
     // oxlint-disable-next-line react/set-state-in-effect -- Read tokens after useTheme applies the selected palette.
-    setColors(documentColors());
+    setColorsOfWindow(windowColors());
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Theme values invalidate the palette read from the host DOM.
   }, [theme, resolvedTheme, themeHalves]);
   const [zoom, setZoom] = useState(1);
@@ -143,7 +154,7 @@ export default function DocumentPages(props: {
   const measureOutput = props.output === true && !props.markup;
   const html = sanitizeDocumentHtml(props.html, props.markup);
   const documentCss = `html{background:${colors[0]}}body{color:${colors[1]};font:${15 * zoom}px/1.65 system-ui,sans-serif;box-sizing:border-box;margin:${props.output ? "0" : "20px auto"};padding:${props.output ? "16px" : "32px"};width:${props.output ? "100%" : "calc(100% - 40px)"};max-width:${860 * zoom}px;min-height:${props.output ? "0" : "calc(100vh - 40px)"};display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre,span[data-odf-whitespace],p[data-rtf-whitespace]{white-space:pre-wrap}[data-odf-normal-weight]{font-weight:400}[data-odf-normal-style]{font-style:normal}*{scrollbar-width:thin}${props.output ? "" : "@media(max-width:420px){body{padding:20px;width:calc(100% - 24px);margin:12px auto}}"}`;
-  const srcDoc = artifactHtmlDocument(html, resolvedTheme, {
+  const srcDoc = artifactHtmlDocument(html, appearance, {
     stylesheet: props.markup ? "body{display:flow-root}" : documentCss,
     allowEmbeddedFonts: props.markup === true,
   });

@@ -187,6 +187,8 @@ import { WorkspaceContentVisible, WorkspaceTitlebarHost } from "./WorkspaceTitle
 /** A thread view starts its requests once the selection has rested this long. */
 export const SIDE_AREA_SETTLE_MS = 250;
 const DOCKED_TOOL_CLEARANCE = "--docked-tool-clearance";
+/** With less than this left of it, a message box stays as wide as it is, under the panel. */
+const COMPOSER_MIN_WIDTH = 240;
 /** The strip's width with icons only, and with each view's name beside its icon. */
 const STRIP_WIDTH_PX = 34;
 const EXPANDED_STRIP_WIDTH_PX = 176;
@@ -699,10 +701,12 @@ function SideArea({
       // Half a pixel, because a zoomed window gives fractions.
       const top = (parent?.top ?? 0) + panel.offsetTop + 0.5;
       onBelowTitlebar(controls !== null && controls.getBoundingClientRect().bottom <= top);
-      const measurements = targets.map((target) => ({
-        target,
-        clearance: `${Math.max(0, target.getBoundingClientRect().right - edge)}px`,
-      }));
+      const measurements = targets.map((target) => {
+        const { left, right } = target.getBoundingClientRect();
+        const isTooNarrow =
+          target.dataset.chatComposerOverlay === "true" && edge - left < COMPOSER_MIN_WIDTH;
+        return { target, clearance: `${isTooNarrow ? 0 : Math.max(0, right - edge)}px` };
+      });
       for (const { target, clearance } of measurements) {
         if (target.style.getPropertyValue(DOCKED_TOOL_CLEARANCE) !== clearance) {
           target.style.setProperty(DOCKED_TOOL_CLEARANCE, clearance);
