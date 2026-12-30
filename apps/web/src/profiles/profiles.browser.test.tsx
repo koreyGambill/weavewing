@@ -451,38 +451,43 @@ it("makes arcs only on this computer in every profile but the first", async () =
   expect(canUseComputer(ENVIRONMENT_ID)).toBe(true);
 });
 
-it("puts what the user starts into the open profile, and switches from the palette", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { listed, created, row } = await mount(stack);
-  const choose = async (option: string) => {
-    await act(() => openCommandPalette());
-    const palette = page.getByTestId("command-palette");
-    await palette.getByRole("combobox").fill(option);
-    // Its name ends with its shortcut.
-    await palette
-      .getByRole("option", { name: new RegExp(`^${option}`) })
-      .first()
-      .click();
-  };
-  const createArc = async (name: string) => {
-    await choose("New arc");
-    await page.getByRole("textbox", { name: "Arc name" }).fill(name);
-    await page.getByRole("button", { name: "Create", exact: true }).click();
-    await expect.element(page.getByRole("textbox", { name: "Arc name" })).not.toBeInTheDocument();
-    return created.mock.lastCall![0][0];
-  };
+async function chooseInPalette(option: string) {
+  await act(() => openCommandPalette());
+  const palette = page.getByTestId("command-palette");
+  await palette.getByRole("combobox").fill(option);
+  // Its name ends with its shortcut.
+  await palette
+    .getByRole("option", { name: new RegExp(`^${option}`) })
+    .first()
+    .click();
+}
+
+it.each([
   // The first profile is never named, so an older server understands it too.
-  expect(await createArc("Checkout")).not.toHaveProperty("homeProfileId");
-  expect(homeForNew(ENVIRONMENT_ID)).toEqual({});
-  await choose("Switch to Personal");
-  await expect.poll(listed).toEqual(IN_PERSONAL);
-  expect(await createArc("Cookbook")).toMatchObject({ name: "Cookbook", homeProfileId: personal });
-  expect(homeForNew(ENVIRONMENT_ID)).toEqual({ homeProfileId: personal });
+  { open: PROFILES[0]!, thread: "checkout", home: {} },
+  { open: PROFILES[1]!, thread: "trip", home: { homeProfileId: personal } },
+])("puts a new arc into the open profile: $open.name", async ({ open, thread, home }) => {
+  await using stack = new AsyncDisposableStack();
+  const { created } = await mount(stack, { open, path: `/${ENVIRONMENT_ID}/${thread}` });
+  await chooseInPalette("New arc");
+  await page.getByRole("textbox", { name: "Arc name" }).fill("Cookbook");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => created.mock.calls.length).toBe(1);
+  const { name, homeProfileId } = created.mock.lastCall![0][0];
+  expect({ name, homeProfileId }).toEqual({ name: "Cookbook", homeProfileId: undefined, ...home });
+  expect(homeForNew(ENVIRONMENT_ID)).toEqual(home);
   // A draft of Work is Work's, also when it is sent while Personal is open.
   expect(homeOn(ENVIRONMENT_ID, undefined)).toEqual({});
   // Another computer knows none of this one's profiles.
   expect(homeForNew(EnvironmentId.make("other-computer"))).toEqual({});
-  await choose("Switch to the next profile");
+});
+
+it("switches from the palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, row } = await mount(stack);
+  await chooseInPalette("Switch to Personal");
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  await chooseInPalette("Switch to the next profile");
   await expect
     .element(row.getByRole("button", { name: "Work" }))
     .toHaveAttribute("aria-pressed", "true");
