@@ -58,13 +58,14 @@ export const sidebarFilterMode = (
 ): SidebarFilterMode | null =>
   hide[kind].includes(id) ? "hide" : only[kind].includes(id) ? "only" : null;
 
-/** Turns a value on in a mode, or off where it is in that mode already. */
+/** Turns a value on in a mode, or off where it is in that mode already. Arcs are never left out. */
 export function toggleFilterChoice(
   choices: SidebarFilterChoices,
   kind: SidebarFilterKindId,
   id: string,
-  mode: SidebarFilterMode,
+  asked: SidebarFilterMode,
 ): SidebarFilterChoices {
+  const mode = kind === "arc" ? "only" : asked;
   const isOn = sidebarFilterMode(choices, kind, id) === mode;
   const values = (each: SidebarFilterMode) => {
     const others = choices[each][kind].filter((candidate) => candidate !== id);

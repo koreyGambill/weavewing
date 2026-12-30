@@ -37,6 +37,10 @@ describe("toggleFilterChoice", () => {
   });
 });
 
+it("shows an arc alone where it is asked to leave it out", () => {
+  expect(toggleFilterChoice(nothing, "arc", "spring", "hide").only.arc).toEqual(["spring"]);
+});
+
 it("adds up what is shown alone, and lets what is left out win", () => {
   expect(passesFilter([], [], ["shop"])).toBe(true);
   expect(passesFilter(["shop", "team"], [], ["team"])).toBe(true);

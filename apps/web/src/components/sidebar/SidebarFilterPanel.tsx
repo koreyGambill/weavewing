@@ -217,9 +217,7 @@ function KindRow({
           description={description}
           shown={modeOf(id) === "only"}
           leftOut={modeOf(id) === "hide"}
-          onChange={(_, event) =>
-            use.onToggle(kind.id, id, kind.id === "arc" ? "only" : pressedFilterMode(event))
-          }
+          onChange={(_, event) => use.onToggle(kind.id, id, pressedFilterMode(event))}
         />
       ))}
       {/* It stays when its last hidden value is chosen, as it has the focus. */}

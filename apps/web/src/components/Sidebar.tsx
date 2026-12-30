@@ -83,7 +83,15 @@ import {
   type OlderSettledScope,
 } from "@weave/client-runtime/state/threads";
 
-import { ChevronDownIcon, PlusIcon, RotateCwIcon, SettingsIcon, TargetIcon } from "lucide-react";
+import {
+  ArrowDownLeftIcon,
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  PlusIcon,
+  RotateCwIcon,
+  SettingsIcon,
+  TargetIcon,
+} from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -467,19 +475,17 @@ const HIDDEN_FILTER_KEY = "weave:sidebar:hidden-filter";
 const INITIATIVE_FILTER_KEY = "weave:sidebar:initiative-filter";
 const SidebarProviderFilter = Schema.Array(Schema.String);
 const LOCALITY_VALUES = [
-  { id: THIS_COMPUTER, label: "This computer", onThisComputer: true },
-  { id: OTHER_COMPUTERS, label: "Other computers", onThisComputer: false },
-].map(({ id, label, onThisComputer }) => ({
-  id,
-  label,
-  section: "Where it runs",
-  icon: (
-    <SidebarComputerLocalityIcon
-      onThisComputer={onThisComputer}
-      label={sidebarComputerLocalityLabel(onThisComputer)}
-    />
-  ),
-}));
+  {
+    id: THIS_COMPUTER,
+    label: "This computer",
+    icon: <ArrowDownLeftIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />,
+  },
+  {
+    id: OTHER_COMPUTERS,
+    label: "Other computers",
+    icon: <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0 text-warning-foreground" />,
+  },
+].map((value) => ({ ...value, section: "Where it runs" }));
 const AUTOMATION_THREAD_FILTER_KEY = "weave:sidebar:automation-threads";
 const REMOTE_SUBAGENT_FILTER_KEY = "weave:sidebar:remote-subagents";
 const EMPTY_DELEGATED_UNDER_PARENT: ReadonlySet<string> = new Set();
