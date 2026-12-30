@@ -159,36 +159,40 @@ export function readThreadFindView(
   const edge = anchorTop + anchor.offset;
   const top = edge + cover.top;
   const bottom = Math.max(top, edge + state.scrollLength - cover.bottom);
+  /** Null for a row that was never drawn, and so is not on screen: the list has no height for it. */
+  const boundsOf = (row: number) => {
+    const start: number | undefined = state.positionAtIndex(row);
+    const size: number | undefined = state.sizeAtIndex(row);
+    return start === undefined || size === undefined ? null : { start, size, end: start + size };
+  };
   // A row cut off at the bottom is the first of those below the screen, for what it has there.
   let endRow = Math.max(0, state.indexByKey(anchor.key) ?? 0);
-  while (
-    endRow < rows.length &&
-    state.positionAtIndex(endRow) + state.sizeAtIndex(endRow) <= bottom + 1
-  )
-    endRow += 1;
+  while (endRow < rows.length && (boundsOf(endRow)?.end ?? Infinity) <= bottom + 1) endRow += 1;
   const { standsAt, shownAt } = rowsOfEntries(feed, rows);
   const sharesOf = sharesIn(feed, query);
-  const sideOf: ThreadFindView["sideOf"] = ({ entryId, occurrence }) => {
+  /** Where a match stands in a row on screen; null for one that is elsewhere. */
+  const placeOf = ({ entryId, occurrence }: ThreadFindSpot) => {
     const row = shownAt.get(entryId);
-    if (row === undefined) return (standsAt.get(entryId) ?? -1) >= endRow ? "below" : "above";
-    const start = state.positionAtIndex(row);
-    const size = state.sizeAtIndex(row);
-    if (start + size <= top) return "above";
-    if (start >= bottom) return "below";
-    if (start >= top - 1 && start + size <= bottom + 1) return "here";
-    const at = start + size * shareAt(sharesOf(entryId), occurrence);
-    const doubt = doubtIn(size);
-    return at < top - doubt ? "above" : at > bottom + doubt ? "below" : "here";
+    const bounds = row === undefined ? null : boundsOf(row);
+    if (bounds === null || bounds.end <= top || bounds.start >= bottom) return null;
+    return {
+      whole: bounds.start >= top - 1 && bounds.end <= bottom + 1,
+      at: bounds.start + bounds.size * shareAt(sharesOf(entryId), occurrence),
+      doubt: doubtIn(bounds.size),
+    };
   };
-  const shows: ThreadFindView["shows"] = ({ entryId, occurrence }) => {
-    const row = shownAt.get(entryId);
-    if (row === undefined) return false;
-    const start = state.positionAtIndex(row);
-    const size = state.sizeAtIndex(row);
-    if (start >= top - 1 && start + size <= bottom + 1) return true;
-    const at = start + size * shareAt(sharesOf(entryId), occurrence);
-    const doubt = Math.min(doubtIn(size), (bottom - top) / 4);
-    return at >= top + doubt && at <= bottom - doubt;
+  const sideOf: ThreadFindView["sideOf"] = (match) => {
+    const place = placeOf(match);
+    if (place === null) return (standsAt.get(match.entryId) ?? -1) >= endRow ? "below" : "above";
+    if (place.whole) return "here";
+    if (place.at < top - place.doubt) return "above";
+    return place.at > bottom + place.doubt ? "below" : "here";
+  };
+  const shows: ThreadFindView["shows"] = (match) => {
+    const place = placeOf(match);
+    if (place === null || place.whole) return place !== null;
+    const margin = Math.min(place.doubt, (bottom - top) / 4);
+    return place.at >= top + margin && place.at <= bottom - margin;
   };
   const endEntry = feed.find(
     (entry) => entry.type === "message" && standsAt.get(entry.id)! >= endRow,
@@ -214,10 +218,15 @@ export const threadFindShare = (
 
 /**
  * Where the top of a row goes, from the top of the list, for what stands at `share` of it to come to
- * the middle of the `room` below the search bar. A row that starts further down shows from its start.
+ * the middle of the `room` below the search bar. A row that starts further down shows from its start,
+ * as does one the list never drew, whose size it does not know.
  */
-export function threadFindRowOffset(rowSize: number, share: number, room: number): number {
-  return THREAD_FIND_CLEARANCE + Math.min(0, room / 2 - rowSize * share);
+export function threadFindRowOffset(
+  rowSize: number | undefined,
+  share: number,
+  room: number,
+): number {
+  return THREAD_FIND_CLEARANCE + Math.min(0, room / 2 - (rowSize ?? 0) * share);
 }
 
 /** How many matches lie each way. `here` runs from the first on screen to the last. */

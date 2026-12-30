@@ -120,6 +120,13 @@ async function render(
   sizes?: { readonly tops: readonly number[]; readonly heights: readonly number[] },
 ) {
   const topOf = (row: number) => sizes?.tops[row] ?? row * ROW;
+  const heightOf = (row: number) => sizes?.heights[row] ?? ROW;
+  const drawn = new Set<number>();
+  const draw = () => {
+    const top = topOf(screen.first) + screen.scrolled;
+    for (const row of rows.keys())
+      if (topOf(row) < top + screen.height && topOf(row) + heightOf(row) > top) drawn.add(row);
+  };
   const container = document.createElement("div");
   const root = createRoot(container);
   const screen = {
@@ -130,6 +137,8 @@ async function render(
   harness.scrollTo = (id) => {
     const row = rows.findIndex((entry) => entry.id === id);
     if (row !== -1) screen.first = row;
+    screen.scrolled = 0;
+    draw();
   };
   const list = {
     anchorVisibleContent: () => ({ key: rows[screen.first]!.id, offset: screen.scrolled }),
@@ -141,9 +150,11 @@ async function render(
       positionByKey: (key: string) =>
         topOf(rows.findIndex(({ id }) => id === key)) - THREAD_FIND_CLEARANCE,
       positionAtIndex: topOf,
-      sizeAtIndex: (index: number) => sizes?.heights[index] ?? ROW,
+      // As in the real list, a row has a height only once it has been drawn.
+      sizeAtIndex: (index: number) => (drawn.has(index) ? heightOf(index) : undefined),
     }),
   };
+  draw();
   const show = (feed: readonly string[]) =>
     act(async () =>
       root.render(
@@ -174,6 +185,8 @@ async function render(
     );
   const scrollTo = async (id: string) => {
     screen.first = rows.findIndex((row) => row.id === id);
+    screen.scrolled = 0;
+    draw();
     await act(async () => {
       noteThreadFindScroll("env:chat");
       await vi.advanceTimersByTimeAsync(200);
@@ -183,6 +196,7 @@ async function render(
   const place = async (top: number, height: number) => {
     screen.scrolled = top - topOf(screen.first);
     screen.height = height;
+    draw();
     await act(async () => {
       noteThreadFindScroll("env:chat");
       await vi.advanceTimersByTimeAsync(200);
@@ -400,6 +414,21 @@ it("counts and steps inside a message longer than the screen by where each match
   expect(container.textContent).toContain("2 above · 2 below");
 });
 
+it("counts and goes to matches in rows that were never drawn, above and below", async () => {
+  harness.search = matchesIn(["m3", "m11", "m20", "m25"]) as never;
+  const { container, press } = await render(messages, "m10");
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  expect(container.textContent).toContain("1 above · 1 here · 2 below");
+  await press("Match below");
+  await press("Match below");
+  await press("Match below");
+  expect(harness.jumps).toEqual(["m20", "m25"]);
+  await press("Match below");
+  await press("Go to the first");
+  expect(harness.jumps).toEqual(["m20", "m25", "m3"]);
+});
+
 it("counts a match at the edge of the screen as here, and scrolls when going to it", async () => {
   const { container, press, place } = await renderLong();
   // The estimate puts the third match a little above the screen. It can be off by a few lines.
@@ -432,6 +461,8 @@ it("places matches by what text, code and tables take", () => {
 
 it("brings a match to the middle of the screen, and a short message from its start", () => {
   expect(threadFindRowOffset(100, 0.5, 400)).toBe(THREAD_FIND_CLEARANCE);
+  // The list does not know the height of a row it never drew: from the start, until it does.
+  expect(threadFindRowOffset(undefined, 0.5, 400)).toBe(THREAD_FIND_CLEARANCE);
   expect(threadFindRowOffset(2000, 0.5, 400)).toBe(THREAD_FIND_CLEARANCE + 200 - 1000);
 });
 
