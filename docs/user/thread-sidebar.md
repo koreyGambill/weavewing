@@ -66,6 +66,13 @@ button and the eye button close them either way.
 - **Order** is **Recency** or **Fixed**. Recency raises a thread when you write to it, when its
   work ends, or when it asks you something. Fixed keeps the order you drag things into, and lets
   you choose whether new threads go to the top or the bottom.
+- **Sort by recency** is there while the order is Fixed. It sorts the list once, and Fixed then keeps
+  the result. **Threads** sorts the threads inside each heading, and those outside among their own
+  places, so folders, arcs and other headings stay where they are. **All** moves the headings too,
+  to where Recency would put them. Threads a filter hides are sorted along; pinned, snoozed and
+  settled ones stay as they are. Choose **Undo**, or press `mod+z`, right after it to get the old
+  order back. The command palette has both, as **Sort threads by recency** and **Sort everything by
+  recency**.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back.
 

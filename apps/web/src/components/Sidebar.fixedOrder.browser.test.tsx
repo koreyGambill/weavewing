@@ -159,6 +159,8 @@ interface Fixture {
   readonly agentLabel?: string;
   /** Leaves out the operate grant, which group edits need. */
   readonly readOnly?: boolean;
+  /** When the user last wrote to each thread, by position, as days of a month. */
+  readonly wroteOn?: readonly number[];
   /** Pins the thread outside the folder. */
   readonly pinnedOutside?: boolean;
   /** Makes the server refuse group edits. */
@@ -174,6 +176,11 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
       1,
       fixture.otherModel && index === 2 ? otherModel : base.modelSelection,
     );
+    const day = fixture.wroteOn?.[index];
+    if (day !== undefined) {
+      const latestUserAuthoredMessageAt = DateTime.makeUnsafe(Date.UTC(2027, 0, day));
+      return { ...thread, shell: { latestUserAuthoredMessageAt } };
+    }
     const tags = fixture.tags?.[index];
     if (tags === undefined) return thread;
     const agentTags = tags
@@ -320,6 +327,52 @@ it("keeps a thread in its own Model section under Fixed order", async () => {
       otherSection[0],
     ]),
   );
+});
+
+it("sorts once by recency, and gives the order from before back", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads, outside, groupId, byTitle } = await setup(stack, {
+    group: "arcs",
+    order: "fixed",
+    inFolder: true,
+    wroteOn: [1, 2, 3],
+  });
+  const all = [...threads, outside];
+  const [oldest, middle, latest] = threads.map(({ title }) => title);
+  // The thread outside sits above the folder, where the user put it.
+  __setClientSettingsForTests({
+    ...getClientSettings(),
+    sidebarThreadOrder: all.map(keyOf),
+    sidebarArcOrder: [keyOf(outside), groupId],
+  });
+  await using _sidebar = await mountSidebar(stack, all);
+  const before = [outside.title, oldest, middle, latest];
+  const undo = page.getByRole("button", { name: /undo/i });
+  expect(shownOrder(all)).toEqual(before);
+
+  await choose("Thread list options");
+  await choose("Sort threads by recency");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual([outside.title, latest, middle, oldest]));
+  await userEvent.click(undo);
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(before));
+
+  await choose("Sort everything by recency");
+  const sorted = [latest, middle, oldest, outside.title];
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(sorted));
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(before));
+
+  await choose("Sort everything by recency");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(sorted));
+  // Undo must not take back what the user moves by hand.
+  await dragAbove(byTitle(oldest), byTitle(latest));
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual([oldest, latest, middle, outside.title]));
+  await expect.element(undo).not.toBeInTheDocument();
+  await choose("Recency");
+  await vi.waitFor(() => expect(shownOrder(all)).toEqual(sorted));
+  await expect
+    .element(page.getByRole("button", { name: "Sort threads by recency" }))
+    .not.toBeInTheDocument();
 });
 
 it("leaves Ungrouped in send order when dragged under Recency", async () => {

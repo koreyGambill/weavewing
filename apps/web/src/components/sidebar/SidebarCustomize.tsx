@@ -18,6 +18,7 @@ import {
 } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SIDEBAR_FIELDS, type SidebarFieldId } from "./sidebarFields";
 import { SidebarLabelHeadings } from "./SidebarLabelHeadings";
 import {
@@ -35,6 +36,10 @@ import type { SidebarSortScope } from "./sortSidebar.logic";
 const MORE_GROUPS = SidebarGroupBy.literals.filter(
   (id): id is Exclude<SidebarGroupBy, "none" | "named"> => id !== "none" && id !== "named",
 );
+const SORTS = [
+  { scope: "threads", label: "Threads", hint: "Sort once. Folders and arcs stay in place." },
+  { scope: "everything", label: "All", hint: "Sort once. Folders and arcs move too." },
+] as const;
 const PARTS = ["Row", "Details", "When closed"] as const;
 
 /** How the thread list looks, beside the list it changes. */
@@ -207,22 +212,23 @@ export function SidebarCustomize(props: {
               <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
                 Sort by recency
                 <span className="flex items-center gap-1">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    aria-label="Sort threads by recency"
-                    onClick={() => props.onSort("threads")}
-                  >
-                    Threads
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    aria-label="Sort everything by recency"
-                    onClick={() => props.onSort("everything")}
-                  >
-                    Everything
-                  </Button>
+                  {SORTS.map(({ scope, label, hint }) => (
+                    <Tooltip key={scope}>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            aria-label={`Sort ${scope} by recency`}
+                            onClick={() => props.onSort(scope)}
+                          />
+                        }
+                      >
+                        {label}
+                      </TooltipTrigger>
+                      <TooltipPopup>{hint}</TooltipPopup>
+                    </Tooltip>
+                  ))}
                 </span>
               </div>
             ) : null}
