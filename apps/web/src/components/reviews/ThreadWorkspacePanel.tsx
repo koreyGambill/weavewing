@@ -269,6 +269,12 @@ export function ArtifactsPanel({
   );
 }
 
+/** The compiler skips a component that leaves out a computed key itself. */
+function withoutDraft(drafts: Record<string, AnswerDraft>, id: string) {
+  const { [id]: _edited, ...others } = drafts;
+  return others;
+}
+
 function ArtifactDocument({
   artifact,
   version,
@@ -303,7 +309,7 @@ function ArtifactDocument({
     const answer = drafts[entry.id] ??
       version.answers[entry.id] ?? { chosenOptionIds: [], notes: "" };
     const edit = (change: Partial<AnswerDraft>) => {
-      const { [entry.id]: _edited, ...others } = drafts;
+      const others = withoutDraft(drafts, entry.id);
       const next = { ...answer, ...change };
       const kept = version.answers[entry.id] ?? { chosenOptionIds: [], notes: "" };
       // Back at what is saved, as after a double click on an option's text, nothing is unsaved.
