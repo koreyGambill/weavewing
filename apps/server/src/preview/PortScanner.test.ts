@@ -1021,13 +1021,16 @@ const agentServer = () =>
     }>((resume) => {
       const env = { ...process.env, [PortScanner.AGENT_THREAD_ENV]: "thread-live" };
       // dash ignores `set -m` without a terminal; bash, like agent tool shells, honors it.
+      // The shell's own arguments never spell the assignment out: macOS `ps -E` lists arguments
+      // and environment together, and the shell would read as carrying the variable too.
       const child = NodeChildProcess.spawn(
         "bash",
         [
           "-c",
-          `set -m; ${AGENT_COMMAND_ENV}=command-live "$0" -e "$1" & wait`,
+          `set -m; env "$2"=command-live "$0" -e "$1" & wait`,
           process.execPath,
           AGENT_SERVER_SCRIPT,
+          AGENT_COMMAND_ENV,
         ],
         { detached: true, env, stdio: ["ignore", "pipe", "ignore"] },
       );

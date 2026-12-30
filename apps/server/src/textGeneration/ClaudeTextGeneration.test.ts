@@ -166,6 +166,9 @@ function withFakeClaudeEnv<A, E, R>(
         Object.entries(fakeClaudeEnv).filter(([, value]) => value !== undefined),
       ),
       PATH: `${binDir}${pathDelimiter}${hostEnv.PATH ?? ""}`,
+      // The native summary declines when Claude's config directory caches remote settings, so
+      // the one inspected must not be the developer's own.
+      CLAUDE_CONFIG_DIR: tempDir,
     };
 
     const config = decodeClaudeSettings(input.claudeConfig ?? {});
@@ -232,6 +235,23 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         expect(error.detail).toContain("managed policy");
       }),
     ),
+  );
+
+  it.effect("declines native summary when Claude's config directory caches remote settings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "weave-claude-managed-" });
+      yield* fs.writeFileString(path.join(homePath, "remote-settings.json"), "{}");
+      yield* withFakeClaudeEnv({ output: "", claudeConfig: { homePath } }, (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration.generateNativeHandoffSummary!(nativeInput).pipe(
+            Effect.flip,
+          );
+          expect(error.detail).toContain("managed settings prevent");
+        }),
+      );
+    }),
   );
 
   it.effect("kills the native Claude summary process when its request is interrupted", () =>
