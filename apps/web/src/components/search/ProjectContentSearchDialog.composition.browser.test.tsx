@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId } from "@weave/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, vi, onTestFinished } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
@@ -71,4 +71,13 @@ it("ignores composing keys in the search", async () => {
   await userEvent.keyboard("{Enter}");
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", { line: 1 });
+});
+
+it("counts one result in one file in the singular", async () => {
+  const { matches } = search;
+  onTestFinished(() => void (search.matches = matches));
+  search.matches = matches.slice(0, 1);
+  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={() => {}} />);
+  await page.getByRole("combobox").fill("計画");
+  await expect.element(page.getByText("1 result in 1 file", { exact: true })).toBeVisible();
 });

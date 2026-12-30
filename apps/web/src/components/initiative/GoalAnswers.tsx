@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import type { EnvironmentId, GoalCheck } from "@weave/contracts";
 import {
   GOAL_ASK_ACTION,
@@ -76,7 +77,9 @@ export function GoalAge({ at }: { at: string | null }) {
       >
         <RelativeTime timestamp={at} />
       </TooltipTrigger>
-      <TooltipPopup>{new Date(at).toLocaleString()}</TooltipPopup>
+      <TooltipPopup>
+        <ExactTime at={at} />
+      </TooltipPopup>
     </Tooltip>
   );
 }

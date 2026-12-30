@@ -358,7 +358,10 @@ export function CommentCard({
                 className="size-1.5 rounded-full bg-muted-foreground motion-safe:animate-pulse"
                 aria-hidden
               />
-              <span>Folding {rebuild.absorbing.length} comments into the base</span>
+              <span>
+                Folding {rebuild.absorbing.length}{" "}
+                {rebuild.absorbing.length === 1 ? "comment" : "comments"} into the base
+              </span>
             </>
           ) : (
             <>

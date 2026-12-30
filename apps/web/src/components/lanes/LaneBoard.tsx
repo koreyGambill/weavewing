@@ -1,3 +1,4 @@
+import { ExactTime } from "../ExactTime";
 import { useAtomMount } from "@effect/atom-react";
 import { goalSettled } from "@weave/client-runtime/goals";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
@@ -149,7 +150,11 @@ function Card({
           <p>{parent ? `${arc.name} / ${parent.name}` : arc.name}</p>
           <p>
             <SaidText line={line} text={says.text} />
-            {says.at !== undefined && `, ${new Date(says.at).toLocaleString()}`}
+            {says.at !== undefined && (
+              <>
+                , <ExactTime at={says.at} />
+              </>
+            )}
           </p>
         </TooltipPopup>
       </Tooltip>

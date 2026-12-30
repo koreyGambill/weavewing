@@ -132,8 +132,8 @@ export function formatChatTimestampTooltip(
   return `${time}, ${day}${ordinalSuffix(day)} ${month} ${year}`;
 }
 
-export function formatFullTimestamp(isoDate: string, timestampFormat: TimestampFormat): string {
-  return new Date(isoDate).toLocaleString(
+export function formatFullTimestamp(at: string | number, timestampFormat: TimestampFormat): string {
+  return new Date(at).toLocaleString(
     undefined,
     timestampFormat === "locale" ? undefined : { hour12: timestampFormat === "12-hour" },
   );

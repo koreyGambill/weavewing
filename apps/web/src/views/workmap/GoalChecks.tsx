@@ -1,3 +1,4 @@
+import { ExactTime } from "~/components/ExactTime";
 import {
   GoalCheckId,
   GoalCheckKind,
@@ -97,7 +98,9 @@ function Recorder({
       ·{" "}
       <Tooltip>
         <TooltipTrigger render={<time dateTime={at}>{formatRelativeTimeLabel(at)}</time>} />
-        <TooltipPopup>{new Date(at).toLocaleString()}</TooltipPopup>
+        <TooltipPopup>
+          <ExactTime at={at} />
+        </TooltipPopup>
       </Tooltip>
     </p>
   );
@@ -223,7 +226,7 @@ function SourceChecks({ snapshot }: { snapshot: SourceCheckSnapshot }) {
           <p className="mt-1 text-muted-foreground">
             Captured{" "}
             <time dateTime={snapshot.capturedAt}>
-              {new Date(snapshot.capturedAt).toLocaleString()}
+              <ExactTime at={snapshot.capturedAt} />
             </time>
             {" · Source only · Verify separately here"}
           </p>
