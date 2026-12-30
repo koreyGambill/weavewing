@@ -15,6 +15,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { actingFor, theUser } from "./callerHome.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
 import { ALERTS_ID } from "./channels.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
@@ -642,6 +643,18 @@ it.live("a refusal for the sake of another profile tells only that there is one"
         .update({ commandId: CommandId.make("defaults"), projectId, autoPull: false })
         .pipe(actingFor(theUser));
 
+      // An agent switches no automation of another profile on or off, not even before it is refused.
+      const switches = sql`SELECT disabled_thread_ids_json FROM scheduled_tasks`;
+      const untouched = yield* switches;
+      yield* (yield* ScheduledTasks.ScheduledTaskService)
+        .setThreadEnabled({
+          id: ScheduledTaskId.make(hiddenTask),
+          threadId: hidden,
+          enabled: false,
+        })
+        .pipe(actingFor({ threadId: caller }), Effect.flip);
+      assert.deepEqual(yield* switches, untouched);
+
       // The calendars are the first profile's until each can have its own.
       assert.include(yield* callAs(caller, "calendar_agenda", {}), "Office visit");
       const agenda = yield* callAs(hidden, "calendar_agenda", {});
@@ -847,6 +860,18 @@ it.live("a tool answers without a thread that leaves while it reads", () =>
         UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.homeProfileId', ${homeProfileId})
         WHERE thread_id = ${hidden}`;
+      const at = "2026-12-29T09:00:00.000Z";
+      const approve = sql`INSERT INTO orchestration_v2_projection_runtime_requests ${sql.insert({
+        runtime_request_id: `approval:${SECRET}`,
+        thread_id: hidden,
+        node_id: "node:approval",
+        provider_turn_id: null,
+        kind: "command",
+        status: "resolved",
+        created_at: at,
+        resolved_at: at,
+        payload_json: JSON.stringify({ decision: "accept" }),
+      })}`;
       // Its own fiber, since a move inside the tool's read would run on a read-only connection.
       const leaves = yield* Queue.unbounded<Deferred.Deferred<void, SqlError.SqlError>>();
       yield* Queue.take(leaves).pipe(
@@ -867,7 +892,9 @@ it.live("a tool answers without a thread that leaves while it reads", () =>
         ["thread_record_preview", {}],
         // It reads in some calls and writes in others.
         ["weave_queue", { threadId: hidden, action: "list" }],
+        ["weave_approval_list", { allThreads: true }],
       ] as const) {
+        if (name === "weave_approval_list") yield* approve;
         assert.include(yield* callAs(peer, name, args), SECRET, `${name} shows it before`);
         for (let nth = 1, reached = true; reached; nth += 1) {
           let seen = 0;

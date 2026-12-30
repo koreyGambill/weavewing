@@ -934,7 +934,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  weave_approval_list: McpToolAccess.readsAsCaller((input) =>
+  weave_approval_list: McpToolAccess.readsAsCallerOfOthers((input) =>
     Effect.gen(function* () {
       const { projection, threads, ...caller } = yield* readThread(input.threadId);
       if (callerLinkOrigin(caller) !== undefined)

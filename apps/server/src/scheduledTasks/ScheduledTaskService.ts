@@ -3585,6 +3585,7 @@ export const layer = Layer.effect(
     const setThreadEnabled: ScheduledTaskService["Service"]["setThreadEnabled"] = Effect.fn(
       "ScheduledTaskService.setThreadEnabled",
     )(function* (input) {
+      yield* loadTask(input.id);
       const now = iso(yield* localNow);
       // Read and write in one transaction so two toggles cannot drop each other's thread.
       const outcome = yield* sql
