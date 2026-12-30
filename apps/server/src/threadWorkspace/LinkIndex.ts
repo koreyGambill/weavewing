@@ -732,10 +732,11 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
     ),
   });
-  return makeStoreReads(sql, (cause) => new LinksError({ reason: "query", cause })).declareStore(
-    store,
-    { forServer: ["search", "occurrences"], ofNobody: ["catchUp", "isBackfilling"] },
-  );
+  const failed = (cause: unknown) => new LinksError({ reason: "query", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    forServer: ["search", "occurrences"],
+    ofNobody: ["catchUp", "isBackfilling"],
+  });
 });
 
 export const layer = Layer.effect(LinkIndex, make);

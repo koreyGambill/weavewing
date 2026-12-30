@@ -726,11 +726,9 @@ export const make = Effect.gen(function* () {
   });
 
   const store = ThreadSearch.of({ search, searchThreads, searchOlderSettled });
-  return makeStoreReads(
-    sql,
-    (cause) => new ThreadSearchError({ operation: "query", cause }),
-  ).declareStore(store, {
-    checksItself: { "leaves out the threads of another profile": ["search", "searchThreads"] },
+  const failed = (cause: unknown) => new ThreadSearchError({ operation: "query", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    checksItself: { "leaves out hidden threads": ["search", "searchThreads"] },
     forServer: ["searchOlderSettled"],
   });
 });

@@ -1394,18 +1394,12 @@ const make = Effect.gen(function* () {
     start,
     linkedReplyAcknowledgements,
   });
-  return makeStoreReads(
-    sql,
-    () =>
-      new OrchestratorMcpFailure({ code: "invalid_request", message: "The thread was not found." }),
-  ).declareStore(store, {
+  const failed = () =>
+    new OrchestratorMcpFailure({ code: "invalid_request", message: "The thread was not found." });
+  return makeStoreReads(sql, failed).declareStore(store, {
     checksItself: {
-      "hands nothing over once the two threads are in different profiles": [
-        "sendRemote",
-        "followCommitted",
-        "followCollection",
-        "collects",
-      ],
+      "hands nothing over between profiles": ["sendRemote", "followCommitted", "followCollection"],
+      "answers yes or no to an id": ["collects"],
     },
     absent: { owes: false },
     forServer: ["askThreads"],

@@ -2367,20 +2367,11 @@ const make = Effect.gen(function* () {
         ),
       ),
   });
-  return makeStoreReads(
-    sql,
-    channelStorageError,
-    () => new ChannelError({ reason: "channel-not-found" }),
-  ).declareStore(store, {
+  return makeStoreReads(sql, channelStorageError).declareStore(store, {
     checksItself: {
-      "shows and takes only what belongs to the caller's channels": [
-        "listChannels",
-        "pageChannel",
-        "pageChannelByName",
-        "postChannel",
-        "answerPost",
-      ],
-      "picks the readers by the profile the news comes from": ["postEvent", "raise"],
+      "shows only channels of the caller": ["listChannels", "pageChannel", "pageChannelByName"],
+      "posts only to channels of the caller": ["postChannel", "answerPost"],
+      "picks the readers by the profile of the news": ["postEvent", "raise"],
       "answers yes or no to an id": ["hasPage"],
       "reads for the thread it names, whoever starts its turn": ["channelGuidance"],
     },

@@ -110,13 +110,9 @@ const make = Effect.gen(function* () {
       );
     }),
   });
-  return makeStoreReads(
-    sql,
-    (cause) => new PersistenceSqlError({ operation: "readProfiles", cause }),
-  ).declareStore(store, {
-    checksItself: {
-      "a guide belongs to its pull request, which every profile can read": ["get", "put"],
-    },
+  const failed = (cause: unknown) => new PersistenceSqlError({ operation: "readHomes", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    checksItself: { "belongs to a pull request, which all profiles read": ["get", "put"] },
   });
 });
 

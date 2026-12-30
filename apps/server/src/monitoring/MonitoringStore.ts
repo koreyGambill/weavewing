@@ -158,18 +158,11 @@ const make = Effect.gen(function* () {
       },
     ),
   });
-  return makeStoreReads(
-    sql,
-    (cause) => new MonitoringError({ operation: "read findings", cause }),
-  ).declareStore(store, {
+  const failed = (cause: unknown) => new MonitoringError({ operation: "read findings", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
     checksItself: {
-      "its caller has found the task, which one profile holds": [
-        "getFinding",
-        "listOpenFindings",
-        "lastReviewAt",
-        "listThreadFindings",
-        "reviewWatermark",
-      ],
+      "the caller has found the task first": ["getFinding", "listOpenFindings", "lastReviewAt"],
+      "as above, for one thread": ["listThreadFindings", "reviewWatermark"],
     },
     ofNobody: ["saveFinding", "saveReviewWatermark"],
   });

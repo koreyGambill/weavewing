@@ -260,10 +260,8 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
     ),
   });
-  return makeStoreReads(
-    sql,
-    (cause) => new ThreadInsightsError({ message: "This thread is unavailable.", cause }),
-  ).declareStore(store, {});
+  const failed = () => new ThreadInsightsError({ message: "This thread is unavailable." });
+  return makeStoreReads(sql, failed).declareStore(store, {});
 });
 
 export const layer = Layer.effect(ThreadTimeline, make);

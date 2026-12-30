@@ -4606,17 +4606,15 @@ export const layer = Layer.effect(
       admitWebhook,
       triggerWebhook,
     });
-    return makeStoreReads(sql, (cause) =>
-      taskError("Could not read who asks.", { cause }),
-    ).declareStore(store, {
+    const failed = (cause: unknown) => taskError("Could not read who asks.", { cause });
+    return makeStoreReads(sql, failed).declareStore(store, {
       checksItself: {
-        "another profile's automation is missing for the caller": [
-          "list",
+        "leaves out hidden automations": ["list", "keepsProject"],
+        "a hidden automation is missing": [
           "upsert",
           "setEnabled",
           "setThreadEnabled",
           "delete",
-          "keepsProject",
           "runNow",
         ],
       },

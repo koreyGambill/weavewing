@@ -1353,11 +1353,8 @@ const make = Effect.gen(function* () {
       (effect) => sql.withTransaction(effect).pipe(Effect.mapError(storage)),
     ),
   });
-  return makeStoreReads(
-    sql,
-    storage,
-    () => new ThreadRecordError({ code: "not_found" }),
-  ).declareStore(store, {
+  const notFound = () => new ThreadRecordError({ code: "not_found" });
+  return makeStoreReads(sql, storage, notFound).declareStore(store, {
     forServer: ["draftThreads"],
     ofNobody: [
       "changes",

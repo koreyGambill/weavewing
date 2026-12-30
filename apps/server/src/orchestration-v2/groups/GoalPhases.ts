@@ -347,9 +347,9 @@ export const layer = Layer.effect(
         return { decisions: yield* basesOf(goal.decisions ?? [], questions) };
       }, Effect.mapError(toGroupError)),
     });
-    return makeStoreReads(
-      sql,
-      (cause) => new GroupError({ reason: "storage", cause }),
-    ).declareStore(store, { forServer: ["read", "decisionSources"] });
+    const failed = (cause: unknown) => new GroupError({ reason: "storage", cause });
+    return makeStoreReads(sql, failed).declareStore(store, {
+      forServer: ["read", "decisionSources"],
+    });
   }),
 );

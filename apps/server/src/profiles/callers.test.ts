@@ -110,6 +110,12 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
   "orchestration-v2/ProviderContinuationService.ts": [
     "a report is written only where helper and lead share a profile",
   ],
+  "orchestration-v2/ProviderEventIngestor.ts": [
+    "sees whether a thread exists before it stores a new one",
+  ],
+  "orchestration-v2/ProviderSessionManager.ts": [
+    "a provider process ends for every thread that shares it",
+  ],
   "orchestration-v2/PullRequestSyncReactor.ts": ["refreshes the pull requests of every thread"],
   "orchestration-v2/PullRequestWatchReactor.ts": [
     "reads pull requests that threads of every profile watch",
@@ -119,7 +125,10 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
     "a branch is renamed for every thread in its folder",
   ],
   "orchestration-v2/ThreadPullRequestService.ts": ["finds the pull requests of every thread"],
-  "orchestration-v2/ThreadSettlementService.ts": ["settles the finished threads of every profile"],
+  "orchestration-v2/ThreadSettlementService.ts": [
+    "settles the finished threads of every profile",
+    "a settled helper leaves its lead's folder alone",
+  ],
   "orchestration-v2/UsageLimitRecoveryWorker.ts": [
     "resumes threads of every profile after a usage limit",
   ],
@@ -152,67 +161,41 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
 /** Methods that no wall covers from outside, with the way each keeps to the caller's profile. */
 const CHECKS_ITSELF: Readonly<Record<string, Readonly<Record<string, ReadonlyArray<string>>>>> = {
   "comments/CommentService.ts": {
-    "asks for the calling thread, and for the one whose comment it reads": [
-      "recordVerdict",
-      "read",
-      "post",
-    ],
+    "asks for the calling and the commented thread": ["recordVerdict", "read", "post"],
   },
-  "monitoring/MonitoringSnapshot.ts": { "leaves out the threads of another profile": ["capture"] },
+  "monitoring/MonitoringSnapshot.ts": { "leaves out hidden threads": ["capture"] },
   "monitoring/MonitoringStore.ts": {
-    "its caller has found the task, which one profile holds": [
-      "getFinding",
-      "listOpenFindings",
-      "lastReviewAt",
-      "listThreadFindings",
-      "reviewWatermark",
-    ],
+    "the caller has found the task first": ["getFinding", "listOpenFindings", "lastReviewAt"],
+    "as above, for one thread": ["listThreadFindings", "reviewWatermark"],
   },
   "notifications/NotificationService.ts": {
-    "shows and takes only what belongs to the caller's channels": [
-      "listChannels",
-      "pageChannel",
-      "pageChannelByName",
-      "postChannel",
-      "answerPost",
-    ],
-    "picks the readers by the profile the news comes from": ["postEvent", "raise"],
+    "shows only channels of the caller": ["listChannels", "pageChannel", "pageChannelByName"],
+    "posts only to channels of the caller": ["postChannel", "answerPost"],
+    "picks the readers by the profile of the news": ["postEvent", "raise"],
     "answers yes or no to an id": ["hasPage"],
     "reads for the thread it names, whoever starts its turn": ["channelGuidance"],
   },
   "orchestration-v2/ThreadReplies.ts": {
-    "hands nothing over once the two threads are in different profiles": [
-      "sendRemote",
-      "followCommitted",
-      "followCollection",
-      "collects",
-    ],
+    "hands nothing over between profiles": ["sendRemote", "followCommitted", "followCollection"],
+    "answers yes or no to an id": ["collects"],
   },
-  "orchestration-v2/ThreadSearch.ts": {
-    "leaves out the threads of another profile": ["search", "searchThreads"],
-  },
+  "orchestration-v2/ThreadSearch.ts": { "leaves out hidden threads": ["search", "searchThreads"] },
   "orchestration-v2/groups/GroupService.ts": {
-    "leaves out what is behind the wall": ["list", "goal", "history", "search", "ticketReminder"],
-    "refuses what names anything of another profile": [
-      "dispatch",
-      "reviews",
-      "takeDueLook",
-      "answerLook",
-      "validateGoalAssignment",
-    ],
-    "is given a goal that the caller could read": ["plannedPhases", "goalStanding"],
+    "leaves out hidden groups": ["list", "goal", "history", "search", "ticketReminder"],
+    "refuses what names a hidden group": ["dispatch", "reviews", "validateGoalAssignment"],
+    "refuses a look at a hidden goal": ["takeDueLook", "answerLook"],
+    "is given a goal the caller could read": ["plannedPhases", "goalStanding"],
   },
   "persistence/PullRequestReviewGuides.ts": {
-    "a guide belongs to its pull request, which every profile can read": ["get", "put"],
+    "belongs to a pull request, which all profiles read": ["get", "put"],
   },
   "scheduledTasks/ScheduledTaskService.ts": {
-    "another profile's automation is missing for the caller": [
-      "list",
+    "leaves out hidden automations": ["list", "keepsProject"],
+    "a hidden automation is missing": [
       "upsert",
       "setEnabled",
       "setThreadEnabled",
       "delete",
-      "keepsProject",
       "runNow",
     ],
   },

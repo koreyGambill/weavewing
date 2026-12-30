@@ -77,31 +77,33 @@ export const makeReads = <E>(wall: {
     const thread = yield* wall.getHome(threadId);
     return thread === null || thread.homeProfileId === caller.homeProfileId;
   });
-  /** The read, once the check has let it pass. */
-  const behind = (check: Effect.Effect<void, E>, read: unknown) =>
+  /** The read where the wall is open, else the refusal. */
+  const gate = (open: Effect.Effect<boolean, E>, read: unknown, refusal: Anything) =>
     Stream.isStream(read)
-      ? Stream.unwrap(Effect.as(check, read))
-      : Effect.andThen(check, read as Anything);
+      ? Stream.unwrap(
+          Effect.flatMap(open, (yes) =>
+            yes ? Effect.succeed(read) : (refusal as Effect.Effect<never, E>),
+          ),
+        )
+      : Effect.flatMap(open, (yes) => (yes ? (read as Anything) : refusal));
   const ofThread = <Read extends Method>(
     read: OfThread<Read> & Read,
     ...absent: ReadonlyArray<Result<Read>>
   ) =>
     ((...args) => {
       const threadId = named(args[0]);
-      if (absent.length > 0)
-        return Effect.flatMap(admits(threadId), (admitted) =>
-          admitted ? (read(...args) as Anything) : Effect.succeed(absent[0]),
-        );
-      const check = Effect.flatMap(admits(threadId), (admitted) =>
-        admitted ? Effect.void : Effect.fail(wall.notFound(threadId!)),
-      );
-      return behind(check, read(...args));
+      const refusal =
+        absent.length > 0
+          ? Effect.succeed(absent[0])
+          : Effect.failSync(() => wall.notFound(threadId!));
+      return gate(admits(threadId), read(...args), refusal);
     }) as Read as Declared<Read>;
-  const refused = refuseCaller(wall.hasProfiles);
-  const forServer = <Read>(read: Read) =>
-    (typeof read === "function"
-      ? (...args: ReadonlyArray<unknown>) => behind(refused, read(...args))
-      : behind(refused, read)) as Read as Declared<Read>;
+  const forServer = <Read>(read: Read) => {
+    const open = Effect.as(refuseCaller(wall.hasProfiles), true);
+    return (typeof read === "function"
+      ? (...args: ReadonlyArray<unknown>) => gate(open, read(...args), Effect.void)
+      : gate(open, read, Effect.void)) as Read as Declared<Read>;
+  };
   return {
     /** Of one thread. Behind the wall it is as unknown as one that does not exist. */
     ofThread,

@@ -966,10 +966,10 @@ const make = Effect.gen(function* () {
   );
 
   const store = LibrarySearch.of({ search, counts, current });
-  return makeStoreReads(sql, (cause) => new LibraryError({ reason: "query", cause })).declareStore(
-    store,
-    { forServer: ["search", "counts", "current"] },
-  );
+  const failed = (cause: unknown) => new LibraryError({ reason: "query", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    forServer: ["search", "counts", "current"],
+  });
 });
 
 export const layer = Layer.effect(LibrarySearch, make);

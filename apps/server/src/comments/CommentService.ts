@@ -1734,16 +1734,10 @@ const make = Effect.gen(function* () {
     post,
     start,
   });
-  return makeStoreReads(
-    sql,
-    () => new CommentServiceError({ reason: "The commented thread is out of reach." }),
-  ).declareStore(store, {
+  const failed = () => new CommentServiceError({ reason: "This thread is out of reach." });
+  return makeStoreReads(sql, failed).declareStore(store, {
     checksItself: {
-      "asks for the calling thread, and for the one whose comment it reads": [
-        "recordVerdict",
-        "read",
-        "post",
-      ],
+      "asks for the calling and the commented thread": ["recordVerdict", "read", "post"],
     },
     absent: {
       answerQuickly: undefined,

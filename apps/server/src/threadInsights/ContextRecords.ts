@@ -256,9 +256,7 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
     ),
   });
-  return makeStoreReads(
-    sql,
-    (cause) => new ThreadInsightsError({ message: "Thread context is unavailable.", cause }),
-  ).declareStore(store, {});
+  const failed = () => new ThreadInsightsError({ message: "Thread context is unavailable." });
+  return makeStoreReads(sql, failed).declareStore(store, {});
 });
 export const layer = Layer.effect(ContextRecords, make);

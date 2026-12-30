@@ -334,10 +334,8 @@ const make = Effect.gen(function* () {
   );
 
   const store = MessageFollowUpService.of({ list, update });
-  return makeStoreReads(
-    sql,
-    () => new MessageFollowUpError({ code: "storage", message: "This thread is out of reach." }),
-  ).declareStore(store, { forServer: ["list"] });
+  const failed = () => new MessageFollowUpError({ code: "storage", message: "Out of reach." });
+  return makeStoreReads(sql, failed).declareStore(store, { forServer: ["list"] });
 });
 
 export const layer = Layer.effect(MessageFollowUpService, make);

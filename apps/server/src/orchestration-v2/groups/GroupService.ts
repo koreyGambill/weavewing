@@ -1504,21 +1504,13 @@ const make = Effect.gen(function* () {
         }),
       ),
   });
-  return makeStoreReads(
-    sql,
-    storageError,
-    () => new GroupError({ reason: "thread-not-found" }),
-  ).declareStore(store, {
+  const notFound = () => new GroupError({ reason: "thread-not-found" });
+  return makeStoreReads(sql, storageError, notFound).declareStore(store, {
     checksItself: {
-      "leaves out what is behind the wall": ["list", "goal", "history", "search", "ticketReminder"],
-      "refuses what names anything of another profile": [
-        "dispatch",
-        "reviews",
-        "takeDueLook",
-        "answerLook",
-        "validateGoalAssignment",
-      ],
-      "is given a goal that the caller could read": ["plannedPhases", "goalStanding"],
+      "leaves out hidden groups": ["list", "goal", "history", "search", "ticketReminder"],
+      "refuses what names a hidden group": ["dispatch", "reviews", "validateGoalAssignment"],
+      "refuses a look at a hidden goal": ["takeDueLook", "answerLook"],
+      "is given a goal the caller could read": ["plannedPhases", "goalStanding"],
     },
     absent: { openGoals: [] },
     forServer: [

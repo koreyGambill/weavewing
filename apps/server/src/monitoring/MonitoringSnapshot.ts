@@ -512,11 +512,9 @@ const make = Effect.gen(function* () {
       };
     }),
   });
-  return makeStoreReads(
-    sql,
-    (cause) => new MonitoringError({ operation: "select targets", cause }),
-  ).declareStore(store, {
-    checksItself: { "leaves out the threads of another profile": ["capture"] },
+  const failed = (cause: unknown) => new MonitoringError({ operation: "select targets", cause });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    checksItself: { "leaves out hidden threads": ["capture"] },
   });
 });
 export const layer = Layer.effect(MonitoringSnapshot, make);

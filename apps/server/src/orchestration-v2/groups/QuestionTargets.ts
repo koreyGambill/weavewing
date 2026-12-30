@@ -33,11 +33,8 @@ export const layer = Layer.effect(
       require: Effect.fn("QuestionTargets.require")(
         function* (groupId: GroupId) {
           const caller = yield* agentHome(sql);
-          if (
-            caller !== undefined &&
-            (yield* groupsElsewhere(sql, caller.homeProfileId)).has(groupId)
-          )
-            return yield* new GroupError({ reason: "group-not-found" });
+          const hidden = caller && (yield* groupsElsewhere(sql, caller.homeProfileId));
+          if (hidden?.has(groupId)) return yield* new GroupError({ reason: "group-not-found" });
           yield* requireOpenQuestionTarget(sql, groupId);
         },
         Effect.mapError((cause) =>
