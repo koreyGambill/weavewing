@@ -19,7 +19,7 @@ import { useGoalRequestScope } from "../initiative/state";
 import { distinctEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { SidebarNeedLine, useThreadStates } from "../sidebar/SidebarArcs";
 import { ThreadGlyph } from "../ThreadGlyph";
-import { OPEN_BESIDE_HINT, ThreadOpenLink } from "../ThreadOpenLink";
+import { openBesideHint, ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
@@ -616,7 +616,7 @@ function OpenThread({ thread, short }: { thread: ScopedThreadRef; short: boolean
       <TooltipTrigger render={<Button size="icon-xs" variant="ghost-muted" render={link} />}>
         <ArrowUpRightIcon />
       </TooltipTrigger>
-      <TooltipPopup>Open thread. {OPEN_BESIDE_HINT}</TooltipPopup>
+      <TooltipPopup>Open thread. {openBesideHint()}</TooltipPopup>
     </Tooltip>
   );
 }

@@ -368,8 +368,8 @@ to the right of the chat. **Settings > Browser > Open in tile** changes that.
 A link to another thread goes to that thread, as choosing it in the sidebar does, and Back
 returns you. That holds wherever the link is: in a message, Marks, the Workmap, a feed or an
 alert. The subagents, delegated tasks and side chats of the thread on screen open in a tile
-beside it instead. To put any other thread beside the chat, hold Alt and click its link, or
-choose **Open next to this chat** in the link's right-click menu.
+beside it instead. To put any other thread beside the chat, hold Alt (Option on a Mac) and click
+its link, or choose **Open next to this chat** in the link's right-click menu.
 
 Saved tile layouts keep views of the thread itself and global views; a view
 locked to another thread is left out.

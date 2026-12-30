@@ -116,6 +116,18 @@ it.each(["Own helper", "Own side chat"])(
 );
 
 it.each([
+  ["Linux x86_64", "Alt"],
+  ["MacIntel", "Option"],
+])("names the key on %s in the link's tooltip", async (platform, key) => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  await using app = await openHome();
+  await app.link("Other work").hover();
+  await expect
+    .element(page.getByText(`Open Other work. ${key}+click opens it next to this chat`))
+    .toBeVisible();
+});
+
+it.each([
   ["Alt+click", (link: ReturnType<typeof page.getByRole>) => link.click({ modifiers: ["Alt"] })],
   [
     "its menu",

@@ -7,6 +7,7 @@ import { isElectron } from "~/env";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { openRelatedThread } from "~/lib/openRelatedThread";
 import { ThreadOpenerContext } from "~/lib/sideChatPane";
+import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
@@ -92,7 +93,8 @@ const isPlainOrAltClick = (event: MouseEvent) =>
   event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey;
 
 /** How a thread link's tooltip says it opens beside the chat. */
-export const OPEN_BESIDE_HINT = "Alt+click opens it next to this chat";
+export const openBesideHint = () =>
+  `${isMacPlatform(navigator.platform) ? "Option" : "Alt"}+click opens it next to this chat`;
 
 /**
  * A link to a thread that a plain click opens as `useOpenThread` does. Alt+click and its menu open
