@@ -8,6 +8,7 @@ import {
   resolveEnvironmentMachineKind,
   type KeybindingCommand,
   type ResolvedKeybindingsConfig,
+  type ScopedThreadRef,
 } from "@weave/contracts";
 
 import { resolveTerminalSessionLabel } from "@weave/shared/terminalLabels";
@@ -104,6 +105,7 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { CONVERSATION_TAB_ID, getTileGroups, isNewTab } from "../threadTileLayout";
 import { ChosenViewEnvironment } from "../views/globalViewEnvironment";
 import { DropdownAreasButton, useDropdownAreas } from "./dropdownAreas";
+import { viewDefinition } from "../views/viewRegistry";
 import { DropdownViewTile } from "./DropdownViewTile";
 import { focusActiveTile } from "./chat/viewTileActions";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
@@ -1497,7 +1499,11 @@ function DropdownTerminalPanel() {
             Add connection
           </Button>
         </div>
-      ) : disconnected ? null : (
+      ) : disconnected ? (
+        target && workspace ? (
+          <DisconnectedNotes owner={dropdownTerminalRef(target.environmentId, workspace.id)} />
+        ) : null
+      ) : (
         <p role="status" className="m-auto p-6 text-sm text-muted-foreground">
           {target
             ? "This machine has no starting directory for terminals."
@@ -1544,6 +1550,27 @@ function DropdownTerminalPanel() {
         />
       )}
     </section>
+  );
+}
+
+/** Notes that were open stay readable while their computer is away; the other tiles need it. */
+function DisconnectedNotes({ owner }: { readonly owner: ScopedThreadRef }) {
+  const open = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, owner).surfaces.some(
+      (surface) => surface.kind === "view" && surface.viewId === "notes",
+    ),
+  );
+  if (!open) return null;
+  return (
+    <ChosenViewEnvironment value={owner.environmentId}>
+      {viewDefinition("notes").render({
+        target: { threadRef: null, draft: null },
+        layout: "full",
+        host: "tile",
+        width: 0,
+        slots: { actions: null },
+      })}
+    </ChosenViewEnvironment>
   );
 }
 

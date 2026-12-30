@@ -1014,6 +1014,16 @@ it("opens the computer's notes with one letter, ready to type", async () => {
   await expect.element(notes).toHaveValue("Buy milk");
   await expect.element(notes).toHaveFocus();
   expect(tabsIn(dropdownTerminalRef(local)).join(" ")).toContain("view:notes");
+
+  // The terminal needs its computer; the page stays readable without it.
+  await act(() => {
+    fixture.environments = fixture.environments.filter(
+      ({ environmentId }) => environmentId !== local,
+    );
+    fixture.publish();
+  });
+  await expect.element(dropdownTerminal().getByText("Disconnected")).toBeVisible();
+  await expect.element(notes).toHaveValue("Buy milk");
 });
 
 it("picks no area with a key that is still held down", async () => {

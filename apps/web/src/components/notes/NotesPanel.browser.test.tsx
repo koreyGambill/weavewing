@@ -9,7 +9,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 const state = vi.hoisted(() => ({
   get: vi.fn(),
@@ -230,7 +230,11 @@ it("follows another window's change to the computer's page, and keeps its own te
     Atom.make(AsyncResult.success({ directory: "/notes" })).pipe(Atom.keepAlive),
   );
   state.save.mockReset();
-  state.save.mockRejectedValue(new Error("This note changed outside this editor."));
+  state.save.mockRejectedValue(
+    Object.assign(new Error("This note changed outside this editor."), {
+      _tag: "ThreadNotesError",
+    }),
+  );
   await using _view = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <NotesPanel environmentId={environmentId} threadId={null} />
@@ -243,12 +247,11 @@ it("follows another window's change to the computer's page, and keeps its own te
   expect(page.getByRole("checkbox").elements()).toHaveLength(0);
   expect(page.getByRole("button", { name: "Add selection to chat" }).elements()).toHaveLength(0);
 
-  const fromOtherWindow = (text: string) =>
-    act(() => {
-      onServer = { ...onServer, text, revision: text };
-      appAtomRegistry.refresh(atom);
-    });
-  await fromOtherWindow("other window\n\n![Plan](Notes-images/0123.png)");
+  // The other window only changes what the server has; this one has to ask.
+  const fromOtherWindow = (text: string) => {
+    onServer = { ...onServer, text, revision: text };
+  };
+  fromOtherWindow("other window\n\n![Plan](Notes-images/0123.png)");
   await expect.element(field).toHaveValue("other window\n\n![Plan](Notes-images/0123.png)");
   await page.getByRole("button", { name: "View notes", exact: true }).click();
   await vi.waitFor(() =>
@@ -261,10 +264,97 @@ it("follows another window's change to the computer's page, and keeps its own te
   await page.getByRole("button", { name: "Edit notes", exact: true }).click();
 
   await field.fill("mine");
-  await fromOtherWindow("theirs");
+  fromOtherWindow("theirs");
   await expect.element(page.getByRole("alert")).toMatchTextContent(/changed outside this editor/);
   await expect.element(field).toHaveValue("mine");
   await page.getByRole("button", { name: "Reload saved note" }).click();
   await expect.element(field).toHaveValue("theirs");
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps what was typed while the computer is away, and saves it once it answers", async () => {
+  const environmentId = EnvironmentId.make("notes-away");
+  let onServer: ThreadNote = {
+    threadId: null,
+    path: "/notes/Notes.md",
+    text: "before",
+    revision: "before",
+    includeThreadId: false,
+    resumeCommand: null,
+    resumeExplanation: "",
+  };
+  let away = false;
+  const atom = Atom.make(() =>
+    away ? AsyncResult.initial<ThreadNote>(true) : AsyncResult.success(onServer),
+  ).pipe(Atom.keepAlive);
+  state.get.mockReturnValue(atom);
+  state.settings.mockReturnValue(
+    Atom.make(AsyncResult.success({ directory: "/notes" })).pipe(Atom.keepAlive),
+  );
+  state.save.mockReset();
+  state.save.mockImplementation(async (_id: EnvironmentId, input: ThreadNotesSaveInput) => {
+    if (away) throw new Error("socket closed");
+    onServer = { ...onServer, text: input.text, revision: input.text };
+    return onServer;
+  });
+  await using _view = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <NotesPanel environmentId={environmentId} threadId={null} />
+    </RegistryContext.Provider>,
+  );
+  const field = page.getByRole("textbox", { name: "Notes", exact: true });
+  await expect.element(field).toHaveValue("before");
+  away = true;
+  await field.fill("typed while away");
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/cannot be reached/);
+  expect(page.getByRole("button", { name: "Reload saved note" }).elements()).toHaveLength(0);
+  await expect.element(field).toHaveValue("typed while away");
+  expect(onServer.text).toBe("before");
+  away = false;
+  await act(() => appAtomRegistry.refresh(atom));
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(onServer.text).toBe("typed while away"));
+});
+
+it("asks for the computer's page only while it is visible, and at once when the window gets the focus", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("notes-focus");
+  let asked = 0;
+  const atom = Atom.make(() => {
+    asked += 1;
+    return AsyncResult.success<ThreadNote>({
+      threadId: null,
+      path: "/notes/Notes.md",
+      text: `answer ${asked}`,
+      revision: `answer ${asked}`,
+      includeThreadId: false,
+      resumeCommand: null,
+      resumeExplanation: "",
+    });
+  }).pipe(Atom.keepAlive);
+  state.get.mockReturnValue(atom);
+  state.settings.mockReturnValue(
+    Atom.make(AsyncResult.success({ directory: "/notes" })).pipe(Atom.keepAlive),
+  );
+  await using _view = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <NotesPanel environmentId={environmentId} threadId={null} />
+    </RegistryContext.Provider>,
+  );
+  const field = page.getByRole("textbox", { name: "Notes", exact: true });
+  await expect.element(field).toHaveValue("answer 1");
+
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  try {
+    await act(() => vi.advanceTimersByTime(20_000));
+    expect(asked).toBe(1);
+  } finally {
+    visibility.mockRestore();
+  }
+  await act(() => window.dispatchEvent(new Event("focus")));
+  // Checked before any wait, because waiting also advances the timer.
+  expect(asked).toBe(2);
+  await expect.element(field).toHaveValue("answer 2");
+  await act(() => vi.advanceTimersByTime(2_000));
+  await expect.element(field).toHaveValue("answer 3");
 });

@@ -11,7 +11,15 @@ interface Draft {
   dirty: boolean;
   saving: boolean;
   error: string | null;
+  /** The last save got no answer from the server, so it is sent again once the server answers. */
+  unsent: boolean;
 }
+/** A server that answered decided about the save; anything else means it was not reached. */
+const answeredByServer = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "_tag" in error &&
+  (error._tag === "ThreadNotesError" || error._tag === "EnvironmentAuthorizationError");
 const useDrafts = create<{ entries: Record<string, Draft> }>(() => ({ entries: {} }));
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const pending = new Map<string, Promise<ThreadNote>>();
@@ -35,6 +43,7 @@ export function receiveNote(environmentId: EnvironmentId, note: ThreadNote, disc
     dirty: false,
     saving: false,
     error: null,
+    unsent: false,
   });
 }
 export async function flushNote(
@@ -65,14 +74,19 @@ export async function flushNote(
     const note = await request;
     const latest = useDrafts.getState().entries[key] ?? draft;
     const dirty = latest.text !== draft.text || latest.includeThreadId !== draft.includeThreadId;
-    set(key, { ...latest, note, dirty, saving: false, error: null });
+    set(key, { ...latest, note, dirty, saving: false, error: null, unsent: false });
     return note;
   } catch (error) {
     const latest = useDrafts.getState().entries[key] ?? draft;
     set(key, {
       ...latest,
       saving: false,
-      error: error instanceof Error ? error.message : "Could not save the note.",
+      unsent: !answeredByServer(error),
+      error: !answeredByServer(error)
+        ? "This computer cannot be reached. Your text stays here and is saved once it is back."
+        : error instanceof Error
+          ? error.message
+          : "Could not save the note.",
     });
     throw error;
   } finally {
@@ -103,6 +117,12 @@ export async function retryNote(environmentId: EnvironmentId, threadId: NoteOwne
   const draft = useDrafts.getState().entries[key];
   if (draft) set(key, { ...draft, error: null });
   return flushNote(environmentId, threadId);
+}
+
+/** Sends a save again that never reached the server; call it when the server answers. */
+export function resendNote(environmentId: EnvironmentId, threadId: NoteOwner) {
+  if (useDrafts.getState().entries[keyFor(environmentId, threadId)]?.unsent)
+    void retryNote(environmentId, threadId).catch(() => {});
 }
 
 /**

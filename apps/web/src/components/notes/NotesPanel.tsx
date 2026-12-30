@@ -8,7 +8,7 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { useEffect, useState, type RefCallback } from "react";
+import { useEffect, useEffectEvent, useState, type RefCallback } from "react";
 import { CircleHelpIcon, EyeIcon, PencilIcon, SendIcon, SettingsIcon } from "lucide-react";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -25,6 +25,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import ChatMarkdown from "../ChatMarkdown";
 import { PinnedFileActions } from "../files/PinnedFileActions";
+import { subscribeDocumentReturn } from "../../lib/documentActivity";
 import { randomUUID } from "../../lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import {
@@ -32,6 +33,7 @@ import {
   flushNote,
   insertNoteText,
   receiveNote,
+  resendNote,
   retryNote,
   saveImageLink,
   useNoteDraft,
@@ -44,6 +46,9 @@ function noteDirectory(notePath: string) {
   const directory = notePath.slice(0, separator);
   return directory === "" || directory.endsWith(":") ? notePath.slice(0, separator + 1) : directory;
 }
+/** How soon a change made on the page in another window or on another computer shows. */
+const PAGE_FOLLOW_MS = 2_000;
+
 const imageFiles = (files: FileList) => [...files].filter((file) => file.type.startsWith("image/"));
 
 export function NotesPanel({
@@ -83,6 +88,26 @@ export function NotesPanel({
   useEffect(() => {
     if (query.data) receiveNote(environmentId, query.data);
   }, [environmentId, query.data]);
+  // An answer with the same text still says that the server can be reached again.
+  const answeredAt = query.dataUpdatedAt;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Sends a save again that never reached the server, once the server answers.
+  useEffect(() => {
+    if (answeredAt > 0) resendNote(environmentId, threadId);
+  }, [answeredAt, environmentId, threadId]);
+  const ask = useEffectEvent(() => {
+    // Asking again would cancel a request that a slow connection still answers.
+    if (document.visibilityState === "visible" && !query.isPending) query.refresh();
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Follows a page that other windows and computers edit, with a timer and window focus.
+  useEffect(() => {
+    if (threadId !== null) return;
+    const timer = setInterval(ask, PAGE_FOLLOW_MS);
+    const stopReturn = subscribeDocumentReturn(ask);
+    return () => {
+      clearInterval(timer);
+      stopReturn();
+    };
+  }, [threadId]);
   async function insertImages(files: ReadonlyArray<File>, cursor: number) {
     if (!draft) return;
     setError(null);
@@ -326,18 +351,22 @@ export function NotesPanel({
               Retry save
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setError(null);
-              if (query.data) receiveNote(environmentId, query.data, true);
-              query.refresh();
-            }}
-          >
-            Reload saved note
-          </Button>
-          <p className="mt-2 text-xs">Copy your unsaved text before reloading.</p>
+          {!draft?.unsent && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setError(null);
+                  if (query.data) receiveNote(environmentId, query.data, true);
+                  query.refresh();
+                }}
+              >
+                Reload saved note
+              </Button>
+              <p className="mt-2 text-xs">Copy your unsaved text before reloading.</p>
+            </>
+          )}
         </div>
       )}
       {draft ? (
