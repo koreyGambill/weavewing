@@ -115,6 +115,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { useTheme } from "../../hooks/useTheme";
+import { usePanelAnimationSettings } from "../../panelAnimations";
 import {
   clearTerminalThemeMatch,
   terminalThemeMatchKey,
@@ -164,6 +165,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Kbd } from "../ui/kbd";
+import { ResizeEdge } from "../ui/resize-edge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn, randomUUID } from "../../lib/utils";
 import { ThreadPaneAttention } from "../ThreadAttentionOverlay";
@@ -248,12 +250,6 @@ const tileFrameStyle = (rect: TileRect): CSSProperties => ({
   height: `calc(${rect.height * 100}% - 2 * var(--tile-inset))`,
 });
 
-const rectStyle = (rect: TileRect): CSSProperties => ({
-  left: `${rect.x * 100}%`,
-  top: `${rect.y * 100}%`,
-  width: `${rect.width * 100}%`,
-  height: `${rect.height * 100}%`,
-});
 const pct = (value: number) => `${value * 100}%`;
 const WINDOW_OVERFLOW_WIDTH = 24;
 
@@ -507,6 +503,7 @@ export function ThreadTileWorkspace(props: {
   const [comfyTileSpacing, setComfyTileSpacing] = useComfyTileSpacing();
   const threadless = props.areas !== undefined;
   const paddedTiles = comfyTileSpacing && !threadless;
+  const panelMotion = usePanelAnimationSettings();
   const gutter = tileGutter(paddedTiles);
   const minimumTileWidth = TILE_MIN_WIDTH_PX + gutter - TILE_GUTTER_PX;
   const sharedTitlebarEnabled = props.sharedTitlebar !== undefined && !compact;
@@ -2249,7 +2246,7 @@ export function ThreadTileWorkspace(props: {
   const dropStyle: CSSProperties | undefined =
     dropRect && dropTarget
       ? {
-          ...rectStyle({
+          ...tileFrameStyle({
             x: dropRect.x + (dropTarget.zone === "right" ? dropRect.width / 2 : 0),
             y: dropRect.y + (dropTarget.zone === "bottom" ? dropRect.height / 2 : 0),
             width:
@@ -2262,7 +2259,7 @@ export function ThreadTileWorkspace(props: {
           ...(dropTarget.zone === "tabs"
             ? {
                 height: topEdgeTiles.has(dropTarget.groupId)
-                  ? "var(--workspace-topbar-height)"
+                  ? "calc(var(--workspace-topbar-height) - var(--tile-inset))"
                   : "var(--tile-titlebar-height)",
               }
             : {}),
@@ -3509,7 +3506,7 @@ export function ThreadTileWorkspace(props: {
                     : undefined
                 }
                 className={cn(
-                  "group/divider absolute z-40 touch-none",
+                  "group/divider absolute z-40 touch-none outline-none",
                   line.axis === "horizontal"
                     ? "w-2 -translate-x-1/2 cursor-col-resize"
                     : "h-2 -translate-y-1/2 cursor-row-resize",
@@ -3568,9 +3565,16 @@ export function ThreadTileWorkspace(props: {
                   }
                 }}
               >
-                <span
-                  aria-hidden="true"
-                  style={
+                <ResizeEdge
+                  orientation={line.axis === "horizontal" ? "vertical" : "horizontal"}
+                  state={
+                    adjusting || (highlighted && (resizing || hoveredEdges?.shift))
+                      ? "active"
+                      : highlighted
+                        ? "hover"
+                        : "idle"
+                  }
+                  lineStyle={
                     segment &&
                     (line.axis === "horizontal"
                       ? {
@@ -3582,18 +3586,6 @@ export function ThreadTileWorkspace(props: {
                           width: `${(segment.width / line.rect.width) * 100}%`,
                         })
                   }
-                  className={cn(
-                    "pointer-events-none absolute bg-ring",
-                    line.axis === "horizontal"
-                      ? "inset-y-0 left-1/2 w-0.5 -translate-x-1/2"
-                      : "inset-x-0 top-1/2 h-0.5 -translate-y-1/2",
-                    adjusting ||
-                      (highlighted && (resizing ? draggedEdges.shift : hoveredEdges?.shift))
-                      ? "opacity-100"
-                      : highlighted
-                        ? cn("opacity-40", !resizing && "dark:opacity-65")
-                        : "opacity-0 group-focus-visible/divider:opacity-40",
-                  )}
                 />
                 {aligned && !resizing && (
                   <span
@@ -3670,11 +3662,17 @@ export function ThreadTileWorkspace(props: {
           )}
           {dragging && dropTarget && dropStyle && (
             <div
-              className="pointer-events-none absolute z-[60] rounded-sm border-2 border-ring bg-ring/15"
+              className={cn(
+                "pointer-events-none absolute z-[60] p-1",
+                panelMotion.active &&
+                  "transition-[left,top,width,height,opacity] duration-150 ease-(--ease-drawer) starting:opacity-0",
+              )}
               data-tile-drop-preview={dropTarget.zone}
               style={dropStyle}
               aria-hidden="true"
-            />
+            >
+              <div className="size-full rounded-(--tile-corner-radius) border border-ring/70 bg-ring/14" />
+            </div>
           )}
           {minimizedGroups.length > 0 && (
             <MinimizedTileStack
