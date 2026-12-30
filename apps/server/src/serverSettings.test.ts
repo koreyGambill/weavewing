@@ -37,6 +37,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
+import { resolveWorktreeCleanup, worktreeCleanupDays } from "@weave/shared/projectSettings";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
@@ -2770,6 +2771,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const persisted = yield* decodeServerSettings(JSON.parse(raw));
       assert.isTrue(persisted.projectSettingsFolded);
       assert.isUndefined(persisted.projectSettingsOverrides[legacyProject]);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each([
+    ["a new installation", null, false, 7],
+    ["an older installation without a settings file", null, true, null],
+    ["a settings file with every rule off", "{}", false, null],
+    ["a settings file that can't be read", "{", false, null],
+    [
+      "cleanup for deleted threads only",
+      '{"storageCleanup":{"worktreeOnDelete":true}}',
+      true,
+      null,
+    ],
+    ["cleanup switched off", '{"worktreeCleanup":{"mode":"off"}}', true, null],
+    ["the looser rules", '{"storageCleanup":{"worktreeSettledAfterDays":1}}', true, 7],
+  ] as const)("decides worktree cleanup for %s", ([, file, used, days]) =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-08-25T00:00:00.000Z";
+      if (used)
+        yield* sql`
+          INSERT INTO projection_projects
+            (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES (${"project-1"}, ${"Project"}, ${"/tmp/project-1"}, ${"[]"}, ${now}, ${now})
+        `;
+      if (file !== null) yield* fileSystem.writeFileString(serverConfig.settingsPath, file);
+      const cleanupDays = (settings: ServerSettings) =>
+        worktreeCleanupDays(resolveWorktreeCleanup(settings, null));
+      assert.equal(cleanupDays(yield* serverSettings.getSettings), days);
+      if (file === "{") return;
+      // The answer has to survive in the file, where another saved setting must not change it.
+      yield* serverSettings.updateSettings({ newWorktreesStartFromOrigin: false });
+      const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
+      assert.equal(cleanupDays(yield* decodeServerSettings(JSON.parse(raw))), days);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

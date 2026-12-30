@@ -9,6 +9,7 @@ import {
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -267,6 +268,48 @@ it.effect("imports legacy rows with malformed timestamps and keeps the archive m
       projection.messages.map((message) => message.text),
       ["Question"],
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("counts the days of an old settled thread from its import", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-12-29T00:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const old = "2026-01-01T00:00:00.000Z";
+    yield* sql`
+      INSERT INTO projection_projects (
+        project_id, title, workspace_root, scripts_json, created_at, updated_at
+      ) VALUES ('project:settled', 'Legacy project', '/tmp/legacy-settled', '[]', ${old}, ${old})
+    `;
+    const threads = [
+      { id: "thread:settled", override: "settled", settledAt: old },
+      { id: "thread:open", override: null, settledAt: null },
+    ];
+    for (const thread of threads) {
+      yield* sql`
+        INSERT INTO projection_threads (
+          thread_id, project_id, title, model_selection_json, runtime_mode,
+          interaction_mode, created_at, updated_at, settled_override, settled_at
+        ) VALUES (
+          ${thread.id}, 'project:settled', 'Legacy thread',
+          '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', 'default',
+          ${old}, ${old}, ${thread.override}, ${thread.settledAt}
+        )
+      `;
+    }
+
+    yield* importer.reconcileShells;
+    const now = yield* DateTime.now;
+    for (const thread of threads) {
+      const imported = yield* projections.getThread(ThreadId.make(thread.id));
+      assert.deepEqual(
+        imported.settlementStartedAt,
+        thread.override === "settled" ? now : null,
+        thread.id,
+      );
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

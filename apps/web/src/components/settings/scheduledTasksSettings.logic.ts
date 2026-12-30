@@ -52,10 +52,22 @@ import { reviewDraftFromAgent, type ReviewDraft } from "./reviewAgentDraft.logic
 
 export const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
+const HOUR_MS = 3_600_000;
+
 const ONCE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
 });
+
+/** "Every hour", "Every 2 hours", "Every 90 min". */
+export function intervalLabel(everyMs: number): string {
+  const hours = everyMs / HOUR_MS;
+  if (Number.isInteger(hours)) return hours === 1 ? "Every hour" : `Every ${hours} hours`;
+  const minutes = everyMs / 60_000;
+  return Number.isInteger(minutes)
+    ? `Every ${minutes} min`
+    : `Every ${Math.round(everyMs / 1000)} sec`;
+}
 
 export function scheduleLabel(
   schedule: ScheduledTaskSchedule,
@@ -70,10 +82,7 @@ export function scheduleLabel(
   if (schedule.type === "once") return `Once, ${ONCE_FORMATTER.format(new Date(schedule.runAt))}`;
   if (schedule.type === "interval") {
     if (schedule.idleCheckin) return "Idle work check-in · after 30 min idle";
-    const minutes = schedule.everyMs / 60_000;
-    return Number.isInteger(minutes)
-      ? `Every ${minutes} min`
-      : `Every ${Math.round(schedule.everyMs / 1000)} sec`;
+    return intervalLabel(schedule.everyMs);
   }
   const weekdays = schedule.weekdays ?? [];
   const days =
@@ -174,7 +183,8 @@ export interface DraftState {
   readonly prompt: string;
   readonly enabled: boolean;
   readonly scheduleMode: ScheduleMode;
-  readonly intervalMinutes: string;
+  readonly intervalCount: string;
+  readonly intervalUnit: "minutes" | "hours";
   readonly intervalOptions?: Pick<
     Extract<ScheduledTaskUpsertSchedule, { type: "interval" }>,
     "wakeWhen" | "checkin" | "alwaysRun"
@@ -533,7 +543,9 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
   if (draft.scheduleMode === "idle_checkin")
     return { ...draft.intervalOptions, type: "interval", everyMs: 1_800_000, idleCheckin: true };
   if (draft.scheduleMode === "interval") {
-    const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
+    const everyMs = Math.round(
+      Number(draft.intervalCount) * (draft.intervalUnit === "hours" ? HOUR_MS : 60_000),
+    );
     return { ...draft.intervalOptions, type: "interval", everyMs };
   }
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
@@ -544,6 +556,12 @@ export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedul
   };
 }
 
+/** The units as they read after the count: "1 hour", "2 hours". */
+export const intervalUnitLabels = (count: string): Record<DraftState["intervalUnit"], string> =>
+  Number(count) === 1
+    ? { minutes: "minute", hours: "hour" }
+    : { minutes: "minutes", hours: "hours" };
+
 export function taskToDraft(task: ScheduledTask): DraftState {
   const schedule = task.schedule;
   const filters = webhookFilterDrafts(schedule.type === "webhook" ? schedule.filters : undefined);
@@ -552,6 +570,8 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       ? new Set(schedule.weekdays)
       : new Set([0, 1, 2, 3, 4, 5, 6]);
   const script = scriptAutomationOf(task);
+  const everyMs = schedule.type === "interval" ? Math.max(60_000, schedule.everyMs) : 900_000;
+  const isHours = everyMs % HOUR_MS === 0;
   return {
     ...(schedule.type === "interval" ? { intervalOptions: schedule } : {}),
     editingId: task.id,
@@ -564,8 +584,8 @@ export function taskToDraft(task: ScheduledTask): DraftState {
         : schedule.type === "fixed_time"
           ? "fixed"
           : schedule.type,
-    intervalMinutes:
-      schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
+    intervalCount: String(everyMs / (isHours ? HOUR_MS : 60_000)),
+    intervalUnit: isHours ? "hours" : "minutes",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     ...(schedule.type === "cron" ? { cronExpression: schedule.expression } : {}),

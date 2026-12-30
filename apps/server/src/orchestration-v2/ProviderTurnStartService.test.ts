@@ -72,6 +72,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -136,6 +137,10 @@ it("declares a thread record delivery policy for every built-in driver", () => {
     BUILT_IN_DRIVERS.map(({ driverKind }) => driverKind).toSorted(),
   );
 });
+
+// Only a worktree that cleanup deleted is looked up in the database.
+const layerNoDeletedWorktrees = Layer.succeed(SqlClient.SqlClient, (() =>
+  Effect.succeed([])) as never);
 
 const managedWorktreesDir = "/tmp/provider-turn-start-worktrees";
 // fs.realpath applies `..` and `.` before following symlinks.
@@ -234,6 +239,7 @@ function startWithMissingWorktree(
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerNoDeletedWorktrees,
         Layer.mock(McpProviderSessions.McpProviderSessions)({ read: () => Effect.undefined }),
         Layer.mock(ThreadWorkspace)({ readBrief: () => Effect.succeed(null) }),
         Layer.succeed(ServerEnvironmentIdentity, {
@@ -474,6 +480,7 @@ const layerRestoreLeaseTest = layerThreadWorktreeRestore.pipe(
         realPath: (target: string) => Effect.succeed(normalize(target)),
       } as never),
       layerWorktreeLocation(),
+      layerNoDeletedWorktrees,
       Layer.mock(GitWorkflow.GitWorkflowService)({
         pruneWorktrees: () => Effect.void,
         createWorktree: restoreLeaseCreateWorktree,
@@ -547,6 +554,7 @@ it.each([
               worktreesDir: managedWorktreesDir,
             } as ServerConfig.ServerConfig["Service"]),
             ServerSettings.layerTest(WITHOUT_REPLAY),
+            layerNoDeletedWorktrees,
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
@@ -1557,6 +1565,7 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerNoDeletedWorktrees,
         input.externalDocumentState === undefined
           ? Layer.empty
           : ExternalDocuments.layer.pipe(

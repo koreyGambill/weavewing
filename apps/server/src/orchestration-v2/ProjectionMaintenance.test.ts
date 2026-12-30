@@ -383,3 +383,65 @@ it.effect("keeps an anchor that a row appended during the pass borrows from", ()
     }),
   ).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("keeps the moment of settling through pruning and a rebuild from the events", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const eventStore = yield* EventStore.EventStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:settled-moment");
+    const created = makeThread(threadId, now);
+    yield* sink.write({ events: [threadCreated(created, now)] });
+    yield* TestClock.adjust("10 days");
+    const settlementStartedAt = yield* DateTime.now;
+    const settled: OrchestrationV2AppThread = {
+      ...created,
+      settledOverride: "settled",
+      settledAt: now,
+      settlementStartedAt,
+    };
+    yield* sink.write({
+      events: [
+        {
+          ...threadCreated(settled, settlementStartedAt),
+          id: EventId.make("event:settled"),
+          type: "thread.settled",
+        },
+      ],
+    });
+    yield* TestClock.adjust("1 hour");
+    const later = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          ...threadCreated({ ...settled, title: "Renamed" }, later),
+          id: EventId.make("event:renamed"),
+          type: "thread.metadata-updated",
+        },
+      ],
+    });
+    yield* maintenance.pruneEventStore();
+    yield* TestClock.adjust("1 day");
+    yield* maintenance.pruneEventStore();
+    assert.deepEqual(yield* remainingEventIds(threadId), [
+      "event:turn-item-compaction:thread",
+      "event:renamed",
+    ]);
+    assert.deepEqual(
+      (yield* projections.getThread(threadId)).settlementStartedAt,
+      settlementStartedAt,
+    );
+
+    const left = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+    const rebuilt = yield* Effect.gen(function* () {
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: Array.from(left, (stored) => stored.event),
+      });
+      return yield* (yield* ProjectionStore.ProjectionStoreV2).getThread(threadId);
+    }).pipe(Effect.provide(Layer.fresh(layerTest)));
+    assert.deepEqual(rebuilt.settlementStartedAt, settlementStartedAt);
+    assert.deepEqual(rebuilt.settledAt, now);
+  }).pipe(Effect.provide(layerTest)),
+);

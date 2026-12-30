@@ -69,6 +69,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.scriptsOutput
   | typeof WS_METHODS.notificationsSubscribe
   | typeof WS_METHODS.serverGetStorageCleanupReport
+  | typeof WS_METHODS.serverGetStorageCleanupRemovals
   | typeof WS_METHODS.serverGetDatabaseStorage
   | typeof WS_METHODS.serverGetWingTools
   | typeof WS_METHODS.subscribeTerminalMetadata

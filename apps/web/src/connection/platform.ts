@@ -285,8 +285,10 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
     input: {
       readonly target: DesktopSshEnvironmentTarget;
       readonly expectedEnvironmentId: EnvironmentId;
-      readonly bearerToken?: string;
-    },
+    } & Pick<
+      Parameters<ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"]>[0],
+      "bearerToken" | "onReached"
+    >,
   ) {
     const bearerToken = input.bearerToken;
     if (bearerToken !== undefined) {
@@ -305,10 +307,16 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
           detail: `That host reaches ${descriptor.label}, a different machine. Add it as its own environment instead.`,
         });
       }
-      const session = yield* Effect.tryPromise({
-        try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
-        catch: sshPreparationError,
-      });
+      const proven =
+        input.onReached === undefined
+          ? Option.none()
+          : yield* input.onReached(bootstrap.httpBaseUrl, descriptor);
+      const session = Option.isSome(proven)
+        ? proven.value
+        : yield* Effect.tryPromise({
+            try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
+            catch: sshPreparationError,
+          });
       // Stored grants never widen; re-pair tokens missing newer standard scopes.
       const granted = session.permissions ?? session.scopes ?? [];
       if (

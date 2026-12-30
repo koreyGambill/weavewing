@@ -167,6 +167,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
       wsBaseUrl: profile.wsBaseUrl,
       bearerToken: credential.token,
       connectionMethod: "direct",
+      checkedRoute: "direct",
     });
     return {
       ...authorized,
@@ -203,13 +204,33 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
     // Each pairing adds a session on the host, so connects reuse the saved token.
     const saved = Option.getOrUndefined(yield* credentials.get(target.connectionId));
     const savedToken = saved !== undefined && isBearerCredential(saved) ? saved.token : undefined;
+    const checks: Array<RemoteEnvironmentAuthorization.ServerCheck> = [];
     const prepared = yield* ssh.prepare({
       connectionId: target.connectionId,
       expectedEnvironmentId: target.environmentId,
       target: profile.target,
-      ...(savedToken === undefined ? {} : { bearerToken: savedToken }),
+      ...(savedToken === undefined
+        ? {}
+        : {
+            bearerToken: savedToken,
+            // Preparing may replace the saved token, so the check starts from inside it.
+            onReached: (httpBaseUrl, descriptor) =>
+              remote
+                .checkServer({
+                  environmentId: target.environmentId,
+                  httpBaseUrl,
+                  token: savedToken,
+                  descriptor,
+                  route: "ssh",
+                })
+                .pipe(
+                  Effect.tap((check) => Effect.sync(() => checks.push(check))),
+                  Effect.flatMap(({ session }) => session),
+                ),
+          }),
     });
     if (prepared.bearerToken !== savedToken) {
+      for (const check of checks) yield* check.pairedAgain;
       yield* credentials.put(
         target.connectionId,
         new BearerConnectionCredential({ token: prepared.bearerToken }),
@@ -235,6 +256,8 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       wsBaseUrl: prepared.bootstrap.wsBaseUrl,
       bearerToken: prepared.bearerToken,
       connectionMethod: "ssh",
+      checkedRoute: "ssh",
+      alreadyChecked: true,
     });
     return {
       ...authorized,
@@ -287,6 +310,7 @@ const makeTailcatBroker = Effect.fn("clientRuntime.connection.broker.makeTailcat
       wsBaseUrl: deriveWsBaseUrl(forwarded.httpBaseUrl),
       bearerToken: credential.token,
       connectionMethod: "unknown",
+      checkedRoute: "tailcat",
     });
     return {
       ...authorized,

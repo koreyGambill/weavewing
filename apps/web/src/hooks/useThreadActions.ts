@@ -533,9 +533,12 @@ export function useThreadActions() {
     }
     let shouldDeleteWorktree = false;
     const environmentSettings = environmentConfig?.settings;
-    const automaticWorktreeCleanup = environmentSettings
-      ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
-      : false;
+    // Only servers from before merged-worktree cleanup delete a deleted thread's worktree themselves.
+    const automaticWorktreeCleanup =
+      environmentSettings &&
+      environmentConfig.environment.capabilities.mergedWorktreeCleanup !== true
+        ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
+        : false;
     if (canDeleteWorktree && localApi && !automaticWorktreeCleanup) {
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(

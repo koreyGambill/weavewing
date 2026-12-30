@@ -915,8 +915,8 @@ async function chooseRelated(scope: ArcHost, from: string, name: string) {
   await scope.getByRole("button", { name, exact: true }).click();
 }
 
-it("keeps an Initiative tile's choice in the tile, and carries the panel's initiative into and out of it", async () => {
-  const { stack, screen } = await mountApp(
+it("keeps an Initiative tile's choice in the tile", async () => {
+  const { stack } = await mountApp(
     THREADS,
     () =>
       useRightPanelStore
@@ -938,6 +938,20 @@ it("keeps an Initiative tile's choice in the tile, and carries the panel's initi
   await expectTileShows("Gamma initiative");
   expect(useToolSidebarStore.getState().open).toBe(false);
   expect(groupsOf(here)[1]?.tabs).toEqual(["view:initiative"]);
+});
+
+it("carries an initiative from a tile into the side panel and back out", async () => {
+  const { stack, screen } = await mountApp(
+    THREADS,
+    () =>
+      useRightPanelStore
+        .getState()
+        .openView(refOf(here), "work-map", null, "tile-2", "work-map:initiative"),
+    { groups },
+  );
+  await using _app = stack;
+  await chooseInitiative(await initiativeTile(), "Gamma initiative");
+  await expectTileShows("Gamma initiative");
 
   const frame = screen.getByRole("region", { name: "Tile: Arc", exact: true });
   await userEvent.click(frame.getByRole("toolbar", { name: /^Move tile:/ }), { button: "right" });

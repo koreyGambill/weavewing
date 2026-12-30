@@ -1,5 +1,8 @@
 import { create } from "zustand";
 
+import { useDropdownTerminalStore } from "../../dropdownTerminalStore";
+import { bindSideAreaCover } from "../sideAreaCover";
+
 type Place = "overPanel" | "tile" | "bar";
 
 const useHosts = create<Readonly<Record<Place, HTMLElement | null>>>(() => ({
@@ -22,6 +25,19 @@ export const overPanelLabelPlace = place("overPanel");
 /** Among the tabs, where tiles share the title bar with the window. */
 export const tileLabelPlace = place("tile");
 export const barLabelPlace = place("bar");
+/** Beside the side panel, whose edge it follows also while the panel is dragged wider. */
+export const besideLabelPlace = (node: HTMLElement | null) => {
+  if (node === null) return;
+  const leave = barLabelPlace(node);
+  const unbind = bindSideAreaCover(node);
+  return () => {
+    leave?.();
+    unbind();
+  };
+};
 
-export const useIncidentLabelHost = () =>
-  useHosts(({ overPanel, tile, bar }) => overPanel ?? tile ?? bar);
+export const useIncidentLabelHost = () => {
+  // The drop-down covers the tiles and leaves the window's own controls free.
+  const covered = useDropdownTerminalStore((state) => state.open);
+  return useHosts(({ overPanel, tile, bar }) => overPanel ?? (covered ? bar : tile) ?? bar ?? tile);
+};

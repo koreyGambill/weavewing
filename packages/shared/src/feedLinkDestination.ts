@@ -32,6 +32,14 @@ export function parseFeedDestination(value: string | undefined) {
 
 export type FeedDestination = NonNullable<ReturnType<typeof parseFeedDestination>>;
 
+/** Whether the user may choose to open every link to this host directly. */
+export const canRememberFeedHost = ({ url, warning }: FeedDestination) =>
+  warning === null && url.startsWith("https://");
+
+/** Whether a link opens without a question. `hosts` holds exact hosts, so no subdomain or port. */
+export const opensDirectly = (destination: FeedDestination, hosts: ReadonlyArray<string>) =>
+  canRememberFeedHost(destination) && hosts.includes(destination.host);
+
 const SHOWN_URL_LIMIT = 300;
 const TITLE_HOST_LIMIT = 48;
 

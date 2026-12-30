@@ -60,6 +60,7 @@ const makeDriver = (
         }),
         Layer.mock(RpcSession.RpcSessionFactory)({ connect }),
         Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+          checkServer: () => Effect.die("unused"),
           rememberCheckedDescriptor: () => Effect.void,
         }),
         // Checks reach only a closed local port, so every one comes back silent.

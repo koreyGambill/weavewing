@@ -12,6 +12,7 @@ import { isShownUnderParent } from "@weave/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
 import type {
+  ChannelIncident,
   EnvironmentId,
   NotificationSeverity,
   OrchestrationV2ThreadShell,
@@ -19,6 +20,7 @@ import type {
   ThreadId,
   WaitingItemSummary,
 } from "@weave/contracts";
+import { hasBanner } from "@weave/shared/channelMute";
 import { monitorHoldsWakeCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@weave/contracts/settings";
 import * as Option from "effect/Option";
@@ -52,17 +54,15 @@ import {
   unlockNotificationAudio,
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
-import { channelPosts, channelsAtom } from "../state/channels";
+import { type ChannelEntry, channelPosts, channelsAtom } from "../state/channels";
 import { openChannels } from "./channels/channelNavigation";
 import {
   channelNotificationLabel,
   createChannelAnswerObserver,
   createChannelNotificationObserver,
 } from "./channels/channelNotifications";
+import { openFromNotification } from "./channels/openFromNotification";
 import { openInbox } from "./inbox/openInbox";
-import { isSettingsFloatingNow } from "./settings/settingsFloating";
-import { useSettingsTile } from "./settings/settingsTile";
-import { closeAppModal, isAppModalPage } from "./sidebar/mainAppLocation";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
   askedSince,
@@ -100,19 +100,6 @@ interface WatchedEnvironment {
  * Turns thread status transitions in every connected environment into sounds, in-app toasts,
  * and desktop notifications, and keeps the dock badge in step with the unread ones.
  */
-/**
- * Opens a notification's target in the side panel, first closing a modal Settings or Usage
- * page that would cover it. Floating or tiled Settings sits beside the panel and stays open.
- */
-export function openFromNotification(router: AnyRouter, open: () => void) {
-  const { pathname } = router.state.location;
-  const settingsBeside =
-    pathname !== "/usage" &&
-    (isSettingsFloatingNow() || useSettingsTile.getState().ownerKey !== null);
-  if (isAppModalPage(pathname) && !settingsBeside) void closeAppModal(router);
-  open();
-}
-
 export function startThreadNotifications(
   registry: AtomRegistry.AtomRegistry,
   router: AnyRouter,
@@ -404,6 +391,16 @@ export function startThreadNotifications(
     }
   };
 
+  /** Whether this window shows it as a banner, or as the label a banner leaves. */
+  const inBanner = (isIt: (entry: ChannelEntry, incident: ChannelIncident) => boolean) =>
+    registry
+      .get(channelsAtom)
+      .some(
+        (entry) =>
+          hasBanner(entry.channel) &&
+          entry.channel.incidents?.some((it) => it.endedAt === null && isIt(entry, it)),
+      );
+
   // Critical alerts whatever the focus; warnings alert only away from the app, toasting inside it.
   const presentChannelNotification = (item: {
     title: string;
@@ -411,6 +408,7 @@ export function startThreadNotifications(
     severity: NotificationSeverity;
     source: "alert" | "post" | "answer";
     tag: string;
+    inBanner?: boolean;
     open: () => void;
   }) => {
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
@@ -423,7 +421,7 @@ export function startThreadNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
-    if (looking && inAppNotificationsEnabled) {
+    if (looking && inAppNotificationsEnabled && !item.inBanner) {
       const toastId: ToastId = toastManager.add({
         type: critical ? "error" : info ? "info" : "warning",
         title: item.title,
@@ -650,6 +648,11 @@ export function startThreadNotifications(
                   severity: item.severity,
                   source: "alert",
                   tag: `inbox:${environmentId}:${item.id}`,
+                  // The server gives both the same time, and sends the incident first.
+                  inBanner: inBanner(
+                    (entry, { loudAt }) =>
+                      entry.environmentId === environmentId && loudAt === item.updatedAt,
+                  ),
                   open: () => openInbox({ environmentId, id: item.id }),
                 });
               }
@@ -740,6 +743,7 @@ export function startThreadNotifications(
               severity,
               source: "post",
               tag: `channel:${key}:${post.id}`,
+              inBanner: inBanner((entry, { postId }) => entry.key === key && postId === post.id),
               open: () => openChannels(key, null, null, post.id),
             });
           }

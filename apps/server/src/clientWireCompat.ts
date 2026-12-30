@@ -3,6 +3,7 @@ import {
   type EnvironmentAuthInvalidReason,
   EXPIRED_CREDENTIAL_REASON_CAPABILITY,
   REVOKED_CREDENTIAL_REASON_CAPABILITY,
+  SERVER_PROOF_REASONS_CAPABILITY,
   WEAVE_WIRE_LITERALS_CAPABILITY,
   WS_METHODS,
 } from "@weave/contracts";
@@ -19,6 +20,7 @@ export interface ClientWireCapabilities {
   readonly bookmarkReminderNotifications: boolean;
   readonly expiredCredentialReason: boolean;
   readonly revokedCredentialReason: boolean;
+  readonly serverProofReasons: boolean;
 }
 
 export function readClientWireCapabilities(param: string | null): ClientWireCapabilities {
@@ -28,6 +30,7 @@ export function readClientWireCapabilities(param: string | null): ClientWireCapa
     bookmarkReminderNotifications: declared.has(BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY),
     expiredCredentialReason: declared.has(EXPIRED_CREDENTIAL_REASON_CAPABILITY),
     revokedCredentialReason: declared.has(REVOKED_CREDENTIAL_REASON_CAPABILITY),
+    serverProofReasons: declared.has(SERVER_PROOF_REASONS_CAPABILITY),
   };
 }
 
@@ -40,7 +43,8 @@ export function clientAuthInvalidReason(
   client: ClientWireCapabilities,
 ): EnvironmentAuthInvalidReason {
   return (reason === "expired_credential" && !client.expiredCredentialReason) ||
-    (reason === "revoked_credential" && !client.revokedCredentialReason)
+    (reason === "revoked_credential" && !client.revokedCredentialReason) ||
+    ((reason === "stale_proof" || reason === "proof_required") && !client.serverProofReasons)
     ? "invalid_credential"
     : reason;
 }

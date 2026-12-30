@@ -55,7 +55,7 @@ No. Your code and prompts go from your machine to your provider (Anthropic, Open
 
 ## Worktrees are eating my disk. How do I clean them up?
 
-Open **Settings → Worktrees → Cleanup** and turn on automatic worktree cleanup. You can also run it now from there. [Storage cleanup](./project-settings.md#storage-cleanup)
+Open **Settings → Worktrees → Cleanup** and turn on **Delete merged worktrees**. It deletes a worktree once its thread has been settled for 7 days and all its work is merged. To delete a worktree with unmerged work, delete its thread and confirm that the worktree should go too. [Storage cleanup](./project-settings.md#storage-cleanup)
 
 ## Is there voice input?
 

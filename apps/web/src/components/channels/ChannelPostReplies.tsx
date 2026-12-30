@@ -16,6 +16,7 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import { ThreadSymbol } from "../ThreadTitle";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import type { FollowEvent } from "./FeedLinkDialog";
 import { Textarea } from "../ui/textarea";
 import { useAnswersSeen } from "./channelAnswers";
 import { channelPostTime } from "./channelPostTime";
@@ -53,7 +54,7 @@ export function ChannelPostReplies({
   setOpen: (open: boolean) => void;
   canWrite: boolean;
   send: (body: string) => Promise<boolean>;
-  onOpenLink: (destination: FeedDestination) => void;
+  onOpenLink: (destination: FeedDestination, event: FollowEvent) => void;
 }) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);

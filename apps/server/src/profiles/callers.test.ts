@@ -364,13 +364,18 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "what a wake waits for; its run compares the other thread's profile first",
   ],
   "scheduledTasks/webhookDedupe.ts": ["8 7122a32d", "deliveries already taken"],
-  "storageCleanup.ts": ["10 75fee05b", "which folders and files are still needed"],
+  "serverSettings.ts": ["1 eacd9226", "whether there is any thread at all"],
+  "storageCleanup.ts": [
+    "19 474353cb",
+    "which folders and files are still needed, and for the user's app those it deleted",
+  ],
   "usage/CodexUsageHistory.ts": ["2 25756f5e", "which account paid for a turn"],
   "usage/appSpend.ts": ["2 0365aeae", "only the user's app"],
   "usage/sessionUsage.ts": ["1 b30cad22", "the tokens of a session its caller names"],
   "usage/threadCost.ts": ["3 a9ba0a81", "only the user's app"],
   "workMap/WorkMapService.ts": ["12 f219d20a", "only the user's app"],
   "workspace/KnownWorkspaces.ts": ["1 fdb69e3a", "whether a folder belongs to any thread"],
+  "workspace/restoreMissingWorktree.ts": ["2 af5f4c65", "what became of the thread's own folder"],
 };
 
 /** The text of each SQL template in a source, with the templates nested in it. */
@@ -403,7 +408,7 @@ const sqlTemplates = (source: string) => {
 
 it("names every file with queries of its own over what belongs to a profile", () => {
   const homed =
-    /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:orchestration_v2_projection_|orchestration_v2_message_search|orchestration_group_|orchestration_goal_updates|orchestration_initiative_history|scheduled_task|notifications\b|channel|decisions\b|thread_re|monitoring_|message_|mcp_app_model_context|incidents\b|script_runs)/g;
+    /\b(?:FROM|JOIN|INTO|UPDATE)\s+(?:orchestration_v2_projection_|orchestration_v2_message_search|orchestration_group_|orchestration_goal_updates|orchestration_initiative_history|scheduled_task|notifications\b|channel|decisions\b|thread_re|monitoring_|message_|mcp_app_model_context|incidents\b|script_runs|storage_cleanup_)/g;
   const found: Record<string, string> = {};
   for (const [file, source] of serverSources()) {
     if (/^(persistence\/Migrations|profiles\/)|testkit\/|\/ProjectionStore\.ts$/.test(file))

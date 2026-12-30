@@ -9,6 +9,7 @@ import {
   type ScheduledTaskRun,
   type ScheduledTaskSchedule,
 } from "@weave/contracts";
+import { intervalLabel } from "../settings/scheduledTasksSettings.logic";
 
 export type AutomationStatusFilter = "all" | "active" | "paused";
 
@@ -124,9 +125,7 @@ export function compactScheduleLabel(schedule: ScheduledTaskSchedule): string | 
     case "interval": {
       if (schedule.wakeWhen !== undefined) return null;
       if (schedule.idleCheckin) return "When idle 30m";
-      const minutes = schedule.everyMs / 60_000;
-      if (!Number.isInteger(minutes)) return null;
-      return minutes % 60 === 0 ? `Every ${minutes / 60}h` : `Every ${minutes}m`;
+      return intervalLabel(schedule.everyMs);
     }
     case "cron":
       return `Cron ${schedule.expression}`;

@@ -22,7 +22,9 @@ import {
   ConnectionBlockedError,
   CredentialStore,
   ProfileStore,
+  makeServerProofHistory,
   PullRequestRoutingPermissions,
+  ServerProofHistory,
   StoredPullRequestRoutingPermission,
   pullRequestRoutingConnectionKey,
   pullRequestRoutingPermissionFor,
@@ -739,6 +741,24 @@ export function makeBrowserPullRequestRoutingPermissions(
   });
 }
 
+/** Its own key per server, apart from the catalog, which each tab saves whole from its own copy. */
+const serverProofsKey = (environmentId: EnvironmentId) => `weave:server-proofs:${environmentId}`;
+const browserServerProofStorage = {
+  read: (environmentId: EnvironmentId) =>
+    Effect.try({
+      try: () => window.localStorage.getItem(serverProofsKey(environmentId)),
+      catch: (cause) => catalogError("load the server checks of", cause),
+    }),
+  write: (environmentId: EnvironmentId, raw: string | null) =>
+    Effect.try({
+      try: () => {
+        if (raw === null) window.localStorage.removeItem(serverProofsKey(environmentId));
+        else window.localStorage.setItem(serverProofsKey(environmentId), raw);
+      },
+      catch: (cause) => catalogError("save the server checks of", cause),
+    }),
+};
+
 // MessageChannel yields without nested-timer clamping or background throttling.
 const yieldToBrowserTask = Effect.callback<void>((resume) => {
   const { port1, port2 } = new MessageChannel();
@@ -764,6 +784,7 @@ export const layer = Layer.effectContext(
     );
     const catalog = yield* makeCatalogStore(makeCatalogBackend(database));
     const pullRequestRoutingPermissions = makeBrowserPullRequestRoutingPermissions();
+    const serverProofs = yield* makeServerProofHistory(browserServerProofStorage);
     // Remembers each thread row's encoding, so a save only encodes rows that changed.
     const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
       yieldToHost: yieldToBrowserTask,
@@ -1178,6 +1199,7 @@ export const layer = Layer.effectContext(
 
     return Context.make(Persistence.ConnectionTargetStore, targetStore).pipe(
       Context.add(PullRequestRoutingPermissions, pullRequestRoutingPermissions),
+      Context.add(ServerProofHistory, serverProofs),
       Context.add(Persistence.ConnectionRegistrationStore, registrationStore),
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),

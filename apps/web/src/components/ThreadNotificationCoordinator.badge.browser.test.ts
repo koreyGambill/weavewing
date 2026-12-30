@@ -1062,6 +1062,33 @@ it("keeps a thread's toast until its conversation is really shown", async () => 
   expect(state.closeToast.mock.calls).toEqual([["one-completed"]]);
 });
 
+const withBanner = (
+  channel: Channel,
+  incident: Partial<NonNullable<Channel["incidents"]>[number]>,
+): Channel => ({
+  ...channel,
+  settings: { ...channel.settings, banner: { size: "large", color: "red", priority: "high" } },
+  incidents: [
+    {
+      id: "incident",
+      postId: 1,
+      title: "Failed",
+      summary: "",
+      saidBy: { kind: "program", name: null },
+      need: null,
+      needBy: null,
+      workerThreadId: null,
+      openedAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      loudAt: "2026-01-01T00:00:00.000Z",
+      seenAt: null,
+      endedAt: null,
+      endedBy: null,
+      ...incident,
+    } as NonNullable<Channel["incidents"]>[number],
+  ],
+});
+
 it("delivers eligible channel notifications and routes the click to the exact post", async () => {
   await using app = setup();
   channelNotifications.requested.mockClear();
@@ -1131,6 +1158,18 @@ it("delivers eligible channel notifications and routes the click to the exact po
   expect(TestNotification.sent).toHaveLength(1);
   publish([{ ...failed, id: 6 }, { ...failed, id: 5 }, failed]);
   expect(TestNotification.sent).toHaveLength(2);
+
+  // A failure whose banner shows in this window needs no toast beside it.
+  focused = true;
+  state.inApp = true;
+  registry.set(channelNotifications.channels, [
+    { environmentId, key, channel: withBanner(channel, { postId: 7 }) },
+  ]);
+  publish([{ ...failed, id: 7 }]);
+  expect(state.toast).not.toHaveBeenCalled();
+  expect(TestNotification.sent).toHaveLength(3);
+  publish([{ ...failed, id: 8 }]);
+  expect(state.toast).toHaveBeenCalledTimes(1);
 });
 
 it("presents one toast and one desktop notification for an outside alert", async () => {
@@ -1254,6 +1293,27 @@ it("presents one toast and one desktop notification for an outside alert", async
   send({ updatedAt, readAt: "2026-01-01T00:06:00.000Z" }, 2);
   // Raised again while Alerts was muted.
   send({ updatedAt: "2026-01-01T00:07:00.000Z" }, 2, "2026-01-01T00:08:00.000Z");
+
+  // Its banner shows in this window, so only the desktop hears of it.
+  const loudAt = "2026-01-01T00:09:00.000Z";
+  registry.set(channelNotifications.channels, [
+    {
+      environmentId,
+      key: `${environmentId}:${channel.id}`,
+      channel: withBanner(channel, { loudAt }),
+    },
+  ]);
+  registry.set(
+    channelNotifications.legacyInbox,
+    AsyncResult.success({
+      unreadCount: 1,
+      maxUnreadSeverity: "critical",
+      items: [{ ...notification, updatedAt: loudAt }],
+      receivedAt: 3,
+    }),
+  );
+  expect(TestNotification.sent).toHaveLength(3);
+  expect(state.toast).toHaveBeenCalledTimes(2);
 });
 
 it("shows one fight for live cache usage and stays quiet across load and reconnect", async () => {

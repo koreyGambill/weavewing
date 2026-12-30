@@ -199,6 +199,7 @@ import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
+import type { FollowEvent } from "./channels/FeedLinkDialog";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
   authoredImageSizeStyle,
@@ -248,7 +249,7 @@ interface ChatMarkdownProps {
    * Receives every activation of an http(s) link in untrusted content, which never navigates on
    * its own. Without it, untrusted links render as text.
    */
-  onOpenUntrustedLink?: (destination: FeedDestination) => void;
+  onOpenUntrustedLink?: (destination: FeedDestination, event: FollowEvent) => void;
   renderInsights?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
@@ -1189,9 +1190,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const destination = parseFeedDestination(href);
       if (!destination || !onOpenUntrustedLink) return <span>{children}</span>;
       // No href: the browser has no link to follow, open in a new tab, or drag as a URL.
-      const confirm = (event: React.SyntheticEvent) => {
+      const confirm = (event: React.MouseEvent | React.KeyboardEvent) => {
         event.preventDefault();
-        onOpenUntrustedLink(destination);
+        onOpenUntrustedLink(destination, event);
       };
       return (
         <a

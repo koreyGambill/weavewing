@@ -578,6 +578,7 @@ import {
   UsageSummaryInput,
 } from "./usage.ts";
 import {
+  StorageCleanupRemoval,
   StorageCleanupReport,
   DatabaseReclaimError,
   DatabaseStorageStatus,
@@ -918,6 +919,7 @@ export const WS_METHODS = {
   serverResetKeybindings: "server.resetKeybindings",
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
+  serverGetStorageCleanupRemovals: "server.getStorageCleanupRemovals",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverGetWingTools: "server.getWingTools",
   serverRefreshWingTools: "server.refreshWingTools",
@@ -1262,6 +1264,12 @@ const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup
 const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
   payload: Schema.Struct({}),
   success: Schema.NullOr(StorageCleanupReport),
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+const WsServerGetStorageCleanupRemovalsRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupRemovals, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(StorageCleanupRemoval),
   stream: true,
   error: EnvironmentAuthorizationError,
 });
@@ -3441,6 +3449,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerResetKeybindingsRpc,
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
+  WsServerGetStorageCleanupRemovalsRpc,
   WsServerGetDatabaseStorageRpc,
   WsServerGetWingToolsRpc,
   WsServerRefreshWingToolsRpc,

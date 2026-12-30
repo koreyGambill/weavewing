@@ -238,6 +238,39 @@ export const AuthClientPresentationMetadata = Schema.Struct({
 });
 export type AuthClientPresentationMetadata = typeof AuthClientPresentationMetadata.Type;
 
+/**
+ * Asks a server to prove that it issued a saved sign-in. `session` is the sign-in's readable part,
+ * and `check` shows that the asker holds the rest, which is never sent. The server refuses every
+ * question it does not accept in the same way, so nothing here says which part it checks.
+ */
+export const AuthServerProofRequest = Schema.Struct({
+  versions: Schema.Array(Schema.Number),
+  session: Schema.String,
+  clientNonce: Schema.String,
+  check: Schema.String,
+});
+export type AuthServerProofRequest = typeof AuthServerProofRequest.Type;
+
+/** The session's state is inside `proof`, not beside it; see `@weave/shared/serverProof`. */
+export const AuthServerProofResult = Schema.Struct({
+  version: Schema.Number,
+  serverNonce: Schema.String.check(Schema.isPattern(/^[\w.-]{1,256}$/)),
+  proof: Schema.String.check(Schema.isPattern(/^[\w-]{43}$/)),
+});
+export type AuthServerProofResult = typeof AuthServerProofResult.Type;
+
+/** One use of a server's answer, made with `makeServerProofUse` for a token. */
+export const AuthServerProofTokenRequest = Schema.Struct({ proof: Schema.String });
+export type AuthServerProofTokenRequest = typeof AuthServerProofTokenRequest.Type;
+
+/** A token for ordinary web requests. `check` shows that the server that proved itself granted it. */
+export const AuthServerProofTokenResult = Schema.Struct({
+  accessToken: TrimmedNonEmptyString,
+  expiresInSeconds: Schema.Int,
+  check: Schema.String.check(Schema.isPattern(/^[\w-]{43}$/)),
+});
+export type AuthServerProofTokenResult = typeof AuthServerProofTokenResult.Type;
+
 export const AuthTokenExchangeRequest = Schema.Struct({
   grant_type: Schema.Literal(AuthTokenExchangeGrantType),
   subject_token: TrimmedNonEmptyString,

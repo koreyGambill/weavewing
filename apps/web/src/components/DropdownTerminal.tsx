@@ -1282,7 +1282,7 @@ function DropdownTerminalPanel() {
           (node instanceof Element &&
             // The side area sits beside the drop-down, or over it as a narrow sheet.
             (node.matches(
-              "[data-dropdown-terminal-toggle], [data-window-navigation-menu], [data-context-menu], [data-side-area], [data-side-area-toggle]",
+              "[data-incident-size], [data-incident-label], [data-dropdown-terminal-toggle], [data-window-navigation-menu], [data-context-menu], [data-side-area], [data-side-area-toggle]",
             ) ||
               (isTerminalCloseConfirmPending() &&
                 node.matches(

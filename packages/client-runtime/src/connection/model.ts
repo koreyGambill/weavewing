@@ -1,4 +1,6 @@
 import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@weave/contracts";
+import type * as Effect from "effect/Effect";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Schema from "effect/Schema";
 
 const ConnectionTargetBase = {
@@ -134,16 +136,31 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
 
 export type ConnectionAttemptError = ConnectionTransientError | ConnectionBlockedError;
 
-export interface PreparedHttpAuthorization {
-  readonly _tag: "Bearer";
-  readonly token: string;
-}
+export type PreparedHttpAuthorization =
+  | {
+      readonly _tag: "Bearer";
+      readonly token: string;
+      /** Runs before each request that sends `token` where a proof was expected instead. */
+      readonly sending?: Effect.Effect<void>;
+    }
+  | {
+      /** Signs in with proofs. `token` is the saved sign-in they are made with. */
+      readonly _tag: "Proof";
+      readonly token: string;
+      /** Signs in what `client` sends to this environment. */
+      readonly withSignIn: (client: HttpClient.HttpClient) => HttpClient.HttpClient;
+      readonly withToken: (token: string) => Effect.Effect<PreparedHttpAuthorization>;
+    };
 
 export interface PreparedConnection {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;
   readonly socketUrl: string;
+  /** Runs once, right before the socket opens, on its final address. Adds the proof, if one opens it. */
+  readonly signSocketUrl?: (address: string) => string;
+  /** Run it when the socket closed before it opened, for whatever reason. The next one may differ. */
+  readonly socketNotOpened?: Effect.Effect<void>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */

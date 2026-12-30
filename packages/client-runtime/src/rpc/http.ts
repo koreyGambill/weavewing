@@ -13,6 +13,7 @@ import {
 import * as HttpObservability from "@weave/shared/httpObservability";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -103,10 +104,12 @@ export const makeEnvironmentHttpApiGroupClient = <
 >(
   httpBaseUrl: string,
   group: Group,
+  /** Signs in each request, where a header the caller sets cannot. */
+  signIn: (client: HttpClient.HttpClient) => HttpClient.HttpClient = identity,
 ) =>
   Effect.flatMap(HttpClient.HttpClient, (httpClient) =>
     HttpApiClient.group(EnvironmentHttpApi, {
-      httpClient,
+      httpClient: signIn(httpClient),
       group,
       baseUrl: remoteApiBaseUrl(httpBaseUrl),
     }),

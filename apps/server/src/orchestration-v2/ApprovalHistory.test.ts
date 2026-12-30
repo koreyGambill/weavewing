@@ -141,6 +141,7 @@ it.effect("names each way an approval ended, and lists nothing that waits or is 
       ["approved", {}],
       ["approved-session", { decision: "acceptForSession" }],
       ["approved-always", { decision: "acceptAlways" }],
+      ["approved-always", { decision: "accept", repeat: true }],
       ["refused", { decision: "decline" }],
       ["discussed", { decision: "decline", discussed: true }],
       ["cancelled", { decision: "cancel" }],

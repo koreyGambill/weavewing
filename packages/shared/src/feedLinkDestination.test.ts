@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
-import { feedLinkPrompt, parseFeedDestination } from "./feedLinkDestination.ts";
+import { feedLinkPrompt, opensDirectly, parseFeedDestination } from "./feedLinkDestination.ts";
 
 const prompt = (url: string) => feedLinkPrompt(parseFeedDestination(url)!);
 
@@ -78,4 +78,32 @@ it("keeps the end of a long host in the title and the whole host in the shown UR
   expect(shown.title).toBe(`…${host.slice(-47)}`);
   expect(shown.shown).toContain(`https://${host}/`);
   expect(shown.shortened).toBe(true);
+});
+
+it("opens a link directly only to exactly a host the user chose", () => {
+  const direct = (url: string) => opensDirectly(parseFeedDestination(url)!, ["example.test"]);
+  expect(direct("https://example.test/a?to=https://other.test")).toBe(true);
+  expect(direct("HTTPS://EXAMPLE.TEST:443/a")).toBe(true);
+});
+
+it.each([
+  ["another host", "https://other.test/"],
+  ["a subdomain", "https://www.example.test/"],
+  ["the host in front of another", "https://example.test.evil.test/"],
+  ["another port", "https://example.test:8443/"],
+  ["a final dot", "https://example.test./"],
+  ["no encryption", "http://example.test/"],
+  ["a user name", "https://user@example.test/"],
+  ["the host as a user name", "https://example.test@evil.test/"],
+  ["an empty user name", "https://@example.test/"],
+  ["an invisible character", "https://example.test/a\u200d"],
+  ["a look-alike letter", "https://ex\u0430mple.test/"],
+  ["an encoded international name", "https://xn--bcher-kva.example/"],
+  ["a numeric address", "https://192.0.2.1/"],
+  ["a numeric address of version 6", "https://[2001:db8::1]/"],
+])("always asks for %s", (_kind, url) => {
+  const destination = parseFeedDestination(url)!;
+  // Even with a list that names what the address shows, unless the host itself is another one.
+  const chosen = destination.warning || url.startsWith("http:") ? destination.host : "example.test";
+  expect(opensDirectly(destination, ["example.test", chosen])).toBe(false);
 });

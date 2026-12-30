@@ -3046,6 +3046,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverResetKeybindings]: () => keybindings.resetKeybindings,
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
+        [WS_METHODS.serverGetStorageCleanupRemovals]: () => storageCleanup.removals,
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverGetWingTools]: () => wingTools.status,
         [WS_METHODS.serverRefreshWingTools]: () => wingTools.refresh,

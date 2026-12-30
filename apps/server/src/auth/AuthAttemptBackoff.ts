@@ -118,6 +118,16 @@ const limiterKey = (address: string) => {
     : `${prefix.join(":")}::/64`;
 };
 
+/** The address a request counts toward, or undefined for a local peer, which is this machine. */
+export const authClientAddressKey = (request: HttpServerRequest.HttpServerRequest) => {
+  const resolved = resolveAuthClientAddress(request);
+  return resolved.local
+    ? undefined
+    : resolved.address === undefined
+      ? "unknown"
+      : limiterKey(resolved.address);
+};
+
 const isExpired = (state: AddressState, now: number) =>
   state.inFlight === 0 && now - state.lastFailureAt >= BACKOFF_RESET_MS;
 
@@ -135,15 +145,6 @@ export const make = Effect.gen(function* () {
   const states = new Map<string, AddressState>();
   // Times of recent remote failures, never longer than the ceiling.
   let remoteFailures: Array<number> = [];
-
-  const addressOf = (request: HttpServerRequest.HttpServerRequest) => {
-    const resolved = resolveAuthClientAddress(request);
-    return resolved.local
-      ? undefined
-      : resolved.address === undefined
-        ? "unknown"
-        : limiterKey(resolved.address);
-  };
 
   const current = (address: string, now: number) => {
     const state = states.get(address);
@@ -165,7 +166,7 @@ export const make = Effect.gen(function* () {
 
   const check: AuthAttemptBackoff["Service"]["check"] = Effect.fn("AuthAttemptBackoff.check")(
     function* (request) {
-      const address = addressOf(request);
+      const address = authClientAddressKey(request);
       if (address === undefined) return;
       const now = yield* Clock.currentTimeMillis;
       const state = current(address, now);
@@ -182,7 +183,7 @@ export const make = Effect.gen(function* () {
   const reserve: AuthAttemptBackoff["Service"]["reserve"] = Effect.fn("AuthAttemptBackoff.reserve")(
     function* (request) {
       yield* check(request);
-      const address = addressOf(request);
+      const address = authClientAddressKey(request);
       const now = yield* Clock.currentTimeMillis;
       if (address === undefined || !trackable(address, now)) return;
       const state = current(address, now) ?? freshState(now);
@@ -240,7 +241,7 @@ export const make = Effect.gen(function* () {
   const recordRemoteFailure: AuthAttemptBackoff["Service"]["recordRemoteFailure"] = Effect.fn(
     "AuthAttemptBackoff.recordRemoteFailure",
   )(function* (request) {
-    if (addressOf(request) === undefined) return;
+    if (authClientAddressKey(request) === undefined) return;
     const retryAfterSeconds = countRemoteFailure(yield* Clock.currentTimeMillis);
     if (retryAfterSeconds !== undefined) return yield* refuse(request, retryAfterSeconds);
   });
@@ -248,7 +249,7 @@ export const make = Effect.gen(function* () {
   const recordFailure: AuthAttemptBackoff["Service"]["recordFailure"] = Effect.fn(
     "AuthAttemptBackoff.recordFailure",
   )(function* (request) {
-    const address = addressOf(request);
+    const address = authClientAddressKey(request);
     if (address === undefined) return;
     countAddressFailure(address, yield* Clock.currentTimeMillis);
     return yield* recordRemoteFailure(request);
@@ -256,7 +257,7 @@ export const make = Effect.gen(function* () {
 
   const recordSuccess: AuthAttemptBackoff["Service"]["recordSuccess"] = (request) =>
     Effect.sync(() => {
-      const address = addressOf(request);
+      const address = authClientAddressKey(request);
       const state = address === undefined ? undefined : states.get(address);
       if (address === undefined || state === undefined) return;
       // Other attempts may still be in flight; keep their count and forget only the failures.

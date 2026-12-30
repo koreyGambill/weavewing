@@ -23,6 +23,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import type { EnvironmentPresentation } from "../state/environments";
+import { registerWorkspaceFocusCommands } from "./AppSidebarLayout";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { DropdownTerminalButton, DropdownTerminalHost } from "./DropdownTerminal";
 import { librarySearchOf, resetLibrarySearchForTests } from "./library/librarySearchStore";
@@ -37,6 +38,7 @@ const fixture = vi.hoisted(() => {
     permitted: new Set<EnvironmentId>(),
     knownSessions: null as KnownTerminalSession[] | null,
     threads: [] as ReadonlyArray<{ id: string; title: string }>,
+    sent: [] as unknown[],
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -124,7 +126,10 @@ vi.mock("../state/terminalSessions", async (load) => {
   };
 });
 vi.mock("../state/use-atom-command", () => ({
-  useAtomCommand: () => async () => ({ _tag: "Success", value: undefined }),
+  useAtomCommand: () => async (input: unknown) => {
+    fixture.sent.push(input);
+    return { _tag: "Success", value: undefined };
+  },
 }));
 
 function setup() {
@@ -133,6 +138,7 @@ function setup() {
   const noFolder = EnvironmentId.make("no-folder");
   const readOnly = EnvironmentId.make("read-only");
   fixture.knownSessions = null;
+  fixture.sent = [];
   fixture.threads = [];
   fixture.primary = local;
   fixture.permitted = new Set([local, remote, noFolder]);
@@ -1212,6 +1218,29 @@ it("says what a computer does not offer, and keeps such a tile in its place", as
     .element(dropdownTerminal().getByText("Throughput is not available on this connection."))
     .toBeVisible();
   expect(tabsIn(ref).join(" ")).toContain("view:throughput");
+});
+
+it("leaves F6 to the program in it, leads to an urgent alert with Ctrl+F6, and stays open", async () => {
+  using _environment = installFakeEnvironment([]);
+  setup();
+  await using _terminal = await renderOpenTerminal();
+  const input = dropdownTerminal().getByRole("textbox", { name: "Terminal input" });
+  await expect.element(input).toHaveFocus();
+  using stack = new DisposableStack();
+  stack.defer(registerWorkspaceFocusCommands({ state: { matches: [] } } as never));
+  const alert = document.body.appendChild(document.createElement("button"));
+  stack.defer(() => alert.remove());
+  alert.dataset.incidentSize = "large";
+  alert.style.cssText = "position:fixed;bottom:0;right:0;width:40px;height:40px;z-index:125";
+  await userEvent.keyboard("{F6}");
+  await vi.waitFor(() => expect(JSON.stringify(fixture.sent)).toContain("\\u001b[17~"));
+  await expect.element(input).toHaveFocus();
+  await userEvent.keyboard("{Control>}{F6}{/Control}");
+  expect(document.activeElement).toBe(alert);
+  await userEvent.click(alert);
+  // The key closes it only if the click did not.
+  await pressMod("j");
+  await expect.element(dropdownTerminal()).not.toBeInTheDocument();
 });
 
 it("keeps an open chooser when the last terminal closes, and ends the session from it", async () => {

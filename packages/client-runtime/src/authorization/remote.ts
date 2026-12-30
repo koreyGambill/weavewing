@@ -182,14 +182,15 @@ const issueWebSocketTicketWithFallback = <E, R>(
   issue: (
     use: AuthWebSocketTicketUse | undefined,
   ) => Effect.Effect<AuthWebSocketTicketResult, E, R>,
-  canFallBack = true,
+  /** Runs before the second request. */
+  askingAgain: Effect.Effect<void> = Effect.void,
 ) =>
-  use === undefined || !canFallBack
+  use === undefined
     ? issue(use)
     : issue(use).pipe(
         Effect.catchIf(
           (error) => isUndeclaredStatusError(error) && error.status === 404,
-          () => issue(undefined),
+          () => Effect.andThen(askingAgain, issue(undefined)),
         ),
       );
 
@@ -200,19 +201,24 @@ export const issueRemoteWebSocketTicket = Effect.fn(
   readonly bearerToken: string;
   readonly use?: AuthWebSocketTicketUse;
   readonly timeoutMs?: number;
+  /** Runs before the sign-in is sent a second time, to a server without ticket audiences. */
+  readonly askingAgain?: Effect.Effect<void>;
 }) {
   const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth").pipe(
     Effect.updateService(HttpClient.HttpClient, declareClientCapabilities),
   );
   const headers = { authorization: `Bearer ${input.bearerToken}` };
-  return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
-    executeEnvironmentHttpRequest(
-      environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
-      input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-      use === undefined
-        ? client.webSocketTicket({ headers })
-        : client.webSocketTicketFor({ headers, params: { use } }),
-    ),
+  return yield* issueWebSocketTicketWithFallback(
+    input.use,
+    (use) =>
+      executeEnvironmentHttpRequest(
+        environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
+        input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+        use === undefined
+          ? client.webSocketTicket({ headers })
+          : client.webSocketTicketFor({ headers, params: { use } }),
+      ),
+    input.askingAgain,
   );
 });
 
@@ -224,6 +230,24 @@ function rpcSocketUrl(wsBaseUrl: string): URL {
   return url;
 }
 
+/** The socket's address with what this client says about itself, but nothing that signs it in. */
+export const resolveRemoteWebSocketUrl = Effect.fn(
+  "clientRuntime.authorization.resolveRemoteWebSocketUrl",
+)(function* (input: {
+  readonly wsBaseUrl: string;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
+}) {
+  const url = rpcSocketUrl(input.wsBaseUrl);
+  appendClientConnectionParams(
+    url,
+    input.clientMetadata,
+    input.connectionMethod,
+    yield* readClientOwnerParams,
+  );
+  return url.toString();
+});
+
 export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   "clientRuntime.authorization.resolveRemoteWebSocketConnectionUrl",
 )(function* (input: {
@@ -233,21 +257,17 @@ export const resolveRemoteWebSocketConnectionUrl = Effect.fn(
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly connectionMethod?: ClientConnectionMethod;
   readonly timeoutMs?: number;
+  readonly askingAgain?: Effect.Effect<void>;
 }) {
   const issued = yield* issueRemoteWebSocketTicket({
     httpBaseUrl: input.httpBaseUrl,
     bearerToken: input.bearerToken,
     use: "rpc",
     ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
+    ...(input.askingAgain ? { askingAgain: input.askingAgain } : {}),
   });
 
   const url = rpcSocketUrl(input.wsBaseUrl);
   url.searchParams.set("wsTicket", Redacted.value(issued.ticket));
-  appendClientConnectionParams(
-    url,
-    input.clientMetadata,
-    input.connectionMethod,
-    yield* readClientOwnerParams,
-  );
-  return url.toString();
+  return yield* resolveRemoteWebSocketUrl({ ...input, wsBaseUrl: url.toString() });
 });

@@ -535,47 +535,87 @@ repositories whose checkout settings changed.
 
 ## Storage cleanup
 
-Open **Settings → Worktrees → Cleanup** to enable automatic cleanup on one machine or all connected
-environments. Policies are off by default and run on the server at startup, when changed, and
-hourly. Offline machines keep their existing policies.
+**Settings → Worktrees → Cleanup** has one rule, **Delete merged worktrees**. Weavewing deletes a
+worktree by itself only when all of this is true:
 
-Select a project to set **Automatic worktree cleanup** to **Inherit**, **Off**, or **Custom**.
-Inherit follows each machine's rules; Off keeps that project's worktrees until you remove them
-manually. Custom applies separate worktree rules to the selected project or checkout. Browser
-captures and log retention remain machine-wide.
+- Weavewing made it for a thread, and no other thread uses it.
+- The thread has been settled for the number of days you set, 7 or more, and nothing runs in the
+  folder: no agent, terminal or other program.
+- All its work is merged into the default branch of the remote.
 
-Worktrees can be removed after a chosen number of inactive days, after a thread settles, after
-merging, or when they have no commits beyond the default branch and their thread is settled or
-archived. Set settled retention to 0 days to remove a worktree at the next cleanup after
-settlement. In repositories without remotes,
-unchanged-worktree cleanup compares against the branch checked out in the project workspace;
-if that checkout has a detached HEAD, the worktree is kept. Only Weave-managed worktrees are eligible.
-Active sessions and shared worktrees prevent removal. **Keep worktrees with local changes** defaults
-to **Uncommitted changes**, which protects tracked edits and untracked files but deletes ignored
-files such as `.env` and build output. **Any local files** also protects ignored files other than
-`node_modules`. **Edited tracked files** protects only tracked edits and allows untracked and
-ignored files to be deleted. Branches and thread history stay; starting another turn recreates the checkout.
-Merge cleanup requires a merged pull request whose commits are included in the remote default
-branch. A squash or rebase merge on GitHub also counts when the pull request targeted the default
-branch and the worktree is still at the pull request's last commit.
+The days count from the moment the thread was settled, by you or by Weavewing itself, or from its last
+activity if that was later. Reopening the thread and settling it again starts them anew. Threads that
+were settled before this version, or imported settled, count from the first start with it or from the
+import.
 
-Enable **Delete worktrees with deleted threads** to remove safe worktrees after their last
-thread is deleted, including archived threads and worktrees left by earlier deletions. The
-server waits for sessions and terminals to stop and retries skipped worktrees after restart.
-Existing prompts for deleting a worktree manually remain available when this policy is off.
+The rule is on in new installations. After an update, a computer that already had automatic worktree
+cleanup follows this rule too, also if its old rules deleted sooner or deleted unmerged work. If you
+had set a longer wait, it stays, and now counts from when the thread settled. Cleanup that was off
+stays off, and so does cleanup that only covered deleted threads.
 
-Choose **Delete now** to run the enabled rules immediately. The latest results show which
-worktrees were removed or kept and why, plus any failures.
-Results also list folders in the worktree folder that no thread uses, with their sizes; cleanup never removes them, so remove them manually if you want.
+A worktree always stays when:
 
-The inactive and settled retention periods also apply to the folders of
-[threads without a project](./thread-sidebar.md#start-in-the-default-folder). Those folders are not
-Git repositories, so their files are deleted with them and cannot be recovered; the thread stays,
-and its next turn starts in a new, empty folder. A folder is kept when it has a Git repository
-anywhere inside it or when its thread has an enabled automation. Every file in such a folder
-counts as untracked, so only **Edited tracked files** removes a folder that holds anything other
-than `node_modules`; the other two rules remove only empty folders. Folders that no thread uses
-are listed here too.
+- it has edited or new files.
+- it has files that Git ignores, such as `.env`, `dist` or `build`. Downloaded packages and tool
+  caches don't count, and everything in them is deleted too: `node_modules`, `.turbo`, `.astro`,
+  `.vite-hooks/_` and the caches of Python tools. A `.tsbuildinfo` file doesn't count either when the
+  TypeScript compiler wrote it.
+- it has a commit that isn't merged, or one that no branch has.
+- it has submodules, is locked, or was replaced with a link.
+- you or Xwing made it, or no thread uses it. Deleting a thread doesn't delete its worktree, unless
+  you choose that when you are asked.
+- it was made before the version that brought this rule. Nothing records that Weavewing made it, so
+  delete it by hand when you no longer need it: `git worktree remove <folder>`, run in the project.
+  Save ignored files such as `.env` first, because Git deletes them without asking.
+- something can't be checked, for example because the remote can't be reached or a disk isn't
+  connected.
+
+Work counts as merged when merging the branch into the default branch would change nothing there. That
+also covers squashed and rebased work. Weavewing fetches the default branch in each cleanup run. The
+worktree stays when the default branch has changed the same lines since, when the branch's commits
+cancel each other out, or when the repository sets up its own merge driver.
+
+Just before deleting a worktree, Weavewing renames its folder and checks everything again. The name
+then ends in `.weave-deleting-` and a few characters. If anything changed, the folder gets its old name
+back. If the server stops before the deletion begins, the next start puts the folder back too. If
+something new is at the old path by then, both folders stay, and **Last run** names them.
+
+Weavewing tries to delete a folder once, right after these checks. If the server stops during the
+deletion, or something can't be deleted, the worktree is listed as **Partly deleted** with the place of
+the rest. Weavewing never deletes that later. All its work was merged by then, so you can delete the
+folder by hand; look first whether you put something there since. The entry is complete at the next
+cleanup run after the folder is gone.
+
+An entry marked **Interrupted** has a folder that wasn't fully checked. Look through it before you
+delete it.
+
+A program counts as running in the folder when it works there or has a file there open. These cases
+aren't noticed:
+
+- On Linux and macOS, programs of other users.
+- On Windows, a program that only watches the folder. Weavewing relies on Windows refusing the rename
+  while a program works in the folder or has a file there open.
+- On every system, a program that opens the renamed folder in the moment before it is deleted.
+
+A folder also stays when another disk or folder is mounted inside it. On Windows, only another disk is
+noticed.
+
+Cleanup runs when the server starts, every hour, and when you change the rule. Offline machines keep
+their settings until they connect. Select a project to **Inherit** each machine's rule, turn cleanup
+**Off**, or set **Custom** days for that project. Choose **Delete now** in **Settings → Maintenance**
+to run the same rules immediately. **Last run** there shows which worktrees stayed and why, and lists
+folders that no thread uses with their sizes, so you can delete them yourself.
+
+**Deleted worktrees**, under the rule, shows what cleanup deleted and when, with the branch, the commit
+and the reason. The entries are kept for good, and the list shows the latest 1,000. The branch and the
+conversation always stay. The next message in the thread makes the worktree again: on its branch, or at
+the listed commit if no branch was checked out. It fails if something else is in that folder by then,
+or if the repository no longer has that commit.
+You can also check out the branch or the commit yourself. If the machine uses Xwing for isolated checkouts, check it out
+yourself. Ignored files that were deleted don't come back.
+
+The folders of [threads without a project](./thread-sidebar.md#start-in-the-default-folder) are not
+Git repositories, so cleanup never deletes them.
 
 Browser captures and rotated logs have separate retention periods. Expired capture links stop
 working. Current logs, message attachments, and browser profiles are kept.

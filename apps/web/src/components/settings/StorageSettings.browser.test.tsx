@@ -49,6 +49,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
             storageCleanup: true,
             storageCleanupRun: true,
             settledWorktreeCleanup: true,
+            mergedWorktreeCleanup: true,
           },
         },
       },

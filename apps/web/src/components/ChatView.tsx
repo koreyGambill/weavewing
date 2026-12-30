@@ -2382,7 +2382,7 @@ export default function ChatView(props: ChatViewProps) {
     }
 
     if (input.interactionMode !== serverThread.interactionMode) {
-      result = mapAtomCommandResult(
+      const changed = mapAtomCommandResult(
         await setThreadInteractionMode({
           environmentId,
           input: {
@@ -2393,6 +2393,9 @@ export default function ChatView(props: ChatViewProps) {
         }),
         () => undefined,
       );
+      // The server refuses to leave Plan mode while background work runs. The message then goes in
+      // Plan mode, which only asks more, rather than not at all.
+      if (input.interactionMode !== DEFAULT_INTERACTION_MODE) result = changed;
     }
     return result;
   };

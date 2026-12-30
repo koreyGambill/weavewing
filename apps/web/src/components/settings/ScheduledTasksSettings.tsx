@@ -129,6 +129,7 @@ import {
   defaultScheduledTaskProjectId,
   listsScheduledTask,
   matchesScheduledTaskScope,
+  intervalUnitLabels,
   scheduleFromDraft,
   scheduleLabel,
   scheduledTaskDefaultModel,
@@ -218,7 +219,8 @@ const EMPTY_DRAFT: DraftState = {
   prompt: "",
   enabled: true,
   scheduleMode: "fixed",
-  intervalMinutes: "15",
+  intervalCount: "15",
+  intervalUnit: "minutes",
   timeOfDay: "09:00",
   runAt: "",
   savedRunAt: "",
@@ -1726,17 +1728,21 @@ function WebhookEndpointField({
 
 const noScopeChange = () => {};
 
+type OnAutomationCreated = (environmentId: EnvironmentId, taskId: ScheduledTaskId) => void;
+
 export function ScheduledTaskEditorDialog({
   initialEnvironmentId,
   task,
   preset,
   onClose,
+  onCreated,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
   /** Starting values for a new automation, such as a starter's trigger. */
   readonly preset?: ScheduledTaskDraftPreset | undefined;
   readonly onClose: () => void;
+  readonly onCreated?: OnAutomationCreated | undefined;
 }) {
   const [saving, setSaving] = useState(false);
   const inSettings = useOptionalSettingsScope() !== null;
@@ -1748,6 +1754,7 @@ export function ScheduledTaskEditorDialog({
       saving={saving}
       onSavingChange={setSaving}
       onClose={onClose}
+      onCreated={onCreated}
     />
   );
   return (
@@ -1966,6 +1973,7 @@ function ScheduledTaskEditorForm({
   saving,
   onSavingChange: setSaving,
   onClose,
+  onCreated,
 }: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
@@ -1973,6 +1981,7 @@ function ScheduledTaskEditorForm({
   readonly saving: boolean;
   readonly onSavingChange: (saving: boolean) => void;
   readonly onClose: () => void;
+  readonly onCreated: OnAutomationCreated | undefined;
 }) {
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
@@ -2249,6 +2258,7 @@ function ScheduledTaskEditorForm({
         return;
       }
       onClose();
+      if (task === null) onCreated?.(environmentId, result.value.task.id);
     };
     const target = draft.editingId
       ? { id: draft.editingId as ScheduledTaskId, requireExisting: true }
@@ -2319,6 +2329,7 @@ function ScheduledTaskEditorForm({
     });
   };
 
+  const intervalUnits = intervalUnitLabels(draft.intervalCount);
   return (
     <>
       <DialogHeader>
@@ -2442,8 +2453,9 @@ function ScheduledTaskEditorForm({
                       review: null,
                       script: current.script ?? { path: "", channelId: "" },
                       // A script runs at set times only.
-                      ...(["webhook", "event", "idle_checkin"].includes(current.scheduleMode)
-                        ? { scheduleMode: "interval" as const }
+                      ...(["webhook", "event", "idle_checkin"].includes(current.scheduleMode) ||
+                      (task === null && current.scheduleMode === "fixed")
+                        ? { scheduleMode: "interval", intervalCount: "1", intervalUnit: "hours" }
                         : {}),
                     }));
                   if (kind === "review")
@@ -3004,7 +3016,9 @@ function ScheduledTaskEditorForm({
               </p>
             ) : (
               <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-interval">Run every</Label>
+                <div className="shrink-0">
+                  <Label htmlFor="scheduled-task-interval">Run every</Label>
+                </div>
                 <Input
                   type="number"
                   id="scheduled-task-interval"
@@ -3012,12 +3026,28 @@ function ScheduledTaskEditorForm({
                   min={1}
                   step="any"
                   className="w-24"
-                  value={draft.intervalMinutes}
+                  value={draft.intervalCount}
                   onChange={(event) =>
-                    setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
+                    setDraft((current) => ({ ...current, intervalCount: event.target.value }))
                   }
                 />
-                <span className="text-xs text-muted-foreground">minutes</span>
+                <div className="w-28">
+                  <Select
+                    value={draft.intervalUnit}
+                    onValueChange={(intervalUnit) =>
+                      intervalUnit !== null && setDraft((current) => ({ ...current, intervalUnit }))
+                    }
+                    items={intervalUnits}
+                  >
+                    <SelectTrigger aria-label="Unit">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectPopup>
+                      <SelectItem value="minutes">{intervalUnits.minutes}</SelectItem>
+                      <SelectItem value="hours">{intervalUnits.hours}</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                </div>
               </div>
             )}
           </div>

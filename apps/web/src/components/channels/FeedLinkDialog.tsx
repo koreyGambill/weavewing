@@ -1,18 +1,27 @@
 import {
   FEED_LINK_SHORTENED_NOTE,
+  canRememberFeedHost,
   feedLinkPrompt,
   type FeedDestination,
+  opensDirectly,
 } from "@weave/shared/feedLinkDestination";
 import type { ScopedThreadRef } from "@weave/contracts";
+import { useState } from "react";
 
-import { useClientSettings } from "../../hooks/useSettings";
 import {
+  getClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../../hooks/useSettings";
+import {
+  openProjectPullRequest,
   useOpenChangeRequestLink,
   usePullRequestPreviewTarget,
 } from "../../lib/openPullRequestLink";
 
 import { readLocalApi } from "../../localApi";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -23,7 +32,7 @@ import {
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 
-// The one way a Feed link leaves the app, reached only from Open in the dialog below.
+// The one way a Feed link leaves the app, reached only by the user's own choice below.
 function openFeedLink(url: string) {
   void readLocalApi()
     ?.shell.openExternal(url)
@@ -36,19 +45,42 @@ function openFeedLink(url: string) {
     });
 }
 
+/** The click or key press that followed a link; with Ctrl, Cmd or the middle button it leaves the app. */
+export type FollowEvent = Pick<MouseEvent, "metaKey" | "ctrlKey"> & { readonly button?: number };
+
+/**
+ * Follows links from text a stranger may have written. It asks first, unless the user chose to open
+ * that host directly. `thread` is the open thread, when the text came from its environment.
+ */
+export function useFeedLink(thread: ScopedThreadRef | null = null) {
+  const [asked, setAsked] = useState<FeedDestination | null>(null);
+  const follow = (destination: FeedDestination | null, event: FollowEvent) => {
+    const settings = getClientSettings();
+    if (destination === null || !opensDirectly(destination, settings.linkHostsOpenedDirectly)) {
+      setAsked(destination);
+      return;
+    }
+    const { url } = destination;
+    if (thread === null || !openProjectPullRequest(thread, event, url)) openFeedLink(url);
+  };
+  const question = asked ? (
+    <FeedLinkDialog destination={asked} close={() => setAsked(null)} thread={thread} />
+  ) : null;
+  return { follow, question };
+}
+
 /**
  * Names a Feed link's real destination and opens it only on the user's choice: outside the app,
  * or, for a pull request of a project in `thread`'s environment, beside that thread.
  */
-export function FeedLinkDialog({
+function FeedLinkDialog({
   destination,
   close,
-  thread = null,
+  thread,
 }: {
   destination: FeedDestination;
   close: () => void;
-  /** The open thread, when the post came from its environment. */
-  thread?: ScopedThreadRef | null;
+  thread: ScopedThreadRef | null;
 }) {
   const { title, warning, shown, shortened } = feedLinkPrompt(destination);
   const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
@@ -56,6 +88,13 @@ export function FeedLinkDialog({
   const openChangeRequest = useOpenChangeRequestLink(thread ?? undefined);
   // A warned address never opens inside the app, where its real host is out of view.
   const inWorkspace = openInApp && warning === null && pullRequest !== null;
+  const [remember, setRemember] = useState(false);
+  const finish = () => {
+    close();
+    const { linkHostsOpenedDirectly: hosts } = getClientSettings();
+    if (remember && !hosts.includes(destination.host))
+      void updateClientSettings({ linkHostsOpenedDirectly: [...hosts, destination.host] });
+  };
   return (
     <Dialog
       open
@@ -71,6 +110,14 @@ export function FeedLinkDialog({
             <span className="block font-mono text-xs break-all">{shown}</span>
             {shortened ? <span className="mt-2 block">{FEED_LINK_SHORTENED_NOTE}</span> : null}
           </DialogDescription>
+          {canRememberFeedHost(destination) ? (
+            <label className="mt-2 flex items-center gap-2 text-sm">
+              <Checkbox checked={remember} onCheckedChange={setRemember} />
+              <span className="min-w-0 wrap-anywhere">
+                Don&apos;t ask again for {destination.host}
+              </span>
+            </label>
+          ) : null}
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={close}>
@@ -80,7 +127,7 @@ export function FeedLinkDialog({
             <Button
               variant="outline"
               onClick={() => {
-                close();
+                finish();
                 openFeedLink(destination.url);
               }}
             >
@@ -89,7 +136,7 @@ export function FeedLinkDialog({
           ) : null}
           <Button
             onClick={(event) => {
-              close();
+              finish();
               if (!inWorkspace || !openChangeRequest(event, destination.url)) {
                 openFeedLink(destination.url);
               }

@@ -64,8 +64,12 @@ export interface VerifiedSession {
   readonly feedChannels?: ReadonlyArray<string>;
 }
 
+/** What a short-lived ticket opens: a socket, or for `web` the ordinary web requests. */
+const TicketAudience = Schema.Literals([...AuthWebSocketTicketUse.literals, "web"]);
+type TicketAudience = typeof TicketAudience.Type;
+
 export interface VerifiedWebSocketTicket extends VerifiedSession {
-  readonly audience?: AuthWebSocketTicketUse;
+  readonly audience?: TicketAudience;
 }
 
 export type SessionCredentialChange =
@@ -449,7 +453,7 @@ export class SessionStore extends Context.Service<
       sessionId: AuthSessionId,
       input?: {
         readonly ttl?: Duration.Duration;
-        readonly audience?: AuthWebSocketTicketUse;
+        readonly audience?: TicketAudience;
         readonly proofKeyThumbprint?: string;
       },
     ) => Effect.Effect<
@@ -498,7 +502,7 @@ export class SessionStore extends Context.Service<
   }
 >()("weave/auth/SessionStore") {}
 
-const SIGNING_SECRET_NAME = "server-signing-key";
+export const SESSION_SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
 /** How far an extending session's expiry must move before a use writes it, so busy sessions write about once a day. */
@@ -524,7 +528,7 @@ const WebSocketClaims = Schema.Struct({
   v: Schema.Literal(1),
   kind: Schema.Literal("websocket"),
   sid: AuthSessionId,
-  aud: Schema.optionalKey(AuthWebSocketTicketUse),
+  aud: Schema.optionalKey(TicketAudience),
   jkt: Schema.optionalKey(Schema.String),
   iat: Schema.Number,
   exp: Schema.Number,
@@ -542,7 +546,7 @@ const SHORT_COOKIE = /^b1\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([\w-]
  */
 const shortCookiePayload = (sessionId: AuthSessionId) => `browser-session:v1:${sessionId}`;
 
-const decodeSessionClaims = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionClaims));
+export const decodeSessionClaims = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionClaims));
 const decodeWebSocketClaims = Schema.decodeUnknownEffect(Schema.fromJsonString(WebSocketClaims));
 
 function createDefaultClientMetadata(): AuthClientMetadata {
@@ -583,7 +587,7 @@ const make = Effect.gen(function* () {
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const authSessions = yield* AuthSessions.AuthSessionRepository;
   const signer = yield* PayloadSigner.fromSecret(
-    yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32),
+    yield* secretStore.getOrCreateRandom(SESSION_SIGNING_SECRET_NAME, 32),
   );
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
   /** How many connections wait for each session's end: the main one, live pictures and speech. */

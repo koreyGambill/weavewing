@@ -5448,7 +5448,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               ? "Every command from this agent, without asking."
               : "Every file change from this agent, without asking.",
           );
-          assert.equal(everything?.lasts, STANDING_APPROVAL_LASTS);
+          assert.equal(
+            everything?.lasts,
+            kind === "command"
+              ? `${STANDING_APPROVAL_LASTS} This includes running a command again outside Codex's sandbox.`
+              : STANDING_APPROVAL_LASTS,
+          );
           assert.equal(
             item?.type === "approval_request" ? item.repeat?.lasts : undefined,
             kind === "command" ? nativeApprovalLasts("Codex") : undefined,

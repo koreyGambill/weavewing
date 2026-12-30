@@ -37,6 +37,7 @@ export function AutomationDetail({
   onBack,
   onEdit,
   onShowRuns,
+  isNew,
 }: {
   environmentId: EnvironmentId;
   taskId: string;
@@ -45,6 +46,8 @@ export function AutomationDetail({
   onEdit: (task: ScheduledTask) => void;
   /** Opens this automation's full run history. */
   onShowRuns: () => void;
+  /** Created a moment ago, so it may not be in the list yet. */
+  isNew: boolean;
 }) {
   const query = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
@@ -59,7 +62,7 @@ export function AutomationDetail({
             Back
           </Button>
           <p className="text-muted-foreground">
-            {query.data === null && query.error === null
+            {(isNew || query.data === null) && query.error === null
               ? "Loading automation…"
               : (query.error ?? "This automation no longer exists.")}
           </p>

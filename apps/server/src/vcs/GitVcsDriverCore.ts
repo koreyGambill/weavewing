@@ -57,7 +57,11 @@ import {
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
-import { removeLinkedWorktree, WorktreeRemovalOwnership } from "./worktreeRemoval.ts";
+import {
+  removeLinkedWorktree,
+  WORKTREE_MARKER_FILE,
+  WorktreeRemovalOwnership,
+} from "./worktreeRemoval.ts";
 import { gitOutcomeUnknown } from "../process/GitStarter.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
@@ -5851,6 +5855,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
             )
           : Effect.void,
+      ),
+    );
+
+    // Automatic cleanup may only delete what this home created, and keeps a worktree without this.
+    yield* runGitStdout("GitVcsDriver.createWorktree.marker", worktreePath, [
+      "rev-parse",
+      "--absolute-git-dir",
+    ]).pipe(
+      Effect.map((directory) => directory.replace(/\r?\n$/, "")),
+      Effect.flatMap((directory) =>
+        // A relative path would put the marker in the server's own folder.
+        path.isAbsolute(directory)
+          ? fileSystem.writeFileString(
+              path.join(directory, WORKTREE_MARKER_FILE),
+              `${worktreesDir}\n`,
+            )
+          : Effect.logWarning("could not find a created worktree's Git directory", {
+              worktreePath,
+            }),
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("could not mark a created worktree; cleanup will keep it", { cause }),
       ),
     );
 

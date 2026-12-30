@@ -40,6 +40,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import * as ServerProofs from "./ServerProofs.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
@@ -172,7 +173,7 @@ export const withAuthenticatedBodyLimit = <A, E, R>(effect: Effect.Effect<A, E, 
   Effect.provideService(effect, HttpServerRequest.MaxBodySize, undefined);
 
 /** Answers 429 with `Retry-After` for an address the sign-in backoff is holding off. */
-export function failEnvironmentTooManyAttempts(error: AuthAttemptBackoff.AuthAttemptBackoffError) {
+export function failEnvironmentTooManyAttempts(error: { readonly retryAfterSeconds: number }) {
   const retryAfter = String(error.retryAfterSeconds);
   return Effect.all([
     currentEnvironmentTraceId,
@@ -362,15 +363,34 @@ export const requireEnvironmentScope = Effect.fn("environment.auth.requireScope"
   return session;
 });
 
+/**
+ * What the three-minute token opens: reading threads and projects, and speech to text. Nothing here
+ * may write, run a prompt or command, or reach past this server for something the caller names, now
+ * or later: a project change sets scripts, polishing a dictation runs the caller's instructions, and
+ * a diff can come from any repository the host account sees. Those need a proof of their own.
+ */
+const WEB_ACCESS_ENDPOINTS: ReadonlySet<string> = new Set([
+  "orchestration.shellSnapshot",
+  "orchestration.threadSnapshot",
+  "orchestration.threadTranscript",
+  "orchestration.threadBoundedSnapshot",
+  "orchestration.threadHistoryPage",
+  "projects.snapshot",
+  "voice.status",
+  "voice.transcribe",
+  "voice.transcribeCloud",
+]);
+
 export const layerAuthenticatedAuth = Layer.effect(
   EnvironmentAuthenticatedAuth,
   Effect.gen(function* () {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
-    return (httpEffect) =>
+    return (httpEffect, { group, endpoint }) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
-        const session = yield* serverAuth.authenticateHttpRequest(request).pipe(
+        const webAccess = WEB_ACCESS_ENDPOINTS.has(`${group.identifier}.${endpoint.identifier}`);
+        const session = yield* serverAuth.authenticateHttpRequest(request, { webAccess }).pipe(
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(
               EnvironmentAuth.serverAuthCredentialReason(error),
@@ -415,6 +435,7 @@ export const layer = HttpApiBuilder.group(
       backoff,
     );
     const sessions = yield* SessionStore.SessionStore;
+    const serverProofs = yield* ServerProofs.ServerProofs;
 
     return handlers
       .handle(
@@ -446,8 +467,45 @@ export const layer = HttpApiBuilder.group(
             return result;
           },
           Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
+          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+            failEnvironmentAuthInvalid(EnvironmentAuth.serverAuthCredentialReason(error)),
+          ),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),
+          ),
+        ),
+      )
+      .handle(
+        "serverProof",
+        // Unannotated: a failure would otherwise log a line for each question a stranger asks.
+        Effect.fn("environment.auth.serverProof")(function* (args) {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          yield* appendCredentialResponseHeaders;
+          return yield* serverProofs.answer(request, args.payload).pipe(
+            Effect.catchTags({
+              ServerProofRateLimitError: failEnvironmentTooManyAttempts,
+              ServerProofRefusedError: () => failEnvironmentInvalidRequest("server_proof_refused"),
+              ServerProofError: (error) => failEnvironmentInternal("internal_error", error),
+            }),
+          );
+        }),
+      )
+      .handle(
+        "serverProofToken",
+        Effect.fn("environment.auth.serverProofToken")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            yield* refuseOutdatedClient(MINIMUM_CLIENT_WIRE_REVISION);
+            yield* appendCredentialResponseHeaders;
+            return yield* serverAuth.grantWebAccess(request, args.payload.proof);
+          },
+          Effect.catchTags({ AuthAttemptBackoffError: failEnvironmentTooManyAttempts }),
+          Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+            failEnvironmentAuthInvalid(EnvironmentAuth.serverAuthCredentialReason(error)),
+          ),
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("access_token_issuance_failed", error),
           ),
         ),
       )

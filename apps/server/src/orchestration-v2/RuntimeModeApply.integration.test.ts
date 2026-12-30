@@ -476,6 +476,67 @@ it.live("applying an access level to an idle thread saves it without starting a 
 );
 
 it.live.each([
+  {
+    name: "session keeps its mode",
+    capabilities: fixedModeCapabilities,
+    work: true,
+    refused: true,
+  },
+  { name: "session can switch", capabilities: pooledCapabilities, work: true, refused: false },
+  { name: "nothing runs", capabilities: fixedModeCapabilities, work: false, refused: false },
+] as const)(
+  "Plan mode changes only where a permission change would, too: $name",
+  ({ name, capabilities, work, refused }) =>
+    Effect.gen(function* () {
+      const scenario = yield* runtimeModeScenario(
+        `plan-${name.replaceAll(" ", "-")}`,
+        capabilities,
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* scenario.create;
+        yield* scenario.until(
+          (event) => event.type === "run.updated" && event.payload.status === "completed",
+          scenario.send("first", { model: seedSelection.model }),
+        );
+        const threadId = (yield* scenario.projection).thread.id;
+        const setPlan = (interactionMode: "plan" | "default", id: string) =>
+          Effect.exit(
+            orchestrator.dispatch({
+              type: "thread.interaction-mode.set",
+              commandId: CommandId.make(`command:${threadId}:${id}`),
+              threadId,
+              interactionMode,
+            }),
+          );
+        const working = (backgroundWork: boolean) =>
+          Ref.update(scenario.state, (current) => ({ ...current, backgroundWork }));
+        // Once on and once off, each while the work runs.
+        for (const [to, from] of [
+          ["plan", "default"],
+          ["default", "plan"],
+        ] as const) {
+          yield* working(false);
+          yield* setPlan(from, `${to}-prepare`);
+          yield* working(work);
+          const unchanged = yield* setPlan(from, `${to}-same`);
+          assert.equal(unchanged._tag, "Success");
+          const changed = yield* setPlan(to, `${to}-change`);
+          assert.equal(changed._tag, refused ? "Failure" : "Success");
+          if (refused) assert.include(JSON.stringify(changed), "Plan mode cannot change now");
+          const after = yield* scenario.projection;
+          assert.equal(after.thread.interactionMode, refused ? from : to);
+          // The session and its work stay, whether the change was refused or not.
+          assert.equal((yield* Ref.get(scenario.state)).closedSessionCount, 0);
+        }
+        // The same case refuses or takes a permission change.
+        const permission = yield* Effect.exit(scenario.applyMode("approval-required"));
+        assert.equal(permission._tag, refused ? "Failure" : "Success");
+      }).pipe(Effect.provide(scenario.layer));
+    }),
+);
+
+it.live.each([
   { name: "switches in place", capabilities: pooledCapabilities, reopened: false },
   { name: "reopens its session", capabilities: fixedModeCapabilities, reopened: true },
 ] as const)(

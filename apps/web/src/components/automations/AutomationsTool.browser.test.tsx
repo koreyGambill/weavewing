@@ -213,6 +213,19 @@ it("lists rules soonest first and leaves agents' wakes out", async () => {
   await expect.element(screen.getByText("1 agent wake pending on 1 thread")).toBeVisible();
 });
 
+it("names a script by its file, with its folder when two are named the same", async () => {
+  setup();
+  state.tasks = ["/work/shop/open-prs.sh", "/work/site/open-prs.sh", "/work/shop/backup.sh"].map(
+    (path) =>
+      task(`Runs ${path}`, { prompt: path, agent: { type: "script", path, afterwards: [] } }),
+  );
+  await using screen = await render(<AutomationsTool threadRef={null} />);
+  for (const name of ["shop/open-prs.sh", "site/open-prs.sh", "backup.sh"])
+    await expect.element(screen.getByText(name, { exact: true })).toBeVisible();
+  await screen.getByText("backup.sh", { exact: true }).hover();
+  await expect.element(page.getByText("/work/shop/backup.sh", { exact: true })).toBeVisible();
+});
+
 it("tells two servers of one name apart in its rows", async () => {
   using _clock = setup();
   state.connected = ["local", "copy"].map((id) => EnvironmentId.make(id));

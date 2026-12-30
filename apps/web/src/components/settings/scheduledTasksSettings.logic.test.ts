@@ -607,6 +607,12 @@ it("appends the server zone only to fixed-time schedule labels", () => {
     "Daily at 16:31 UTC",
   );
   expect(scheduleLabel({ type: "fixed_time", timeOfDay: "09:00" })).toBe("Daily at 09:00");
-  expect(scheduleLabel({ type: "interval", everyMs: 60_000 }, "Etc/UTC")).toBe("Every 1 min");
+  for (const [minutes, label] of [
+    [1, "Every 1 min"],
+    [60, "Every hour"],
+    [90, "Every 90 min"],
+    [120, "Every 2 hours"],
+  ] as const)
+    expect(scheduleLabel({ type: "interval", everyMs: minutes * 60_000 }, "Etc/UTC")).toBe(label);
   expect(scheduleLabel({ type: "webhook", signature: null }, "Etc/UTC")).toBe("On webhook");
 });

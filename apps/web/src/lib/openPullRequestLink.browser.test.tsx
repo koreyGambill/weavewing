@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@weave/contracts";
+import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -37,7 +37,7 @@ vi.mock("../state/server", async (original) => {
 
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
-import { __setClientSettingsForTests } from "../hooks/useSettings";
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import {
@@ -47,7 +47,7 @@ import {
 } from "../rightPanelStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { FeedLinkDialog } from "../components/channels/FeedLinkDialog";
+import { useFeedLink } from "../components/channels/FeedLinkDialog";
 import { linkOpensInWorkspace, WorkspaceLinkMenuItem } from "../components/ThreadToolViews";
 import { Menu, MenuPopup, MenuTrigger } from "../components/ui/menu";
 import { WorkPullRequestLink } from "../views/WorkMapView";
@@ -72,6 +72,30 @@ const project = {
 };
 const commitUrl = `https://github.com/Effect-TS/effect/commit/${"a".repeat(40)}?plain=1#diff-original`;
 const pullRequestCommitUrl = `https://github.com/Effect-TS/effect/pull/1/commits/${"a".repeat(40)}`;
+
+function FeedLink({ url, thread }: { url: string; thread: ScopedThreadRef | null }) {
+  const { follow, question } = useFeedLink(thread);
+  return (
+    <>
+      <button onClick={(event) => follow(parseFeedDestination(url), event)}>Follow</button>
+      {question}
+    </>
+  );
+}
+/** Follows a post's link. Without the app's styles a dialog's backdrop covers what is clicked. */
+async function clickButton(name: string | RegExp, init?: MouseEventInit) {
+  const button = page.getByRole("button", { name, exact: true });
+  await expect.element(button).toBeInTheDocument();
+  await act(() => {
+    button.element().dispatchEvent(new MouseEvent("click", { bubbles: true, ...init }));
+  });
+}
+const renderFeedLink = (url: string, thread: ScopedThreadRef | null = null) =>
+  render(
+    <AppAtomRegistryProvider>
+      <FeedLink url={url} thread={thread} />
+    </AppAtomRegistryProvider>,
+  );
 
 function CommitLink({ url = commitUrl }: { url?: string }) {
   const open = useOpenChangeRequestLink(threadRef);
@@ -387,20 +411,11 @@ describe("a confirmed Feed pull request link", () => {
     setup();
     focusChat(false);
     using opened = vi.spyOn(window, "open").mockReturnValue(null);
-    await using _screen = await render(
-      <AppAtomRegistryProvider>
-        <FeedLinkDialog
-          destination={parseFeedDestination(pullRequestUrl)!}
-          close={() => {}}
-          thread={threadRef}
-        />
-      </AppAtomRegistryProvider>,
-    );
+    await using _screen = await renderFeedLink(pullRequestUrl, threadRef);
+    await clickButton("Follow");
     await expect.element(page.getByRole("button", { name: "Open in browser" })).toBeVisible();
     expect(tileGroups().flatMap((group) => group.tabs)).not.toContain(pullRequestId);
-    // Without the app's styles the dialog's backdrop covers it, so this clicks the element itself.
-    const openInWorkspace = page.getByRole("button", { name: "Open in workspace" });
-    await act(() => (openInWorkspace.element() as HTMLElement).click());
+    await clickButton("Open in workspace");
     expect(tileGroups()[1]?.activeTabId).toBe(pullRequestId);
     expect(opened).not.toHaveBeenCalled();
   });
@@ -412,13 +427,61 @@ describe("a confirmed Feed pull request link", () => {
   ] as const)("stays external-only %s", async (_name, url, thread) => {
     setup();
     focusChat(false);
-    await using _screen = await render(
-      <AppAtomRegistryProvider>
-        <FeedLinkDialog destination={parseFeedDestination(url)!} close={() => {}} thread={thread} />
-      </AppAtomRegistryProvider>,
-    );
+    await using _screen = await renderFeedLink(url, thread);
+    await clickButton("Follow");
     await expect.element(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
     expect(page.getByRole("button", { name: "Open in workspace" }).query()).toBeNull();
     expect(tileGroups().flatMap((group) => group.tabs)).not.toContain(pullRequestId);
+  });
+});
+
+describe("a Feed link to a site the user chose not to be asked about", () => {
+  const trust = (...hosts: string[]) =>
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, linkHostsOpenedDirectly: hosts });
+  const checkbox = () => page.getByRole("checkbox", { name: /^Don't ask again/ });
+  const report = "https://example.test/report";
+
+  it("is remembered with Open, not with Cancel, and then opens at once", async () => {
+    setup();
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
+    await using _screen = await renderFeedLink(report);
+    for (const choice of ["Cancel", "Open"]) {
+      await clickButton("Follow");
+      await act(() => (checkbox().element() as HTMLElement).click());
+      await clickButton(choice);
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+      expect(getClientSettings().linkHostsOpenedDirectly).toEqual(
+        choice === "Open" ? ["example.test"] : [],
+      );
+    }
+    await clickButton("Follow", { ctrlKey: true });
+    expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened).toHaveBeenLastCalledWith(report, "_blank", "noopener,noreferrer");
+    expect(page.getByRole("dialog").query()).toBeNull();
+  });
+
+  it("opens a pull request of the user's project in the workspace, and with Ctrl outside", async () => {
+    setup();
+    focusChat(false);
+    trust("github.com");
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
+    await using _screen = await renderFeedLink(pullRequestUrl, threadRef);
+    await clickButton("Follow", { ctrlKey: true });
+    expect(opened).toHaveBeenCalledExactlyOnceWith(pullRequestUrl, "_blank", expect.anything());
+    expect(tileGroups().flatMap((group) => group.tabs)).not.toContain(pullRequestId);
+    await clickButton("Follow");
+    expect(tileGroups()[1]?.activeTabId).toBe(pullRequestId);
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it("does not offer it for an address that always asks", async () => {
+    setup();
+    trust("example.test");
+    using opened = vi.spyOn(window, "open").mockReturnValue(null);
+    await using _screen = await renderFeedLink("https://user@example.test/report");
+    await clickButton("Follow");
+    await expect.element(page.getByRole("dialog")).toBeInTheDocument();
+    expect(checkbox().query()).toBeNull();
+    expect(opened).not.toHaveBeenCalled();
   });
 });

@@ -3,7 +3,13 @@ import { Tabs } from "@base-ui/react/tabs";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { untilLabel } from "@weave/client-runtime/relative-time";
-import type { EnvironmentId, ProjectId, ScheduledTask, ScopedThreadRef } from "@weave/contracts";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  type ScheduledTask,
+  type ScopedThreadRef,
+  scriptAutomationOf,
+} from "@weave/contracts";
 import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { useNavigate } from "@tanstack/react-router";
 import { LayoutTemplateIcon, PlusIcon, SettingsIcon, XIcon, ZapIcon } from "lucide-react";
@@ -119,6 +125,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
     task: ScheduledTask | null;
     preset?: ScheduledTaskDraftPreset;
   } | null>(null);
+  const [createdId, setCreatedId] = useState<string | null>(null);
   const utc = useSideToolPreferences((preferences) => preferences.utc);
   const setUtc = useSideToolPreferences((preferences) => preferences.setUtc);
   const nowMs = minuteTickMs(useNowMinute());
@@ -176,6 +183,15 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       preset: { threadId: scopeRef.threadId, threadMode: "continue" },
     });
   };
+  /** Opens what was just created, and lets the list behind it show it too. */
+  const showCreated = (environmentId: EnvironmentId, taskId: string) => {
+    if (scopeRef !== null && editor?.preset?.threadId !== scopeRef.threadId) setScope(false);
+    setSearch("");
+    setStatus("all");
+    setTab("rules");
+    setCreatedId(taskId);
+    useThreadContextSidebarStore.getState().selectAutomation({ environmentId, taskId });
+  };
   const openSettings = () =>
     void navigate({
       to: "/settings/scheduled-tasks",
@@ -190,6 +206,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
         .filter((project) => project.environmentId === environmentId)
         .map((project) => [project.id, project.title] as const),
     );
+  const scriptPaths = inventory.entries.flatMap(({ task }) => scriptAutomationOf(task)?.path ?? []);
   const row = (model: AutomationListRow) => (
     <AutomationRuleRow
       key={automationRowKey(model.environmentId, model.task.id)}
@@ -205,6 +222,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
       environmentLabel={
         multipleEnvironments ? (environmentLabels.get(model.environmentId) ?? null) : null
       }
+      scriptPaths={scriptPaths}
       onOpen={() =>
         useThreadContextSidebarStore
           .getState()
@@ -223,6 +241,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
         environmentId={selection.environmentId as EnvironmentId}
         taskId={selection.taskId}
         thread={scoped?.environmentId === selection.environmentId ? scoped.context : thread}
+        isNew={createdId === selection.taskId}
         onBack={() => backToList(listRef, selectedKey)}
         onEdit={(task) =>
           setEditor({ environmentId: selection.environmentId as EnvironmentId, task })
@@ -473,6 +492,7 @@ export function AutomationsTool({ threadRef }: { threadRef: ScopedThreadRef | nu
             task={editor.task}
             preset={editor.preset}
             onClose={() => setEditor(null)}
+            onCreated={showCreated}
           />
         </Suspense>
       ) : null}

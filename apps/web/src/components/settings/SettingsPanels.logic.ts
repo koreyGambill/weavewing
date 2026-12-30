@@ -124,6 +124,7 @@ export type BrowserDefaultSettings = Pick<
   | "browserCustomSearchUrl"
   | "browserAutoShowFloatingPreview"
   | "pullRequestLinksOpenInApp"
+  | "linkHostsOpenedDirectly"
 >;
 
 function isSamePreviewViewport(
@@ -174,6 +175,7 @@ export function getChangedBrowserSettingLabels(settings: BrowserDefaultSettings)
     ...(settings.pullRequestLinksOpenInApp !== DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp
       ? [`Open pull requests in ${APP_BASE_NAME}`]
       : []),
+    ...(settings.linkHostsOpenedDirectly.length > 0 ? ["Sites opened without asking"] : []),
   ];
 }
 

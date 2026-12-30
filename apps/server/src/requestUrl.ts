@@ -12,3 +12,13 @@ export const requestUrl = (request: HttpServerRequest.HttpServerRequest): Option
       ? request.modify({ protocol: "https" })
       : request,
   );
+
+/**
+ * The path and query exactly as the client sent them. `originalUrl` puts the `Host` header in front,
+ * which is the client's own text.
+ */
+export const rawRequestTarget = (request: HttpServerRequest.HttpServerRequest): string => {
+  const { url } = request.source as { readonly url?: string };
+  const sent = url ?? request.url;
+  return sent.startsWith("/") ? sent : sent.replace(/^[a-z][a-z\d+.-]*:\/\/[^/?]*/i, "");
+};

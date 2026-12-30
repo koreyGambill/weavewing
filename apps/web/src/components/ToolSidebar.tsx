@@ -1,5 +1,6 @@
 import { observeSideAreaComposerClearance } from "./sideAreaComposerClearance";
-import { barLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
+import { useDropdownTerminalStore } from "../dropdownTerminalStore";
+import { barLabelPlace, besideLabelPlace, overPanelLabelPlace } from "./channels/incidentLabelHost";
 import { publishSideAreaCover } from "./sideAreaCover";
 import { useArcHistory } from "./initiative/arcHistory";
 import { useLibraryFileHistory } from "./library/libraryFileHistory";
@@ -192,7 +193,7 @@ const EXPANDED_STRIP_WIDTH_PX = 176;
 // Popups and dialogs portal outside the side area, and the drop-down terminal sits beside it;
 // using any of them is not a click outside it.
 const LAYER_SELECTOR =
-  '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-context-menu], [data-side-area-toggle], [data-side-area-strip], [data-dropdown-terminal], [data-dropdown-terminal-toggle]';
+  '[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [data-context-menu], [data-side-area-toggle], [data-side-area-strip], [data-dropdown-terminal], [data-dropdown-terminal-toggle], [data-incident-size], [data-incident-label]';
 
 function threadKey(ref: ScopedThreadRef | null) {
   return ref ? `${ref.environmentId}:${ref.threadId}` : null;
@@ -314,6 +315,10 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
   }, [open, retainedPanel, closing, durationMs]);
   const coversContent = maximized && isWide && open && !dragging;
   const beside = isWide && open && !floating && !maximized;
+  // Where the title bar is a strip of its own, the panel starts below it and covers nothing there.
+  const [belowTitlebar, setBelowTitlebar] = useState(false);
+  // The drop-down reaches up to the panel, so then the label joins the controls above it.
+  const labelBeside = useDropdownTerminalStore((state) => !state.open) && beside && !belowTitlebar;
   const takesRoom =
     useToolSidebarStore((state) => state.takesRoom) && isWide && open && !floating && !maximized;
   const shownStripWidth = stripExpanded ? EXPANDED_STRIP_WIDTH_PX : STRIP_WIDTH_PX;
@@ -462,12 +467,12 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           </WorkspaceTitlebarHost>
         </WorkspaceContentVisible>
       </div>
-      {beside ? (
+      {labelBeside ? (
         <div
-          ref={barLabelPlace}
+          ref={besideLabelPlace}
           data-incident-label-beside
           className="pointer-events-none absolute top-(--workspace-controls-top) z-[32] flex h-(--workspace-topbar-height) items-center"
-          style={{ right: stripWidth + panelWidth }}
+          style={{ right: `var(--side-area-cover-right, ${stripWidth + panelWidth}px)` }}
         />
       ) : null}
       <div
@@ -478,7 +483,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           mobileSidebarSheetMounted && "hidden",
         )}
       >
-        {beside ? null : (
+        {labelBeside ? null : (
           <div ref={coversContent ? overPanelLabelPlace : barLabelPlace} className="contents" />
         )}
         <Tooltip>
@@ -512,6 +517,7 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
           appearance={appearance}
           floating={floating}
           onExit={() => setRetainedPanel(null)}
+          onBelowTitlebar={setBelowTitlebar}
           maximized={closing ? retainedPanel?.maximized === true : isWide && maximized}
           wide={isWide}
           pinned={pinned}
@@ -531,6 +537,7 @@ function SideArea({
   appearance,
   floating,
   onExit,
+  onBelowTitlebar,
   maximized,
   wide,
   pinned,
@@ -544,6 +551,7 @@ function SideArea({
   appearance: ToolAppearance;
   floating: boolean;
   onExit: () => void;
+  onBelowTitlebar: (below: boolean) => void;
   maximized: boolean;
   wide: boolean;
   pinned: boolean;
@@ -682,8 +690,13 @@ function SideArea({
       stopResize?.();
       for (const target of targets) target.style.removeProperty(DOCKED_TOOL_CLEARANCE);
     };
+    const controls = workspace.querySelector(":scope > [data-workspace-global-controls]");
     const measure = () => {
-      const edge = (panel.offsetParent?.getBoundingClientRect().left ?? 0) + panel.offsetLeft;
+      const parent = panel.offsetParent?.getBoundingClientRect();
+      const edge = (parent?.left ?? 0) + panel.offsetLeft;
+      // Half a pixel, because a zoomed window gives fractions.
+      const top = (parent?.top ?? 0) + panel.offsetTop + 0.5;
+      onBelowTitlebar(controls !== null && controls.getBoundingClientRect().bottom <= top);
       const measurements = targets.map((target) => ({
         target,
         clearance: `${Math.max(0, target.getBoundingClientRect().right - edge)}px`,
@@ -716,6 +729,7 @@ function SideArea({
     maximized,
     fullWidth,
     clearanceTargets,
+    onBelowTitlebar,
   ]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the header shares its row with fixed controls outside the side panel

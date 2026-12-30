@@ -368,6 +368,9 @@ it.effect(
           expect(notices).toEqual([]);
         }
         expect(records.thread.historyOrigin).toBe("v1_import");
+        // The sidebar keeps the session's own time; the wait for cleanup starts with the import.
+        expect(records.thread.settledAt).toEqual(records.thread.updatedAt);
+        expect(records.thread.settlementStartedAt).toEqual(yield* DateTime.now);
         expect(records.thread.worktreePath).toBe(source.worktree?.path ?? null);
         expect(records.thread.branch).toBe(source.worktree?.branch ?? null);
         expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);

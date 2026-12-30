@@ -244,6 +244,7 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
   if (!HttpMethod.isHttpMethod(method)) {
     return HttpServerResponse.text("Method Not Allowed", { status: 405 });
   }
+  const read = EnvironmentAuth.provenRequestBody(request);
   const upstreamRequest = HttpClientRequest.make(method)(upstreamUrl).pipe(
     HttpClientRequest.setHeaders({
       ...forwardHeaders(request, new URL(upstreamUrl).origin),
@@ -253,11 +254,13 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
       ? (self) => self
       : text !== undefined
         ? HttpClientRequest.bodyText(text, request.headers["content-type"])
-        : // A bare stream body is sent as octet-stream; serve-sim refuses WebRTC
-          // offers that are not application/json.
-          HttpClientRequest.bodyStream(request.stream, {
-            contentType: request.headers["content-type"],
-          }),
+        : read !== undefined
+          ? HttpClientRequest.bodyUint8Array(read, request.headers["content-type"])
+          : // A bare stream body is sent as octet-stream; serve-sim refuses WebRTC
+            // offers that are not application/json.
+            HttpClientRequest.bodyStream(request.stream, {
+              contentType: request.headers["content-type"],
+            }),
   );
   const response = yield* httpClient.execute(upstreamRequest);
   const headers: Record<string, string> = {};
@@ -321,6 +324,7 @@ const makeHandler = Effect.fnUntraced(function* (views: WebRtcViews) {
   // Consume the auth ticket here; never forward it to the hub.
   const upstreamSearch = new URLSearchParams(url.value.search);
   upstreamSearch.delete("wsTicket");
+  upstreamSearch.delete("wsProof");
   upstreamSearch.delete("hostId");
   const search = upstreamSearch.size > 0 ? `?${upstreamSearch.toString()}` : "";
   const screenshotDevice = upstreamSearch.get("device");

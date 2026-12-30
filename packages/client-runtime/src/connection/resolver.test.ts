@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type DesktopSshEnvironmentTarget,
+  type ExecutionEnvironmentDescriptor,
 } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -56,6 +57,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
   readonly profileStore?: ConnectionProfileStore.ConnectionProfileStore["Service"];
   readonly credentials?: ReadonlyArray<readonly [string, ConnectionCredential]>;
   readonly authorizeBearer?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeBearer"];
+  readonly checkServer?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["checkServer"];
   readonly primaryBearerToken?: string;
   readonly prepareSsh?: ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"];
   readonly forwardTailcat?: ClientCapabilities.TailcatForwarder["Service"]["forward"];
@@ -91,6 +93,9 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
             token: input.bearerToken,
           },
         })),
+    checkServer:
+      options?.checkServer ??
+      (() => Effect.succeed({ pairedAgain: Effect.void, session: Effect.succeedNone })),
     rememberCheckedDescriptor: () => Effect.void,
   });
   const ssh = ClientCapabilities.SshEnvironmentGateway.of({
@@ -192,7 +197,7 @@ describe("ConnectionResolver", () => {
         label: "Primary",
         httpBaseUrl: "http://127.0.0.1:3777",
         socketUrl:
-          "ws://127.0.0.1:3777/ws?clientSurface=web&clientDeviceType=desktop&connectionMethod=direct&orchestrationProtocol=2&clientCapabilities=settingsSecretReferences%2CscheduledTaskSkippedStatus%2CpeerLinkUnauthorizedStatus%2CterminalWorkspaceChangedError%2CscheduledTaskEventSchedule%2CassistantTextParts%2Cautomations%2CbookmarkReminderNotifications%2CweaveWireLiterals%2CexpiredCredentialReason%2CrevokedCredentialReason",
+          "ws://127.0.0.1:3777/ws?clientSurface=web&clientDeviceType=desktop&connectionMethod=direct&orchestrationProtocol=2&clientCapabilities=settingsSecretReferences%2CscheduledTaskSkippedStatus%2CpeerLinkUnauthorizedStatus%2CterminalWorkspaceChangedError%2CscheduledTaskEventSchedule%2CassistantTextParts%2Cautomations%2CbookmarkReminderNotifications%2CweaveWireLiterals%2CexpiredCredentialReason%2CrevokedCredentialReason%2CserverProofReasons",
         httpAuthorization: null,
         target,
         // The shell reads the server's build and shell flags here before the socket opens.
@@ -222,11 +227,24 @@ describe("ConnectionResolver", () => {
         label: "SSH",
         target: SSH_TARGET,
       });
+      const checkedTokens: Array<string> = [];
       const layerBroker = yield* makeDependencies({
         credentials: [["ssh-1", new BearerConnectionCredential({ token: "revoked-token" })]],
+        checkServer: ({ token, route }) =>
+          Effect.sync(() => {
+            checkedTokens.push(`${route} ${token}`);
+            return {
+              pairedAgain: Effect.sync(() => void checkedTokens.push("paired again")),
+              session: Effect.succeedNone,
+            };
+          }),
         // The host accepts only the token it paired last; anything else pairs again.
         prepareSsh: (input) =>
           Ref.update(offeredTokens, (tokens) => [...tokens, input.bearerToken]).pipe(
+            Effect.andThen(
+              input.onReached?.("http://127.0.0.1:4010", {} as ExecutionEnvironmentDescriptor) ??
+                Effect.void,
+            ),
             Effect.as({
               bootstrap: {
                 target: input.target,
@@ -245,6 +263,8 @@ describe("ConnectionResolver", () => {
       const second = yield* broker.prepare(entry);
 
       expect(yield* Ref.get(offeredTokens)).toEqual(["revoked-token", "paired-token"]);
+      // The saved token is what the server is checked against, not one it just handed out.
+      expect(checkedTokens).toEqual(["ssh revoked-token", "paired again", "ssh paired-token"]);
       expect(first.httpAuthorization).toMatchObject({ token: "paired-token" });
       expect(second.httpAuthorization).toMatchObject({ token: "paired-token" });
     }),
@@ -280,7 +300,9 @@ describe("ConnectionResolver", () => {
             ),
           authorizeBearer: (input) =>
             Effect.sync(() => {
-              events.push(`authorize ${input.httpBaseUrl} ${input.wsBaseUrl} ${input.bearerToken}`);
+              events.push(
+                `authorize ${input.httpBaseUrl} ${input.wsBaseUrl} ${input.bearerToken} ${input.checkedRoute}`,
+              );
               return {
                 environmentId: input.expectedEnvironmentId,
                 label: "Tailcat",
@@ -303,7 +325,7 @@ describe("ConnectionResolver", () => {
         expect(prepared.httpBaseUrl).toBe("http://127.0.0.1:54321/");
         expect(events).toEqual([
           "forward tcSecretAddress",
-          "authorize http://127.0.0.1:54321/ ws://127.0.0.1:54321/ lan-token",
+          "authorize http://127.0.0.1:54321/ ws://127.0.0.1:54321/ lan-token tailcat",
           "connected",
           "closed",
         ]);

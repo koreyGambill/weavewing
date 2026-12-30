@@ -50,6 +50,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import { unattributed } from "../profiles/wordsOf.testkit.ts";
@@ -2701,6 +2702,8 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
         threadId,
       });
       assert.deepEqual(yield* projections.getThreadShell(threadId), settled);
+      // The second settle finds the thread still settled, so the first moment stays.
+      assert.deepEqual((yield* projections.getThread(threadId)).settlementStartedAt, settledAt);
     }
     yield* orchestrator.dispatch({
       type: "thread.unsettle",
@@ -2736,7 +2739,110 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
         ...active,
         unsettledAt: restoreUnsettledAt === null ? null : now,
       });
+      assert.isNull((yield* projections.getThread(threadId)).settlementStartedAt);
     }
+
+    // Settling by itself keeps the last activity for the sidebar, and the real moment beside it.
+    // Pinning reopens, and the next settle starts anew.
+    for (const round of [1, 2]) {
+      yield* TestClock.adjust("10 days");
+      yield* orchestrator.dispatch({
+        type: "thread.unsettle",
+        commandId: CommandId.make(`reopen-${round}`),
+        threadId,
+        reason: "user",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make(`settle-by-itself-${round}`),
+        threadId,
+        settledAt: now,
+      });
+      const settledNow = yield* DateTime.now;
+      assert.deepInclude(yield* projections.getThread(threadId), {
+        settledAt: now,
+        settlementStartedAt: settledNow,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pin",
+        commandId: CommandId.make(`pin-${round}`),
+        threadId,
+      });
+      assert.isNull((yield* projections.getThread(threadId)).settlementStartedAt);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a merged pull request settles an old thread from now, not from its last activity", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:settled-by-merge");
+    const pullRequest = { host: "github.com", repository: "owner/repository", number: 42 };
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-settled-by-merge"),
+      threadId,
+      projectId: ProjectId.make("project:settled-by-merge"),
+      title: "Merged work",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.pull-request.link",
+      commandId: CommandId.make("link-settled-by-merge"),
+      threadId,
+      ...pullRequest,
+      url: "https://github.com/owner/repository/pull/42",
+      source: "manual",
+    });
+    const lastActivity = yield* DateTime.now;
+    yield* TestClock.adjust("30 days");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.pull-request-link.sync",
+      commandId: CommandId.make("sync-settled-by-merge"),
+      threadId,
+      ...pullRequest,
+      snapshot: {
+        state: "merged",
+        title: "Merged work",
+        headBranch: "feature",
+        baseBranch: "main",
+        isDraft: false,
+        updatedAt: DateTime.formatIso(now),
+        syncedAt: DateTime.formatIso(now),
+        mergedAt: DateTime.formatIso(now),
+      },
+      stack: null,
+    });
+    const [candidate] = yield* projections.getSettlementCandidates(threadId);
+    assert.isDefined(candidate);
+    const settledAt = resolveAutoSettlementAt({
+      thread: candidate!,
+      pullRequest: null,
+      nowMs: DateTime.toEpochMillis(now),
+      autoSettleAfterDays: null,
+      autoSettleOnMerge: true,
+    });
+    assert.deepEqual(settledAt, lastActivity);
+    yield* orchestrator.dispatch({
+      type: "thread.auto-settle",
+      commandId: CommandId.make("auto-settle-settled-by-merge"),
+      threadId,
+      snapshotAt: candidate!.updatedAt,
+      settledAt: settledAt!,
+    });
+    assert.deepInclude(yield* projections.getThread(threadId), {
+      settledOverride: "settled",
+      settledAt: lastActivity,
+      settlementStartedAt: now,
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 

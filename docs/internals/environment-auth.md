@@ -36,6 +36,72 @@ model. DPoP binds a token to a client's proof key; an invalid proof must fail
 rather than fall back to bearer authentication. The OAuth token-exchange
 vocabulary gives these grants a familiar meaning.
 
+### A server can prove that it issued a sign-in
+
+A bearer token is a readable description and a signature only its server can compute.
+`POST /api/auth/server-proof` takes the description, a random nonce, the versions the client offers
+and a check value that only the token's holder can make. The server computes the signature again,
+verifies that check value, and answers with its own nonce and a check value of its own. Both are
+HMACs keyed with the signature. Each starts with its own label, so neither passes as the other, and
+covers the versions, the environment id, the description and the nonces.
+[serverProof](../../packages/shared/src/serverProof.ts) holds the format for both sides.
+
+[ServerProofs](../../apps/server/src/auth/ServerProofs.ts) verifies the question before it reads the
+database and refuses every bad one alike. It limits questions per address, apart from the count of
+failed sign-ins, and writes nothing. Its nonce is signed with a key that each start makes anew, so
+it recognizes its own later without having kept it. Whether the session is active, expired, revoked
+or unknown is inside the check value and not stated beside it. Cookies, socket tickets and sign-ins
+bound to a device key cannot be asked about.
+
+A server has to keep answering version 1. Clients that shipped with it ask with nothing newer, and
+the announced version means that one and every version below it.
+
+Refused questions are counted per address; all local programs, and proxies that send no forwarded
+address, share one count. Questions from a sign-in's holder are counted per sign-in instead, so no
+other program can hold off a sign-in that waits for an answer.
+
+### A proof can stand in for the sign-in
+
+A client with a token can use the server's answer instead of sending the token. A use names its
+purpose, and each answer works once per purpose, within a minute, on the process that gave it:
+
+| Purpose | Sent as                             | Covers                                                  |
+| ------- | ----------------------------------- | ------------------------------------------------------- |
+| Token   | `POST /api/auth/server-proof/token` | nothing more                                            |
+| Socket  | `wsProof` in the address, GET only  | RPC or media, method, path, and query without the proof |
+| Request | `Authorization: WeaveProof …`       | method, path with query, and the body's size and hash   |
+
+The token (`Authorization: WeaveAccess …`) lasts three minutes and opens only the endpoints listed in
+[http.ts](../../apps/server/src/auth/http.ts): reading threads and projects, and speech to text.
+The list says what is allowed, so a new endpoint is closed to it until somebody decides otherwise.
+The question to ask is whether a caller can make it write, run a prompt or a command, now or later,
+or reach past this server for something the caller names. Changing a project is not on the list,
+because a project's scripts run commands later. Polishing a dictation runs the caller's
+instructions, and a diff can come from any repository the host account sees. The token buys no
+socket ticket.
+
+A request's proof carries the size and hash of its body. The server checks the proof first, then
+reads no more than that size and compares, so a proven body may be larger than the limit before
+sign-in. Reading uses up the request's stream: a route that passes a body on takes it from
+`provenRequestBody`. A proof in the address says nothing about a body, so it opens only GET.
+
+[serverProof.test.ts](../../packages/shared/src/serverProof.test.ts) holds the complete text of every
+use of version 1. Released clients send those texts, so a change to them needs a new version.
+
+Path and query are covered as the client sent them, without scheme and host, which proxies change.
+A server from before this ignores a proof and may use a cookie beside it, so a client sends one only
+where `serverProofSignIn` is announced.
+
+Every proof is checked against the session's row like the sign-in itself, so revoking, expiry and
+extension work the same, and MCP clients stay limited to `/mcp`. `stale_proof` means that a proof
+came late, twice or from before a restart, and `proof_required` that the token does not reach that
+far. Clients that do not declare them get `invalid_credential`. Neither counts as a failed sign-in. A wrong check value does.
+
+An open socket lasts as long as its session, whatever opened it.
+
+The proof says that the issuing server is reachable. It does not say that nothing sits between it
+and the client, and it does not encrypt.
+
 ### MCP clients are a separate audience
 
 Agents Weavewing did not launch sign in to `/mcp` through a narrow OAuth

@@ -113,7 +113,7 @@ describe("device hub proxy", () => {
   it("releases the upstream response after forwarding its body and strips tickets", async () => {
     const { handler, requests, finalized } = fixture([AuthOrchestrationReadScope]);
     const response = await handler(
-      new Request("http://weave.test/api/device-hub/api/devices?wsTicket=secret"),
+      new Request("http://weave.test/api/device-hub/api/devices?wsTicket=secret&wsProof=secret"),
     );
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("frame");

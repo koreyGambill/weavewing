@@ -51,10 +51,11 @@ const withEnvironmentRequestInit = <A, E, R>(
   );
 };
 
+/** Empty with proofs, which the client itself adds to each request. */
 const environmentAuthHeaders = (
   authorization: PreparedHttpAuthorization | null,
 ): EnvironmentHttpAuthHeaders =>
-  authorization === null ? {} : { authorization: `Bearer ${authorization.token}` };
+  authorization?._tag === "Bearer" ? { authorization: `Bearer ${authorization.token}` } : {};
 
 export const executeAuthenticatedEnvironmentHttpRequest = <
   Group extends Parameters<typeof makeEnvironmentHttpApiGroupClient>[1],
@@ -116,7 +117,14 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   const httpBaseUrl = input.prepared.httpBaseUrl;
   const requestUrl = input.url(makeEnvironmentHttpApiUrlBuilder(httpBaseUrl)[input.group]);
   const authorization = input.prepared.httpAuthorization;
-  const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, input.group);
+  if (authorization?._tag === "Bearer" && authorization.sending !== undefined) {
+    yield* authorization.sending;
+  }
+  const client = yield* makeEnvironmentHttpApiGroupClient(
+    httpBaseUrl,
+    input.group,
+    authorization?._tag === "Proof" ? authorization.withSignIn : undefined,
+  );
   return yield* executeEnvironmentHttpRequest(
     requestUrl,
     input.timeoutMs,

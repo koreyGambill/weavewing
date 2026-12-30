@@ -5,7 +5,16 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 const LOOK_MS = 1000;
 const LOOKS_TO_SEE = 2;
 /** These move the focus, close a layer or switch windows, so they do not show that someone read on. */
-const PASSING_KEYS = new Set(["Tab", "Escape", "Shift", "Control", "Alt", "AltGraph", "Meta"]);
+const PASSING_KEYS = new Set([
+  "Tab",
+  "F6",
+  "Escape",
+  "Shift",
+  "Control",
+  "Alt",
+  "AltGraph",
+  "Meta",
+]);
 
 /** Settings and dialogs open over the banner, so nobody can read it until they close. */
 function isCovered() {

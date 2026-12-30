@@ -6,6 +6,7 @@ import {
   type ExecutionEnvironmentDescriptor,
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
+import { SERVER_PROOF_VERSION } from "@weave/shared/serverProof";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -286,6 +287,7 @@ export const make = Effect.gen(function* () {
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
+      mergedWorktreeCleanup: true,
       worktreesDirectory: true,
       feedListeners: true,
       feedWriting: true,
@@ -373,6 +375,8 @@ export const make = Effect.gen(function* () {
       feedGrants: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
+      serverProofVersion: SERVER_PROOF_VERSION,
+      serverProofSignIn: true,
     },
   };
 

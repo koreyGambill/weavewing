@@ -232,6 +232,7 @@ export interface FakeThread {
   readonly shell?: Partial<
     Pick<
       OrchestrationV2ThreadShell,
+      | "interactionMode"
       | "lastVisitedAt"
       | "settledAt"
       | "unreadReplyLine"

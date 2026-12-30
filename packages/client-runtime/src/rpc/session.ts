@@ -202,6 +202,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const hooks = RpcClient.ConnectionHooks.of({
       onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
       onDisconnect: Effect.all([Deferred.isDone(connected), Ref.get(pingTimedOut)]).pipe(
+        Effect.tap(([wasConnected]) =>
+          wasConnected ? Effect.void : (connection.socketNotOpened ?? Effect.void),
+        ),
         Effect.flatMap(([wasConnected, timedOut]) =>
           Deferred.fail(
             disconnected,
@@ -245,7 +248,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
     ).pipe(
       Layer.provide(
-        Socket.layerWebSocket(socketUrl.toString(), {
+        Socket.layerWebSocket(connection.signSocketUrl?.(socketUrl.href) ?? socketUrl.href, {
           openTimeout: SOCKET_OPEN_TIMEOUT,
         }),
       ),

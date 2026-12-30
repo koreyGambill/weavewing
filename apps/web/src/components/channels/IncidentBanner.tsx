@@ -1,10 +1,11 @@
 import { BotIcon, CircleCheckIcon, SirenIcon, UserRoundIcon, XIcon } from "lucide-react";
-import { useState, type ReactNode, type Ref } from "react";
+import { useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { givesFocusBack, keepFocusInWindow, leaveAlert, useWindowStays } from "./alertFocus";
 import type { IncidentView } from "./incidentView";
 
 type Tone = "red" | "neutral" | "amber" | "recovered";
@@ -160,7 +161,7 @@ export function IncidentAnnouncer({
     setLast({ shown, text: incidentAnnouncement(last.shown, shown) || last.text });
   }
   return (
-    <div role="status" className="sr-only">
+    <div role="status" aria-live="polite" className="sr-only">
       {last.text}
     </div>
   );
@@ -189,6 +190,13 @@ export function IncidentBanner({
   const large = incident.size === "large";
   const who = whoIsOnIt(incident);
   const todo = whatIsNeeded(incident);
+  // Said where it happens, because the feed then opens where it cannot be seen yet.
+  const windowStays = useWindowStays();
+  const behind = (what: string) =>
+    windowStays && {
+      title: "Opens behind this window",
+      "aria-label": `${what} behind this window`,
+    };
   // The second press of a double click must not act on the incident that comes next.
   const once =
     (act: (byKeyboard: boolean) => void) =>
@@ -196,11 +204,12 @@ export function IncidentBanner({
       detail > 1 ? undefined : act(detail === 0);
   return (
     <section
+      ref={givesFocusBack}
       aria-label="Alert"
       tabIndex={-1}
       data-incident-size={incident.size}
       className={cn(
-        "popover-elevation pointer-events-auto grid w-full max-w-4xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2 overflow-hidden rounded-xl border bg-background bg-linear-to-r px-3 transition-colors duration-200 sm:px-4",
+        "popover-elevation pointer-events-auto grid [-webkit-app-region:no-drag] w-full max-w-4xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring grid-cols-[auto_minmax(0,1fr)_auto_auto] gap-x-2 overflow-hidden rounded-xl border bg-background bg-linear-to-r px-3 transition-colors duration-200 sm:px-4",
         large ? "gap-y-2 py-2.5" : "h-16 items-center sm:h-12",
         SURFACE[tone],
       )}
@@ -298,11 +307,21 @@ export function IncidentBanner({
         )}
       >
         {others > 0 ? (
-          <Button size="xs" variant="ghost" onClick={once(onShowAll)}>
+          <Button
+            size="xs"
+            variant="ghost"
+            {...behind(`${others} more, opens`)}
+            onClick={once(onShowAll)}
+          >
             {others} more
           </Button>
         ) : null}
-        <Button size="xs" variant={need === null ? "outline" : "default"} onClick={once(onOpen)}>
+        <Button
+          size="xs"
+          variant={need === null ? "outline" : "default"}
+          {...behind("Opens")}
+          onClick={once(onOpen)}
+        >
           Open
         </Button>
       </div>
@@ -334,14 +353,12 @@ export function IncidentLabel({
   incident,
   count,
   urgent,
-  buttonRef,
   onShow,
 }: {
   incident: IncidentView;
   count: number;
   /** Whether every one of them is from a feed that marks its alerts red. */
   urgent: boolean;
-  buttonRef: Ref<HTMLButtonElement>;
   onShow: () => void;
 }) {
   const kind = urgent ? "urgent alert" : "alert";
@@ -351,13 +368,17 @@ export function IncidentLabel({
       <TooltipTrigger
         render={
           <button
-            ref={buttonRef}
+            ref={givesFocusBack}
             data-incident-label=""
             type="button"
             aria-label={label}
             onClick={onShow}
+            onMouseDown={keepFocusInWindow}
+            // Before the label's tooltip, which would take Escape for itself.
+            onKeyDownCapture={leaveAlert}
             className={cn(
-              "pointer-events-auto me-2 flex h-6 min-w-6 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-semibold [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>svg]:size-3.5 [&>svg]:shrink-0",
+              // Lower on the Mac, whose title bar is too: it would reach into the row below.
+              "pointer-events-auto me-2 flex h-6 [.electron-macos_&]:h-5 min-w-6 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-semibold [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&>svg]:size-3.5 [&>svg]:shrink-0",
               MARK[toneOf(incident)],
             )}
           />

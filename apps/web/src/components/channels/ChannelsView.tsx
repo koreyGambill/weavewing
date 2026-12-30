@@ -101,11 +101,11 @@ import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSet
 import { PostIncident } from "./PostIncident";
 import { ChannelPostPage } from "./ChannelPostPage";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
-import { FeedLinkDialog } from "./FeedLinkDialog";
+import { useFeedLink } from "./FeedLinkDialog";
 import { feedNameAtom } from "./feedListener";
 import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/feedListenerNotice";
 import { addressesFeedName } from "@weave/shared/feedAddress";
-import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
+import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import {
   Menu,
   MenuCheckboxItem,
@@ -1150,8 +1150,9 @@ const PostMessage = memo(function PostMessage({
   const [collapsed, setCollapsed] = useState(longPost);
   const showPreview = collapsed && longPost;
   const [deleting, setDeleting] = useState(false);
-  const [linkPrompt, setLinkPrompt] = useState<FeedDestination | null>(null);
   const feedThread = useContext(FeedThreadContext);
+  // A post reaches pull requests only through its own environment's access.
+  const links = useFeedLink(feedThread?.environmentId === environmentId ? feedThread : null);
   const [presets, setPresets] = useState<ReturnType<typeof resolveSnoozePresets>>([]);
   const { copyToClipboard } = useCopyToClipboard<"post" | "sender">({
     target: "post",
@@ -1410,7 +1411,9 @@ const PostMessage = memo(function PostMessage({
                 {thread ? (
                   <MenuItem onClick={() => openThread(thread)}>Open thread</MenuItem>
                 ) : null}
-                {link ? <MenuItem onClick={() => setLinkPrompt(link)}>Open link</MenuItem> : null}
+                {link ? (
+                  <MenuItem onClick={(event) => links.follow(link, event)}>Open link</MenuItem>
+                ) : null}
                 {canWrite && !overrideAlert ? (
                   <>
                     {!post.alert || post.acknowledgedAt ? (
@@ -1516,7 +1519,7 @@ const PostMessage = memo(function PostMessage({
             page={post.page}
             title={post.title}
             onFailed={() => setPageFailed(true)}
-            onOpenLink={(url) => setLinkPrompt(parseFeedDestination(url))}
+            onOpenLink={(url, event) => links.follow(parseFeedDestination(url), event)}
           />
         ) : post.body ? (
           <>
@@ -1532,7 +1535,7 @@ const PostMessage = memo(function PostMessage({
                 untrustedContent
                 readOnlyExcerpt={showPreview}
                 tableCopy={false}
-                onOpenUntrustedLink={setLinkPrompt}
+                onOpenUntrustedLink={links.follow}
               />
             </div>
             {showPreview ? (
@@ -1558,7 +1561,7 @@ const PostMessage = memo(function PostMessage({
         ) : null}
         {link ? (
           <div className="mt-1 text-xs">
-            <InlineButton className="max-w-full" onClick={() => setLinkPrompt(link)}>
+            <InlineButton className="max-w-full" onClick={(event) => links.follow(link, event)}>
               <span className="min-w-0 truncate underline decoration-muted-foreground/50">
                 {post.linkLabel ?? "Open link"}
               </span>
@@ -1629,16 +1632,9 @@ const PostMessage = memo(function PostMessage({
           setOpen={setAnswering}
           canWrite={canWrite}
           send={(body) => action({ type: "reply", body })}
-          onOpenLink={setLinkPrompt}
+          onOpenLink={links.follow}
         />
-        {linkPrompt ? (
-          <FeedLinkDialog
-            destination={linkPrompt}
-            close={() => setLinkPrompt(null)}
-            // A post reaches pull requests only through its own environment's access.
-            thread={feedThread?.environmentId === environmentId ? feedThread : null}
-          />
-        ) : null}
+        {links.question}
         {deleting ? (
           <ConfirmDelete
             title="Delete post?"

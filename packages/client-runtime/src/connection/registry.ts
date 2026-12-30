@@ -24,6 +24,7 @@ import {
   connectionRegistrationCatalogEntry,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import { proofAddress, ServerProofHistory } from "./serverProofs.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import * as Connectivity from "./connectivity.ts";
 import type {
@@ -217,6 +218,17 @@ interface EnvironmentServiceScope {
   readonly scope: Scope.Closeable;
 }
 
+const registrationProofAddress = (registration: ConnectionRegistration) => {
+  switch (registration._tag) {
+    case "BearerConnectionRegistration":
+      return proofAddress("direct", registration.profile.httpBaseUrl);
+    case "SshConnectionRegistration":
+      return "ssh";
+    case "TailcatConnectionRegistration":
+      return "tailcat";
+  }
+};
+
 /** @public */
 export const make = Effect.gen(function* () {
   const registryScope = yield* Scope.Scope;
@@ -230,6 +242,7 @@ export const make = Effect.gen(function* () {
   const profiles = yield* ConnectionProfileStore.ConnectionProfileStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const pullRequestRoutingPermissions = yield* PullRequestRoutingPermissions;
+  const serverProofs = yield* ServerProofHistory;
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
@@ -672,7 +685,21 @@ export const make = Effect.gen(function* () {
           }
           entry = next.entry;
         }
+        // A renamed server or an edited address keeps its sign-in, and is no new pairing.
+        const { connectionId } = registration.target;
+        const isPairing = yield* credentials.get(connectionId).pipe(
+          Effect.map(
+            (saved) =>
+              !Option.exists(
+                saved,
+                (credential) => credential.token === registration.credential.token,
+              ),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
         yield* registrations.register(registration, persistedRoutes(entry));
+        if (isPairing)
+          yield* serverProofs.paired(environmentId, registrationProofAddress(registration));
         yield* pendingRemovals.done(environmentId);
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
@@ -818,20 +845,21 @@ export const make = Effect.gen(function* () {
                 yield* scope.supervisor.retryNow;
               } else if (state.phase === "connected") {
                 const token = registration.credential.token;
-                yield* SubscriptionRef.updateSome(scope.supervisor.prepared, (current) =>
+                yield* SubscriptionRef.updateSomeEffect(scope.supervisor.prepared, (current) =>
                   Option.isSome(current) &&
                   current.value.target._tag === "BearerConnectionTarget" &&
                   credentialConnectionId(current.value.target.connectionId) ===
                     registration.target.connectionId &&
-                  current.value.httpAuthorization?._tag === "Bearer" &&
+                  current.value.httpAuthorization !== null &&
                   current.value.httpAuthorization.token !== token
-                    ? Option.some(
-                        Option.some({
-                          ...current.value,
-                          httpAuthorization: { _tag: "Bearer", token },
-                        }),
+                    ? Effect.map(
+                        current.value.httpAuthorization._tag === "Proof"
+                          ? current.value.httpAuthorization.withToken(token)
+                          : Effect.succeed({ ...current.value.httpAuthorization, token }),
+                        (httpAuthorization) =>
+                          Option.some(Option.some({ ...current.value, httpAuthorization })),
                       )
-                    : Option.none(),
+                    : Effect.succeedNone,
                 );
               }
             }
@@ -945,6 +973,7 @@ export const make = Effect.gen(function* () {
       return next;
     });
     yield* closeServiceScope(environmentId);
+    yield* serverProofs.forget(environmentId);
     yield* SubscriptionRef.update(entries, (current) => {
       const next = new Map(current);
       next.delete(environmentId);

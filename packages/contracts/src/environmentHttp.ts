@@ -34,6 +34,10 @@ import {
   AuthRevokePairingLinkInput,
   AuthEnvironmentScope,
   AuthTokenExchangeRequest,
+  AuthServerProofRequest,
+  AuthServerProofResult,
+  AuthServerProofTokenRequest,
+  AuthServerProofTokenResult,
   AuthSessionState,
   AuthWebSocketTicketParams,
   AuthWebSocketTicketResult,
@@ -106,6 +110,7 @@ const OptionalDpopProofHeaders = Schema.Struct({
 
 export const EnvironmentRequestInvalidReason = Schema.Literals([
   "invalid_scope",
+  "server_proof_refused",
   "scope_not_granted",
   "invalid_command",
   "invalid_history_cursor",
@@ -127,6 +132,9 @@ export const EnvironmentAuthInvalidReason = Schema.Literals([
   "invalid_credential",
   "expired_credential",
   "revoked_credential",
+  // Only for clients that declare `SERVER_PROOF_REASONS_CAPABILITY`.
+  "stale_proof",
+  "proof_required",
 ]);
 export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.Type;
 
@@ -509,7 +517,12 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     HttpApiEndpoint.get("session", "/api/auth/session", {
       headers: OptionalBearerHeaders,
       success: AuthSessionState,
-      error: [EnvironmentTooManyAttemptsError, EnvironmentInternalError],
+      // Only a refused proof is an error here. Any other sign-in that does not work is signed out.
+      error: [
+        EnvironmentAuthInvalidError,
+        EnvironmentTooManyAttemptsError,
+        EnvironmentInternalError,
+      ],
     }),
   )
   .add(
@@ -525,6 +538,29 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       payload: AuthTokenExchangeRequest,
       success: AuthAccessTokenResult,
       error: EnvironmentTokenExchangeErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("serverProof", "/api/auth/server-proof", {
+      payload: AuthServerProofRequest,
+      success: AuthServerProofResult,
+      error: [
+        EnvironmentRequestInvalidError,
+        EnvironmentTooManyAttemptsError,
+        EnvironmentInternalError,
+      ],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("serverProofToken", "/api/auth/server-proof/token", {
+      payload: AuthServerProofTokenRequest,
+      success: AuthServerProofTokenResult,
+      error: [
+        EnvironmentAuthInvalidError,
+        EnvironmentClientOutOfDateError,
+        EnvironmentTooManyAttemptsError,
+        EnvironmentInternalError,
+      ],
     }),
   )
   .add(

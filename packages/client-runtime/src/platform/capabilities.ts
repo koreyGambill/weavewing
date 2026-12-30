@@ -1,8 +1,10 @@
 import {
   type AuthClientPresentationMetadata,
+  type AuthSessionState,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -84,6 +86,14 @@ export class SshEnvironmentGateway extends Context.Service<
       readonly expectedEnvironmentId: EnvironmentId;
       readonly target: DesktopSshEnvironmentTarget;
       readonly bearerToken?: string;
+      /**
+       * Called with the expected server's address and descriptor before `bearerToken` is sent. Gives
+       * that token's session where the server proved itself, so the token need not be sent for it.
+       */
+      readonly onReached?: (
+        httpBaseUrl: string,
+        descriptor: ExecutionEnvironmentDescriptor,
+      ) => Effect.Effect<Option.Option<AuthSessionState>>;
     }) => Effect.Effect<PreparedSshEnvironment, ConnectionAttemptError>;
     readonly disconnect: (
       target: DesktopSshEnvironmentTarget,

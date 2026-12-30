@@ -14,6 +14,7 @@ import {
   type PullRequestRoutingPermission,
   type StoredPullRequestRoutingPermission,
 } from "../connection/pullRequestRoutingPermissions.ts";
+import { ServerProofHistory, type StoredServerProofs } from "../connection/serverProofs.ts";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
@@ -75,6 +76,17 @@ export function createEnvironmentCatalogAtoms<R, E>(
   const pullRequestRoutingPermissionsValueAtom = Atom.make((get) =>
     AsyncResult.getOrElse(get(pullRequestRoutingPermissionsAtom), () => []),
   ).pipe(Atom.withLabel("environment-pull-request-routing-permissions"));
+  const serverProofsAtom = Atom.family((environmentId: EnvironmentIdType) =>
+    runtime.atom(
+      Stream.unwrap(ServerProofHistory.pipe(Effect.map((history) => history.watch(environmentId)))),
+      { initialValue: undefined },
+    ),
+  );
+  const serverProofsValueAtom = Atom.family((environmentId: EnvironmentIdType) =>
+    Atom.make((get): StoredServerProofs | undefined =>
+      AsyncResult.getOrElse(get(serverProofsAtom(environmentId)), () => undefined),
+    ).pipe(Atom.withLabel(`environment-server-proofs:${environmentId}`)),
+  );
   const setPullRequestRoutingPermission = createRuntimeCommand(runtime, {
     label: "environment-catalog:pull-request-routing-permission",
     scheduler: commandScheduler,
@@ -207,6 +219,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
   return {
     catalogAtom,
     catalogValueAtom,
+    serverProofsValueAtom,
     pullRequestRoutingPermissionsValueAtom,
     setPullRequestRoutingPermission,
     networkStatusAtom,

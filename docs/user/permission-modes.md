@@ -57,7 +57,8 @@ single command itself, so those runs carry no such note.
 Claude's own suggestions, such as a folder, a command pattern or a website, can no longer be taken
 over from the card; add them to your Claude settings instead.
 
-Codex may remember a single command past a permission change. For the agents that offer only their own
+Codex may remember a single command past a permission change. **Allow all commands** also answers Codex when
+it asks to run a failed command again outside its sandbox. For the agents that offer only their own
 choice, the agent decides what it covers and for how long.
 
 If your agent's own settings have rules that always ask, what they do here depends on the agent:
@@ -85,6 +86,32 @@ Sending a message to steer or restart the agent declines the request it is waiti
 asks first. Choose **Send and decline**, **Queue message** to keep the request waiting and send when
 the turn ends, or **Answer tool call** to go back with your draft kept. A message you queue is sent
 without asking. A subagent with its own thread keeps its request when you message the parent.
+
+## Plan mode with Claude
+
+An agent or a scheduled task can start a Claude thread in Plan mode, and Claude can switch to it by
+itself. Claude is then told to investigate and to propose a plan. That is an instruction, not a lock:
+the thread's permission mode still decides what asks you first.
+
+- **Supervised** and **Auto-accept edits:** Claude asks before every command it does not recognize as
+  only reading, and before it changes a file.
+- **Auto** and **Full access:** Claude's own check judges each command. What it finds harmless runs
+  without asking, even if it changes something. What it stops does not run, and after several stops in a
+  row Claude asks you. If that check is unavailable, or Claude switched to Plan mode by itself in
+  **Full access**, Claude asks instead. Claude also asks before it changes a file with its own tools.
+
+With every permission mode, Claude writes its own plan file without asking. Commands that your own or the
+project's Claude settings allow can run without asking here too, but file changes still ask. While
+Claude's own check is active, it ignores very broad allow rules.
+
+A message you send from the web view ends Plan mode. While Claude still works in the background, Plan mode
+can be switched neither on nor off, just like the permission mode: wait for the work to finish, or press
+**Stop**. Your message is sent all the same, and the thread stays in Plan mode. A scheduled task that
+continues an existing thread runs in that thread's mode, not in one of its own.
+
+When Plan mode ends, the thread's own permission mode applies again. That Claude asks in **Supervised**
+and **Auto-accept edits** depends on a setting of Claude Code. A Claude Code too old to have its own check
+(2.1.80, for example) asks in Plan mode with every permission mode.
 
 ## Provider differences
 

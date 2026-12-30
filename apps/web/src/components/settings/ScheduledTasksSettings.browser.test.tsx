@@ -249,14 +249,18 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(page.getByRole("button", { name: "Webhook" })).not.toBeInTheDocument();
     await userEvent.click(page.getByLabelText("Script", { exact: true }));
     await userEvent.click(page.getByRole("option", { name: /^Open pull requests/ }));
-    await userEvent.click(page.getByRole("button", { name: "Interval" }));
+    await expect.element(page.getByRole("spinbutton", { name: "Run every" })).toHaveValue(1);
+    const unit = page.getByRole("combobox", { name: "Unit" });
+    await expect.element(unit).toHaveTextContent("hour");
+    await userEvent.fill(page.getByRole("spinbutton", { name: "Run every" }), "2");
+    await expect.element(unit).toHaveTextContent("hours");
     await userEvent.click(page.getByRole("button", { name: "Create automation" }));
     await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
     expect(state.upsert.mock.calls[0]![1]).toMatchObject({
       environmentId,
       input: {
         title: "Open pull requests",
-        schedule: { type: "interval" },
+        schedule: { type: "interval", everyMs: 7_200_000 },
         agent: { type: "script", path: "/scripts/open-prs.sh", afterwards: [] },
       },
     });

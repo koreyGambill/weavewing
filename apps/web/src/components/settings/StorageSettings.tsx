@@ -1,11 +1,12 @@
 import { minuteTickMs } from "@weave/client-runtime/clock";
-import type {
-  StorageCleanupReport,
-  StorageCleanupSettings,
-  WorktreeCleanupRules,
-} from "@weave/contracts";
+import type { StorageCleanupReport, StorageCleanupSettings } from "@weave/contracts";
 import { resolvePastedPath } from "@weave/shared/path";
-import { resolveWorktreeCleanup } from "@weave/shared/projectSettings";
+import {
+  MINIMUM_SETTLED_WORKTREE_DAYS,
+  resolveWorktreeCleanup,
+  worktreeCleanupDays,
+  worktreeCleanupRules,
+} from "@weave/shared/projectSettings";
 import { useRef, useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -35,7 +36,6 @@ import {
 } from "../ui/number-field";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
-import { AdvancedSettings } from "./AdvancedSettings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsGroup } from "./SettingsGroup";
@@ -117,11 +117,14 @@ function RetentionControl({
   value,
   onChange,
   minimum = 1,
+  initial = 8,
 }: {
   label: string;
   value: number | null;
   onChange: (value: number | null, onFailed: () => void) => void;
   minimum?: number;
+  /** Age shown when the rule is switched on. */
+  initial?: number;
 }) {
   const [draft, setDraft] = useState(value);
   const [savedValue, setSavedValue] = useState(value);
@@ -251,7 +254,7 @@ function RetentionControl({
         onMouseDown={(event) => event.preventDefault()}
         onCheckedChange={(enabled) => {
           if (enabled) {
-            setDraft(8);
+            setDraft(initial);
             setEnabling("draft");
           } else switchOff();
         }}
@@ -259,12 +262,6 @@ function RetentionControl({
     </div>
   );
 }
-
-const KEEP_WHEN_LABELS = {
-  "any-local-files": "Any local files",
-  "uncommitted-changes": "Uncommitted changes",
-  "tracked-changes": "Edited tracked files",
-} as const;
 
 function lastRunSummary(
   entries: readonly { readonly label: string; readonly counts: string }[],
@@ -396,19 +393,14 @@ function CleanupSection() {
   const hasRules = supported.some((environment) => {
     const settings = environment.serverConfig?.settings;
     if (!settings) return false;
-    const enabled = (rules: WorktreeCleanupRules) =>
-      rules.worktreeAfterDays !== null ||
-      rules.worktreeSettledAfterDays !== null ||
-      rules.worktreeOnMerge ||
-      rules.worktreeOnDelete ||
-      rules.worktreeUnchanged;
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
-      enabled(resolveWorktreeCleanup(settings, null)) ||
+      worktreeCleanupDays(resolveWorktreeCleanup(settings, null)) !== null ||
       Object.values(settings.projectSettingsOverrides).some(
         (override) =>
-          override.worktreeCleanup?.mode === "custom" && enabled(override.worktreeCleanup.rules),
+          override.worktreeCleanup?.mode === "custom" &&
+          worktreeCleanupDays(override.worktreeCleanup.rules) !== null,
       )
     );
   });
@@ -546,14 +538,17 @@ function StorageCleanupScopeNotice() {
   );
 }
 
+// A policy can lock the rule under any name it was saved by.
+const WORKTREE_CLEANUP_PATHS = [
+  "worktreeCleanup",
+  ...Object.keys(worktreeCleanupRules(null)).map((key) => `storageCleanup.${key}`),
+];
+
 export function WorktreeCleanupSection() {
-  const { scope, environments, connectedEnvironments, targets, target } = useSettingsScope();
+  const { scope, connectedEnvironments, targets, target } = useSettingsScope();
   const scopedSettings = useScopedSettings();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
-  const settings = {
-    ...scopedSettings.storageCleanup,
-    ...resolveWorktreeCleanup(scopedSettings, null),
-  };
+  const days = worktreeCleanupDays(resolveWorktreeCleanup(scopedSettings, null));
   const projectMode = (entry: ScopedSettingsTarget | null) =>
     entry?.sources.worktreeCleanup === "project"
       ? (entry.settings.worktreeCleanup?.mode ?? "inherit")
@@ -562,24 +557,16 @@ export function WorktreeCleanupSection() {
   const mixedModes = targets.some((entry) => projectMode(entry) !== mode);
   const updateSettings = useUpdateScopedSettings();
   const clearSettings = useClearScopedSettings();
-  const ruleStatus = (key: keyof StorageCleanupSettings) =>
-    targets.some(
-      (target) =>
-        ({ ...target.settings.storageCleanup, ...resolveWorktreeCleanup(target.settings, null) })[
-          key
-        ] !== settings[key],
-    )
-      ? "Mixed across selected machines"
-      : undefined;
-  // A policy locks these through worktreeCleanup, which also reaches each project's own rules.
-  const lockablePath = (key: keyof WorktreeCleanupRules) =>
-    isProjectScope ? ["worktreeCleanup"] : ["worktreeCleanup", `storageCleanup.${key}`];
-  const update = (patch: Partial<StorageCleanupSettings>, options?: SaveOptions) =>
-    updateSettings({ storageCleanup: patch }, options);
-  const updateWorktree = (patch: Partial<WorktreeCleanupRules>, options?: SaveOptions) =>
-    isProjectScope
-      ? updateSettings({ worktreeCleanup: { mode: "custom", rules: patch } }, options)
-      : update(patch, options);
+  const mixedDays = targets.some(
+    (entry) => worktreeCleanupDays(resolveWorktreeCleanup(entry.settings, null)) !== days,
+  );
+  const update = (next: number | null, onFailed: () => void) => {
+    const rules = worktreeCleanupRules(next);
+    updateSettings(
+      isProjectScope ? { worktreeCleanup: { mode: "custom", rules } } : { storageCleanup: rules },
+      { onFailed },
+    );
+  };
 
   if (
     isProjectScope &&
@@ -592,6 +579,31 @@ export function WorktreeCleanupSection() {
       <SettingsSection id="storage-worktrees" title="Cleanup" variant="plain">
         <SettingsScopeNotice inline target="all">
           Update the selected machines to configure project worktree cleanup.
+        </SettingsScopeNotice>
+      </SettingsSection>
+    );
+  }
+  if (
+    supportsStorageCleanup(connectedEnvironments) &&
+    connectedEnvironments.some(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.mergedWorktreeCleanup !== true,
+    )
+  ) {
+    return (
+      <SettingsSection id="storage-worktrees" title="Cleanup" variant="plain">
+        <SettingsScopeNotice
+          inline
+          target="environment"
+          eligibleEnvironmentIds={connectedEnvironments
+            .filter(
+              (environment) =>
+                environment.serverConfig?.environment.capabilities.mergedWorktreeCleanup === true,
+            )
+            .map((environment) => environment.environmentId)}
+        >
+          Update the selected machines to change worktree cleanup. Until then, they follow the rules
+          that were saved there.
         </SettingsScopeNotice>
       </SettingsSection>
     );
@@ -651,147 +663,27 @@ export function WorktreeCleanupSection() {
           />
         )}
         {(!isProjectScope || (!mixedModes && mode === "custom")) && (
-          <>
-            <SettingsRow
-              title="Delete worktrees with deleted threads"
-              status={ruleStatus("worktreeOnDelete")}
-              managedPaths={lockablePath("worktreeOnDelete")}
-              description="Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept."
-              serverScoped={!isProjectScope}
-              control={
-                <Switch
-                  aria-label="Delete worktrees with deleted threads"
-                  checked={settings.worktreeOnDelete}
-                  onCheckedChange={(worktreeOnDelete) => updateWorktree({ worktreeOnDelete })}
-                />
-              }
-            />
-            <SettingsRow
-              title="Delete merged worktrees"
-              status={ruleStatus("worktreeOnMerge")}
-              managedPaths={lockablePath("worktreeOnMerge")}
-              description="Remove worktrees whose pull request is merged and whose commits are included in the default branch."
-              serverScoped={!isProjectScope}
-              control={
-                <Switch
-                  aria-label="Delete merged worktrees"
-                  checked={settings.worktreeOnMerge}
-                  onCheckedChange={(worktreeOnMerge) => updateWorktree({ worktreeOnMerge })}
-                />
-              }
-            />
-            <SettingsRow
-              title="Delete inactive worktrees"
-              status={ruleStatus("worktreeAfterDays")}
-              managedPaths={lockablePath("worktreeAfterDays")}
-              description="Remove worktrees after their threads have been inactive for this many days. Branches and thread history are kept."
-              serverScoped={!isProjectScope}
-              control={
-                <RetentionControl
-                  label="Delete inactive worktrees"
-                  value={settings.worktreeAfterDays}
-                  onChange={(worktreeAfterDays, onFailed) =>
-                    updateWorktree({ worktreeAfterDays }, { onFailed })
-                  }
-                />
-              }
-            />
-            <AdvancedSettings
-              // The keep-when search result lands on this section, not its row.
-              targetIds={["storage-worktrees", searchableSetting("storage-worktree-keep-when").id]}
-            >
-              {connectedEnvironments.length > 0 &&
-                connectedEnvironments.every(
-                  (environment) =>
-                    environment.serverConfig?.environment.capabilities.settledWorktreeCleanup ===
-                    true,
-                ) && (
-                  <SettingsRow
-                    title="Delete settled worktrees"
-                    managedPaths={lockablePath("worktreeSettledAfterDays")}
-                    status={[
-                      ruleStatus("worktreeSettledAfterDays"),
-                      environments.length > connectedEnvironments.length
-                        ? "Offline machines will not get this setting"
-                        : undefined,
-                    ]
-                      .filter(Boolean)
-                      .join(". ")}
-                    description="Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept."
-                    serverScoped={!isProjectScope}
-                    control={
-                      <RetentionControl
-                        label="Delete settled worktrees"
-                        value={settings.worktreeSettledAfterDays}
-                        minimum={0}
-                        onChange={(worktreeSettledAfterDays, onFailed) =>
-                          updateWorktree({ worktreeSettledAfterDays }, { onFailed })
-                        }
-                      />
-                    }
-                  />
-                )}
-              <SettingsRow
-                title="Delete unchanged worktrees"
-                status={ruleStatus("worktreeUnchanged")}
-                managedPaths={lockablePath("worktreeUnchanged")}
-                description="Remove worktrees with no commits beyond the default branch."
-                serverScoped={!isProjectScope}
-                control={
-                  <Switch
-                    aria-label="Delete unchanged worktrees"
-                    checked={settings.worktreeUnchanged}
-                    onCheckedChange={(worktreeUnchanged) => updateWorktree({ worktreeUnchanged })}
-                  />
-                }
+          <SettingsRow
+            title="Delete merged worktrees"
+            status={mixedDays ? "Mixed across selected machines" : undefined}
+            managedPaths={WORKTREE_CLEANUP_PATHS}
+            description="Deletes worktrees Weavewing made, this many days after their thread settles, if all work is merged. Edited, new or ignored files, such as .env, keep one. Downloaded packages and tool caches don't."
+            serverScoped={!isProjectScope}
+            control={
+              <RetentionControl
+                label="Delete merged worktrees"
+                value={days}
+                minimum={MINIMUM_SETTLED_WORKTREE_DAYS}
+                initial={MINIMUM_SETTLED_WORKTREE_DAYS}
+                onChange={update}
               />
-              {connectedEnvironments.every(
-                (environment) =>
-                  environment.serverConfig?.environment.capabilities.storageCleanupRun === true,
-              ) && (
-                <SettingsRow
-                  {...searchableSetting("storage-worktree-keep-when")}
-                  status={ruleStatus("worktreeKeepWhen")}
-                  managedPaths={lockablePath("worktreeKeepWhen")}
-                  description={
-                    settings.worktreeKeepWhen === "any-local-files"
-                      ? "Includes ignored files, except node_modules."
-                      : settings.worktreeKeepWhen === "tracked-changes"
-                        ? "Deletes untracked and ignored files, including .env."
-                        : "Keeps edits and untracked files. Deletes ignored files, including .env."
-                  }
-                  serverScoped={!isProjectScope}
-                  control={
-                    <Select
-                      value={ruleStatus("worktreeKeepWhen") ? null : settings.worktreeKeepWhen}
-                      onValueChange={(next) => {
-                        if (
-                          next === "any-local-files" ||
-                          next === "uncommitted-changes" ||
-                          next === "tracked-changes"
-                        )
-                          updateWorktree({ worktreeKeepWhen: next });
-                      }}
-                    >
-                      <SelectTrigger size="sm" aria-label="Keep worktrees with local changes">
-                        <SelectValue>
-                          {ruleStatus("worktreeKeepWhen")
-                            ? "Mixed"
-                            : KEEP_WHEN_LABELS[settings.worktreeKeepWhen]}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup align="end" alignItemWithTrigger={false}>
-                        <SelectItem value="any-local-files">Any local files</SelectItem>
-                        <SelectItem value="uncommitted-changes">Uncommitted changes</SelectItem>
-                        <SelectItem value="tracked-changes">Edited tracked files</SelectItem>
-                      </SelectPopup>
-                    </Select>
-                  }
-                />
-              )}
-            </AdvancedSettings>
-          </>
+            }
+          />
         )}
+        <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
+          Worktrees made before this version stay, because nothing records that Weavewing made them.
+          You can delete those by hand.
+        </p>
       </>
     </SettingsSection>
   );

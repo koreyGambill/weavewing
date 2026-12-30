@@ -206,7 +206,8 @@ describe("updateOutdatedHost", () => {
                 environmentId: TARGET.environmentId,
                 label: TARGET.label,
                 httpBaseUrl: TARGET.httpBaseUrl,
-                socketUrl: "wss://build.example.test/ws?wsTicket=ticket",
+                socketUrl: "wss://build.example.test/ws?a=1",
+                signSocketUrl: (address: string) => `${address}&wsProof=x`,
                 httpAuthorization: null,
                 target: TARGET,
               },
@@ -240,7 +241,7 @@ describe("updateOutdatedHost", () => {
         ),
       );
 
-      expect(sockets[0]?.url).not.toContain("orchestrationProtocol");
+      expect(sockets[0]?.url).toBe("wss://build.example.test/ws?a=1&wsProof=x");
       expect(sockets[0]?.requests.map((request) => request.tag)).toEqual([
         WS_METHODS.serverUpdateServer,
       ]);

@@ -14,6 +14,7 @@ import {
   type AuthEnvironmentScope,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
+  type AuthServerProofTokenResult,
   AuthSessionId,
   type AuthSessionState,
   authScopeResponse,
@@ -33,6 +34,7 @@ import {
 } from "@weave/contracts";
 import { isLocalLoopbackHost } from "@weave/shared/hostClassification";
 import { encodeOAuthScope } from "@weave/shared/oauthScope";
+import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -49,6 +51,7 @@ import * as ServerConfig from "../config.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import * as ServerProofs from "./ServerProofs.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import { verifyRequestDpopProof } from "./dpop.ts";
@@ -60,9 +63,15 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { MCP_APPROVAL_SUBJECT_PREFIX } from "../persistence/AuthPairingLinks.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { rawRequestTarget, requestUrl } from "../requestUrl.ts";
+import { serverProofBody } from "@weave/shared/serverProof";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
+/** `Authorization` schemes of a one-use proof, and of the token `grantWebAccess` issues. */
+const PROOF_AUTHORIZATION_SCHEME = "WeaveProof";
+const WEB_ACCESS_AUTHORIZATION_SCHEME = "WeaveAccess";
+/** Short, because whatever takes over the server's address receives it until the app notices. */
+const WEB_ACCESS_TTL = Duration.minutes(3);
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
 
 export interface IssuedPairingLink {
@@ -342,6 +351,10 @@ export class ServerAuthInvalidCredentialError extends Schema.TaggedError<ServerA
     credentialExpired: Schema.optionalKey(Schema.Literal(true)),
     /** Set only when someone removed an authentic credential's working session. It still counts as a failure. */
     credentialRevoked: Schema.optionalKey(Schema.Literal(true)),
+    /** Set when a client that sends proofs only has to send a new one. No guess, so never counted. */
+    proofNeeded: Schema.optionalKey(Schema.Literals(["stale_proof", "proof_required"])),
+    /** Set when a proof itself was refused, which says nothing about the sign-in it was made with. */
+    proofRefused: Schema.optionalKey(Schema.Literal(true)),
     /** The session the credential named, once it verified, so a later refusal can be traced to it. */
     sessionId: Schema.optionalKey(AuthSessionId),
     cause: Schema.optional(Schema.Defect()),
@@ -368,7 +381,7 @@ export const serverAuthCredentialReason = (
       ? "expired_credential"
       : error.credentialRevoked === true
         ? "revoked_credential"
-        : "invalid_credential";
+        : (error.proofNeeded ?? "invalid_credential");
 
 export const serverAuthDpopFailureReason = (
   error: ServerAuthCredentialError,
@@ -435,7 +448,9 @@ export class EnvironmentAuth extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<
       AuthSessionState,
-      ServerAuthInternalError | AuthAttemptBackoff.AuthAttemptBackoffError
+      | ServerAuthInvalidCredentialError
+      | ServerAuthInternalError
+      | AuthAttemptBackoff.AuthAttemptBackoffError
     >;
     readonly createBrowserSession: (
       credential: string,
@@ -532,12 +547,26 @@ export class EnvironmentAuth extends Context.Service<
       sessionId: AuthSessionId,
       feedChannels: ReadonlyArray<string>,
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
-    /** Fails with `AuthAttemptBackoffError` only after the credential fails verification. */
+    /**
+     * Fails with `AuthAttemptBackoffError` only after the credential fails verification.
+     * `webAccess` also takes the token from `grantWebAccess`; without it such a token opens nothing.
+     */
     readonly authenticateHttpRequest: (
       request: HttpServerRequest.HttpServerRequest,
+      options?: { readonly webAccess?: boolean },
     ) => Effect.Effect<
       AuthenticatedSession,
       | ServerAuthCredentialError
+      | AuthAttemptBackoff.AuthAttemptBackoffError
+      | ServerAuthInternalError
+    >;
+    /** Trades one use of a server proof for a short-lived token for ordinary web requests. */
+    readonly grantWebAccess: (
+      request: HttpServerRequest.HttpServerRequest,
+      proof: string,
+    ) => Effect.Effect<
+      AuthServerProofTokenResult,
+      | ServerAuthInvalidCredentialError
       | AuthAttemptBackoff.AuthAttemptBackoffError
       | ServerAuthInternalError
     >;
@@ -606,6 +635,8 @@ const DPOP_AUTHORIZATION_PREFIX = "DPoP ";
 const WebSocketUpgradeQuery = Schema.Struct({
   wsTicket: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
   dpop: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
+  /** One use of a server proof, for a client that does not send its saved sign-in. */
+  wsProof: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
 });
 const decodeWebSocketUpgradeQuery = Schema.decodeEffect(WebSocketUpgradeQuery);
 
@@ -670,6 +701,7 @@ const attributeToSession =
         : error,
     );
 
+const isEndedTicketError = Schema.is(SessionStore.WebSocketTokenExpiredError);
 const mapSessionVerificationErrors = <A, R>(
   effect: Effect.Effect<A, SessionStore.SessionCredentialError, R>,
 ): Effect.Effect<A, ServerAuthInvalidCredentialError | ServerAuthInternalError, R> =>
@@ -694,6 +726,16 @@ const mapSessionVerificationErrors = <A, R>(
         : new ServerAuthSessionCredentialValidationError({ cause }),
     ),
   );
+
+const provenBodies = new WeakMap<object, Uint8Array>();
+
+/**
+ * The body of a request that signed in with a proof, which reads it. Its stream is used up then, so
+ * a route that would pass the stream on uses these bytes instead. Undefined for any other sign-in.
+ */
+export const provenRequestBody = (
+  request: HttpServerRequest.HttpServerRequest,
+): Uint8Array | undefined => provenBodies.get(request.source);
 
 export function parseBearerToken(request: HttpServerRequest.HttpServerRequest): string | null {
   const header = request.headers["authorization"];
@@ -781,6 +823,7 @@ export const make = Effect.gen(function* () {
   const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
   const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
   const sessions = yield* SessionStore.SessionStore;
+  const serverProofs = yield* ServerProofs.ServerProofs;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const digest = yield* Digest.Digest;
   const descriptor = yield* policy.getDescriptor();
@@ -789,7 +832,8 @@ export const make = Effect.gen(function* () {
   const attemptLog = yield* ConnectionAttemptLog.ConnectionAttemptLog;
   const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
   const devAuth = resolveReusableDevAuth(config);
-  // The backoff records its own refusals.
+  // The backoff records its own refusals. Clients learn from `proof_required` which requests to
+  // prove, so in ordinary use it would crowd real refusals out of the log.
   const recordRejection =
     (request: HttpServerRequest.HttpServerRequest) =>
     (
@@ -798,7 +842,8 @@ export const make = Effect.gen(function* () {
         | AuthAttemptBackoff.AuthAttemptBackoffError
         | ServerAuthInternalError,
     ) =>
-      error._tag === "AuthAttemptBackoffError"
+      error._tag === "AuthAttemptBackoffError" ||
+      (error._tag === "ServerAuthInvalidCredentialError" && error.proofNeeded === "proof_required")
         ? Effect.void
         : attemptLog.record(request, rejectedCredentialOutcome(error));
   // Runs only once a credential has failed verification, so a valid session is never delayed.
@@ -810,7 +855,9 @@ export const make = Effect.gen(function* () {
       Effect.catchIf(
         effect,
         (error): error is ServerAuthInvalidCredentialError =>
-          isServerAuthInvalidCredentialError(error) && error.credentialExpired !== true,
+          isServerAuthInvalidCredentialError(error) &&
+          error.credentialExpired !== true &&
+          error.proofNeeded === undefined,
         (error) =>
           backoff
             .check(request)
@@ -848,6 +895,86 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  const authenticateProof = Effect.fn("EnvironmentAuth.authenticateProof")(function* (
+    text: string,
+    use: ServerProofs.RedeemedUse,
+  ) {
+    const redeemed = yield* serverProofs.redeem(text, use).pipe(
+      Effect.mapError(
+        (cause) =>
+          new ServerAuthInvalidCredentialError({
+            diagnostic: cause.message,
+            proofRefused: true,
+            ...(cause.stale ? { proofNeeded: "stale_proof" as const } : {}),
+          }),
+      ),
+    );
+    const { body, certify } = redeemed;
+    return { session: yield* authenticateToken(redeemed.signIn), body, certify };
+  });
+
+  /** Signs in by a proof of this one request, whose body is read only after the proof is checked. */
+  const authenticateProvenRequest = Effect.fn("EnvironmentAuth.authenticateProvenRequest")(
+    function* (request: HttpServerRequest.HttpServerRequest, proof: string) {
+      const { session, body } = yield* authenticateProof(proof, {
+        purpose: "request",
+        method: request.method,
+        target: rawRequestTarget(request),
+      });
+      const announced = body!;
+      const bytes = new Uint8Array(
+        yield* request.arrayBuffer.pipe(
+          Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(announced.size)),
+          // As for any other body that cannot be read: 413 when it is too large, and no failed
+          // sign-in.
+          Effect.orDie,
+        ),
+      );
+      if (bytes.length !== announced.size || serverProofBody(bytes).hash !== announced.hash) {
+        // The proof was genuine, so its holder is not held off for a body that changed on the way.
+        return yield* new ServerAuthInvalidCredentialError({
+          diagnostic: "The body is not the one that was proven.",
+          proofNeeded: "stale_proof",
+          sessionId: session.sessionId,
+        });
+      }
+      provenBodies.set(request.source, bytes);
+      return session;
+    },
+  );
+
+  const authenticateWebAccess = Effect.fn("EnvironmentAuth.authenticateWebAccess")(function* (
+    token: string,
+  ) {
+    const session = yield* sessions.verifyWebSocketToken(token).pipe(
+      mapSessionVerificationErrors,
+      Effect.mapError((error) =>
+        // Every client meets this in ordinary use, so it is no failed sign-in.
+        isServerAuthInvalidCredentialError(error) && isEndedTicketError(error.cause)
+          ? new ServerAuthInvalidCredentialError({
+              diagnostic: "The token for web requests has ended.",
+              proofNeeded: "proof_required",
+              sessionId: error.cause.sessionId,
+            })
+          : error,
+      ),
+      Effect.flatMap(rejectMcpClientAudience),
+    );
+    if (session.audience !== "web") {
+      return yield* new ServerAuthInvalidCredentialError({
+        diagnostic: "Not a token for web requests.",
+        sessionId: session.sessionId,
+      });
+    }
+    return {
+      sessionId: session.sessionId,
+      subject: session.subject,
+      method: session.method,
+      scopes: session.scopes,
+      ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+    };
+  });
+
   const resolveRequestCredential = (request: HttpServerRequest.HttpServerRequest) => {
     const selectedCredential = selectRequestCredential(
       request,
@@ -873,7 +1000,23 @@ export const make = Effect.gen(function* () {
 
   const authenticateRequest = (
     request: HttpServerRequest.HttpServerRequest,
+    options?: { readonly webAccess?: boolean },
   ): Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError> => {
+    // Before cookies: a client that sends one of these never means the browser's own sign-in.
+    const [scheme, sent] = request.headers.authorization?.split(" ", 2) ?? [];
+    if (scheme === PROOF_AUTHORIZATION_SCHEME) {
+      return authenticateProvenRequest(request, sent ?? "");
+    }
+    if (scheme === WEB_ACCESS_AUTHORIZATION_SCHEME) {
+      return options?.webAccess === true
+        ? authenticateWebAccess(sent ?? "")
+        : Effect.fail(
+            new ServerAuthInvalidCredentialError({
+              diagnostic: "This request needs a proof of its own.",
+              proofNeeded: "proof_required",
+            }),
+          );
+    }
     const dpopToken = parseDpopToken(request);
     const credential = resolveRequestCredential(request);
     if (!credential?.token) {
@@ -937,26 +1080,31 @@ export const make = Effect.gen(function* () {
             ...(session.expiresAt ? { expiresAt: DateTime.toUtc(session.expiresAt) } : {}),
           }) satisfies AuthSessionState,
       ),
-      Effect.catchIf(isServerAuthCredentialError, (error) =>
+      Effect.catchIf(isServerAuthCredentialError, (error) => {
         // A visitor with no credential is the normal signed-out probe, not a failed attempt. A
         // rejected one counts only toward the shared ceiling: a stale cookie probes on every page
         // load, and must not hold off the address its owner is about to pair from.
-        (error._tag === "ServerAuthMissingCredentialError"
-          ? Effect.void
-          : recordRejection(request)(error).pipe(
-              Effect.andThen(
-                isServerAuthInvalidCredentialError(error) && error.credentialExpired !== true
-                  ? backoff.recordRemoteFailure(request)
-                  : Effect.void,
-              ),
-            )
-        ).pipe(
-          Effect.as({
-            authenticated: false,
-            auth: descriptor,
-          } satisfies AuthSessionState),
-        ),
-      ),
+        const recorded =
+          error._tag === "ServerAuthMissingCredentialError"
+            ? Effect.void
+            : recordRejection(request)(error).pipe(
+                Effect.andThen(
+                  isServerAuthInvalidCredentialError(error) &&
+                    error.credentialExpired !== true &&
+                    error.proofNeeded === undefined
+                    ? backoff.recordRemoteFailure(request)
+                    : Effect.void,
+                ),
+              );
+        // "Signed out" would be wrong here: the client only has to prove the request again.
+        return error._tag === "ServerAuthInvalidCredentialError" &&
+          (error.proofRefused === true || error.proofNeeded !== undefined)
+          ? Effect.andThen(recorded, Effect.fail(error))
+          : Effect.as(recorded, {
+              authenticated: false,
+              auth: descriptor,
+            } satisfies AuthSessionState);
+      }),
       Effect.withSpan("EnvironmentAuth.getSessionState"),
     );
 
@@ -1392,8 +1540,26 @@ export const make = Effect.gen(function* () {
   const authenticateHttpRequest: EnvironmentAuth["Service"]["authenticateHttpRequest"] = Effect.fn(
     "EnvironmentAuth.authenticateHttpRequest",
   )(
-    function* (request) {
-      return yield* authenticateRequest(request);
+    function* (request, options) {
+      return yield* authenticateRequest(request, options);
+    },
+    (effect, request) =>
+      effect.pipe(backOffRejectedCredential(request), Effect.tapError(recordRejection(request))),
+  );
+
+  const grantWebAccess: EnvironmentAuth["Service"]["grantWebAccess"] = Effect.fn(
+    "EnvironmentAuth.grantWebAccess",
+  )(
+    function* (_request, proof) {
+      const { session, certify } = yield* authenticateProof(proof, { purpose: "token" });
+      const issued = yield* sessions
+        .issueWebSocketToken(session.sessionId, { audience: "web", ttl: WEB_ACCESS_TTL })
+        .pipe(Effect.mapError((cause) => new ServerAuthWebSocketTokenIssueError({ cause })));
+      const grant = {
+        accessToken: issued.token,
+        expiresInSeconds: Duration.toSeconds(WEB_ACCESS_TTL),
+      };
+      return { ...grant, check: certify(grant) };
     },
     (effect, request) =>
       effect.pipe(backOffRejectedCredential(request), Effect.tapError(recordRejection(request))),
@@ -1407,6 +1573,24 @@ export const make = Effect.gen(function* () {
           const query = yield* decodeWebSocketUpgradeQuery(
             Object.fromEntries(url.value.searchParams),
           ).pipe(Effect.orDie);
+          if (query.wsProof !== undefined) {
+            // A proof in the address says nothing about a body, so anything that sends one proves
+            // the whole request instead.
+            if (request.method !== "GET") {
+              return yield* new ServerAuthInvalidCredentialError({
+                diagnostic: "This request needs a proof that covers its body.",
+                proofNeeded: "proof_required",
+              });
+            }
+            const proof = Redacted.value(query.wsProof);
+            const { session } = yield* authenticateProof(proof, {
+              purpose: "socket",
+              socket: use,
+              method: request.method,
+              target: rawRequestTarget(request),
+            });
+            return session;
+          }
           const websocketTicket = query.wsTicket && Redacted.value(query.wsTicket);
           if (websocketTicket && websocketTicket.trim().length > 0) {
             const session = yield* sessions
@@ -1630,6 +1814,7 @@ export const make = Effect.gen(function* () {
     setClientFeedChannels,
     revokeMcpClientToken,
     authenticateHttpRequest,
+    grantWebAccess,
     authenticateWebSocketUpgrade,
     issueWebSocketTicket,
     issueStartupPairingUrl,
@@ -1700,7 +1885,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
   Layer.provideMerge(AuthAttemptBackoff.layer),
   Layer.provideMerge(PairingGrantStore.layer),
-  Layer.provideMerge(SessionStore.layer),
+  Layer.provideMerge(Layer.mergeAll(SessionStore.layer, ServerProofs.layer)),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),
 );
 

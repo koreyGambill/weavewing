@@ -3929,6 +3929,12 @@ export interface ClaudeRuntimeQueryPolicy {
   readonly disallowedTools?: ReadonlyArray<string>;
   readonly allowDangerouslySkipPermissions?: true;
   readonly installPermissionCallback: boolean;
+  /**
+   * In Plan mode, Claude Code lets its Auto mode check decide about commands, so what that finds
+   * harmless never reaches the callback. Off for a thread that asks outside Plan mode, and off at
+   * all times, because Claude can switch to Plan mode by itself.
+   */
+  readonly autoModeDuringPlan?: false;
 }
 
 /** Claude Code's own subagent tool; older CLIs call it Task. */
@@ -3991,6 +3997,14 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
   const disallowed = runtimePolicy.disableNativeSubagents
     ? { disallowedTools: CLAUDE_NATIVE_SUBAGENT_TOOLS }
     : {};
+  const outsidePlan = permissionModeForClaudeRuntimePolicy({
+    ...runtimePolicy,
+    interactionMode: "default",
+  });
+  const planning =
+    outsidePlan === "auto" || outsidePlan === "bypassPermissions"
+      ? {}
+      : { autoModeDuringPlan: false as const };
   // acceptEdits approves edits before the callback; the callback must ask for everything else.
   const installPermissionCallback =
     downgraded ||
@@ -4007,7 +4021,8 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
       ...(readOnlyTools === undefined ? {} : { tools: readOnlyTools }),
       ...(allowedTools === undefined ? {} : { allowedTools }),
       ...disallowed,
-      // Claude routes Plan-mode writes to the callback even in Auto or Full access.
+      ...planning,
+      // What Claude does not decide itself in Plan mode goes to the callback, in Full access too.
       installPermissionCallback: true,
     };
   }
@@ -4019,6 +4034,7 @@ export function claudeRuntimeQueryPolicyForRuntimePolicy(
     ...(readOnlyTools === undefined ? {} : { tools: readOnlyTools }),
     ...(allowedTools === undefined ? {} : { allowedTools }),
     ...disallowed,
+    ...planning,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     installPermissionCallback,
   };
@@ -4133,6 +4149,7 @@ function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
     disallowedTools: policy.disallowedTools,
     allowDangerouslySkipPermissions: policy.allowDangerouslySkipPermissions,
     installPermissionCallback: policy.installPermissionCallback,
+    autoModeDuringPlan: policy.autoModeDuringPlan,
   });
 }
 
@@ -13747,7 +13764,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
             questionToolsAvailable: mcpSession?.capabilities?.has("questions") === true,
             promptSections: mcpSession?.promptSections,
-            ...(launchArgSdkSettings === undefined && mcpOverrides.sdkSettings === undefined
+            ...(launchArgSdkSettings === undefined &&
+            mcpOverrides.sdkSettings === undefined &&
+            queryPolicy.autoModeDuringPlan === undefined
               ? {}
               : {
                   sdkSettings: {
@@ -13755,6 +13774,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       ? {}
                       : claudeSdkLaunchArgSettings(launchArgSdkSettings)),
                     ...mcpOverrides.sdkSettings,
+                    ...(queryPolicy.autoModeDuringPlan === undefined
+                      ? {}
+                      : { useAutoModeDuringPlan: queryPolicy.autoModeDuringPlan }),
                   },
                 }),
             permissionMode: queryPolicy.permissionMode,

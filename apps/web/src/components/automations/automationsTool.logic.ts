@@ -194,6 +194,14 @@ export function pendingScheduledMessages(entries: ReadonlyArray<AutomationEntry>
     .sort((a, b) => (a.task.nextRunAt ?? "~").localeCompare(b.task.nextRunAt ?? "~"));
 }
 
+/** A script's file name, after its folder's when another listed script has the same file name. */
+export function scriptRowName(path: string, listed: ReadonlyArray<string>): string {
+  const parts = path.split(/[\\/]/);
+  const file = parts.at(-1);
+  const isShared = listed.some((other) => other !== path && other.split(/[\\/]/).at(-1) === file);
+  return parts.slice(isShared ? -2 : -1).join("/");
+}
+
 /** Which threads a rule reaches, in words: a thread, a project, or every project. */
 export function automationScopeLabel(
   task: Pick<ScheduledTask, "schedule" | "threadId" | "projectId" | "agent">,

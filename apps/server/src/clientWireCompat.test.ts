@@ -4,6 +4,7 @@ import {
   EnvironmentAuthInvalidReason,
   EXPIRED_CREDENTIAL_REASON_CAPABILITY,
   REVOKED_CREDENTIAL_REASON_CAPABILITY,
+  SERVER_PROOF_REASONS_CAPABILITY,
   Notification,
   NotificationSource,
   ServerConfigStreamEvent,
@@ -364,6 +365,11 @@ describe("auth failure reasons", () => {
       "invalid_credential",
     );
     assert.strictEqual(clientAuthInvalidReason("revoked_credential", both), "revoked_credential");
+    const proofs = readClientWireCapabilities(SERVER_PROOF_REASONS_CAPABILITY);
+    for (const reason of ["stale_proof", "proof_required"] as const) {
+      assert.strictEqual(clientAuthInvalidReason(reason, both), "invalid_credential");
+      assert.strictEqual(clientAuthInvalidReason(reason, proofs), reason);
+    }
   });
 });
 

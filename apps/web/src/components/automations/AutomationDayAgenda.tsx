@@ -5,17 +5,13 @@ import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { intervalLabel } from "../settings/scheduledTasksSettings.logic";
 import { SectionHeading } from "../ThreadToolViews";
 import { Button } from "../ui/button";
 import { automationAgenda } from "./automationAgenda.logic";
 import { automationRowKey } from "./useAutomations";
 
 const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-
-function everyLabel(everyMs: number) {
-  const minutes = Math.round(everyMs / 60_000);
-  return minutes >= 1 ? `Every ${minutes} min` : `Every ${Math.round(everyMs / 1000)} sec`;
-}
 
 function showRuns() {
   const sidebar = useThreadContextSidebarStore.getState();
@@ -110,8 +106,8 @@ function EnvironmentRuns(props: {
                   sidebar.show("automations");
                 }}
               >
-                <span className="w-16 shrink-0 text-muted-foreground tabular-nums">
-                  {entry.kind === "at" ? TIME.format(entry.at) : everyLabel(entry.everyMs)}
+                <span className="w-20 shrink-0 text-muted-foreground tabular-nums">
+                  {entry.kind === "at" ? TIME.format(entry.at) : intervalLabel(entry.everyMs)}
                 </span>
                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                   {entry.task.title}

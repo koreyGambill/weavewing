@@ -341,7 +341,11 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
         }),
       attachViewer: () => Effect.die("unused"),
     });
-    const upload = (scopes: ReadonlyArray<AuthEnvironmentScope>, chooser: string) =>
+    const upload = (
+      scopes: ReadonlyArray<AuthEnvironmentScope>,
+      chooser: string,
+      headers: Record<string, string> = {},
+    ) =>
       Effect.gen(function* () {
         const handler = yield* Effect.acquireRelease(
           Effect.sync(() =>
@@ -362,7 +366,7 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
           handler.handler(
             new Request(
               `http://weave.test/api/preview-stream/upload?threadId=thread&tabId=tab&chooser=${chooser}`,
-              { method: "POST", body },
+              { method: "POST", body, headers },
             ),
           ),
         );
@@ -375,6 +379,9 @@ it.effect("passes uploaded files to the page's open picker and needs operate sco
       { chooserId: "chooser-1", files: [{ name: "notes.txt", text: "hello" }] },
     ]);
     expect((yield* upload([AuthPreviewOperateScope], "stale")).status).toBe(409);
+    // Refused before the sign-in is looked at, so also for one that may not upload.
+    const announced = { "content-length": String(101 * 1024 * 1024) };
+    expect((yield* upload([AuthOrchestrationReadScope], "chooser-1", announced)).status).toBe(413);
   }),
 );
 

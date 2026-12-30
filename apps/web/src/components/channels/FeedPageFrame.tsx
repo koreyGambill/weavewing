@@ -8,6 +8,7 @@ import { useHtmlRenderTheme } from "../../hooks/useHtmlRenderTheme";
 import { htmlRenderFontFace } from "../../lib/htmlRenderFont";
 import { observeResize } from "../../lib/observeResize";
 import { documentMarkupPolicy } from "../files/DocumentPages";
+import type { FollowEvent } from "./FeedLinkDialog";
 
 const MIN_PAGE_ZOOM = 0.6;
 const PAGE_GUTTER = 16;
@@ -49,7 +50,7 @@ function feedPageMarkup(source: string): string {
 function watchPage(
   frame: HTMLIFrameElement,
   onHeight: (height: number) => void,
-  onOpenLink: (url: string) => void,
+  onOpenLink: (url: string, event: FollowEvent) => void,
 ) {
   const page = frame.contentDocument;
   if (!page) return () => undefined;
@@ -68,13 +69,13 @@ function watchPage(
       ),
     );
   };
-  const openLink = (event: Event) => {
+  const openLink = (event: MouseEvent | KeyboardEvent) => {
     const address = (event.target as Element | null)
       ?.closest?.(`[${LINK_ATTRIBUTE}]`)
       ?.getAttribute(LINK_ATTRIBUTE);
     if (!event.isTrusted || !address) return;
     event.preventDefault();
-    onOpenLink(address);
+    onOpenLink(address, event);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Enter") {
@@ -97,13 +98,18 @@ function watchPage(
     });
     if (!frame.dispatchEvent(forwarded)) event.preventDefault();
   };
+  const openMiddle = (event: MouseEvent) => {
+    if (event.button === 1) openLink(event);
+  };
   page.addEventListener("click", openLink);
+  page.addEventListener("auxclick", openMiddle);
   page.addEventListener("keydown", onKeyDown);
   const stop = observeResize(root, measure);
   measure();
   return () => {
     stop();
     page.removeEventListener("click", openLink);
+    page.removeEventListener("auxclick", openMiddle);
     page.removeEventListener("keydown", onKeyDown);
   };
 }
@@ -118,7 +124,7 @@ export function FeedPageFrame({
   html: string;
   title: string;
   onHeight: (height: number) => void;
-  onOpenLink: (url: string) => void;
+  onOpenLink: (url: string, event: FollowEvent) => void;
 }) {
   const theme = useHtmlRenderTheme();
   const [fontFace, setFontFace] = useState<string | null>(null);
