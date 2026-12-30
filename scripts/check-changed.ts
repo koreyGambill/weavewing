@@ -324,6 +324,16 @@ const TEST_MAX_SECONDS = 3600;
 // CI's lint and knip also read Astro components' frontmatter.
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
+const BROWSER_TEST = /\.browser\.test\.[cm]?[jt]sx?$/;
+/**
+ * Browser tests start a page or the whole app, so a landing runs only those changed or beside a
+ * changed file. The ones that merely import it wait for the nightly full run.
+ */
+export const splitImportingTests = (importing: Iterable<string>, chosen: ReadonlySet<string>) => {
+  const all = [...importing];
+  const waits = (file: string) => BROWSER_TEST.test(file) && !chosen.has(file);
+  return { now: all.filter((file) => !waits(file)), tonight: all.filter(waits) };
+};
 // The .github/scripts and .sparkwing tests use node:test, which vitest either passes when they fail or
 // refuses as a file without tests.
 const NODE_TEST = /^(?:\.github[/\\]scripts|\.sparkwing)[/\\]/;
@@ -525,7 +535,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // Changed tests, tests beside a changed file (foo.ts -> foo.test.ts), and tests
   // that import it or one of its direct importers (lib/importing-tests.ts). Vitest's
   // `related` follows the whole graph: one leaf server file pulled in 252 of 406
-  // server test files and took 7 minutes. CI runs the rest.
+  // server test files and took 7 minutes. The nightly full run covers the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
   for (const file of code) {
     const dir = path.dirname(file);
@@ -547,7 +557,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }),
     catch: (error) => `check:changed: import scan failed: ${String(error)}`,
   });
-  for (const test of importers.tests) tests.add(test);
+  const { now, tonight } = splitImportingTests(importers.tests, tests);
+  for (const test of now) tests.add(test);
+  if (tonight.length > 0)
+    yield* Console.log(`Left to the nightly run: ${tonight.length} importing browser test files`);
   for (const test of unscannedTests(files, affected)) tests.add(test);
   const { vitestTests, nodeTests } = splitTests(tests);
 
