@@ -86,7 +86,7 @@ export function SidebarArcChoice({
   return (
     // The row under the menu opens the thread, drags and has its own menu.
     <span
-      className={named ? "flex min-w-0 flex-1 basis-20" : "flex shrink-0"}
+      className={named ? "flex min-w-0" : "flex shrink-0"}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
@@ -100,10 +100,10 @@ export function SidebarArcChoice({
               type="button"
               aria-label={label}
               className={cn(
-                "flex min-w-0 cursor-pointer items-center rounded-sm text-xs tabular-nums text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "flex min-w-0 cursor-pointer items-center rounded-sm tabular-nums text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 named
-                  ? "h-4 gap-1 hover:underline"
-                  : "h-5 gap-0.5 px-0.5 hover:bg-sidebar-row-active",
+                  ? "h-4 gap-1 text-2xs hover:underline"
+                  : "h-5 gap-0.5 px-0.5 text-xs hover:bg-sidebar-row-active",
               )}
             />
           }

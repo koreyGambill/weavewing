@@ -1,6 +1,5 @@
 import { EnvironmentAccentEdge } from "../EnvironmentAccent";
-import { ThreadLabelDot, ThreadLabelMark, useThreadLabelStyle } from "./threadLabelAccent";
-import { Badge } from "../ui/badge";
+import { ThreadLabelChips, ThreadLabelLine, ThreadLabelMarks } from "./SidebarThreadLabels";
 import { scratchThreadFolder } from "@weave/client-runtime/state/projects";
 import { fileBasename } from "@weave/shared/path";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -252,64 +251,6 @@ function SidebarProviderStack(props: {
       })}
       <span className="relative z-10 inline-flex items-center">{current}</span>
     </span>
-  );
-}
-
-function ThreadLabelChip({ label }: { readonly label: string }) {
-  return (
-    <span className="min-w-0 max-w-full">
-      <Badge size="sm" variant="label" style={useThreadLabelStyle(label)}>
-        <ThreadLabelDot label={label} />
-        <span className="max-w-40 truncate">{label}</span>
-      </Badge>
-    </span>
-  );
-}
-
-function ThreadLabelChips({
-  labels,
-  children,
-}: {
-  readonly labels: readonly string[];
-  readonly children?: ReactNode;
-}) {
-  return (
-    <span className="mt-1 flex min-w-0 flex-wrap gap-1">
-      {children}
-      {labels.map((label) => (
-        <ThreadLabelChip key={label} label={label} />
-      ))}
-    </span>
-  );
-}
-
-/** The labels a row has beside the one it is listed under, by color; hover or focus names them. */
-function OtherLabelMarks({ labels }: { readonly labels: readonly string[] }) {
-  const text = `Also labeled ${labels.join(", ")}`;
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="img"
-            aria-label={text}
-            className="inline-flex shrink-0 items-center gap-0.5"
-          />
-        }
-      >
-        {labels.slice(0, 2).map((label) => (
-          <ThreadLabelMark key={label} label={label} />
-        ))}
-        {labels.length > 2 ? (
-          <span className="text-2xs text-sidebar-muted-foreground tabular-nums">
-            +{labels.length - 2}
-          </span>
-        ) : null}
-      </TooltipTrigger>
-      <TooltipPopup side="top" className="max-w-64 break-words">
-        {text}
-      </TooltipPopup>
-    </Tooltip>
   );
 }
 
@@ -1416,7 +1357,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const arcs = initiatives ?? [];
   // The heading already says the label a row is listed under.
   const otherLabels = (thread.tags ?? []).filter((label) => label !== props.labelHeading);
-  const labels = fields.labels && otherLabels.length > 0 ? otherLabels.join(", ") : null;
+  // A list grouped by label always shows the others, so a row says why it is under one of them.
+  const shownLabels = fields.labels || props.labelHeading !== undefined ? otherLabels : [];
   const arcChoice = (named: boolean) =>
     props.homeArcId !== undefined &&
     props.onChooseArc &&
@@ -1434,21 +1376,29 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       />
     ) : null;
   const arcNames = !fields.arc ? null : props.namesArc && arcs[0] ? (
-    <span className="flex min-w-0 flex-1 basis-20 gap-1">
+    <span className="flex min-w-0 gap-1">
       <span className="truncate">{arcs[0].name}</span>
       {arcs.length > 1 ? <span className="shrink-0">+{arcs.length - 1}</span> : null}
     </span>
   ) : (
     arcChoice(true)
   );
+  const lineLabels = compact ? [] : shownLabels;
+  const thirdLine = useHeldRowLine(
+    lineLabels.length > 0 || arcNames !== null ? lineLabels.join("\n") : null,
+  );
+  const thirdLineLabels = thirdLine ? thirdLine.split("\n") : [];
   // Outside a project, the folder is the only thing that says where a thread works.
   const showsProject =
     props.project !== null && (fields.project || props.marksProject || scratchFolder !== null);
   const showsMachine = fields.machine || props.marksMachine;
   const icons = (
     <>
-      {props.labelHeading !== undefined && !fields.labels && otherLabels.length > 0 ? (
-        <OtherLabelMarks labels={otherLabels} />
+      {compact && shownLabels.length > 0 ? (
+        <ThreadLabelMarks
+          labels={shownLabels}
+          text={`${props.labelHeading == null ? "Labeled" : "Also labeled"} ${shownLabels.join(", ")}`}
+        />
       ) : null}
       {workingAgentCount > 0 ? <SidebarWorkingAgents count={workingAgentCount} /> : null}
       {diff === null ? null : (
@@ -1497,8 +1447,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           <span className="truncate @max-[11rem]/thread-list:hidden">{projectDisplayName}</span>
         </span>
       ) : null}
-      {arcNames}
-      {labels ? <span className="min-w-0 flex-1 basis-14 truncate">{labels}</span> : null}
       {props.environmentDistinction ? (
         <>
           <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
@@ -1697,6 +1645,29 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           >
             {secondLine}
           </div>
+          {thirdLine === null ? null : (
+            <div
+              className={cn(
+                "flex h-5 min-w-0 items-center gap-1.5 whitespace-nowrap text-2xs text-sidebar-muted-foreground sm:h-4",
+                thirdLineLabels.length > 0 && "mt-0.5",
+                textIndent,
+              )}
+            >
+              {/* A narrow list has room for one of the two; the details card still names the arc. */}
+              {arcNames ? (
+                <span
+                  className={cn(
+                    "flex min-w-0",
+                    thirdLineLabels.length > 0 &&
+                      "max-w-1/2 shrink-0 @max-[14rem]/thread-list:hidden",
+                  )}
+                >
+                  {arcNames}
+                </span>
+              ) : null}
+              {thirdLineLabels.length > 0 ? <ThreadLabelLine labels={thirdLineLabels} /> : null}
+            </div>
+          )}
           {need && fields.need ? <SidebarNeedLine need={need} className={textIndent} /> : null}
           {replyLine ? (
             <span
