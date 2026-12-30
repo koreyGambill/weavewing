@@ -625,7 +625,10 @@ export function ThreadTileWorkspace(props: {
     (viewDrag
       ? {
           kind: "tab",
-          id: viewSurface(viewDrag.viewId, props.threadRef, viewDrag.thread, viewDrag.tab).id,
+          id:
+            "open" in viewDrag
+              ? viewDrag.surfaceId
+              : viewSurface(viewDrag.viewId, props.threadRef, viewDrag.thread, viewDrag.tab).id,
         }
       : threadDrag
         ? THREAD_DROP_DRAG

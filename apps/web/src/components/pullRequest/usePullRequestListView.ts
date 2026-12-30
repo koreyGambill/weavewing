@@ -71,8 +71,14 @@ const UNREACHABLE_PHASES: ReadonlySet<EnvironmentConnectionPhase> = new Set([
 export function usePullRequestScope(
   search: PullRequestsSearch,
   hostAvailability: PullRequestHostAvailability,
+  /** Where the host runs on one computer, as a drop-down session does, no other is read. */
+  onlyEnvironmentId: EnvironmentId | null = null,
 ) {
-  const { environments } = useEnvironments();
+  const { environments: allEnvironments } = useEnvironments();
+  const environments =
+    onlyEnvironmentId === null
+      ? allEnvironments
+      : allEnvironments.filter(({ environmentId }) => environmentId === onlyEnvironmentId);
   const allProjects = useProjects();
   const presentedProjectByKey = useProjectPresentationByRef();
   const projectsKnown = useAllEnvironmentShellsBootstrapped();
