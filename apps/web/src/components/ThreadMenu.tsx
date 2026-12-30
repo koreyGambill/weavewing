@@ -276,6 +276,9 @@ function moveBetweenSymbolsAndLines(event: KeyboardEvent<HTMLDivElement>) {
   target.focus();
 }
 
+// As strong as the lines' text, where a line's own icon is weaker.
+const SYMBOL_STRENGTH = "text-foreground opacity-100";
+
 function SymbolItem({ item, choose }: { item: ThreadMenuItem; choose: Choose }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcut = item.command ? shortcutLabelForCommand(keybindings, item.command) : null;
@@ -289,7 +292,7 @@ function SymbolItem({ item, choose }: { item: ThreadMenuItem; choose: Choose }) 
     return (
       <MenuSub>
         <MenuSubTrigger variant="icon" openOnHover={false} {...naming}>
-          <ItemIcon name={item.icon} />
+          <ItemIcon name={item.icon} className={SYMBOL_STRENGTH} />
         </MenuSubTrigger>
         <MenuSubPopup side="bottom" sideOffset={4}>
           <Lines items={item.children} choose={choose} />
@@ -300,7 +303,7 @@ function SymbolItem({ item, choose }: { item: ThreadMenuItem; choose: Choose }) 
     <MenuItem variant="icon" onClick={(event) => choose(item, event)} {...naming}>
       <ItemIcon
         name={item.icon}
-        {...(item.destructive ? { className: "text-destructive-foreground" } : {})}
+        className={item.destructive ? "text-destructive-foreground opacity-100" : SYMBOL_STRENGTH}
       />
     </MenuItem>
   );
@@ -373,7 +376,10 @@ function Line({ item, choose }: { item: ThreadMenuItem; choose: Choose }) {
       }
     >
       <ItemIcon name={item.icon} />
-      <MenuItemLabel>{item.label}</MenuItemLabel>
+      {/* A branch name can outgrow the menu. */}
+      <MenuItemLabel title={item.label.length > 28 ? item.label : undefined}>
+        {item.label}
+      </MenuItemLabel>
       {item.detail ? (
         <MenuItemDetail truncate={filterMode !== undefined}>{item.detail}</MenuItemDetail>
       ) : null}
