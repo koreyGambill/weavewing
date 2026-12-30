@@ -674,9 +674,13 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // knip:check cannot be scoped to a package. Any code change can leave a file,
   // export, or dependency unused (removing the last import of a helper does), so
   // it runs whenever code or a manifest changes.
-  const runKnip = files.some(
+  const needsKnip = files.some(
     (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
   );
+  // The landing gate turns it off: it takes 26 to 35 s, the commit hook runs it too, and the nightly
+  // run repeats it on main.
+  const knip = yield* Config.option(Config.String("CHECK_CHANGED_KNIP"));
+  const runKnip = needsKnip && Option.getOrUndefined(knip) !== "off";
   // CI runs knip:check as a task that depends on one script per pass. The passes
   // do not depend on each other, so they run side by side here.
   const rootPackage = yield* fs
@@ -954,7 +958,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const takenOver = green.size + passedWithChange.size;
   if (takenOver > 0) summary.push(`  ${takenOver} test files taken over from earlier passes`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
-  if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
+  if (!needsKnip) summary.push("  knip skipped: no code or manifest changed");
+  else if (!runKnip)
+    summary.push("  knip left to the nightly run: the commit hook has checked each commit");
   for (const { module, specifier, tests: count, throughImporters } of importers.skipped) {
     const through = specifier ? ` (${specifier})` : "";
     const selected = throughImporters ? "more tests one import away from" : "tests importing";

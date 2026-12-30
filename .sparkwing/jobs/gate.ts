@@ -66,7 +66,7 @@ function gateCores({ worktree, ref }: { readonly worktree?: string; readonly ref
 
 /** The environment check:changed runs with, which the key covers. */
 // check:changed's own record of a pass knows less than this pipeline's key and would answer --no-memo.
-const checkChangedEnv = { CHECK_CHANGED_CONCURRENCY, CHECK_CHANGED_CACHE: "off", WEAVE_THREAD_ID: "" };
+const checkChangedEnv = { CHECK_CHANGED_CONCURRENCY, CHECK_CHANGED_CACHE: "off", CHECK_CHANGED_KNIP: "off", WEAVE_THREAD_ID: "" };
 const checksEnv = (co: Checkout) => ({ ...process.env, ...co.env, ...checkChangedEnv });
 
 definePipeline({

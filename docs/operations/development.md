@@ -227,7 +227,7 @@ for the security model.
 ## Checks
 
 `xwing app test` runs CI's fast checks for your branch's changes: format and lint of the
-changed files, `knip:check` when code or a manifest changes, the generated GraphQL checks, typecheck
+changed files, the generated GraphQL checks, typecheck
 of the affected packages and their dependents, the test files beside the changed files, and the
 test files that import or mock a changed module (deleted and renamed ones included) or a module that
 imports it, or sit beside such an importer, directly or through a package entry such as
@@ -259,6 +259,10 @@ main. It does run again when main touched one of those files, when the test setu
 changed, and while the file is red in the newest nightly run. Two changes that break only together are
 left to that run. `xwing app test` records all of this by itself. Only the gate takes passes over; the full suites always run everything. Pass `--no-memo` to
 `sparkwing run gate` to run them all. See [green-tests.ts](../../scripts/lib/green-tests.ts).
+
+The commit hook runs `knip:check` when code or a manifest changes, and so does `vp run check:changed`. The
+landing gate leaves it out for speed and the nightly run repeats it, so unused code that only two landings
+together create shows up the next morning.
 
 `xwing env land` runs the same checks as `land-check`. When the landing changes the database or
 permissions, which [server-run.ts](../../.sparkwing/lib/server-run.ts) lists, it first looks for a

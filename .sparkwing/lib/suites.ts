@@ -85,6 +85,9 @@ export function testPackages(ctx: Context, co: Checkout, names = packageTestName
   return eachPackage(ctx, co, "packages", names, ["test"], 2);
 }
 
+// Reads as one of the package suite's logs.
+const KNIP_LOG = "packages-knip";
+
 /** The full suites ci runs, each reporting every failing file or package in one pass. */
 export const SUITES = {
   // Vite and Chromium run beside Vitest in the browser project.
@@ -108,7 +111,13 @@ export const SUITES = {
   packages: {
     // Each package uses CPU in its launcher and runner as well as its two Vitest workers.
     cores: 7,
-    run: testPackages,
+    run: async (ctx, co) => {
+      // Named like a failed file, so a night reports it and no second try can hide it.
+      const knip = await logged(ctx, co, KNIP_LOG, ["bash", "-c", `vp run knip:check || { echo; echo " FAIL  knip:check"; exit 1; }`])
+        .then(() => undefined, (error: unknown) => ({ error }));
+      await testPackages(ctx, co);
+      if (knip) throw knip.error;
+    },
   },
 } satisfies Record<string, Suite>;
 

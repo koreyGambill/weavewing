@@ -255,7 +255,7 @@ test("a failed file runs once more on its own, is named when it passes, and stay
       const run = await everySuite(
         { log: { error: () => {} } } as unknown as Context,
         { root: dir, evidence: dir, env: {} } as unknown as Checkout,
-        { web: suite(["test-web", "test-renders"]), server: suite(["test-server"]), packages: suite(["packages--weave-a"]) },
+        { web: suite(["test-web", "test-renders"]), server: suite(["test-server"]), packages: suite(["packages--weave-a", "packages-knip"]) },
         () => ["@weave/a"],
         async ({ file }) => (tried.push(file), alone(file)),
       );
@@ -276,6 +276,9 @@ test("a failed file runs once more on its own, is named when it passes, and stay
   const twice = await run({ "test-server": fails("src/a.test.ts", "src/b.test.ts") }, (file) => file === "src/a.test.ts");
   assert.equal(twice.results.server, "failed");
   assert.deepEqual([twice.tried, twice.passedAgain], [["src/a.test.ts", "src/b.test.ts"], []]);
+
+  const unused = await run({ "packages--weave-a": fails("src/p.test.ts"), "packages-knip": " FAIL  knip:check\n" }, (file) => file !== "knip:check");
+  assert.equal(unused.results.packages, "failed", "unused code stays red beside a file that passes again");
 
   const outside = await run({ "test-server": `${fails("src/a.test.ts")}     Errors  1 error\n` }, () => true);
   assert.deepEqual([outside.results.server, outside.tried], ["failed", []], "an error outside any test");

@@ -870,6 +870,15 @@ it("lints an Astro component and runs knip when only it changed", () => {
   expect(commands).toContainEqual(["exec", "knip", "--exports"]);
 });
 
+it("leaves knip to the nightly run for the landing gate, and says so", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  const result = project.run("", { CHECK_CHANGED_KNIP: "off" });
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(result.stdout).toContain("knip left to the nightly run");
+  expect(project.calls().some(({ args }) => args.includes("knip"))).toBe(false);
+});
+
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
