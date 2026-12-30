@@ -106,7 +106,9 @@ import { CONVERSATION_TAB_ID, getTileGroups, isNewTab } from "../threadTileLayou
 import { ChosenViewEnvironment } from "../views/globalViewEnvironment";
 import { DropdownAreasButton, useDropdownAreas } from "./dropdownAreas";
 import { viewDefinition } from "../views/viewRegistry";
-import { DropdownViewTile } from "./DropdownViewTile";
+import { DropdownAreaFrame } from "./DropdownAreaFrame";
+import { DropdownFilesTile } from "./DropdownFilesTile";
+import { ViewTile } from "./chat/ViewTile";
 import { focusActiveTile } from "./chat/viewTileActions";
 import { makeRoomBesideSideArea, useToolSidebarStore } from "../toolSidebarStore";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -1501,7 +1503,10 @@ function DropdownTerminalPanel() {
         </div>
       ) : disconnected ? (
         target && workspace ? (
-          <DisconnectedNotes owner={dropdownTerminalRef(target.environmentId, workspace.id)} />
+          <DisconnectedNotes
+            owner={dropdownTerminalRef(target.environmentId, workspace.id)}
+            theme={sessionTheme}
+          />
         ) : null
       ) : (
         <p role="status" className="m-auto p-6 text-sm text-muted-foreground">
@@ -1554,7 +1559,13 @@ function DropdownTerminalPanel() {
 }
 
 /** Notes that were open stay readable while their computer is away; the other tiles need it. */
-function DisconnectedNotes({ owner }: { readonly owner: ScopedThreadRef }) {
+function DisconnectedNotes({
+  owner,
+  theme,
+}: {
+  readonly owner: ScopedThreadRef;
+  readonly theme: ThemeDefinition | undefined;
+}) {
   const open = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, owner).surfaces.some(
       (surface) => surface.kind === "view" && surface.viewId === "notes",
@@ -1563,13 +1574,15 @@ function DisconnectedNotes({ owner }: { readonly owner: ScopedThreadRef }) {
   if (!open) return null;
   return (
     <ChosenViewEnvironment value={owner.environmentId}>
-      {viewDefinition("notes").render({
-        target: { threadRef: null, draft: null },
-        layout: "full",
-        host: "tile",
-        width: 0,
-        slots: { actions: null },
-      })}
+      <DropdownAreaFrame area="notes" theme={theme}>
+        {viewDefinition("notes").render({
+          target: { threadRef: null, draft: null },
+          layout: "full",
+          host: "tile",
+          width: 0,
+          slots: { actions: null },
+        })}
+      </DropdownAreaFrame>
     </ChosenViewEnvironment>
   );
 }
@@ -1811,12 +1824,21 @@ function DropdownTerminalWorkspace({
         renderSurface={(surface, visible) => {
           if (surface.kind === "view")
             return (
-              <DropdownViewTile
-                surface={surface}
-                owner={ref}
-                visible={visible}
-                theme={workspaceTheme ?? sessionTheme}
-              />
+              <DropdownAreaFrame area={surface.viewId} theme={workspaceTheme ?? sessionTheme}>
+                <ViewTile surface={surface} owner={ref} visible={visible} threadless />
+              </DropdownAreaFrame>
+            );
+          if (surface.kind === "files" || surface.kind === "file")
+            return (
+              <DropdownAreaFrame area="files" theme={workspaceTheme ?? sessionTheme}>
+                <DropdownFilesTile
+                  owner={ref}
+                  surface={surface}
+                  home={root}
+                  active={visible && panelState.activeSurfaceId === surface.id}
+                  keybindings={keybindings}
+                />
+              </DropdownAreaFrame>
             );
           if (surface.kind !== "terminal") return null;
           const matchKey = terminalThemeMatchKey(

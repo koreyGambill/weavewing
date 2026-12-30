@@ -1,9 +1,21 @@
-import type { ScopedThreadRef } from "@weave/contracts";
-import { ChevronLeftIcon, GripVerticalIcon, LayoutGridIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { AuthFilesystemReadScope, type ScopedThreadRef } from "@weave/contracts";
+import {
+  ChevronLeftIcon,
+  FilesIcon,
+  GripVerticalIcon,
+  LayoutGridIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { createElement, useRef, useState, type ReactNode } from "react";
 
+import { startDropdownFiles } from "../dropdownFilesStore";
 import { randomUUID } from "../lib/utils";
-import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
+import {
+  selectThreadRightPanelState,
+  selectThreadTileLayout,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import { useEnvironmentScope } from "../state/session";
 import { CONVERSATION_TAB_ID, getTileGroups, isNewTab } from "../threadTileLayout";
 import { useViewDragStore, VIEW_DRAG_TYPE } from "../views/viewDragStore";
 import { VIEW_ICONS } from "../views/viewIcons";
@@ -11,6 +23,7 @@ import { useUnavailableViews } from "../views/viewRegistry";
 import { viewSurface } from "../views/viewTiles.logic";
 import type { TileWorkspaceArea } from "./chat/ThreadTileWorkspace";
 import { focusActiveTile, focusTileContent } from "./chat/viewTileActions";
+import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { ThreadPicker } from "./ThreadPicker";
 import type { ViewId, ViewTab } from "./ToolSidebar.logic";
 import { Button } from "./ui/button";
@@ -20,39 +33,100 @@ import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 interface DropdownArea {
   readonly label: string;
   readonly key: string;
-  readonly view: ViewId;
+  /** The side panel view it shows; Files is none. */
+  readonly view: ViewId | "files";
   readonly tab?: ViewTab;
+  readonly icon?: LucideIcon;
   /** It shows one thread, so it asks which one. */
   readonly ofThread?: string;
 }
 
-const AREAS: ReadonlyArray<DropdownArea> = [
-  { label: "Calendar", key: "c", view: "calendar" },
-  { label: "Library", key: "l", view: "links", tab: "links:everything" },
-  { label: "Channels", key: "f", view: "inbox" },
-  { label: "Collaboration", key: "q", view: "questions" },
-  { label: "Workmap", key: "w", view: "work-map", tab: "work-map:workmap" },
-  { label: "Automations", key: "a", view: "automations" },
-  { label: "Scripts", key: "s", view: "scripts" },
-  { label: "Usage", key: "u", view: "usage" },
-  { label: "Throughput", key: "p", view: "throughput" },
-  { label: "Notes", key: "n", view: "notes" },
+const AREA_GROUPS: ReadonlyArray<{
+  readonly name: string;
+  readonly areas: ReadonlyArray<DropdownArea>;
+}> = [
   {
-    label: "Library of a thread",
-    key: "k",
-    view: "links",
-    tab: "links:everything",
-    ofThread: "Library of which thread?",
+    name: "Open",
+    areas: [
+      { label: "Files", key: "e", view: "files" },
+      { label: "Notes", key: "n", view: "notes" },
+    ],
   },
-  { label: "Context", key: "x", view: "details", ofThread: "Context of which thread?" },
-  { label: "Marks", key: "m", view: "checklist", ofThread: "Marks of which thread?" },
+  {
+    name: "Work",
+    areas: [
+      {
+        label: "Pull requests",
+        key: "r",
+        view: "work-map",
+        tab: "work-map:pull-requests",
+        icon: PullRequestGlyph.pullRequest,
+      },
+      { label: "Workmap", key: "w", view: "work-map", tab: "work-map:workmap" },
+      { label: "Calendar", key: "c", view: "calendar" },
+      { label: "Automations", key: "a", view: "automations" },
+      { label: "Scripts", key: "s", view: "scripts" },
+    ],
+  },
+  {
+    name: "Talk and collect",
+    areas: [
+      { label: "Channels", key: "f", view: "inbox" },
+      { label: "Collaboration", key: "q", view: "questions" },
+      { label: "Library", key: "l", view: "links", tab: "links:everything" },
+    ],
+  },
+  {
+    name: "Numbers",
+    areas: [
+      { label: "Usage", key: "u", view: "usage" },
+      { label: "Throughput", key: "p", view: "throughput" },
+    ],
+  },
+  {
+    name: "Of one thread",
+    areas: [
+      {
+        label: "Library of a thread",
+        key: "k",
+        view: "links",
+        tab: "links:everything",
+        ofThread: "Library of which thread?",
+      },
+      { label: "Context", key: "x", view: "details", ofThread: "Context of which thread?" },
+      { label: "Marks", key: "m", view: "checklist", ofThread: "Marks of which thread?" },
+    ],
+  },
 ];
+
+const AREAS = AREA_GROUPS.flatMap(({ areas }) => areas);
+
+const iconOf = (area: DropdownArea): LucideIcon =>
+  area.icon ?? (area.view === "files" ? FilesIcon : VIEW_ICONS[area.view]);
 
 const UNAVAILABLE = "Not available on this computer";
 
 /** The tab an area opens as, which is there once at most. */
 const tabOf = (owner: ScopedThreadRef, area: DropdownArea, thread: ScopedThreadRef | null) =>
-  viewSurface(area.view, owner, thread, area.tab).id;
+  area.view === "files" ? filesTabOf(owner) : viewSurface(area.view, owner, thread, area.tab).id;
+
+type PanelState = ReturnType<typeof useRightPanelStore.getState>;
+
+/** An open file stands for Files, since it replaced the tree it was opened from. */
+const filesTabIn = (state: PanelState, owner: ScopedThreadRef) =>
+  selectThreadRightPanelState(state.byThreadKey, owner).surfaces.find(
+    ({ kind }) => kind === "files" || kind === "file",
+  )?.id ?? "files";
+
+const filesTabOf = (owner: ScopedThreadRef) => filesTabIn(useRightPanelStore.getState(), owner);
+
+function openFiles(owner: ScopedThreadRef) {
+  startDropdownFiles(owner);
+  const store = useRightPanelStore.getState();
+  const tab = filesTabOf(owner);
+  if (tab === "files") store.openFile(owner, ".");
+  else store.activateSurface(owner, tab);
+}
 
 const layoutOf = (owner: ScopedThreadRef) =>
   selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, owner);
@@ -60,7 +134,8 @@ const layoutOf = (owner: ScopedThreadRef) =>
 /** Opens an area in the tile that has focus, in place of a chooser there, or goes to where it is. */
 function openArea(owner: ScopedThreadRef, area: DropdownArea, thread: ScopedThreadRef | null) {
   const store = useRightPanelStore.getState();
-  store.openView(owner, area.view, thread, undefined, area.tab);
+  if (area.view === "files") openFiles(owner);
+  else store.openView(owner, area.view, thread, undefined, area.tab);
   store.applyTileAction(owner, { type: "close-tab", tabId: CONVERSATION_TAB_ID });
 }
 
@@ -132,20 +207,28 @@ function ThreadQuestion({
   );
 }
 
+function useUnavailableAreas(owner: ScopedThreadRef) {
+  const views = useUnavailableViews(owner);
+  const canReadFiles = useEnvironmentScope(owner.environmentId, AuthFilesystemReadScope);
+  return (area: DropdownArea) =>
+    area.view === "files" ? !canReadFiles : views.includes(area.view);
+}
+
 /** The areas a drop-down tile's chooser offers, and the question about a thread one of them asks. */
 export function useDropdownAreas(owner: ScopedThreadRef): {
   readonly areas: ReadonlyArray<TileWorkspaceArea>;
   readonly question: (chooserTabId: string) => ReactNode;
 } {
-  const unavailable = useUnavailableViews(owner);
+  const isUnavailable = useUnavailableAreas(owner);
+  const filesTab = useRightPanelStore((state) => filesTabIn(state, owner));
   const [asking, setAsking] = useState<{ tabId: string; area: DropdownArea } | null>(null);
   return {
     areas: AREAS.map((area) => ({
       label: area.ofThread ? `${area.label}…` : area.label,
       key: area.key,
-      icon: VIEW_ICONS[area.view],
-      unavailable: unavailable.includes(area.view) ? UNAVAILABLE : null,
-      surfaceId: area.ofThread ? null : tabOf(owner, area, null),
+      icon: iconOf(area),
+      unavailable: isUnavailable(area) ? UNAVAILABLE : null,
+      surfaceId: area.ofThread ? null : area.view === "files" ? filesTab : tabOf(owner, area, null),
       open: (tabId) => {
         if (area.ofThread) setAsking({ tabId, area });
         else openArea(owner, area, null);
@@ -180,7 +263,7 @@ export function DropdownAreasButton({
   readonly owner: ScopedThreadRef;
   readonly keys: string | null;
 }) {
-  const unavailable = useUnavailableViews(owner);
+  const isUnavailable = useUnavailableAreas(owner);
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState<DropdownArea | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -191,7 +274,7 @@ export function DropdownAreasButton({
     openAreaBeside(owner, area, thread);
   };
   const choice = (area: DropdownArea) => {
-    const off = unavailable.includes(area.view);
+    const off = isUnavailable(area);
     return (
       <Button
         key={area.label}
@@ -205,12 +288,15 @@ export function DropdownAreasButton({
           event.dataTransfer.setData(VIEW_DRAG_TYPE, area.view);
           event.dataTransfer.effectAllowed = "move";
           useViewDragStore.setState({
-            drag: {
-              viewId: area.view,
-              thread: null,
-              fromList: true,
-              ...(area.tab ? { tab: area.tab } : {}),
-            },
+            drag:
+              area.view === "files"
+                ? { surfaceId: tabOf(owner, area, null), open: openFiles }
+                : {
+                    viewId: area.view,
+                    thread: null,
+                    fromList: true,
+                    ...(area.tab ? { tab: area.tab } : {}),
+                  },
           });
         }}
         // Not in dragstart: Electron ends a drag whose source is no longer under the pointer by then.
@@ -272,13 +358,11 @@ export function DropdownAreasButton({
             <p className="px-2 text-xs text-muted-foreground">
               Click to open beside, or drag into a tile
             </p>
-            <div className="grid grid-cols-2 gap-x-2">
-              {AREAS.filter((area) => !area.ofThread).map(choice)}
-            </div>
-            <p className="px-2 pt-1 text-xs text-muted-foreground">Of one thread</p>
-            <div className="grid grid-cols-2 gap-x-2">
-              {AREAS.filter((area) => area.ofThread).map(choice)}
-            </div>
+            {AREA_GROUPS.map(({ name, areas }) => (
+              <div key={name} role="group" aria-label={name} className="border-t pt-1">
+                <div className="grid grid-cols-2 gap-x-2">{areas.map(choice)}</div>
+              </div>
+            ))}
             {keys ? (
               <p className="px-2 pt-1 text-xs text-muted-foreground">
                 <Kbd>{keys}</Kbd> chooses one for a new tile
@@ -292,6 +376,5 @@ export function DropdownAreasButton({
 }
 
 function AreaIcon({ area }: { readonly area: DropdownArea }) {
-  const Icon = VIEW_ICONS[area.view];
-  return <Icon aria-hidden />;
+  return createElement(iconOf(area), { "aria-hidden": true });
 }

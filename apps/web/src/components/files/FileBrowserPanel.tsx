@@ -259,7 +259,7 @@ export default function FileBrowserPanel({
               ? [{ id: "download", label: "Download file" }]
               : []),
             { id: "copy-mention", label: "Copy mention" },
-            { id: "add-to-chat", label: "Add to chat" },
+            ...(composerRef ? [{ id: "add-to-chat", label: "Add to chat" }] : []),
             ...(folderPath === undefined
               ? []
               : [

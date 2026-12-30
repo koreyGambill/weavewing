@@ -90,7 +90,7 @@ export function focusActiveTile(owner: ScopedThreadRef) {
     return;
   }
   const active = surfaces.find((surface) => surface.id === group?.activeTabId);
-  if (active?.kind === "view") return focusTileContent(owner, active.id);
+  if (active && active.kind !== "terminal") return focusTileContent(owner, active.id);
   const terminalId = dropdownTerminalToFocus(layout, surfaces);
   if (terminalId !== null) focusTerminal(owner, terminalId);
 }
@@ -184,6 +184,13 @@ export function placeDroppedView(
   drag: ViewDrag,
   place: (surfaceId: string) => void,
 ) {
+  if ("open" in drag) {
+    drag.open(owner);
+    place(drag.surfaceId);
+    useViewDragStore.setState({ drag: null });
+    focusTileContent(owner, drag.surfaceId);
+    return;
+  }
   // A list of areas is no side panel, so nothing of the panel's search comes along.
   const { tab } = drag.fromList ? drag : libraryTileFor(owner, drag.viewId, drag.thread, drag.tab);
   const surfaceId = viewSurface(drag.viewId, owner, drag.thread, tab).id;
