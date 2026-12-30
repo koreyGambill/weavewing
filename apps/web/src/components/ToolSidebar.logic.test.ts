@@ -289,7 +289,8 @@ describe("side area", () => {
   it("keeps 320 px of content beside a wide saved width in a narrow workspace", () => {
     expect(resolveSideAreaWidth(640, 544)).toBe(280);
     expect(resolveSideAreaWidth(640, 924)).toBe(604);
-    expect(resolveSideAreaWidth(640, 1280)).toBe(640);
+    expect(resolveSideAreaWidth(1200, 1280)).toBe(960);
+    expect(resolveSideAreaWidth(1200, 2560)).toBe(1200);
     expect(resolveSideAreaWidth(300, 1024)).toBe(300);
   });
 
@@ -501,7 +502,7 @@ describe("side area", () => {
     ],
     [
       { visible: false, activeTool: "calendar", width: 1000 },
-      { open: false, view: "calendar", width: 640 },
+      { open: false, view: "calendar", width: 1000 },
     ],
     [
       { visible: false, activeTool: "status", width: 10 },

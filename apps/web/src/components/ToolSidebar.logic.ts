@@ -689,14 +689,11 @@ export type SideAreaAction =
 export const SIDE_AREA_WIDE_MEDIA_QUERY = "(min-width: 981px)";
 
 export const SIDE_AREA_MIN_WIDTH = 280;
-export const SIDE_AREA_MAX_WIDTH = 640;
 // The content keeps at least this much visible beside a side area at its stored width.
 const SIDE_AREA_CONTENT_RESERVE = 320;
 
 function clampSideAreaWidth(width: number) {
-  return Number.isFinite(width)
-    ? Math.min(SIDE_AREA_MAX_WIDTH, Math.max(SIDE_AREA_MIN_WIDTH, width))
-    : INITIAL_SIDE_AREA.width;
+  return Number.isFinite(width) ? Math.max(SIDE_AREA_MIN_WIDTH, width) : INITIAL_SIDE_AREA.width;
 }
 
 export function resolveSideAreaWidth(width: number, availableWidth: number) {
