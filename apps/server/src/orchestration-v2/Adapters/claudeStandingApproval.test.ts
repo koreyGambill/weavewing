@@ -4,6 +4,7 @@ import { CLAUDE_FOLDER_RECORDING } from "./claudeStandingApproval.fixture.ts";
 import { claudeStandingApproval } from "./claudeStandingApproval.ts";
 
 const threadFolder = "/home/you/shop";
+const version = "2.1.356";
 const bash = (
   command: string,
   ask: Parameters<typeof claudeStandingApproval>[0]["ask"] = {},
@@ -16,6 +17,7 @@ const bash = (
     ask,
     threadFolder,
     folder,
+    version,
   });
 const labels = (result: ReturnType<typeof bash>) => [
   ...(result.repeat ? [result.repeat.label] : []),
@@ -37,6 +39,7 @@ it("knows the folder a recorded command runs in, also after a cd", () => {
       },
       threadFolder,
       folder: folders.get(id),
+      version,
     });
     const [folder] = action.exact === undefined ? [] : JSON.parse(action.exact);
     expect(action.kind).toBeUndefined();
@@ -125,6 +128,7 @@ it("allows nothing standing where one of the user's ask rules is, or may be, the
       ask: { decisionReasonType },
       threadFolder,
       folder: threadFolder,
+      version,
     });
     expect(result.action).toEqual({});
     expect(labels(result)).toEqual(["Approve once", "Decline", "Cancel"]);
@@ -140,11 +144,30 @@ it("offers something standing only for the types Claude sends with ordinary requ
       ask: { decisionReasonType },
       threadFolder,
       folder: undefined,
+      version,
     }).action.kind !== undefined,
   ];
   expect(offers()).toEqual([true, true]);
   expect(offers("other")).toEqual([true, true]);
   expect(offers("inventedLater")).toEqual([false, false]);
+});
+
+// Recorded with 2.1.80, 2.1.100 and 2.1.110: an ask rule's request comes without a type or reason.
+it("offers nothing standing without a type from a Claude that may never send one", () => {
+  const edit = (from: string | undefined, decisionReasonType?: string) =>
+    claudeStandingApproval({
+      toolName: "Edit",
+      toolInput: {},
+      ask: { decisionReasonType },
+      threadFolder,
+      folder: undefined,
+      version: from,
+    });
+  for (const from of ["2.1.110", "2.1.149", "unreadable", undefined]) {
+    expect(edit(from).action).toEqual({});
+    expect(labels(edit(from))).toEqual(["Approve once", "Decline", "Cancel"]);
+  }
+  expect(edit("2.1.150").action.kind).toBe("file-change");
 });
 
 it("offers nothing standing for a stop that Claude sends as an ordinary type", () => {
@@ -166,6 +189,7 @@ it("offers nothing standing for a command that the Monitor tool runs", () => {
     ask: {},
     threadFolder,
     folder: undefined,
+    version,
   });
   expect(result.action).toEqual({});
   expect(labels(result)).toEqual(["Approve once", "Decline", "Cancel"]);
@@ -180,6 +204,7 @@ it("leaves this command out where the folder is unknown, changes or lies elsewhe
       ask: {},
       threadFolder,
       folder: undefined,
+      version,
     }).repeat,
   ).toBeUndefined();
   for (const command of ["cd api && npm test", "pushd api; npm test", "(chdir x)"])
@@ -188,7 +213,14 @@ it("leaves this command out where the folder is unknown, changes or lies elsewhe
 
 it("offers files and other tools only as a kind", () => {
   const tool = (toolName: string) =>
-    claudeStandingApproval({ toolName, toolInput: {}, ask: {}, threadFolder, folder: undefined });
+    claudeStandingApproval({
+      toolName,
+      toolInput: {},
+      ask: {},
+      threadFolder,
+      folder: undefined,
+      version,
+    });
   expect(tool("Edit").action).toEqual({ kind: "file-change" });
   expect(tool("Write").action).toEqual({ kind: "file-change" });
   expect(tool("mcp__shop__buy").action).toEqual({ kind: "tool:mcp__shop__buy" });

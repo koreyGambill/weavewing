@@ -65,7 +65,8 @@ If your agent's own settings have rules that always ask, what they do here depen
 - **Claude:** a request it reports as caused by one of your ask rules offers no standing choice, and
   nothing you allowed earlier answers it. The same goes for a command it reports as made of several
   parts, because Claude does not say whether a rule covers one of them. Claude has no
-  **Allow all commands**, because it does not notice a rule inside `bash -c`, for example.
+  **Allow all commands**, because it does not notice a rule inside `bash -c`, for example. A Claude
+  Code older than 2.1.150 may not report your rules at all, so it gets no standing choice.
 - **Codex:** a command that one of your `prompt` rules caused offers no standing choice, and nothing
   you allowed earlier in Weavewing answers it. Codex does not notice a rule inside `bash -c` either,
   so **Allow all commands** covers such a command.

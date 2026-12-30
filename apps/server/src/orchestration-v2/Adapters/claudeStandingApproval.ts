@@ -6,6 +6,7 @@ import {
   type StandingAction,
 } from "@weave/provider-core/server/standingApprovals";
 import type { ProviderApprovalOption, ProviderApprovalRepeat } from "@weave/contracts";
+import { compareSemverVersions, parseSemver } from "@weave/shared/semver";
 import { approvalChoices, repeatCommand } from "@weave/shared/waitingApprovals";
 
 type ClaudeAsk = Pick<
@@ -27,6 +28,8 @@ const SHELLS = new Set(["Bash", "Monitor", "PowerShell"]);
  * hides one.
  */
 const ORDINARY_TYPES: ReadonlySet<string | undefined> = new Set([undefined, "other"]);
+/** The oldest version tested to send types. 2.1.110 sends none, not even for an ask rule. */
+const SENDS_TYPES_SINCE = "2.1.150";
 /** A rule of the user's that Claude found inside a script, but sends as the type "other". */
 const DENIED_IN_SCRIPT = "A permission rule denies a command in this shell -c script";
 const FILE_EDITORS = new Set(["Edit", "MultiEdit", "NotebookEdit", "Write"]);
@@ -42,16 +45,23 @@ export function claudeStandingApproval(input: {
   readonly threadFolder: string | null;
   /** Where the shell stands now, as the hook reported it for this very call. */
   readonly folder: string | undefined;
+  /** The Claude Code that asks, as it reported itself. */
+  readonly version: string | undefined;
 }): {
   readonly action: StandingAction;
   readonly options: ReadonlyArray<ProviderApprovalOption>;
   readonly repeat?: ProviderApprovalRepeat;
 } {
-  const { toolName, toolInput, ask, threadFolder, folder } = input;
+  const { toolName, toolInput, ask, threadFolder, folder, version } = input;
+  const sendsTypes =
+    version !== undefined &&
+    parseSemver(version) !== null &&
+    compareSemverVersions(version, SENDS_TYPES_SINCE) >= 0;
   // The user's own ask rules, and asks Claude marks as needing care or as wider, allow nothing.
   if (
     ask.matchedAskRule !== undefined ||
     !ORDINARY_TYPES.has(ask.decisionReasonType) ||
+    (ask.decisionReasonType === undefined && !sendsTypes) ||
     ask.decisionReasonCode !== undefined ||
     ask.decisionReason?.includes(DENIED_IN_SCRIPT) ||
     ask.suppressAlwaysAllowRule ||

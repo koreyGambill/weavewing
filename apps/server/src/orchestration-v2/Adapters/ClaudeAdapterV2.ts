@@ -13156,6 +13156,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ask: callbackOptions,
             threadFolder: context.input.runtimePolicy.cwd,
             folder: commandFolders.get(nativeRequestId),
+            version: (yield* Ref.get(queryContext))?.claudeCodeVersion,
           });
           const allowance = (options?.approvals ?? standingApprovals).of(
             callbackOptions.agentID ?? "lead",

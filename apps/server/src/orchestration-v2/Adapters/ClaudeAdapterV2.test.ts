@@ -4230,6 +4230,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     uuid: "00000000-0000-4000-8000-000000000110",
     session_id: WAKE_NATIVE_SESSION,
   });
+  /** A Claude Code that sends its reasons' types, which a standing choice needs to know. */
+  const typedInit = claudeSdkFrame({
+    type: "system",
+    subtype: "init",
+    claude_code_version: "2.1.356",
+    uuid: "00000000-0000-4000-8000-000000000111",
+    session_id: WAKE_NATIVE_SESSION,
+  });
   const wakeResult = makeResultFrame({
     uuid: "00000000-0000-4000-8000-000000000104",
     result: WAKE_RESULT_TEXT,
@@ -7409,6 +7417,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ...input,
         appThread: { ...input.appThread, runtimeMode, interactionMode: "plan" },
       });
+      yield* harness.offerAndWait(typedInit);
       assert.equal(harness.getOpenedOptions()?.permissionMode, "plan");
       const canUseTool = harness.getOpenedOptions()?.canUseTool;
       assert.isDefined(canUseTool);
@@ -7692,6 +7701,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           resume: true,
         });
         assert.notStrictEqual(turn.getOpenedOptions(), old);
+        yield* turn.offerAndWait(typedInit);
         const next = { ...turn, canUseTool: turn.getOpenedOptions()!.canUseTool! };
         for (const [tool, input] of [
           ["WebFetch", {}],
