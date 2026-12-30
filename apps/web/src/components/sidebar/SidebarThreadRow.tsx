@@ -1537,7 +1537,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ) : silence !== null || fields.time ? (
       <span
         className={cn(
-          "min-w-6 text-end @max-[11rem]/thread-list:hidden",
+          "min-w-5.5 text-end @max-[11rem]/thread-list:hidden",
           // The pill covers a time whole, but only the end of longer words.
           silence === null && "group-data-row-pill/sidebar-row:opacity-0",
           isBusy ? workStatusTextClass("working") : "text-sidebar-muted-foreground",
@@ -1558,7 +1558,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         "flex h-5 shrink-0 items-center justify-end tabular-nums",
         detailText,
         // With no time to cover, what stands at the end makes room for the pill only while it shows.
-        timeText === null && "-ms-1.5 group-data-row-pill/sidebar-row:w-7.5",
+        timeText === null && "-ms-1.5 group-data-row-pill/sidebar-row:w-7",
       )}
     >
       {timeText}

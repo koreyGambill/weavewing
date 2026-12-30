@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
 
 /** How far the first button reaches into the row, over the time at its end. */
-const OVER_ROW = 36;
+const OVER_ROW = 32;
 const EDGE = 4;
 
 /**
@@ -115,4 +115,4 @@ export function SidebarRowPill({
 
 /** One of its buttons: the first is as wide as the time it covers. */
 export const rowPillButtonClass = (first: boolean) =>
-  `inline-flex h-full cursor-pointer items-center justify-center outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${first ? "w-9" : "w-7"}`;
+  `inline-flex h-full cursor-pointer items-center justify-center outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${first ? "w-7" : "w-6"}`;

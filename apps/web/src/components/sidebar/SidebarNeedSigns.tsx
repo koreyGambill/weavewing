@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { APPROVAL_KIND_COPY } from "@weave/client-runtime/state/thread-requests";
 import type { ScopedThreadRef, WaitingItemSummary } from "@weave/contracts";
 import {
   CircleAlertIcon,
@@ -10,6 +12,7 @@ import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { useEnvironmentQueryData } from "../../state/query";
+import { childThreadApprovalsAtom, environmentThreadDetails } from "../../state/threads";
 import { threadWorkspaceGet } from "../../state/threadWorkspace";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { SidebarNeedKind } from "./sidebarArcs.logic";
@@ -84,6 +87,33 @@ const Words = ({ children }: { readonly children: ReactNode }) => (
   <p className="mt-0.5 line-clamp-6">{children}</p>
 );
 
+/** What the thread, or a helper of it, wants to do, as its card says it. The words load on hover. */
+function OpenApproval({
+  threadRef,
+  detail,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  /** The short words the list of threads has. */
+  readonly detail: string;
+}) {
+  const own = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const helpers = useAtomValue(childThreadApprovalsAtom(threadRef));
+  const approval =
+    own?.approvals[0] ?? helpers.find(({ status }) => status === "waiting")?.approval;
+  if (approval === undefined) return <Words>{detail}</Words>;
+  return (
+    <>
+      <p className="mt-0.5 text-muted-foreground">
+        {APPROVAL_KIND_COPY[approval.requestKind].label}
+      </p>
+      {approval.purpose ? <Words>{approval.purpose}</Words> : null}
+      {approval.detail ? (
+        <p className="mt-0.5 line-clamp-6 font-mono whitespace-pre-wrap">{approval.detail}</p>
+      ) : null}
+    </>
+  );
+}
+
 const QUESTIONS_LISTED = 5;
 
 /** Every open question. The list of threads holds short texts; the whole ones load on hover. */
@@ -108,9 +138,17 @@ function OpenQuestions({
           input: { threadId: threadRef.threadId },
         }),
   );
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const stoppedOn = asked === null ? [] : (pending?.userInputs ?? []);
   const prompts = new Map(workspace?.questions.map(({ id, prompt }) => [id, prompt]));
   const questions = [
-    ...(asked === null ? [] : [{ key: "asked", text: asked }]),
+    ...(stoppedOn.length > 0
+      ? stoppedOn.flatMap(({ requestId, questions: all }) =>
+          all.map(({ id, question }) => ({ key: `${requestId}:${id}`, text: question })),
+        )
+      : asked === null
+        ? []
+        : [{ key: "asked", text: asked }]),
     ...open.map(({ key, title }) => ({ key, text: prompts.get(key) ?? title })),
   ];
   const listed = questions.slice(0, QUESTIONS_LISTED);
@@ -159,6 +197,8 @@ export function SidebarNeedSigns({
           <OpenQuestions threadRef={threadRef} waiting={waiting} asked={asked} count={count} />
         ) : kind === "error" || kind === "limit" ? (
           error && <Words>{error}</Words>
+        ) : kind === "approval" ? (
+          <OpenApproval threadRef={threadRef} detail={detail} />
         ) : (
           <Words>{detail}</Words>
         )}
