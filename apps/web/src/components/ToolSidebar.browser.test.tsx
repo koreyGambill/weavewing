@@ -137,7 +137,7 @@ it("fills the workspace height and allows sending from the exposed composer whil
   const { stack, screen } = await mountApp([threadWithHistory("send-with-panel", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const inbox = toolbar.getByRole("button", { name: "Feed", exact: true });
+  const inbox = toolbar.getByRole("button", { name: "Channels", exact: true });
   await userEvent.click(inbox);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const composer = document.querySelector("[data-chat-composer-stack]")!;
@@ -169,7 +169,7 @@ it("fills the workspace height and allows sending from the exposed composer whil
 it("keeps a floating tool above a growing composer", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("floating-draft", 1)], 1280);
   await using _app = stack;
-  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   await panel.getByRole("button", { name: "Float tool", exact: true }).click();
   const composer = document.querySelector<HTMLElement>("[data-chat-composer-stack]")!;
@@ -824,7 +824,7 @@ it("closes the thread drawer and focuses the panel when the shortcut opens it on
 });
 
 it.each([false, true])(
-  "closes the phone drawer and focuses Feed with an existing panel: %s",
+  "closes the phone drawer and focuses Channels with an existing panel: %s",
   async (existingPanel) => {
     const { stack, screen } = await mountApp([threadWithHistory("phone-inbox", 1)], 390);
     await using _app = stack;
@@ -843,6 +843,6 @@ it.each([false, true])(
     expect(document.querySelector('[data-mobile="true"][data-open]')).toBeNull();
     await expect.element(page.getByRole("complementary", { name: "Side panel" })).toBeVisible();
     await expect.element(drawer).not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: /^View: Feed/ })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
   },
 );

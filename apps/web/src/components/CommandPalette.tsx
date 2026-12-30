@@ -2626,8 +2626,8 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:inbox",
-    title: "Open Feed",
-    searchTerms: ["channels", "inbox", "notifications", "alerts", "snoozed", "dismissed"],
+    title: "Open Channels",
+    searchTerms: ["feed", "inbox", "notifications", "alerts", "snoozed", "dismissed"],
     icon: <feed.icon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openChannels();

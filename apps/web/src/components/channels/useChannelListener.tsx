@@ -64,7 +64,7 @@ export function useChannelListener(environmentId: EnvironmentId, channel: Channe
         environmentId,
         input: { patch: { feedName: feedNameFromText(nameDraft) ?? "" } },
       });
-      reportGroupMutation(named, "Could not save your name in feeds");
+      reportGroupMutation(named, "Could not save your name in channels");
       if (named._tag !== "Success") return false;
     }
     if (draft === undefined) return true;

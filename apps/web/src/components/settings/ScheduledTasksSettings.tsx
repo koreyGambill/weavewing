@@ -515,7 +515,7 @@ function EventTriggerFields({
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            A feed folds a sender&apos;s unchanged report for the same link into its earlier post
+            A channel folds a sender&apos;s unchanged report for the same link into its earlier post
             for a day. Off, those repeats only update the post&apos;s count; on, each one runs this
             automation too.
           </p>

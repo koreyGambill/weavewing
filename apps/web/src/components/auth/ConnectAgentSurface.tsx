@@ -43,7 +43,7 @@ export const accessConfig: Record<
   },
   ...runtimeModeConfig,
   "post-to-feeds": {
-    label: "Post to feeds",
+    label: "Post to channels",
     description:
       "Post to the channels its code names, under the name given with the code. Nothing else.",
     icon: RssIcon,

@@ -146,27 +146,27 @@ it("hides any view, opens a hidden view explicitly, and restores it by keyboard"
   await expect.element(hideLinks).toBeVisible();
   hideLinks.element().focus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("button", { name: /^View: Feed/ })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   expect(page.getByRole("menuitemradio", { name: /^Library/ }).query()).toBeNull();
   hideMenu.element().focus();
   await userEvent.keyboard("{ArrowRight}");
-  const hide = page.getByRole("menuitem", { name: "Hide Feed" });
+  const hide = page.getByRole("menuitem", { name: "Hide Channels" });
   await expect.element(hide).toBeVisible();
   hide.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByRole("button", { name: /^View: Marks/ })).toHaveFocus();
   await act(() => openInbox());
-  await expect.element(screen.getByRole("button", { name: /^View: Feed/ })).toHaveFocus();
+  await expect.element(screen.getByRole("button", { name: /^View: Channels/ })).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  expect(page.getByRole("menuitemradio", { name: /^Feed/ }).query()).toBeNull();
-  const show = page.getByRole("menuitem", { name: "Show Feed" });
+  expect(page.getByRole("menuitemradio", { name: /^Channels/ }).query()).toBeNull();
+  const show = page.getByRole("menuitem", { name: "Show Channels" });
   await expect.element(show).toBeVisible();
   show.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(picker).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("menuitemradio", { name: /^Feed/ })).toBeVisible();
+  await expect.element(page.getByRole("menuitemradio", { name: /^Channels/ })).toBeVisible();
 });
 
 it("opens Settings from Threads and moves it to a workspace tile", async () => {
@@ -314,7 +314,7 @@ it("keeps groups in order in the More menu, with each label and break", async ()
   });
   const rail = screen.getByRole("toolbar", { name: "Side panel views" });
   const available = rail.element().firstElementChild as HTMLElement;
-  // Room for Feed, This thread, Usage and Calendar with their breaks, and the More button.
+  // Room for Channels, This thread, Usage and Calendar with their breaks, and the More button.
   await act(() => {
     available.style.flex = "none";
     available.style.height = "240px";
@@ -586,8 +586,8 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await userEvent.click(toolbar.getByRole("button", { name: "Feed", exact: true }));
-  await expect.element(panel.getByRole("heading", { name: "Feed", level: 2 })).toBeVisible();
+  await userEvent.click(toolbar.getByRole("button", { name: "Channels", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Float tool", exact: true }));
   await expect.element(panel).toHaveAttribute("data-side-area-floating", "true");
 
@@ -595,7 +595,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   expect(handles.length).toBe(8);
 
   const before = panel.element().getBoundingClientRect();
-  const leftHandle = panel.getByRole("button", { name: "Resize left edge of Feed" }).element();
+  const leftHandle = panel.getByRole("button", { name: "Resize left edge of Channels" }).element();
   leftHandle.dispatchEvent(
     new PointerEvent("pointerdown", {
       bubbles: true,
@@ -623,7 +623,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
 
   const afterLeft = panel.element().getBoundingClientRect();
   const cornerHandle = panel
-    .getByRole("button", { name: "Resize bottom-right corner of Feed" })
+    .getByRole("button", { name: "Resize bottom-right corner of Channels" })
     .element();
   cornerHandle.dispatchEvent(
     new PointerEvent("pointerdown", {
@@ -651,7 +651,7 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   );
 
   // Double-clicking a resize handle restores the default floating dimensions.
-  await userEvent.dblClick(panel.getByRole("button", { name: "Resize left edge of Feed" }));
+  await userEvent.dblClick(panel.getByRole("button", { name: "Resize left edge of Channels" }));
   await vi.waitFor(() =>
     expect(Math.round(panel.element().getBoundingClientRect().width)).toBe(
       Math.round(before.width),
@@ -659,17 +659,17 @@ it("resizes a floating tool panel from its edges and corners", async () => {
   );
 });
 
-it("puts Feed first and opens it at full width and as a tile", async () => {
+it("puts Channels first and opens it at full width and as a tile", async () => {
   const { stack, screen } = await mountApp([threadWithHistory("waiting", 1)], 1280);
   await using _app = stack;
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
-  const inbox = toolbar.getByRole("button", { name: "Feed", exact: true });
+  const inbox = toolbar.getByRole("button", { name: "Channels", exact: true });
   expect(toolbar.getByRole("button").elements()[0]).toBe(inbox.element());
   expect(toolbar.getByRole("button", { name: "Alerts", exact: true }).query()).toBeNull();
   expect(document.querySelector("[data-waiting-on-you-row]")).toBeNull();
   await userEvent.click(inbox);
   const panel = screen.getByRole("complementary", { name: "Side panel" });
-  await expect.element(panel.getByRole("heading", { name: "Feed", level: 2 })).toBeVisible();
+  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
   await vi.waitFor(() => expect(panel.element().getBoundingClientRect().top).toBe(0));
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await vi.waitFor(() => {
@@ -678,7 +678,7 @@ it("puts Feed first and opens it at full width and as a tile", async () => {
     expect(expanded.top).toBe(0);
   });
   await userEvent.click(panel.getByRole("button", { name: "Open as tile" }));
-  await expect.element(screen.getByRole("tab", { name: "Feed", exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Channels", exact: true })).toBeVisible();
   await expect.element(panel).not.toBeInTheDocument();
 });
 
@@ -818,8 +818,8 @@ it("stops polling a Throughput tile while a maximized side panel covers the work
     vi.advanceTimersByTime(SIDE_AREA_SETTLE_MS);
   });
   await vi.waitFor(() => expect(requests).toBeGreaterThan(0));
-  await userEvent.click(toolbar.getByRole("button", { name: "Feed", exact: true }));
-  await expect.element(panel.getByRole("heading", { name: "Feed", level: 2 })).toBeVisible();
+  await userEvent.click(toolbar.getByRole("button", { name: "Channels", exact: true }));
+  await expect.element(panel.getByRole("heading", { name: "Channels", level: 2 })).toBeVisible();
   await userEvent.click(panel.getByRole("button", { name: "Maximize side panel" }));
   await expect
     .element(panel.getByRole("button", { name: "Restore side panel size" }))

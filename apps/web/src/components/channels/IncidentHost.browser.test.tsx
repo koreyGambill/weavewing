@@ -603,7 +603,7 @@ it.each([
   await vi.waitFor(() => expect(router.state.location.pathname).not.toContain("settings"));
   await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
   await expect.element(label()).toBeVisible();
-  await expect.element(page.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("heading", { name: "Channels", exact: true })).toBeVisible();
   expect(useToolSidebarStore.getState()).toMatchObject({ open: true, view: "inbox" });
 });
 

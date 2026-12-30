@@ -877,7 +877,7 @@ function SideArea({
             ref={heading}
             tabIndex={-1}
             data-side-area-picker
-            className="min-w-0 truncate pl-1 text-sm font-medium"
+            className="min-w-0 truncate rounded-sm px-1 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           >
             {definition.title}
           </h2>

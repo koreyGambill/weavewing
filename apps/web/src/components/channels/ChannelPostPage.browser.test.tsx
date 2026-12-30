@@ -157,3 +157,22 @@ it("reports a page whose file is gone behind a valid address, so the post can sh
   await vi.waitFor(() => expect(onFailed).toHaveBeenCalledOnce());
   expect(screen.getByTitle("Chart").query()).toBeNull();
 });
+
+it("takes only the room of a short page that was stored without being measured", async () => {
+  using _page = servePage("<ul><li>One</li><li>Two</li></ul>");
+  await using screen = await renderPage({ page: { attachmentId: "feed_page-html", height: 320 } });
+  const frame = screen.getByTitle("Chart");
+  await expect.element(page.frameLocator(frame).getByText("Two")).toBeVisible();
+  const box = () => frame.element().parentElement!.parentElement!.getBoundingClientRect().height;
+  await vi.waitFor(() => expect(box()).toBeLessThan(110));
+  expect(screen.getByRole("button", { name: "Show all" }).query()).toBeNull();
+});
+
+it("shows a short page whole when its words wrap to more lines than were measured", async () => {
+  using _page = servePage(`<div style="height:130px">Two rows</div>`);
+  await using screen = await renderPage({ page: { attachmentId: "feed_page-html", height: 60 } });
+  const frame = screen.getByTitle("Chart");
+  const box = () => frame.element().parentElement!.parentElement!.getBoundingClientRect().height;
+  await vi.waitFor(() => expect(box()).toBeGreaterThan(145));
+  expect(screen.getByRole("button", { name: "Show all" }).query()).toBeNull();
+});

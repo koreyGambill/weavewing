@@ -1152,7 +1152,7 @@ it("opens an area from the Areas menu beside the tile in use, or where it is dro
 
   await areas.click();
   const shell = () => page.elementLocator(areaTile("terminal:term-1")!);
-  await userEvent.dragAndDrop(menu().getByRole("button", { name: "Feed" }), shell(), {
+  await userEvent.dragAndDrop(menu().getByRole("button", { name: "Channels" }), shell(), {
     targetPosition: { x: 8, y: 120 },
   });
   await vi.waitFor(() =>

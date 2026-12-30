@@ -1,5 +1,9 @@
 import type { ChannelPostPage as Page, EnvironmentId } from "@weave/contracts";
-import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFrameHeight } from "@weave/shared/htmlRender";
+import {
+  HTML_RENDER_COLUMN_WIDTH,
+  HTML_RENDER_MAX_FIT_HEIGHT,
+  htmlRenderFrameHeight,
+} from "@weave/shared/htmlRender";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { useLongLivedAssetUrl } from "../../assets/longLivedAssetUrls";
@@ -10,10 +14,13 @@ import type { FollowEvent } from "./FeedLinkDialog";
 import { FeedPageFrame } from "./FeedPageFrame";
 
 const COLLAPSED_HEIGHT = 360;
+/** Up to here a page is always whole: "Show all" would cover most of what it cuts. */
+const NEVER_CUT_HEIGHT = 180;
+const CUT_EDGE = "linear-gradient(to top, transparent 1rem, black 4rem)";
 
 /**
- * A post's HTML page. Its height is reserved before it loads and stays put afterwards, so a page
- * never moves the posts around it; only the reader's own expand does.
+ * A post's HTML page. Its height is reserved before it loads, and a tall page never grows by itself,
+ * so it pushes no messages away; only the reader's own expand does.
  */
 export function ChannelPostPage({
   environmentId,
@@ -59,8 +66,12 @@ export function ChannelPostPage({
   }, [missing, url]);
   const pageHeight = htmlRenderFrameHeight({ ...page, title }, width);
   const reserved = pageHeight < COLLAPSED_HEIGHT ? pageHeight : COLLAPSED_HEIGHT;
-  const fullHeight = htmlRenderFrameHeight({ ...page, title }, width, contentHeight);
-  const cut = contentHeight !== undefined && fullHeight > reserved + 24;
+  // Shorter than a page on its own may be, so that one line of HTML takes one line's room.
+  const fullHeight =
+    contentHeight === undefined ? pageHeight : Math.min(contentHeight, HTML_RENDER_MAX_FIT_HEIGHT);
+  const cut =
+    contentHeight !== undefined && fullHeight > NEVER_CUT_HEIGHT && fullHeight > reserved + 24;
+  const height = expanded || (contentHeight !== undefined && !cut) ? fullHeight : reserved;
   const observe = (node: HTMLDivElement) => {
     const stopResize = observeResize(node, ([entry]) => {
       if (entry) setWidth(entry.contentRect.width);
@@ -81,22 +92,28 @@ export function ChannelPostPage({
     <div className="mt-2">
       <div
         ref={observe}
-        className="relative overflow-hidden rounded-lg border bg-background"
-        style={{ height: expanded ? fullHeight : reserved }}
+        className="channel-page-box relative box-content overflow-hidden rounded-lg border border-border/70 bg-secondary dark:border-transparent dark:bg-input/32"
+        style={{ height }}
       >
         {html === null ? null : (
-          <div style={{ height: fullHeight }}>
-            <FeedPageFrame
-              html={html}
-              title={title}
-              onHeight={setContentHeight}
-              onOpenLink={onOpenLink}
-            />
+          <div
+            className="h-full overflow-hidden"
+            // Fades the page itself, since the box's colour lets the panel shine through.
+            style={{ maskImage: cut && !expanded ? CUT_EDGE : undefined }}
+          >
+            <div style={{ height: fullHeight }}>
+              <FeedPageFrame
+                html={html}
+                title={title}
+                onHeight={setContentHeight}
+                onOpenLink={onOpenLink}
+              />
+            </div>
           </div>
         )}
         {cut && !expanded ? (
           // Laid over the page, since a row that appears once the page loads would move the feed.
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-linear-to-t from-background from-30% to-transparent pt-10 pb-2 *:pointer-events-auto">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center pb-2 *:pointer-events-auto">
             <Button size="xs" variant="outline" onClick={() => setExpanded(true)}>
               Show all
             </Button>

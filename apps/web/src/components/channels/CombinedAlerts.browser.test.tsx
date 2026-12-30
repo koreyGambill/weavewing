@@ -16,8 +16,8 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { channelsAtom, type ChannelEntry } from "~/state/channels";
 import { act, render } from "../../../test/render";
 import { ChannelsView } from "./ChannelsView";
-import { ALERTS_VIEW } from "./ChannelBrowser";
 import { openChannels, useChannelSelection } from "./channelNavigation";
+import { ALERTS_VIEW } from "./channelRows";
 
 const fixture = vi.hoisted(() => ({
   dispatch:
@@ -28,7 +28,7 @@ const fixture = vi.hoisted(() => ({
     >(),
 }));
 
-// The normal Feed state supplies scoped atoms. Give it two hosts with identical IDs and cursors.
+// The normal state supplies scoped atoms. Give it two hosts with identical IDs and cursors.
 vi.mock(import("~/state/channels"), async (original) => {
   const [actual, { AsyncResult, Atom }] = await Promise.all([
     original(),
@@ -47,6 +47,12 @@ vi.mock(import("~/state/channels"), async (original) => {
     channelsAtom: Atom.make<ChannelEntry[]>([]).pipe(Atom.keepAlive) as never,
     channelPosts: ((target: Parameters<typeof actual.channelPosts>[0]) =>
       pages(JSON.stringify(target))) as never,
+    channelHeads: Atom.family((key: string) =>
+      Atom.make((get) =>
+        (JSON.parse(key) as unknown[]).map((target) => get(pages(JSON.stringify(target)))),
+      ),
+    ) as never,
+    channelPost: { ...actual.channelPost, permissionAtom: () => writable },
     channelDispatch: {
       ...actual.channelDispatch,
       permissionAtom: () => writable,
@@ -111,13 +117,16 @@ function post(title: string, time: string, id = 7): ChannelPost {
   };
 }
 
+/** A message counts as seen only after a while on screen. */
+const SEEN = { timeout: 5_000 };
+
 async function activate(control: Locator) {
   await expect.element(control).toBeVisible();
   (control.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
 }
 
-it("browses one Alerts feed and scopes paging, filtering, actions and notification targets by machine", async () => {
+it("tells channels of one name apart and scopes alerts, paging and actions by machine", async () => {
   fixture.dispatch.mockReset();
   fixture.posts.mockReset();
   const custom: Channel = {
@@ -161,30 +170,25 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
     </RegistryContext.Provider>,
     { container },
   );
-  const picker = screen.getByRole("button", { name: /^Switch channel: Alerts/ });
-  await activate(picker);
-  await expect.element(page.getByRole("menuitem", { name: /^Alerts/ })).toBeVisible();
-  expect(page.getByRole("menuitem", { name: "Builds" }).all()).toHaveLength(2);
-  await userEvent.keyboard("{Escape}");
+  const channels = screen.getByRole("group", { name: "Channels", exact: true });
+  await expect.element(channels.getByRole("button", { name: "# Builds · Studio" })).toBeVisible();
+  await expect.element(channels.getByRole("button", { name: "# Builds · Laptop" })).toBeVisible();
+  expect(channels.getByRole("button", { name: /^Alerts/ }).all()).toHaveLength(1);
+  await activate(channels.getByRole("button", { name: /^Alerts/ }));
 
   const studioRow = screen.getByRole("article", { name: "Studio alert", exact: true });
   const laptopRow = screen.getByRole("article", { name: "Laptop alert", exact: true });
   await expect.element(studioRow.getByText("Studio", { exact: true })).toBeVisible();
   await expect.element(laptopRow.getByText("Laptop", { exact: true })).toBeVisible();
-  expect(
-    screen
-      .getByRole("article")
-      .all()
-      .map((row) => row.element().textContent),
-  ).toEqual([expect.stringContaining("Laptop alert"), expect.stringContaining("Studio alert")]);
-
-  await activate(screen.getByRole("button", { name: "Load older posts" }));
-  await expect
-    .element(screen.getByRole("article", { name: "Earlier Laptop alert", exact: true }))
-    .toBeVisible();
-  await expect
-    .element(screen.getByRole("article", { name: "Earlier Studio alert", exact: true }))
-    .toBeVisible();
+  // Older alerts of both machines fill the room above, in one order of time.
+  await vi.waitFor(() =>
+    expect(
+      screen
+        .getByRole("article")
+        .all()
+        .map((row) => row.element().getAttribute("aria-label")),
+    ).toEqual(["Earlier Laptop alert", "Earlier Studio alert", "Laptop alert", "Studio alert"]),
+  );
   for (const environmentId of [studio, laptop]) {
     expect(fixture.posts).toHaveBeenCalledWith({
       environmentId,
@@ -192,9 +196,6 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
     });
   }
 
-  const machines = screen.getByRole("group", { name: "Alert machines" });
-  await activate(machines.getByRole("button", { name: "Laptop", exact: true }));
-  await expect.element(studioRow).not.toBeInTheDocument();
   await activate(laptopRow.getByRole("button", { name: "Acknowledge" }));
   expect(
     fixture.dispatch.mock.calls
@@ -211,16 +212,25 @@ it("browses one Alerts feed and scopes paging, filtering, actions and notificati
       },
     },
   ]);
-  await activate(machines.getByRole("button", { name: "All machines" }));
-  await expect.element(studioRow).toBeVisible();
-
-  await activate(screen.getByRole("button", { name: "Create channel" }));
+  await activate(screen.getByRole("button", { name: "More for channels" }));
+  await page.getByRole("menuitem", { name: "New channel" }).click();
   const dialog = page.getByRole("dialog", { name: "New channel" });
   await dialog.getByRole("textbox", { name: "Name" }).fill("Deploys");
   await expect.element(dialog.getByRole("button", { name: "Create channel" })).toBeDisabled();
   await activate(dialog.getByRole("combobox", { name: "Machine" }));
   await activate(page.getByRole("option", { name: "Studio" }));
   await expect.element(dialog.getByRole("button", { name: "Create channel" })).toBeEnabled();
+  await userEvent.keyboard("{Escape}");
+
+  // With alerts on two computers, the user says where a new one goes.
+  await activate(screen.getByRole("button", { name: "More for channels" }));
+  await page.getByRole("menuitem", { name: "New alert" }).click();
+  const alert = page.getByRole("dialog", { name: "New alert" });
+  await alert.getByRole("textbox", { name: "Title" }).fill("Look at this");
+  await expect.element(alert.getByRole("button", { name: "Publish post" })).toBeDisabled();
+  await activate(alert.getByRole("combobox", { name: "Machine" }));
+  await activate(page.getByRole("option", { name: "Laptop" }));
+  await expect.element(alert.getByRole("button", { name: "Publish post" })).toBeEnabled();
   await userEvent.keyboard("{Escape}");
 
   await act(() => openChannels(null, laptop, "laptop-notification"));
@@ -237,8 +247,8 @@ it("keeps active post queries mounted and marks visible alerts on their own mach
   fixture.posts.mockReset();
   const writable = channelsAtom as unknown as Atom.Writable<ChannelEntry[]>;
   appAtomRegistry.set(writable, [
-    entry(studio, "Studio", { ...channel, kind: "feed" }),
-    entry(laptop, "Laptop", channel),
+    entry(studio, "Studio", { ...channel, kind: "feed", readThroughPostId: null }),
+    entry(laptop, "Laptop", { ...channel, readThroughPostId: null }),
   ]);
   useChannelSelection.setState({ ...useChannelSelection.getInitialState(), key: ALERTS_VIEW });
   fixture.posts.mockImplementation(({ environmentId }) => ({
@@ -256,21 +266,29 @@ it("keeps active post queries mounted and marks visible alerts on their own mach
     { container },
   );
   await expect.element(screen.getByRole("article", { name: "Laptop unread" })).toBeVisible();
-  expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({
-    environmentId: laptop,
-    input: { type: "channel.mark-read", channelId: channel.id, postId: 7 },
-  });
+  await vi.waitFor(
+    () =>
+      expect(fixture.dispatch).toHaveBeenCalledExactlyOnceWith({
+        environmentId: laptop,
+        input: { type: "channel.mark-read", channelId: channel.id, postId: 7 },
+      }),
+    SEEN,
+  );
   await act(() =>
     appAtomRegistry.set(writable, [
-      entry(studio, "Studio", channel),
+      entry(studio, "Studio", { ...channel, readThroughPostId: null }),
       entry(laptop, "Laptop", { ...channel, readThroughPostId: 7 }),
     ]),
   );
   await expect.element(screen.getByRole("article", { name: "Studio unread" })).toBeVisible();
-  expect(fixture.dispatch).toHaveBeenLastCalledWith({
-    environmentId: studio,
-    input: { type: "channel.mark-read", channelId: channel.id, postId: 7 },
-  });
+  await vi.waitFor(
+    () =>
+      expect(fixture.dispatch).toHaveBeenLastCalledWith({
+        environmentId: studio,
+        input: { type: "channel.mark-read", channelId: channel.id, postId: 7 },
+      }),
+    SEEN,
+  );
   const fetches = fixture.posts.mock.calls.length;
   await screen.rerender(
     <RegistryContext.Provider value={appAtomRegistry}>

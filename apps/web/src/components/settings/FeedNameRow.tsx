@@ -32,7 +32,7 @@ export function FeedNameRow() {
   return (
     <SettingsRow
       {...searchableSetting("feed-name")}
-      description="A message in a feed with @ and this name is for you. A thread that listens to the feed can then take it. Small letters, digits and hyphens."
+      description="A message in a channel with @ and this name is for you. A thread that listens to the channel can then take it. Small letters, digits and hyphens."
       serverScoped
       settingKeys={["feedName"]}
       status={connectedEnvironments.map(({ environmentId }) => (
@@ -41,7 +41,7 @@ export function FeedNameRow() {
       resetAction={
         mixed || feedName !== "" ? (
           <SettingResetButton
-            label="your name in feeds"
+            label="your name in channels"
             onClick={() => updateSettings({ feedName: "" })}
           />
         ) : null
@@ -49,7 +49,7 @@ export function FeedNameRow() {
       control={
         <Input
           key={`${scopeKey}:${mixed}:${feedName}`}
-          aria-label="Your name in feeds"
+          aria-label="Your name in channels"
           aria-invalid={invalid}
           autoCapitalize="none"
           spellCheck={false}

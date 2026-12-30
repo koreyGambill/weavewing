@@ -3,6 +3,7 @@ import type { EnvironmentId } from "@weave/contracts";
 import { useBrowserFaviconStore } from "../browserFaviconStore";
 import { useBrowserHistoryStore } from "../browserHistoryStore";
 import { useClosedViewStore } from "../closedViewStore";
+import { useChannelDrafts } from "../components/channels/channelDrafts";
 import { forgetExpandedDirectories } from "../components/files/fileTreeExpansion";
 import { forgetPullRequestDetailSnapshots } from "../components/pullRequest/pullRequestDetail.logic";
 import {
@@ -145,6 +146,7 @@ export function forgetEnvironmentUse(
       Object.entries(lists).filter(([key]) => !key.startsWith(`${environmentId} `)),
     ),
   }));
+  if (removed) useChannelDrafts.setState(({ drafts }) => ({ drafts: others(drafts) }));
   forgetExpandedDirectories(prefix);
   useTerminalThemeMatches.setState((state) => others(state), true);
   const {

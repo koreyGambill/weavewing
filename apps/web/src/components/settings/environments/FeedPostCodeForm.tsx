@@ -64,7 +64,7 @@ export function FeedPostCodeForm({
   if (!open) {
     return (
       <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
-        Let someone's agent post to feeds…
+        Let someone's agent post to channels…
       </Button>
     );
   }

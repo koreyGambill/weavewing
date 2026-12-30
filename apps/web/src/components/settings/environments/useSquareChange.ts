@@ -142,7 +142,7 @@ export function useSquareChange(): SquareChangeState {
             : feedChannels === undefined
               ? null
               : { access: target, feedChannels, label: square.from.label };
-        if (grant === null) return { failure: "Choose the feeds it may post to." };
+        if (grant === null) return { failure: "Choose the channels it may post to." };
         const code = await mintPairingCodeOn(toId, grant);
         return Result.isSuccess(code)
           ? { code: code.success }
@@ -201,7 +201,7 @@ export function useSquareChange(): SquareChangeState {
         input: { sessionId, feedChannels },
       });
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        return `Could not change ${square.from.label}'s feeds on ${square.to.label}: ${failureText(result)}`;
+        return `Could not change ${square.from.label}'s channels on ${square.to.label}: ${failureText(result)}`;
       }
     }
     return null;

@@ -72,7 +72,7 @@ export const GRID_LEGEND: ReadonlyArray<{
   { glyph: "●", label: "Full access", tone: "text-success" },
   { glyph: "◐", label: "Ask before changes", tone: "text-warning" },
   { glyph: "○", label: "View only", tone: "text-info" },
-  { glyph: "◇", label: "Post to feeds", tone: "text-info" },
+  { glyph: "◇", label: "Post to channels", tone: "text-info" },
   { glyph: "–", label: "No access", tone: "text-muted-foreground" },
   { glyph: "no path", label: "Nothing can reach it", tone: "text-muted-foreground" },
   { glyph: "?", label: "Unknown here", tone: "text-muted-foreground" },

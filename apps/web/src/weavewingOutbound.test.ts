@@ -128,7 +128,7 @@ describe("Weavewing outbound guard", () => {
     const surfaces = [
       "apps/web/src/components/chat/TimelineUserMessageRow.tsx",
       "apps/web/src/components/chat/TimelineAssistantRows.tsx",
-      "apps/web/src/components/channels/ChannelsView.tsx",
+      "apps/web/src/components/channels/ChannelMessage.tsx",
       "apps/web/src/components/notes/NotesPanel.tsx",
       "apps/web/src/components/files/FileMarkdownPreview.tsx",
     ];

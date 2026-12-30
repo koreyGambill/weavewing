@@ -129,65 +129,61 @@ async function mountActionableFeedAlert() {
   scope.use(stack);
   await list.emit([{ ...alertChannel, postsRevision: revision }]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${alertChannel.id}`));
-  const feed = screen.getByRole("region", { name: "Feed" });
+  const feed = screen.getByRole("region", { name: "Channels" });
   const action = async (name: string | RegExp) => {
-    await feed.getByRole("button", { name: "Actions for Backup failed" }).click();
+    const alert = feed.getByRole("article", { name: "Backup failed" });
+    await alert.hover();
+    await alert.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("menuitem", { name, exact: true }).click();
   };
   return { commands, screen, router, feed, action, resources: scope.move() };
 }
 
-it("marks the opened feed read while its alert still needs acknowledgment", async () => {
+it("marks the opened channel read while its alert still needs acknowledgment", async () => {
   const { commands, screen, feed, action, resources } = await mountActionableFeedAlert();
   await using _app = resources;
-  const bell = screen.getByRole("button", { name: "Feed", exact: true });
+  const alert = feed.getByRole("article", { name: "Backup failed" });
+  const acknowledge = alert.getByRole("button", { name: "Acknowledge", exact: true });
+  const bell = screen.getByRole("button", { name: "Channels", exact: true });
   await expect
     .element(bell.getByText("1 post needs acknowledgment", { exact: true }))
     .toBeInTheDocument();
-  const picker = feed.getByRole("button", { name: /^Switch channel:/ });
-  await expect
-    .element(picker)
-    .toHaveAccessibleName(/^Switch channel: Alerts.*1 unacknowledged alert$/);
-  await picker.click();
-  await expect
-    .element(page.getByRole("menuitem", { name: /Alerts.*1 unacknowledged alert$/ }))
-    .toBeVisible();
-  await userEvent.keyboard("{Escape}");
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
   await expect
     .element(
       feed
-        .getByRole("navigation", { name: "Channel list" })
-        .getByRole("button", { name: /Alerts.*1 unacknowledged alert$/ }),
+        .getByRole("group", { name: "Channels", exact: true })
+        .getByRole("button", { name: /^Alerts 1 waiting for you$/ }),
     )
     .toBeVisible();
   await expect.element(feed.getByText("New", { exact: true })).toBeVisible();
   await expect.element(feed.getByText("Markdown", { exact: true })).toBeVisible();
-  expect(feed.getByRole("button", { name: "Show full" }).query()).toBeNull();
-  await vi.waitFor(() =>
-    expect(commands).toContainEqual({
-      type: "channel.mark-read",
-      channelId: alertChannel.id,
-      postId: alertPost.id,
-    }),
+  expect(feed.getByRole("button", { name: "Show more" }).query()).toBeNull();
+  await vi.waitFor(
+    () =>
+      expect(commands).toContainEqual({
+        type: "channel.mark-read",
+        channelId: alertChannel.id,
+        postId: alertPost.id,
+      }),
+    { timeout: 5_000 },
   );
-  await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
-  await feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
-  await expect.element(screen.getByText("Needs acknowledgment")).not.toBeInTheDocument();
-  await action("Mark unread");
-  await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
-  await action("Flag");
-  await expect.element(screen.getByText("Flagged", { exact: true })).toBeVisible();
-  await action("Unflag");
-  await expect.element(screen.getByText("Flagged", { exact: true })).not.toBeInTheDocument();
+  await expect.element(acknowledge).toBeVisible();
+  await acknowledge.click();
+  await expect.element(acknowledge).not.toBeInTheDocument();
+  await action("Take acknowledgment back");
+  await expect.element(acknowledge).toBeVisible();
+  await alert.hover();
+  await alert.getByRole("button", { name: "Save", exact: true }).click();
+  await alert.getByRole("button", { name: "Remove from saved" }).click();
+  await expect.element(alert.getByRole("button", { name: "Save", exact: true })).toBeVisible();
 });
 
-it("copies a Feed report and opens its link and source thread", async () => {
+it("copies a report and opens its link and source thread", async () => {
   const { router, action, resources } = await mountActionableFeedAlert();
   await using _app = resources;
   using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   using open = vi.spyOn(window, "open").mockReturnValue(null);
-  await action("Copy");
+  await action("Copy text");
   await vi.waitFor(() => expect(clipboard.mock.calls[0]?.[0]).toMatch(/^Backup failed/));
   await action("Open link");
   const confirmation = page.getByRole("dialog", { name: "example.com" });
@@ -206,33 +202,25 @@ it("copies a Feed report and opens its link and source thread", async () => {
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/channel`);
 });
 
-it("snoozes, dismisses, restores, and deletes a Feed alert", async () => {
-  const { screen, feed, action, resources } = await mountActionableFeedAlert();
+it("keeps a snoozed or dismissed alert in the list until it is deleted", async () => {
+  const { feed, action, resources } = await mountActionableFeedAlert();
   await using _app = resources;
-  const filter = async (name: string) => {
-    await feed.getByRole("button", { name: "Filter posts" }).click();
-    await page.getByRole("menuitemradio", { name, exact: true }).click();
-  };
-  await feed.getByRole("button", { name: "Snooze", exact: true }).click();
-  await page.getByRole("menuitem", { name: /^Snooze .*hour/ }).click();
-  await expect
-    .element(screen.getByRole("button", { name: "Actions for Backup failed" }))
-    .not.toBeInTheDocument();
-  await filter("Snoozed");
+  const alert = feed.getByRole("article", { name: "Backup failed" });
+  await alert.hover();
+  await alert.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Snooze" }).hover();
+  await page.getByRole("menuitem", { name: /hour/ }).click();
+  await expect.element(alert.getByText(/^Snoozed until/)).toBeVisible();
   await action("Unsnooze");
-  await filter("All posts");
-  await action("Dismiss");
-  await expect
-    .element(screen.getByRole("button", { name: "Actions for Backup failed" }))
-    .not.toBeInTheDocument();
-  await filter("Dismissed");
-  await action("Restore");
-  await filter("All posts");
+  await expect.element(alert.getByText(/^Snoozed until/)).not.toBeInTheDocument();
+  await action("Mark as dealt with");
+  await expect.element(alert.getByText("Dealt with")).toBeVisible();
+  await action("Not dealt with");
+  await expect.element(alert.getByText("Dealt with")).not.toBeInTheDocument();
   await action("Delete");
-  const confirmation = page.getByRole("dialog", { name: "Delete post?" });
-  await expect.element(confirmation).toBeVisible();
+  const confirmation = page.getByRole("dialog", { name: "Delete message?" });
   await confirmation.getByRole("button", { name: "Delete" }).click();
-  await expect.element(screen.getByText("No alerts in this view.")).toBeVisible();
+  await expect.element(alert).not.toBeInTheDocument();
 });
 
 it("opens no channel streams without orchestration read scope", async () => {
@@ -248,12 +236,12 @@ it("opens no channel streams without orchestration read scope", async () => {
   await using _app = stack;
   const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
   await vi.waitFor(() => expect(appAtomRegistry.get(session)._tag).toBe("Success"));
-  await screen.getByRole("button", { name: "Feed", exact: true }).click();
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
   await expect.element(screen.getByText("No channels available.")).toBeVisible();
   expect(subscribe).not.toHaveBeenCalled();
 });
 
-it("shows feed attention marks and saves channel settings to the owning environment", async () => {
+it("shows attention marks and saves channel settings to the owning environment", async () => {
   const feed: Channel = {
     id: "00000000-0000-4000-8000-000000000002" as Channel["id"],
     slug: "backups",
@@ -280,30 +268,28 @@ it("shows feed attention marks and saves channel settings to the owning environm
   using _dispatch = answerRpc(WS_METHODS.channelsDispatch, save);
   const { stack, screen } = await mountApp([threadWithHistory("feeds", 1)], 1280);
   await using _app = stack;
-  const bell = screen.getByRole("button", { name: "Feed", exact: true });
+  const bell = screen.getByRole("button", { name: "Channels", exact: true });
   await expect.element(bell.getByText("Unread channel posts", { exact: true })).toBeInTheDocument();
   await bell.click();
-  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
-  const channelList = screen.getByRole("navigation", { name: "Channel list" });
-  await expect.element(channelList.getByText("3 unacknowledged posts")).toBeInTheDocument();
+  const channels = screen.getByRole("group", { name: "Channels", exact: true });
   await expect
-    .element(channelList.getByText("Unread posts", { exact: true }))
-    .not.toBeInTheDocument();
-  await screen
-    .getByRole("region", { name: "Feed" })
-    .getByRole("button", { name: "Channel settings", exact: true })
-    .click();
-  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+    .element(channels.getByRole("button", { name: "# Backups 3 waiting for you" }))
+    .toBeVisible();
+  await expect
+    .element(channels.getByRole("button", { name: "# Quiet", exact: true }))
+    .toBeVisible();
+  await channels.getByRole("button", { name: /^# Backups/ }).click();
+  await screen.getByRole("button", { name: "Channel settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
-  await dialog.getByRole("checkbox", { name: "Must acknowledge" }).click();
-  await dialog.getByRole("checkbox", { name: "Raise the bell" }).click();
-  await dialog.getByLabelText("Unread dot").click();
+  await dialog.getByRole("switch", { name: "Must acknowledge" }).click();
+  await dialog.getByRole("switch", { name: "Raise the bell" }).click();
+  await dialog.getByRole("combobox", { name: "Unread messages show" }).click();
   await page.getByRole("option", { name: "List only" }).click();
-  await dialog.getByLabelText("Notify", { exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Notify me" }).click();
   await page.getByRole("option", { name: "Failures and warnings" }).click();
-  await dialog.getByLabelText("Keep history (days)").fill("30");
-  await dialog.getByRole("button", { name: "Save settings" }).click();
-  await expect.element(dialog).not.toBeInTheDocument();
+  await dialog.getByRole("spinbutton", { name: "Keep messages (days)" }).fill("30");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await vi.waitFor(() => expect(save).toHaveBeenCalled());
   expect(save).toHaveBeenCalledWith({
     type: "channel.set-settings",
     channelId: feed.id,
@@ -337,8 +323,8 @@ it("renders channel post file references without workspace chips or media loads"
   );
   const { stack, screen } = await mountApp([threadWithHistory("post-files", 1)], 1280);
   await using _app = stack;
-  await screen.getByRole("button", { name: "Feed", exact: true }).click();
-  const feed = screen.getByRole("region", { name: "Feed" });
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  const feed = screen.getByRole("region", { name: "Channels" });
   await expect.element(feed.getByText("Relative file", { exact: true })).toBeVisible();
   await expect.element(feed.getByText("Absolute file", { exact: true })).toBeVisible();
   await expect.element(feed.getByText("Image unavailable · Local image")).toBeVisible();
@@ -376,11 +362,9 @@ it("renders channel post labels literally and opens only safe web links", async 
   );
   const { stack, screen } = await mountApp([threadWithHistory("post-labels", 1)], 1280);
   await using _app = stack;
-  await screen.getByRole("button", { name: "Feed", exact: true }).click();
-  const feed = screen.getByRole("region", { name: "Feed" });
-  await expect
-    .element(feed.getByRole("button", { name: "Actions for Unsafe target" }))
-    .toBeVisible();
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  const feed = screen.getByRole("region", { name: "Channels" });
+  await expect.element(feed.getByRole("article", { name: "Unsafe target" })).toBeVisible();
   const node = feed.element();
   expect(node.textContent).toContain(channelName);
   expect(node.textContent).toContain(title);
@@ -395,8 +379,10 @@ it("renders channel post labels literally and opens only safe web links", async 
   expect(opened).not.toHaveBeenCalled();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.element(dialog).not.toBeInTheDocument();
-  await feed.getByRole("button", { name: "Actions for Unsafe target" }).click();
-  await expect.element(page.getByRole("menuitem", { name: "Copy", exact: true })).toBeVisible();
+  const unsafe = feed.getByRole("article", { name: "Unsafe target" });
+  await unsafe.hover();
+  await unsafe.getByRole("button", { name: "More", exact: true }).click();
+  await expect.element(page.getByRole("menuitem", { name: "Copy text" })).toBeVisible();
   expect(page.getByRole("menuitem", { name: "Open link" }).query()).toBeNull();
 });
 
@@ -431,7 +417,7 @@ it("requires channel post image consent even after the same URL was approved in 
     ).toBe(true),
   );
   await act(() => openInbox());
-  const feed = screen.getByRole("region", { name: "Feed" });
+  const feed = screen.getByRole("region", { name: "Channels" });
   const load = feed.getByRole("button", { name: "Load image from example.com" });
   await expect.element(load).toBeVisible();
   expect(feed.element().querySelector("img")).toBeNull();
@@ -484,7 +470,7 @@ it("opens the exact Alerts post by desktop notification ID", async () => {
   await using _app = stack;
   await act(() => openInbox({ environmentId: ENVIRONMENT_ID, id }));
   await expect
-    .element(screen.getByRole("button", { name: "Actions for The exact notification" }))
+    .element(screen.getByRole("article", { name: "The exact notification" }))
     .toBeVisible();
   expect(read).toHaveBeenCalledWith({ channelId: alertChannel.id, notificationId: id, limit: 1 });
 });
@@ -498,8 +484,8 @@ it("opens the Collaboration tool from the waiting command, keeping its stored vi
     .element(panel.getByRole("heading", { name: "Collaboration", exact: true }))
     .toBeVisible();
   expect(useToolSidebarStore.getState().view).toBe("questions");
-  await screen.getByRole("button", { name: "Feed", exact: true }).click();
-  await expect.element(panel.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Channels", exact: true }).click();
+  await expect.element(panel.getByRole("heading", { name: "Channels", exact: true })).toBeVisible();
 });
 
 it("keeps raw HTML literal and allows only safe web links in channel Markdown bodies", async () => {
@@ -521,7 +507,7 @@ it("keeps raw HTML literal and allows only safe web links in channel Markdown bo
   await using _app = stack;
   await list.emit([{ ...alertChannel, id: channelId }]);
   await act(() => openInbox());
-  const article = screen.getByRole("region", { name: "Feed" }).getByRole("article");
+  const article = screen.getByRole("region", { name: "Channels" }).getByRole("article");
   await expect.element(article).toBeVisible();
   const node = article.element();
   expect(node.textContent).toContain(raw);
@@ -549,7 +535,7 @@ it("keeps raw HTML literal and allows only safe web links in channel Markdown bo
   }
 });
 
-it("marks important Alerts red and returns to a quiet Feed badge when they clear", async () => {
+it("marks important Alerts red and returns to a quiet badge when they clear", async () => {
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   const { stack, screen } = await mountApp([threadWithHistory("feed-colors", 1)], 1280);
   await using _app = stack;
@@ -561,7 +547,7 @@ it("marks important Alerts red and returns to a quiet Feed badge when they clear
     slug: "updates",
     unacknowledgedAlerts: { urgent: 0, important: 0 },
   };
-  const bell = screen.getByRole("button", { name: "Feed", exact: true });
+  const bell = screen.getByRole("button", { name: "Channels", exact: true });
   const mark = () => bell.element().querySelector("[data-view-mark]");
   await list.emit([{ ...alertChannel, unacknowledgedAlerts: { urgent: 0, important: 1 } }, feed]);
   await vi.waitFor(() => expect(mark()?.className).toContain("bg-destructive"));
@@ -605,20 +591,16 @@ it("counts a suppressed unacknowledged post in its channel row without raising t
   await list.emit([feed]);
   await act(() => {
     openInbox();
-    useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 });
   });
-  const channelList = screen.getByRole("navigation", { name: "Channel list" });
   await expect
-    .element(channelList.getByText("1 unacknowledged post", { exact: true }))
-    .toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: "Actions for Nightly build failed" }))
+    .element(screen.getByRole("button", { name: "# Build reports 1 waiting for you" }))
     .toBeVisible();
-  const bell = screen.getByRole("button", { name: "Feed", exact: true });
+  await expect.element(screen.getByRole("article", { name: "Nightly build failed" })).toBeVisible();
+  const bell = screen.getByRole("button", { name: "Channels", exact: true });
   expect(bell.element().querySelector("[data-view-mark]")).toBeNull();
 });
 
-it("keeps the Feed overflow count inline and opens Feed from the Collaboration tool", async () => {
+it("keeps the overflow count inline and opens Channels from the Collaboration tool", async () => {
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({ posts: [], nextCursor: null }),
@@ -636,25 +618,27 @@ it("keeps the Feed overflow count inline and opens Feed from the Collaboration t
     available!.style.height = "36px";
   });
   await expect
-    .element(rail.getByRole("button", { name: "Feed", exact: true }))
+    .element(rail.getByRole("button", { name: "Channels", exact: true }))
     .not.toBeInTheDocument();
   await rail.getByRole("button", { name: "More tools" }).click();
-  const item = page.getByRole("menuitem", { name: /^Feed/ });
+  const item = page.getByRole("menuitem", { name: /^Channels/ });
   await expect.element(item.getByText("1", { exact: true })).toBeVisible();
   expect(item.element().querySelector("[data-view-mark]")).toBeNull();
   await item.click();
-  await expect.element(screen.getByRole("heading", { name: "Feed", exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { name: "Channels", exact: true }))
+    .toBeVisible();
 });
 
-it("finds Open Feed when the palette searches for channels", async () => {
+it("finds Open Channels when the palette searches for channels", async () => {
   const { stack } = await mountApp([threadWithHistory("feed-command", 1)], 1280);
   await using _app = stack;
   await act(() => openCommandPalette());
   await userEvent.fill(page.getByPlaceholder("Search commands..."), ">channels");
-  await expect.element(page.getByRole("option", { name: /Open Feed/ })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Open Channels/ })).toBeVisible();
 });
 
-it("skips the New line for a just-published post from this Feed", async () => {
+it("skips the New line for a just-published post of the user", async () => {
   const channel: Channel = {
     ...alertChannel,
     id: "00000000-0000-4000-8000-000000000021" as Channel["id"],
@@ -695,14 +679,11 @@ it("skips the New line for a just-published post from this Feed", async () => {
   await using _app = stack;
   await list.emit([channel]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${channel.id}`));
-  await screen.getByRole("button", { name: "New post", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "New post" });
-  await dialog.getByRole("textbox", { name: "Title" }).fill("My published report");
-  await dialog.getByRole("button", { name: "Publish post" }).click();
-  await expect
-    .element(screen.getByRole("button", { name: "Actions for My published report" }))
-    .toBeVisible();
-  await expect.element(dialog).not.toBeInTheDocument();
+  await userEvent.type(
+    screen.getByRole("textbox", { name: "Message # Release reports" }),
+    "My published report{Enter}",
+  );
+  await expect.element(screen.getByRole("article", { name: "My published report" })).toBeVisible();
   const line = screen.getByText("New", { exact: true });
   expect(line.query()).toBeNull();
 
@@ -712,10 +693,12 @@ it("skips the New line for a just-published post from this Feed", async () => {
   ];
   await list.emit([{ ...channel, postsRevision: 3 }]);
   await expect.element(line).toBeVisible();
-  expect(line.element().parentElement?.getAttribute("data-channel-post")).toBe("2");
+  expect(
+    line.element().closest<HTMLElement>("[data-channel-post-key]")?.dataset.channelPostKey,
+  ).toMatch(/:2$/);
 });
 
-it("formats Feed date dividers like post times across a UTC midnight", async () => {
+it("puts day lines and exact times in UTC when the user reads in UTC", async () => {
   using list = answerStream<ChannelList>(WS_METHODS.channelsSubscribe);
   using _posts = answerRpc(WS_METHODS.channelsPosts, () =>
     Effect.succeed({
@@ -734,17 +717,16 @@ it("formats Feed date dividers like post times across a UTC midnight", async () 
   await using _app = stack;
   await list.emit([alertChannel]);
   await act(() => openInbox());
-  for (const date of ["8 Dec", "9 Dec"]) {
+  for (const date of ["Tuesday, 8 Dec", "Wednesday, 9 Dec"]) {
     await expect.element(screen.getByText(date, { exact: true })).toBeVisible();
   }
-  const posts = screen.getByRole("region", { name: "Feed" }).element();
-  expect([...posts.querySelectorAll("article time")].map((time) => time.textContent)).toEqual([
-    "23:59",
-    "00:01",
-  ]);
+  const posts = screen.getByRole("region", { name: "Channels" }).element();
+  expect(
+    [...posts.querySelectorAll("article time .sr-only")].map((time) => time.textContent),
+  ).toEqual(["Tuesday, 8 Dec 2026, 23:59 UTC", "Wednesday, 9 Dec 2026, 00:01 UTC"]);
 });
 
-it("shows Feed excerpt links and media as text until expanded", async () => {
+it("shows excerpt links and media as text until expanded", async () => {
   const channelId = "00000000-0000-4000-8000-000000000022" as Channel["id"];
   const introduction = [
     "A report with **formatted text**.",
@@ -767,8 +749,8 @@ it("shows Feed excerpt links and media as text until expanded", async () => {
   await using _app = stack;
   await list.emit([{ ...alertChannel, id: channelId }]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${channelId}`));
-  const article = screen.getByRole("region", { name: "Feed" }).getByRole("article");
-  const show = article.getByRole("button", { name: "Show full" });
+  const article = screen.getByRole("region", { name: "Channels" }).getByRole("article");
+  const show = article.getByRole("button", { name: "Show more" });
   await expect.element(show).toBeVisible();
   const formattedPreview = article.getByText("formatted text", { exact: true });
   await expect.element(formattedPreview).toBeVisible();
@@ -779,7 +761,6 @@ it("shows Feed excerpt links and media as text until expanded", async () => {
   expect(preview?.textContent).toContain("Open report");
   expect(preview?.textContent).toContain("Report chart");
   expect(preview?.querySelector("a,button,input,[tabindex]")).toBeNull();
-  await expect.element(article.getByText("…", { exact: true })).toBeVisible();
   expect(article.element().textContent).not.toContain("x".repeat(600));
 
   await show.click();
@@ -809,16 +790,16 @@ it("shows Feed excerpt links and media as text until expanded", async () => {
     await vi.waitFor(() => {
       const panel = screen.getByRole("complementary", { name: "Side panel" }).element();
       expect(panel.getBoundingClientRect().width).toBeCloseTo(width, 0);
-      const feed = screen.getByRole("region", { name: "Feed" }).element();
+      const feed = screen.getByRole("region", { name: "Channels" }).element();
       expect(feed.scrollWidth).toBeLessThanOrEqual(feed.clientWidth);
     });
   }
-  await article.getByRole("button", { name: "Collapse", exact: true }).click();
+  await article.getByRole("button", { name: "Show less" }).click();
   await expect.element(show).toBeVisible();
   expect(article.element().textContent).not.toContain("x".repeat(600));
 });
 
-it("shows Feed table rows and code lines in excerpts without their controls", async () => {
+it("shows table rows and code lines in excerpts without their controls", async () => {
   const channelId = "00000000-0000-4000-8000-000000000023" as Channel["id"];
   const table = [
     "The nightly report stayed within budget.",
@@ -865,10 +846,10 @@ it("shows Feed table rows and code lines in excerpts without their controls", as
   await using _app = stack;
   await list.emit([{ ...alertChannel, id: channelId }]);
   await act(() => openChannels(`${ENVIRONMENT_ID}:${channelId}`));
-  const articles = screen.getByRole("region", { name: "Feed" }).getByRole("article");
+  const articles = screen.getByRole("region", { name: "Channels" }).getByRole("article");
   const report = articles.filter({ hasText: "Daily spend" });
   const log = articles.filter({ hasText: "Nightly build" });
-  await expect.element(report.getByRole("button", { name: "Show full" })).toBeVisible();
+  await expect.element(report.getByRole("button", { name: "Show more" })).toBeVisible();
   const reportExcerpt = report.element().querySelector<HTMLElement>("[inert]")!;
   const bodyRows = [...reportExcerpt.querySelectorAll("tbody tr")];
   expect(bodyRows.map((row) => row.querySelector("td")?.textContent)).toEqual([
@@ -895,7 +876,7 @@ it("shows Feed table rows and code lines in excerpts without their controls", as
   );
   expect(logExcerpt.querySelector("button")).toBeNull();
 
-  await log.getByRole("button", { name: "Show full" }).click();
+  await log.getByRole("button", { name: "Show more" }).click();
   await expect.element(log.getByRole("button", { name: "Copy code" })).toBeInTheDocument();
   await expect.element(log.getByText(/Promote deployment/)).toBeInTheDocument();
 });

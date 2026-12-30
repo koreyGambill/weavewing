@@ -64,7 +64,7 @@ export const REACH_LEVEL_LABELS: Record<ReachLevel, string> = {
   "auto-accept-edits": "Auto-accept edits",
   auto: "Auto",
   "full-access": "Full access",
-  "post-to-feeds": "Post to feeds",
+  "post-to-feeds": "Post to channels",
   "can-change": "Can make changes",
   custom: "Custom",
 };
@@ -77,7 +77,7 @@ export const LINK_LEVEL_CHOICES = [
   "full-access",
 ] as const;
 export type LinkLevelChoice = (typeof LINK_LEVEL_CHOICES)[number];
-/** The levels a link moves to in one step; Post to feeds also needs its channels. */
+/** The levels a link moves to in one step; Post to channels also needs its channels. */
 export const RELINK_LEVEL_CHOICES = LINK_LEVEL_CHOICES.filter(
   (level): level is Exclude<LinkLevelChoice, "post-to-feeds"> => level !== "post-to-feeds",
 );
@@ -164,7 +164,7 @@ export interface ReachSquare {
   /** The linking side's record, when it could be read. */
   readonly link: PeerLinkSummary | null;
   readonly changes: SquareChanges;
-  /** The channels a Post to feeds line may post to, as the receiving server records them. */
+  /** The channels a Post to channels line may post to, as the receiving server records them. */
   readonly feedChannels?: ReadonlyArray<string>;
 }
 
@@ -742,7 +742,7 @@ export function buildReachModel(input: {
     const byDevice = new Map<string, AuthClientSession[]>();
     for (const session of server.sessions ?? []) {
       if (session.current) continue;
-      // A Post to feeds grant is its own row, never part of a machine's line: the machine it
+      // A Post to channels grant is its own row, never part of a machine's line: the machine it
       // names is its own claim, and each grant is edited and removed on its own.
       if (isLinkSession(session) && !grants(session, AuthChannelsPostScope)) {
         const label = linkSessionLabel(session);
@@ -901,7 +901,7 @@ export const deviceParties = (model: ReachModel): ReadonlyArray<ReachParty> =>
 
 /**
  * "renew" links again at the link's own level, which may be one this page does not offer.
- * Post to feeds always names its channels.
+ * Post to channels always names its channels.
  */
 export type SquareTarget =
   | Exclude<LinkLevelChoice, "post-to-feeds">
@@ -919,11 +919,11 @@ export type SquareChangePlan =
       | {
           readonly action: "relink";
           readonly target: AuthMcpClientAccess;
-          /** Set when `target` is Post to feeds. */
+          /** Set when `target` is Post to channels. */
           readonly feedChannels?: FeedPostChannels;
         }
       | { readonly action: "remove"; readonly target: "none" }
-      /** Changes a Post to feeds line's channels on the receiving server, without relinking. */
+      /** Changes a Post to channels line's channels on the receiving server, without relinking. */
       | {
           readonly action: "set-feeds";
           readonly target: "post-to-feeds";
@@ -971,7 +971,7 @@ export function planSquareChange(square: ReachSquare, target: SquareTarget): Squ
     if (target === "post-to-feeds" && (feeds === undefined || feeds.length === 0)) {
       return {
         kind: "blocked",
-        reason: `Renewing Post to feeds needs its channels: enter them under Post to feeds.`,
+        reason: `Renewing Post to channels needs its channels: enter them under Post to channels.`,
       };
     }
     const renewed = {
@@ -989,7 +989,7 @@ export function planSquareChange(square: ReachSquare, target: SquareTarget): Squ
   }
   if (typeof target === "object") {
     const feedChannels = target.feeds;
-    // A working Post to feeds line changes its channels in place on the receiving server.
+    // A working Post to channels line changes its channels in place on the receiving server.
     if (
       current === "post-to-feeds" &&
       !broken &&
@@ -997,7 +997,7 @@ export function planSquareChange(square: ReachSquare, target: SquareTarget): Squ
       changes.lockedReason === null
     ) {
       return sameFeeds(square.feedChannels ?? [], feedChannels)
-        ? { kind: "blocked", reason: "Those are already its feeds" }
+        ? { kind: "blocked", reason: "Those are already its channels" }
         : {
             kind: "apply",
             action: "set-feeds",
@@ -1074,7 +1074,7 @@ export function renewOffer(square: ReachSquare): RenewOffer | null {
   if (state.broken === null && state.expiresInDays === null) return null;
   // Its channels live only on the other machine, so it renews by saving them again.
   if (link.access === "post-to-feeds" && changes.canRelink) {
-    return { kind: "elsewhere", advice: "Renew it by saving its channels under Post to feeds." };
+    return { kind: "elsewhere", advice: "Renew it by saving its channels under Post to channels." };
   }
   if (changes.canRelink) return { kind: "renew" };
   return changes.renewElsewhere === null
