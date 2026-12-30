@@ -18,7 +18,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { StrictMode } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, vi, onTestFinished } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -211,6 +211,8 @@ vi.mock(import("../../state/session"), async (original) => {
   };
   return { ...actual, useEnvironmentScope };
 });
+// The projects a row's place is read from; none unless a test sets some.
+const projects = vi.hoisted(() => ({ shown: [] as unknown[] }));
 vi.mock(import("../../state/entities"), async (original) => {
   const actual = await original();
   // Only the other thread is loaded here, so only it has a symbol to show.
@@ -218,7 +220,7 @@ vi.mock(import("../../state/entities"), async (original) => {
     ref?.threadId === elsewhere.threadId
       ? ({ id: elsewhere.threadId, glyphSeed: 7, source: { lineage: {} } } as never)
       : actual.useQuietThreadShell(ref);
-  return { ...actual, useQuietThreadShell };
+  return { ...actual, useQuietThreadShell, useProjects: (() => projects.shown) as never };
 });
 
 vi.mock(import("../flags/FlagDetail"), () => ({
@@ -1786,4 +1788,24 @@ it("labels what blocks a thread only while something in the list does not", asyn
   await act(() => closedRows.set(["G1", "Q2", "Q3", "Q4"]));
   await expect.element(screen.getByRole("button", { name: /^Q1 / })).toBeVisible();
   expect(labels()).toBe(2);
+});
+
+it("leaves a stopped thread's name the line it stands in, in a narrow panel", async () => {
+  setup();
+  const title = "Webhook backoff for slow receivers";
+  requestRows.set([stoppedThread(elsewhere, title, "Approve: Run a script")]);
+  projects.shown = [
+    { id: "project-1", environmentId: ENV, title: "Checkout and payments service" },
+  ];
+  onTestFinished(() => void (projects.shown = []));
+  snoozes.set({});
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(
+    <div style={{ width: 300, height: 600 }}>{registryTool(here)}</div>,
+    { router: "/env-1/thread-a" },
+  );
+  const row = screen.getByRole("button", { name: /^Approve: Run a script/ });
+  await expect.element(row).toBeVisible();
+  const line = row.element().getBoundingClientRect().width;
+  expect(row.getByText(title).element().getBoundingClientRect().width).toBeGreaterThan(line * 0.45);
 });

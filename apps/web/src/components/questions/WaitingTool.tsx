@@ -963,7 +963,11 @@ function StoppedThreads({
                 <ThreadTitle thread={row.thread} className="self-center">
                   {row.threadTitle}
                 </ThreadTitle>
-                {place ? <span className="min-w-0 truncate">· {place}</span> : null}
+                {place ? (
+                  <span className="hidden min-w-0 truncate @min-[400px]/side-tool:inline">
+                    · {place}
+                  </span>
+                ) : null}
                 {labelsBlocking ? (
                   <BlocksThread className="ml-auto @min-[400px]/side-tool:hidden" />
                 ) : null}
