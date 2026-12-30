@@ -829,10 +829,22 @@ it("types a note without rewriting its textarea, the option radios or another ca
   });
   using _observer = { [Symbol.dispose]: () => observer.disconnect() };
   observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+  // On a slow machine a save can begin while the test still types or looks. Its answer waits, as it
+  // would replace the note with one that this file's server does not hold.
+  let answerSaves = () => {};
+  const looked = new Promise<void>((resolve) => {
+    answerSaves = resolve;
+  });
+  writes.server = async () => {
+    await looked;
+    return { revision: 1, questions: [] };
+  };
   await userEvent.type(note, "ac only, please");
   await expect.element(note).toHaveValue("Mac only, please");
   expect(rewrites).toEqual([]);
   expect(otherRenders).not.toHaveBeenCalled();
+  writes.server = null;
+  answerSaves();
 
   await userEvent.tab();
   await vi.waitFor(() =>
