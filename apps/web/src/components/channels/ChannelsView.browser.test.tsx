@@ -1471,6 +1471,21 @@ function ctrlClick(link: Locator) {
   });
 }
 
+/** Every way to follow a link or press a button that opens one. */
+const WAYS_TO_OPEN: ReadonlyArray<readonly [string, (link: Locator) => Promise<void>]> = [
+  ["a click", (link) => link.click()],
+  ["a Ctrl-modified click event", ctrlClick],
+  ["a Meta click", (link) => link.click({ modifiers: ["Meta"] })],
+  ["a middle click", (link) => link.click({ button: "middle" })],
+  [
+    "Enter while focused",
+    async (link) => {
+      (link.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+    },
+  ],
+];
+
 describe("post body links", () => {
   const body =
     "See [https://good.example/login](https://evil.test/login) and [mail](mailto:a@example.test).";
@@ -1482,40 +1497,30 @@ describe("post body links", () => {
     return { ...mounted, link };
   }
 
-  it.each([
-    ["a click", (link: Locator) => link.click()],
-    ["a Ctrl-modified click event", ctrlClick],
-    ["a Meta click", (link: Locator) => link.click({ modifiers: ["Meta"] })],
-    ["a middle click", (link: Locator) => link.click({ button: "middle" })],
-    [
-      "Enter on the focused link",
-      async (link: Locator) => {
-        (link.element() as HTMLElement).focus();
-        await userEvent.keyboard("{Enter}");
-      },
-    ],
-  ])("asks before %s opens anything", async (_name, activate) => {
+  it("asks before a click of any kind or Enter opens anything", async ({ annotate }) => {
     const mounted = await mountLinkPost();
     await using _app = mounted.stack;
     using opened = vi.spyOn(window, "open").mockReturnValue(null);
-    await activate(mounted.link);
     const dialog = page.getByRole("dialog", { name: "evil.test" });
-    await expect.element(dialog).toBeVisible();
-    expect(dialog.element().textContent).toContain("https://evil.test/login");
-    expect(opened).not.toHaveBeenCalled();
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect.element(dialog).not.toBeInTheDocument();
-    expect(opened).not.toHaveBeenCalled();
-    await activate(mounted.link);
-    await page
-      .getByRole("dialog", { name: "evil.test" })
-      .getByRole("button", { name: "Open" })
-      .click();
-    expect(opened).toHaveBeenCalledExactlyOnceWith(
-      "https://evil.test/login",
-      "_blank",
-      "noopener,noreferrer",
-    );
+    for (const [way, activate] of WAYS_TO_OPEN) {
+      await annotate(way);
+      opened.mockClear();
+      await activate(mounted.link);
+      await expect.element(dialog, { message: way }).toBeVisible();
+      expect(dialog.element().textContent, way).toContain("https://evil.test/login");
+      expect(opened, way).not.toHaveBeenCalled();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect.element(dialog, { message: way }).not.toBeInTheDocument();
+      expect(opened, way).not.toHaveBeenCalled();
+      await activate(mounted.link);
+      await dialog.getByRole("button", { name: "Open" }).click();
+      expect(opened, way).toHaveBeenCalledExactlyOnceWith(
+        "https://evil.test/login",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      await expect.element(dialog, { message: way }).not.toBeInTheDocument();
+    }
   });
 
   it("gives the browser no address to follow, open in a tab or drag", async () => {
@@ -1553,20 +1558,9 @@ describe("a post's own link", () => {
     linkLabel: "https://github.com/login",
   });
 
-  it.each([
-    [
-      "the link button",
-      (feedRegion: Locator) =>
-        feedRegion.getByRole("button", { name: "https://github.com/login" }).click(),
-    ],
-    [
-      "the Open link menu item",
-      async (feedRegion: Locator) => {
-        await openMore(feedRegion, "Login report");
-        await page.getByRole("menuitem", { name: "Open link" }).click();
-      },
-    ],
-  ])("asks before %s opens the real destination", async (_name, activate) => {
+  it("asks before its button or the Open link menu item opens the real destination", async ({
+    annotate,
+  }) => {
     const mounted = await mountFeed([feed], [linked]);
     await using _app = mounted.stack;
     using opened = vi.spyOn(window, "open").mockReturnValue(null);
@@ -1575,22 +1569,35 @@ describe("a post's own link", () => {
     expect(button.element().closest("a[href]")).toBeNull();
     await button.click({ button: "middle" });
     await ctrlClick(button);
-    await page
-      .getByRole("dialog", { name: "evil.test" })
-      .getByRole("button", { name: "Cancel" })
-      .click();
-    expect(opened).not.toHaveBeenCalled();
-    await activate(mounted.feed);
     const dialog = page.getByRole("dialog", { name: "evil.test" });
-    await expect.element(dialog).toBeVisible();
-    expect(dialog.element().textContent).toContain("https://evil.test/login");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(dialog).not.toBeInTheDocument();
     expect(opened).not.toHaveBeenCalled();
-    await dialog.getByRole("button", { name: "Open" }).click();
-    expect(opened).toHaveBeenCalledExactlyOnceWith(
-      "https://evil.test/login",
-      "_blank",
-      "noopener,noreferrer",
-    );
+    const ways = [
+      ["the link button", () => button.click()],
+      [
+        "the Open link menu item",
+        async () => {
+          await openMore(mounted.feed, "Login report");
+          await page.getByRole("menuitem", { name: "Open link" }).click();
+        },
+      ],
+    ] as const;
+    for (const [way, activate] of ways) {
+      await annotate(way);
+      opened.mockClear();
+      await activate();
+      await expect.element(dialog, { message: way }).toBeVisible();
+      expect(dialog.element().textContent, way).toContain("https://evil.test/login");
+      expect(opened, way).not.toHaveBeenCalled();
+      await dialog.getByRole("button", { name: "Open" }).click();
+      expect(opened, way).toHaveBeenCalledExactlyOnceWith(
+        "https://evil.test/login",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      await expect.element(dialog, { message: way }).not.toBeInTheDocument();
+    }
   });
 
   it("shows a link that is not http(s) as text", async () => {
@@ -1846,33 +1853,26 @@ describe("a post video's original", () => {
     return { ...mounted, stack: stack.move(), original };
   }
 
-  it.each([
-    ["a click", (link: Locator) => link.click()],
-    ["a Ctrl-modified click event", ctrlClick],
-    ["a Meta click", (link: Locator) => link.click({ modifiers: ["Meta"] })],
-    ["a middle click", (link: Locator) => link.click({ button: "middle" })],
-    [
-      "Enter on the focused button",
-      async (link: Locator) => {
-        (link.element() as HTMLElement).focus();
-        await userEvent.keyboard("{Enter}");
-      },
-    ],
-  ])("asks before %s on Open original opens it", async (_name, activate) => {
+  it("asks before a click of any kind or Enter on Open original opens it", async ({ annotate }) => {
     const mounted = await failVideo();
     await using _app = mounted.stack;
     using opened = vi.spyOn(window, "open").mockReturnValue(null);
     expect(mounted.original.element().closest("a[href]")).toBeNull();
-    await activate(mounted.original);
-    await expect.element(linkDialog()).toBeVisible();
-    expect(linkDialog().element().textContent).toContain(src);
-    expect(opened).not.toHaveBeenCalled();
-    await linkDialog().getByRole("button", { name: "Cancel" }).click();
-    await expect.element(linkDialog()).not.toBeInTheDocument();
-    expect(opened).not.toHaveBeenCalled();
-    await activate(mounted.original);
-    await linkDialog().getByRole("button", { name: "Open" }).click();
-    expect(opened).toHaveBeenCalledExactlyOnceWith(src, "_blank", "noopener,noreferrer");
+    for (const [way, activate] of WAYS_TO_OPEN) {
+      await annotate(way);
+      opened.mockClear();
+      await activate(mounted.original);
+      await expect.element(linkDialog(), { message: way }).toBeVisible();
+      expect(linkDialog().element().textContent, way).toContain(src);
+      expect(opened, way).not.toHaveBeenCalled();
+      await linkDialog().getByRole("button", { name: "Cancel" }).click();
+      await expect.element(linkDialog(), { message: way }).not.toBeInTheDocument();
+      expect(opened, way).not.toHaveBeenCalled();
+      await activate(mounted.original);
+      await linkDialog().getByRole("button", { name: "Open" }).click();
+      expect(opened, way).toHaveBeenCalledExactlyOnceWith(src, "_blank", "noopener,noreferrer");
+      await expect.element(linkDialog(), { message: way }).not.toBeInTheDocument();
+    }
   });
 });
 

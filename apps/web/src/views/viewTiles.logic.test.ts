@@ -234,6 +234,17 @@ it.each([
   expect(restoreViewSurface(persistViewSurface(restored))).toEqual(restored);
 });
 
+it.each([
+  ["links", "links:links"],
+  ["library-everything", "links:everything"],
+  ["artifacts", "links:artifacts"],
+])("reopens a saved %s tile as the Library, its id naming what it shows", (viewId, tab) => {
+  const id = `view:${viewId}`;
+  const restored = restoreViewSurface({ id, kind: "view", viewId });
+  expect(restored).toEqual({ id, kind: "view", viewId: "links" });
+  expect(restored && viewTileTab(restored)).toBe(tab);
+});
+
 it("reopens a Waiting tile stored locked to a thread as the unlocked Waiting tile", () => {
   const locked = {
     id: "view:questions:env:other",
