@@ -77,7 +77,11 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings"
 import { isEditableFocused } from "../lib/editableFocus";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
 import { cancelTerminalFocus, focusTerminal, isTerminalFocused } from "../lib/terminalFocus";
-import { restoreDropdownFocus, startDropdownFocus } from "../lib/dropdownFocus";
+import {
+  restoreDropdownFocus,
+  returnToDropdownTile,
+  startDropdownFocus,
+} from "../lib/dropdownFocus";
 import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
 import { usePanelExpansionMotion } from "../panelAnimations";
@@ -568,7 +572,11 @@ function DropdownTerminalSessionPicker(props: {
         data-dropdown-session-menu
         align="start"
         className="w-64"
-        finalFocus={() => !closedOutside.current && !skipTriggerFocus.current}
+        // Whoever closes the list goes on in the tile, not on the button that opened it.
+        finalFocus={() => {
+          if (!closedOutside.current && !skipTriggerFocus.current) returnToDropdownTile();
+          return false;
+        }}
       >
         <MenuSearchInput
           autoFocus
