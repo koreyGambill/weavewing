@@ -1293,6 +1293,57 @@ function historyWheelUp(viewport: HTMLElement, deltaY = -10) {
   viewport.dispatchEvent(new WheelEvent("wheel", { deltaY }));
 }
 
+describe("the way to a marked message", () => {
+  it.each([
+    { distance: "near", row: 18, animated: true },
+    // Rows far away have no measured heights, so a glide would swing past the message and back.
+    { distance: "far", row: 2, animated: false },
+  ])("glides only to a $distance message", async ({ row, animated }) => {
+    const { props, entries } = historyScrollFixture();
+    const messageId = MessageId.make(`history-${row}`);
+    const view = (marked: boolean) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        {...(marked
+          ? {
+              citationRequest: {
+                key: `mark-${row}`,
+                citation: {
+                  environmentId: CITATION_REQUEST.citation.environmentId,
+                  threadId: CITATION_REQUEST.citation.threadId,
+                  messageId,
+                },
+              },
+              citationHistory: { _tag: "found" as const },
+            }
+          : {})}
+      />
+    );
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    try {
+      await using screen = await renderElement(view(false));
+      const list = props.listRef.current!;
+      const viewport = list.getScrollableNode()!;
+      await waitForHistoryListLoaded(viewport);
+      using scroll = vi.spyOn(list, "scrollToOffset");
+      await screen.rerender(view(true));
+      await vi.waitFor(() => {
+        const box = screen.container
+          .querySelector(`[data-message-id="${messageId}"]`)
+          ?.getBoundingClientRect();
+        expect((box?.top ?? Infinity) - viewport.getBoundingClientRect().top).toBeCloseTo(120, -1);
+      });
+      expect(scroll.mock.calls[0]?.[0].animated).toBe(animated);
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
+  });
+});
+
 describe("a jump into history that is not loaded", () => {
   const jump = { throughEntryId: "far", turnsAway: 1430, turnsLeft: 1430 };
 
