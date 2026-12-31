@@ -1,5 +1,5 @@
 import { scopeProjectRef } from "@weave/client-runtime/environment";
-import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { SCRATCH_PROJECT_DEFAULT_TITLE } from "@weave/client-runtime/state/project-grouping";
 import { findProjectByPath, inferProjectTitleFromPath } from "@weave/client-runtime/state/projects";
 import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
@@ -17,6 +17,7 @@ import {
   closeStartFolderQuestion,
   expandHomeFolder,
   pickStartFolderChoice,
+  type StartFolderChoice,
   startFolderChoices,
   useStartFolderQuestion,
 } from "../lib/startFolder";
@@ -132,31 +133,35 @@ function StartFolderQuestion() {
       );
     }
   };
-  const start = async () => {
-    setProblem(null);
-    setIsStarting(true);
-    const { environmentId, folder, isInUse } = choice;
+  /** The folder's entry, ready for use, or null once nobody waits for it any more. */
+  const prepare = async ({ environmentId, folder, isInUse }: StartFolderChoice) => {
     // Closed meanwhile, nothing goes on: no message is sent and no thread opens.
     const isWanted = () => {
       const now = useStartFolderQuestion.getState();
       return now.isAsking && now.asked === asked;
     };
-    try {
-      const project = isInUse
-        ? await openScratchProject(environmentId)
-        : await enter(environmentId, folder);
-      if (project === null || !isWanted()) return;
-      if (!isInUse) await save(project, folder);
-      else if (choices.length > 1)
-        await updateClientSettings({ preferredEnvironmentId: environmentId, defaultProject: null });
-      if (!isWanted()) return;
-      closeStartFolderQuestion(true);
-      await goOn(project);
-    } catch (error) {
+    const project = isInUse
+      ? await openScratchProject(environmentId)
+      : await enter(environmentId, folder);
+    if (project === null || !isWanted()) return null;
+    if (!isInUse) await save(project, folder);
+    else if (choices.length > 1)
+      await updateClientSettings({ preferredEnvironmentId: environmentId, defaultProject: null });
+    return isWanted() ? project : null;
+  };
+  const start = async () => {
+    setProblem(null);
+    setIsStarting(true);
+    const prepared = await settlePromise(() => prepare(choice));
+    setIsStarting(false);
+    if (prepared._tag === "Failure") {
+      const error = squashAtomCommandFailure(prepared);
       setProblem(error instanceof Error ? error.message : "This folder could not be used.");
-    } finally {
-      setIsStarting(false);
+      return;
     }
+    if (prepared.value === null) return;
+    closeStartFolderQuestion(true);
+    await goOn(prepared.value);
   };
   const chooseAnother = () => {
     closeStartFolderQuestion(true);
