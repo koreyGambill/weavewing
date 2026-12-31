@@ -3796,6 +3796,14 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
+    // An arrow counts from the rows for the text in the field, not from those of an earlier text.
+    if (
+      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+      autoHighlightsFirstRow &&
+      deferredQuery !== query
+    )
+      flushSync(() => setEnteredQuery(query));
+
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       if (autoHighlightsFirstRow && deferredQuery !== query) {
