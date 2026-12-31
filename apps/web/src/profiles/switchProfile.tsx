@@ -14,6 +14,7 @@ import {
 import {
   answerCrossing,
   askToCross,
+  decideWay,
   learnHome,
   livesElsewhere,
   openProfile,
@@ -156,12 +157,15 @@ export function startProfileSwitching(appRouter: AppRouter) {
         const to = placeAt(nextLocation.pathname);
         if (to === null || "draftId" in to || (action !== "PUSH" && action !== "REPLACE"))
           return false;
-        await learnHome(to);
-        if (mine !== attempt) return true;
-        if (!livesElsewhere(to)) return false;
-        const go = await askToCross(to);
-        if (go) mine.allowed = scopedThreadKey(to);
-        return !go || mine !== attempt;
+        const stays = async () => {
+          await learnHome(to);
+          if (mine !== attempt) return true;
+          if (!livesElsewhere(to)) return false;
+          const go = await askToCross(to);
+          if (go) mine.allowed = scopedThreadKey(to);
+          return !go || mine !== attempt;
+        };
+        return decideWay(stays());
       },
     }),
     appRouter.subscribe("onBeforeNavigate", ({ toLocation, pathChanged }) => {
