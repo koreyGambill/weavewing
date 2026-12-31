@@ -777,17 +777,25 @@ describe("ConnectWizard", () => {
     await expect.element(page.getByPlaceholder("backend.example.com")).toBeVisible();
     expect(state.connectPairing).not.toHaveBeenCalled();
 
-    await userEvent.fill(
-      page.getByPlaceholder("backend.example.com"),
-      "http://box:3773/pair#token=ABCD1234",
-    );
-    await expect
-      .element(page.getByPlaceholder("backend.example.com"))
-      .toHaveValue("http://box:3773");
-    await expect.element(page.getByPlaceholder("PAIRCODE")).toHaveValue("ABCD1234");
+    const link = "http://box:3773/pair#token=ABCD1234";
+    const host = page.getByPlaceholder("backend.example.com");
+    const code = page.getByPlaceholder("PAIRCODE");
+    await userEvent.type(host, link);
+    await expect.element(host).toHaveValue(link);
+    await expect.element(code).toHaveValue("");
+    await userEvent.keyboard("{ControlOrMeta>}ax{/ControlOrMeta}");
+    await expect.element(host).toHaveValue("");
+    await userEvent.paste();
+    await expect.element(host).toHaveValue("http://box:3773");
+    await expect.element(code).toHaveValue("ABCD1234");
+    await userEvent.clear(code);
+    await userEvent.fill(host, link);
     await userEvent.click(page.getByRole("button", { name: "Next" }));
 
-    expect(state.connectPairing).toHaveBeenCalledOnce();
+    expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({
+      host: "http://box:3773",
+      pairingCode: "ABCD1234",
+    });
     await expect.element(page.getByText("No computer is added yet.")).toBeVisible();
     expect(page.getByRole("dialog").all()).toHaveLength(1);
   });
