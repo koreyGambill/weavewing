@@ -81,42 +81,46 @@ async function openApp(path: string) {
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
   const screen = stack.use(await render(<AppRoot router={router} />, { router: false }));
-  return {
-    stack: stack.move(),
-    router,
-    screen,
-    askedForFolder: () =>
-      vi.waitFor(() => expect(asked).toHaveBeenCalledOnce(), { timeout: 10_000 }),
-    /** Resolves once the start page has had both answers a draft needs. */
-    giveFolder: () =>
-      act(async () => {
-        giveFolder({ projectId: SCRATCH_ID });
-        // This one queues behind the start page's own request.
-        await runAtomCommand(appAtomRegistry, projectEnvironment.openScratch, {
-          environmentId: ENVIRONMENT_ID,
-          input: {},
-        });
-        await readWeaveProjectFile(ENVIRONMENT_ID, "/workspace/scratch");
-      }),
-  };
-}
-
-async function openStartPage() {
-  const app = await openApp("/");
-  await app.askedForFolder();
-  return app;
+  /** Resolves once the app has had both answers a draft needs. */
+  const answerFolder = () =>
+    act(async () => {
+      giveFolder({ projectId: SCRATCH_ID });
+      // This one queues behind the app's own request.
+      await runAtomCommand(appAtomRegistry, projectEnvironment.openScratch, {
+        environmentId: ENVIRONMENT_ID,
+        input: {},
+      });
+      await readWeaveProjectFile(ENVIRONMENT_ID, "/workspace/scratch");
+    });
+  // Requests for the folder wait for each other, so one left open would hold up the next test's.
+  stack.defer(answerFolder);
+  const askedForFolder = () =>
+    vi.waitFor(() => expect(asked).toHaveBeenCalled(), { timeout: 10_000 });
+  if (path === "/") await askedForFolder();
+  return { stack: stack.move(), router, screen, askedForFolder, giveFolder: answerFolder };
 }
 
 type App = Awaited<ReturnType<typeof openApp>>;
 
-const threadRow = ({ screen }: App, name: string) =>
-  screen.getByRole("navigation", { name: "Threads" }).getByText(`Thread ${name}`).first();
+async function clickThread({ screen, router }: App, name: string) {
+  const row = screen.getByRole("navigation", { name: "Threads" }).getByText(`Thread ${name}`);
+  {
+    // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
+    using _clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1e9);
+    await userEvent.click(row.first());
+  }
+  await arriveAt(router, `/${ENVIRONMENT_ID}/${name}`);
+}
+const arriveAt = (router: App["router"], path: string) =>
+  vi.waitFor(() => expect(router.state.location.pathname).toBe(path), { timeout: 10_000 });
+const arriveAtDraft = (router: App["router"]) =>
+  vi.waitFor(() => expect(router.state.location.pathname).toSatisfy(isDraft), { timeout: 10_000 });
 const isDraft = (path: string) => path.startsWith("/draft/");
 
 const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
 
 it.each<readonly [string, (app: App) => Promise<unknown>]>([
-  ["a click in the sidebar", (app) => userEvent.click(threadRow(app, "picked"))],
+  ["a click in the sidebar", (app) => clickThread(app, "picked")],
   [
     "Ctrl+K",
     async ({ router }) => {
@@ -130,10 +134,10 @@ it.each<readonly [string, (app: App) => Promise<unknown>]>([
   // The desktop app opens a weave:// link this way.
   ["a link", ({ router }) => act(() => router.navigate({ href: threadPath }))],
 ])("keeps the thread opened by %s while the draft was prepared", async (_way, openThread) => {
-  const app = await openStartPage();
+  const app = await openApp("/");
   await using _app = app.stack;
   await openThread(app);
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe(threadPath));
+  await arriveAt(app.router, threadPath);
 
   await app.giveFolder();
 
@@ -146,9 +150,9 @@ it.each<readonly [string, (app: App) => Promise<unknown>]>([
 });
 
 it("keeps a word whole that is being typed when the draft would have opened", async () => {
-  const app = await openStartPage();
+  const app = await openApp("/");
   await using _app = app.stack;
-  await userEvent.click(threadRow(app, "picked"));
+  await clickThread(app, "picked");
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("he");
@@ -164,7 +168,7 @@ it("opens a new thread for a user who waits where they asked for it", async () =
   await userEvent.click(app.screen.getByRole("button", { name: /^New thread/ }).first());
   await app.askedForFolder();
   await app.giveFolder();
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toSatisfy(isDraft));
+  await arriveAtDraft(app.router);
 });
 
 it("opens no new thread over another that the user went to meanwhile", async () => {
@@ -172,18 +176,16 @@ it("opens no new thread over another that the user went to meanwhile", async () 
   await using _app = app.stack;
   await userEvent.click(app.screen.getByRole("button", { name: /^New thread/ }).first());
   await app.askedForFolder();
-  await userEvent.click(threadRow(app, "other"));
-  const otherPath = `/${ENVIRONMENT_ID}/other`;
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe(otherPath));
+  await clickThread(app, "other");
   await app.giveFolder();
   await expect.element(app.screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
-  expect(app.router.state.location.pathname).toBe(otherPath);
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/other`);
   expect(useComposerDraftStore.getState().draftThreadsByThreadKey).toEqual({});
 });
 
 it("opens the draft for a user who waits on the start page", async () => {
-  const app = await openStartPage();
+  const app = await openApp("/");
   await using _app = app.stack;
   await app.giveFolder();
-  await vi.waitFor(() => expect(app.router.state.location.pathname).toSatisfy(isDraft));
+  await arriveAtDraft(app.router);
 });
