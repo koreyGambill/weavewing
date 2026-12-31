@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
   type EnvironmentId,
   type EnvironmentTheme,
   type ServerConfig,
@@ -23,6 +24,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
+import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, themeEnvironmentIdAtom } from "./primaryEnvironment";
@@ -118,6 +120,8 @@ export const primaryServerProvidersAtom = Atom.make(
 export function createShortcutKeybindingsAtom(input: {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly primaryConfigAtom: Atom.Atom<ServerConfig | null>;
+  /** What this device saved of the computer that will be the primary, while its server starts. */
+  readonly startingConfigAtom: Atom.Atom<ServerConfig | null>;
   readonly environmentsAtom: Atom.Atom<
     ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "connection" | "serverConfig">>
   >;
@@ -128,6 +132,8 @@ export function createShortcutKeybindingsAtom(input: {
       // A primary stays authoritative while its config loads.
       return get(input.primaryConfigAtom)?.keybindings ?? null;
     }
+    const starting = get(input.startingConfigAtom);
+    if (starting !== null) return starting.keybindings;
     const environments = [...get(input.environmentsAtom).values()];
     return environments.find(isConnectedWithConfig)?.serverConfig?.keybindings ?? null;
   });
@@ -161,7 +167,16 @@ const environmentConnectionsAtom = Atom.make((get) => {
   return environments;
 });
 
+const startingServerConfigAtom = Atom.make((get): ServerConfig | null => {
+  for (const [environmentId, { starting, target }] of get(environmentCatalog.catalogValueAtom)
+    .entries)
+    if (starting === true && desktopLocalBackendId(target) === PRIMARY_LOCAL_ENVIRONMENT_ID)
+      return get(serverEnvironment.configValueAtom(environmentId));
+  return null;
+}).pipe(Atom.withLabel("web-starting-server-config"));
+
 export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
+  startingConfigAtom: startingServerConfigAtom,
   primaryEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
