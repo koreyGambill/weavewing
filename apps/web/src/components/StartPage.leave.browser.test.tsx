@@ -191,3 +191,60 @@ it("opens the draft for a user who waits on the start page", async () => {
   await app.giveFolder();
   await arriveAtDraft(app.router);
 });
+
+it("lists the draft it opened by itself only once something is typed, moving no row before", async () => {
+  const app = await openApp("/");
+  await using _app = app.stack;
+  const list = app.screen.getByRole("navigation", { name: "Threads" });
+  const draftRow = list.getByTestId("sidebar-draft-row");
+  const thread = list.getByText("Thread picked").first();
+  await expect.element(thread).toBeVisible();
+  const topOf = () => thread.element().closest("li")!.offsetTop;
+  const top = topOf();
+
+  await app.giveFolder();
+  await arriveAtDraft(app.router);
+  const draftPath = app.router.state.location.pathname;
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(draftRow).not.toBeInTheDocument();
+  expect(topOf()).toBe(top);
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("h");
+  await expect.element(draftRow).toBeVisible();
+  // Deleting it all again hides no row while the draft is open.
+  await userEvent.keyboard("{Backspace}");
+  await expect.element(editor).toHaveTextContent("");
+  await expect.element(draftRow).toBeVisible();
+
+  // Left empty, it goes as any draft does; left with text, it stays and can be opened again.
+  await clickThread(app, "picked");
+  await expect.element(draftRow).not.toBeInTheDocument();
+  await act(() => app.router.history.back());
+  await arriveAt(app.router, draftPath);
+  await expect.element(draftRow).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("hello");
+  await clickThread(app, "picked");
+  await expect.element(draftRow.getByText("hello")).toBeVisible();
+  await userEvent.click(draftRow);
+  await arriveAt(app.router, draftPath);
+  await expect.element(draftRow).toBeVisible();
+  await expect.element(editor).toHaveTextContent("hello");
+});
+
+it("lists the draft it opened by itself when the user asks for a new thread", async () => {
+  const app = await openApp("/");
+  await using _app = app.stack;
+  const list = app.screen.getByRole("navigation", { name: "Threads" });
+  await app.giveFolder();
+  await arriveAtDraft(app.router);
+  const draftPath = app.router.state.location.pathname;
+  const draftRow = list.getByTestId("sidebar-draft-row");
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await expect.element(draftRow).not.toBeInTheDocument();
+  await userEvent.click(app.screen.getByRole("button", { name: /^New thread/ }).first());
+  await expect.element(draftRow).toBeVisible();
+  expect(app.router.state.location.pathname).toBe(draftPath);
+});

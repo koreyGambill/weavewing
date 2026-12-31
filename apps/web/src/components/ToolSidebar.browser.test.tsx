@@ -63,11 +63,11 @@ vi.mock(import("~/hooks/useScratchProject"), async (original) => {
           projectRef: { environmentId, projectId: PROJECT_ID },
           unavailable: null,
         }),
-        startDefaultPlace: async (options?: { readonly replace?: boolean }) => {
+        startDefaultPlace: async (options?: { readonly unasked?: boolean }) => {
           await navigate({
             to: "/$environmentId/$threadId",
             params: { environmentId, threadId: "direct" },
-            replace: options?.replace ?? false,
+            replace: options?.unasked ?? false,
           });
           return true;
         },

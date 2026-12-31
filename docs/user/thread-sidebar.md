@@ -273,7 +273,8 @@ folder** for any folder on that machine, or **Clone repo**; the draft moves ther
 with what you typed. Pick another machine from the machine menu to move it there.
 
 A new thread shows in the sidebar as soon as you open it. If you leave it without typing
-or attaching anything, its row goes away; once you type, it stays as a draft.
+or attaching anything, its row goes away; once you type, it stays as a draft. The empty thread that
+Weavewing opens by itself after a start is listed only once you type, attach something or use its terminal.
 
 Set the folder in **Settings → Threads → Default folder for new threads**. Each machine
 has its own, and the path is on that machine.

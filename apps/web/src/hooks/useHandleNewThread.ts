@@ -1,3 +1,4 @@
+import { setUnaskedDraft } from "../lib/unaskedDraft";
 import { canUseComputer, refuseComputer } from "../profiles/otherComputers";
 import { openHome } from "../profiles/profiles";
 import {
@@ -128,12 +129,16 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      /** The app opens it by itself, so the thread list leaves it out until something is in it. */
+      unasked?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /** The group the thread joins on its first send; any other new thread leaves the group. */
       groupSource?: GroupThreadSource;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
+    // Asking for a new thread lists the draft that is already open for it, too.
+    if (!chosenOptions?.unasked) setUnaskedDraft(null);
     const projects = readProjects();
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
     // Where the open profile cannot use the project's computer, the same project here serves.
@@ -150,6 +155,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? chosenOptions
         : {
             ...(chosenOptions?.replace === undefined ? {} : { replace: chosenOptions.replace }),
+            ...(chosenOptions?.unasked === undefined ? {} : { unasked: chosenOptions.unasked }),
             ...(chosenOptions?.prompt === undefined ? {} : { prompt: chosenOptions.prompt }),
           };
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
@@ -414,6 +420,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           ...pickExplicitWorkspaceOptions(options),
         });
         seedDraft(racedDraft.draftId);
+        if (options?.unasked) setUnaskedDraft(racedDraft.draftId);
         await router.navigate({
           to: "/draft/$draftId",
           params: { draftId: racedDraft.draftId },
@@ -453,6 +460,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
       seedDraft(draftId);
+      if (options?.unasked) setUnaskedDraft(draftId);
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },
