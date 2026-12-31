@@ -130,7 +130,7 @@ async function mountPlaces(restore?: () => Promise<void>) {
 
 const kinds = (label: string) => ({ name: `Kinds: ${label}`, exact: true });
 
-it("opens old /view links on the kind they named", async () => {
+it("opens old /view links on the kind they named", async ({ annotate }) => {
   const { panel, router, fixtures } = await mountPlaces();
   await using _app = fixtures;
   // Each link names another kind than the one before, so none passes on what was already shown.
@@ -144,6 +144,7 @@ it("opens old /view links on the kind they named", async () => {
     ["related", "Related threads"],
     ["ticket", "Everything"],
   ] as const) {
+    await annotate(viewId);
     await act(() => router.navigate({ to: "/view/$viewId", params: { viewId } }));
     await expect
       .element(panel.getByRole("button", kinds(label)), { message: viewId })

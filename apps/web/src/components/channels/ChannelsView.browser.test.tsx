@@ -1493,12 +1493,13 @@ describe("post body links", () => {
     return { ...mounted, link };
   }
 
-  it("asks before a click of any kind or Enter opens anything", async () => {
+  it("asks before a click of any kind or Enter opens anything", async ({ annotate }) => {
     const mounted = await mountLinkPost();
     await using _app = mounted.stack;
     using opened = vi.spyOn(window, "open").mockReturnValue(null);
     const dialog = page.getByRole("dialog", { name: "evil.test" });
     for (const [way, activate] of WAYS_TO_OPEN) {
+      await annotate(way);
       opened.mockClear();
       await activate(mounted.link);
       await expect.element(dialog, { message: way }).toBeVisible();
@@ -1553,7 +1554,9 @@ describe("a post's own link", () => {
     linkLabel: "https://github.com/login",
   });
 
-  it("asks before its button or the Open link menu item opens the real destination", async () => {
+  it("asks before its button or the Open link menu item opens the real destination", async ({
+    annotate,
+  }) => {
     const mounted = await mountFeed([feed], [linked]);
     await using _app = mounted.stack;
     using opened = vi.spyOn(window, "open").mockReturnValue(null);
@@ -1577,6 +1580,7 @@ describe("a post's own link", () => {
       ],
     ] as const;
     for (const [way, activate] of ways) {
+      await annotate(way);
       opened.mockClear();
       await activate();
       await expect.element(dialog, { message: way }).toBeVisible();
@@ -1845,12 +1849,13 @@ describe("a post video's original", () => {
     return { ...mounted, stack: stack.move(), original };
   }
 
-  it("asks before a click of any kind or Enter on Open original opens it", async () => {
+  it("asks before a click of any kind or Enter on Open original opens it", async ({ annotate }) => {
     const mounted = await failVideo();
     await using _app = mounted.stack;
     using opened = vi.spyOn(window, "open").mockReturnValue(null);
     expect(mounted.original.element().closest("a[href]")).toBeNull();
     for (const [way, activate] of WAYS_TO_OPEN) {
+      await annotate(way);
       opened.mockClear();
       await activate(mounted.original);
       await expect.element(linkDialog(), { message: way }).toBeVisible();
