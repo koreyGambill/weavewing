@@ -84,6 +84,7 @@ import {
   NativeWorkspaceInspectorContext,
   NativeWorkspaceModeContext,
   NativeWorkspaceTabActivityContext,
+  SlotOptionsLifetime,
   WorkspaceSlotOptionsContext,
   slotScreenOptions,
 } from "../../native/v5-workspace-context";
@@ -169,6 +170,7 @@ function ColumnScreen(props: {
         props.navigation.emit({ type: "transitionEnd", target: key, data: { closing: true } });
       }}
     >
+      <SlotOptionsLifetime routeKey={key} />
       <PaneContext value={sidebar ? "sidebar" : "content"}>
         <NavigationContext value={descriptor.navigation}>
           <NavigationRouteContext value={descriptor.route}>

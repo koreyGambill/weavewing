@@ -105,7 +105,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
       >
         <div className="relative z-10 flex h-9 min-w-0 items-center gap-1.5 px-2.5">
           <SquarePenIcon aria-hidden className={draftPenClassName} />
-          {props.project ? (
+          {props.project && !props.project.isScratch ? (
             <ProjectFavicon project={props.project} className="size-4 shrink-0" />
           ) : null}
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/90">

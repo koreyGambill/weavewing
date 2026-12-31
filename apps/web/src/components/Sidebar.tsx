@@ -97,7 +97,6 @@ import {
   ArrowDownLeftIcon,
   ArrowUpRightIcon,
   ChevronDownIcon,
-  PlusIcon,
   RotateCwIcon,
   SettingsIcon,
   TargetIcon,
@@ -155,8 +154,8 @@ import { askCandidates } from "./askThreads.logic";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
+import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useSortedProjectGroups, useUnsortedProjectGroups } from "../hooks/useSidebarProjectGroups";
-import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { useLiveShellEnvironments } from "./initiative/state";
@@ -350,6 +349,8 @@ import { SavedListNote } from "./sidebar/SavedListNote";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchProject";
+import { useStartNewThread } from "../hooks/useStartNewThread";
+import { StartNewThread } from "./StartNewThread";
 import { useCatalogEnvironmentIds, useEnvironments } from "../state/environments";
 import { useLongSilences } from "../state/silentEnvironments";
 import { useRemoveEnvironment } from "./settings/environments/useRemoveEnvironment";
@@ -376,7 +377,6 @@ import {
   NOTHING_HIDDEN,
   OTHER_COMPUTERS,
   passesFilter,
-  pressedFilterMode,
   type SidebarFilterChoices,
   type SidebarFilterKindId,
   sidebarFilterMode,
@@ -385,7 +385,8 @@ import {
   storedFilterIds,
   THIS_COMPUTER,
   toggleFilterChoice,
-} from "./sidebar/sidebarFilters";
+} from "@weave/client-runtime/state/sidebar-filters";
+import { pressedFilterMode } from "./sidebar/pressedFilterMode";
 import { SidebarFilterProvider } from "./sidebar/SidebarFilterContext";
 import { createSidebarRowPlace } from "./sidebar/sidebarRowPlace";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
@@ -1874,7 +1875,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } | null>(null);
   const snoozingThreadKeysRef = useRef(new Set<string>());
   const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
-  const openAddProjectCommandPalette = () => openCommandPalette({ open: "add-project" });
   const routeThreadRef = resolveActiveThreadRouteRef(
     routeTarget,
     routeDraftThread,
@@ -5527,6 +5527,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadShortcutLabel = shortcutLabelForCommand(keybindings, "chat.new");
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   const defaultPlace = useDefaultPlace();
+  const newThread = useStartNewThread();
   const sidebar = (
     <>
       {groupCreation ? (
@@ -5838,17 +5839,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           pinnedThreads.length + activeThreads.length + snoozedThreads.length === 0 &&
           (settledCount === 0 || isFiltered) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-              {projects.length === 0 ? (
+              {projects.length === 0 ||
+              (!isFilteredBeyondProjects && scopedProjectGroups.length === 0) ? (
                 <>
-                  <span>No projects yet</span>
-                  <button
-                    type="button"
-                    onClick={openAddProjectCommandPalette}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <PlusIcon className="-mx-0.5 size-3" />
-                    Add project
-                  </button>
+                  <span>No threads yet</span>
+                  <StartNewThread
+                    readiness={newThread.readiness}
+                    onStart={() => {
+                      if (isMobile) setOpenMobile(false);
+                      newThread.start();
+                    }}
+                    offersFolder={projects.every((project) => project.isScratch === true)}
+                  />
                 </>
               ) : isFilteredBeyondProjects ? (
                 <>
@@ -5861,7 +5863,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     Clear filters
                   </button>
                 </>
-              ) : scopedProjectGroups.length > 0 ? (
+              ) : (
                 <>
                   <span>
                     {`No ${settledCount > 0 ? "active threads" : "threads"} in ${
@@ -5878,8 +5880,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     Show all projects
                   </button>
                 </>
-              ) : (
-                "No threads yet"
               )}
             </div>
           ) : null}

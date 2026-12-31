@@ -7,28 +7,22 @@ import * as Dialog from "../../components/ui/Dialog";
 
 const isThreadLabel = Schema.is(ThreadTag);
 
-/** Carries out a choice from a row's Labels menu. */
-export function handleThreadLabelAction(
-  event: string,
+/** Asks for the name of a label to put on the thread. */
+export function promptThreadLabel(
   thread: Pick<EnvironmentThreadShell, "tags" | "agentTags">,
-  change: (label: string, tagged: boolean) => void,
+  add: (label: string) => void,
 ) {
-  if (event === "thread-label:add") {
-    Dialog.prompt({
-      title: "Add label",
-      initialValue: "",
-      confirmText: "Add",
-      onConfirm: (value) => {
-        const label = value.trim();
-        if (!isThreadLabel(label)) {
-          Dialog.alert("Invalid label", "Use one line of text with 1 to 64 characters.");
-        } else if (canAddThreadLabel(thread, label)) {
-          change(label, true);
-        }
-      },
-    });
-    return;
-  }
-  const label = event.slice("thread-label:remove:".length);
-  if (thread.tags?.includes(label)) change(label, false);
+  Dialog.prompt({
+    title: "New label",
+    initialValue: "",
+    confirmText: "Add",
+    onConfirm: (value) => {
+      const label = value.trim();
+      if (!isThreadLabel(label)) {
+        Dialog.alert("Invalid label", "Use one line of text with 1 to 64 characters.");
+      } else if (canAddThreadLabel(thread, label)) {
+        add(label);
+      }
+    },
+  });
 }

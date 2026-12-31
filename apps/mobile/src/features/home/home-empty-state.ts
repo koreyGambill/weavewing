@@ -5,23 +5,22 @@ export interface HomeEmptyState {
   readonly detail: string;
   readonly loading: boolean;
   readonly showsAddEnvironment: boolean;
+  /** A computer is there and loaded, so a first thread can start. */
+  readonly showsStartThread: boolean;
 }
 
-export function deriveHomeEmptyState(
-  catalogState: WorkspaceState,
-  projectCount: number,
-): HomeEmptyState {
-  const emptyState = deriveEmptyState(catalogState, projectCount);
+export function deriveHomeEmptyState(catalogState: WorkspaceState): HomeEmptyState {
+  const emptyState = deriveEmptyState(catalogState);
   return {
     ...emptyState,
     showsAddEnvironment: !emptyState.loading && !catalogState.hasReadyEnvironment,
+    showsStartThread: !emptyState.loading && catalogState.hasReadyEnvironment,
   };
 }
 
 function deriveEmptyState(
   catalogState: WorkspaceState,
-  projectCount: number,
-): Omit<HomeEmptyState, "showsAddEnvironment"> {
+): Omit<HomeEmptyState, "showsAddEnvironment" | "showsStartThread"> {
   if (catalogState.isLoadingConnections) {
     return {
       title: "Loading environments",
@@ -33,7 +32,7 @@ function deriveEmptyState(
   if (!catalogState.hasConnections) {
     return {
       title: "No environments connected",
-      detail: "Add an environment to load projects and start coding sessions.",
+      detail: "Add an environment to start a thread.",
       loading: false,
     };
   }
@@ -66,22 +65,14 @@ function deriveEmptyState(
   if (isWorkspaceCatalogPending(catalogState)) {
     return {
       title: catalogState.hasReadyEnvironment ? "Loading threads" : "Connecting to environment",
-      detail: "Loading projects and threads from the saved environment.",
+      detail: "Loading threads from the saved environment.",
       loading: true,
-    };
-  }
-
-  if (projectCount === 0 && catalogState.hasLoadedShellSnapshot) {
-    return {
-      title: "No projects found",
-      detail: "The connected environment did not report any projects.",
-      loading: false,
     };
   }
 
   return {
     title: "No threads yet",
-    detail: "Create a task to start a new coding runtime in one of your connected projects.",
+    detail: "Start one and say what you want done.",
     loading: false,
   };
 }
