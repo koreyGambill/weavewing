@@ -106,6 +106,7 @@ import {
   tileResizeJunctions,
   type TileResizeSplit,
   tileGeometry,
+  tilesOverlap,
   tileDropOrder,
   visibleTileGroups,
   type TileRect,
@@ -964,6 +965,19 @@ export function ThreadTileWorkspace(props: {
         })),
       ];
   const geometry = { groups: visibleGroups, splits: compact ? [] : dockedGeometry.splits };
+  /** A web page is drawn over a whole overlay workspace, so it has to give way to such a tile. */
+  const isUnderFloatedTile = (group: TileGroup) => {
+    const index = visibleGroups.findIndex(({ id }) => id === group.id);
+    const covered = visibleGroups[index];
+    if (!covered || (group.floating && layout.focusedGroupId === group.id)) return false;
+    return visibleGroups.some(
+      ({ id, rect }, other) =>
+        id !== group.id &&
+        floatingGroups.some((floated) => floated.id === id) &&
+        (!group.floating || layout.focusedGroupId === id || other > index) &&
+        tilesOverlap(rect, covered.rect),
+    );
+  };
   const resizeGrid = (line: TileResizeSplit) => {
     if (!dockedRoot || layout.maximizedGroupId) return null;
     const displayed = separateTileDivider(dockedRoot, line.id);
@@ -3411,7 +3425,10 @@ export function ThreadTileWorkspace(props: {
               visible &&
               !(
                 surface?.kind === "preview" &&
-                (dragging !== null || resizing || gestureResize !== null)
+                (dragging !== null ||
+                  resizing ||
+                  gestureResize !== null ||
+                  (props.overlay && group && isUnderFloatedTile(group)))
               );
             return (
               <TileContent

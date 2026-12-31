@@ -2,7 +2,7 @@ import { PrimaryConnectionTarget } from "@weave/client-runtime/connection";
 import { EnvironmentId, type PreviewSessionSnapshot } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { installFakeEnvironment } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -61,10 +61,14 @@ import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { ensureClientSettingsHydrated } from "../hooks/useSettings";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "../previewStateStore";
-import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
+import {
+  selectThreadRightPanelState,
+  selectThreadTileLayout,
+  useRightPanelStore,
+} from "../rightPanelStore";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { previewEnvironment } from "../state/preview";
-import { CONVERSATION_TAB_ID } from "../threadTileLayout";
+import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { AppRouteModal } from "./AppRouteModal";
 import { DropdownTerminalHost } from "./DropdownTerminal";
@@ -170,6 +174,9 @@ const showPage = () => {
   useRightPanelStore.getState().openBrowser(ref, "tab_1");
   reconcilePreviewServerSessions(ref, { sessions: [snapshot], serverEpoch: "run", revision: 1 });
 };
+const groups = () =>
+  getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref));
+const toBox = ({ left, right, top, bottom }: DOMRect) => ({ left, right, top, bottom });
 const webPage = () => document.querySelector<HTMLElement>("[data-preview-viewport]")!;
 const onTop = (x: number, y: number) => document.elementFromPoint(x, y);
 const middleOf = (rect: { left: number; right: number; top: number; bottom: number }) =>
@@ -268,4 +275,104 @@ it("lets go of a page that arrives after its tile has closed", async () => {
     ),
   ).toEqual(["files"]);
   expect(document.querySelectorAll("webview")).toHaveLength(0);
+});
+
+it("gives way to a floated tile only while that is over it, without flickering", async () => {
+  const store = useRightPanelStore.getState;
+  await using _app = await openDropdown(1400, () => {
+    showPage();
+    for (const root of ["/notes", "/float"]) {
+      const [first] = groups();
+      store().applyTileAction(ref, {
+        type: "new-group",
+        targetGroupId: first!.id,
+        axis: "horizontal",
+        side: "after",
+        groupId: root,
+        splitId: `split:${root}`,
+      });
+      store().openFilesAt(ref, root);
+    }
+  });
+  await shownPage();
+  const float = groups().find((group) => group.id === "/float")!;
+  const place = (x: number) =>
+    act(() =>
+      store().applyTileAction(ref, {
+        type: "float-group",
+        groupId: float.id,
+        rect: { x, y: 0.1, width: 0.3, height: 0.7 },
+      }),
+    );
+  // The page is in the right half. Over the other tile it is left alone.
+  await place(0.05);
+  const rect = await shownPage();
+  const shown = () => webPage().getBoundingClientRect().left > -1000;
+
+  const changes: boolean[] = [];
+  const watch = new MutationObserver(() => {
+    if (changes.at(-1) !== shown()) changes.push(shown());
+  });
+  watch.observe(webPage(), { attributes: true, attributeFilter: ["style"] });
+  using _watch = { [Symbol.dispose]: () => watch.disconnect() };
+  const frame = document.querySelector<HTMLElement>(`[data-tile-group="${CSS.escape(float.id)}"]`)!;
+  const handle = frame.querySelector<HTMLElement>("[data-tile-move-handle]")!;
+  const from = handle.getBoundingClientRect();
+  const drag = (type: string, x: number, buttons = 1) =>
+    act(() =>
+      handle.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 1,
+          isPrimary: true,
+          button: type === "pointermove" ? -1 : 0,
+          buttons,
+          clientX: x,
+          clientY: from.y + from.height / 2,
+        }),
+      ),
+    );
+  using _capture = vi.spyOn(Element.prototype, "setPointerCapture").mockReturnValue(undefined);
+  await drag("pointerdown", from.x + 4);
+  for (let step = 1; step <= 12; step++) await drag("pointermove", from.x + 4 + step * 60);
+  await drag("pointerup", from.x + 4 + 12 * 60, 0);
+  const tile = () =>
+    document.querySelector(
+      `[data-tile-content][data-tile-hover-id="${CSS.escape(float.id)}"]:not([hidden])`,
+    )!;
+  await vi.waitFor(() => {
+    const over = tile().getBoundingClientRect();
+    expect(over.right).toBeGreaterThan(rect.left + 50);
+    const shared = { ...toBox(over), left: Math.max(over.left, rect.left) };
+    expect(tile().contains(onTop(...middleOf(shared)))).toBe(true);
+  });
+  expect(shown()).toBe(false);
+  expect(changes).toEqual([false]);
+
+  // Away again, and then docked, the page is back.
+  await place(0.05);
+  await shownPage();
+  await place(0.7);
+  await vi.waitFor(() => expect(shown()).toBe(false));
+  await act(() => store().applyTileAction(ref, { type: "restore-group", groupId: float.id }));
+  await shownPage();
+});
+
+it("shows the sign of the leader key above the page", async () => {
+  for (const width of [1280, 420]) {
+    await using _app = await openDropdown(width, showPage);
+    const rect = await shownPage();
+    await act(() => {
+      useRightPanelStore.getState().activateSurface(ref, "browser:tab_1");
+      document.querySelector<HTMLElement>('[data-tile-content="browser:tab_1"]')!.focus();
+    });
+    await vi.waitFor(async () => {
+      await userEvent.keyboard("{Control>}a{/Control}");
+      expect(document.querySelector("[data-leader-key-sign] span")).not.toBeNull();
+    });
+    const sign = document.querySelector("[data-leader-key-sign] span")!.getBoundingClientRect();
+    expect(sign.bottom, `at ${width} px`).toBeLessThanOrEqual(rect.top);
+    await userEvent.keyboard("{Escape}");
+  }
 });
