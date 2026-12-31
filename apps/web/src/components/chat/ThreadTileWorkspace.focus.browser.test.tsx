@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { installMiddleClickPasteGuard } from "../../lib/middleClickPaste";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
   selectThreadRightPanelState,
@@ -146,6 +147,8 @@ async function renderWorkspace(
       </div>,
     ),
   );
+  // The app guards its whole window, and a middle click here closes tabs.
+  stack.defer(installMiddleClickPasteGuard(window));
   const focus = createWorkspaceFocusController(document);
   stack.defer(focus.dispose);
   const resources = stack.move();
@@ -430,3 +433,22 @@ it("goes to the message box when the closed tile was itself in use", async () =>
   await press("Close tile")(tiles);
   expect(await tiles.typed()).toEqual({ "Chat composer": "ls" });
 });
+
+it.each(["terminal", "chat"] as const)(
+  "pastes nothing into the %s when a middle click closes a tab",
+  async (inUse) => {
+    const tiles = await chatWithTiles(inUse);
+    await using _workspace = tiles.workspace;
+    const source = document.body.appendChild(document.createElement("textarea"));
+    using _source = { [Symbol.dispose]: () => source.remove() };
+    source.value = "selected before";
+    await userEvent.click(source);
+    await userEvent.keyboard("{Control>}a{/Control}");
+    const field = page.getByRole("textbox", { name: inUse === "chat" ? "Chat composer" : inUse });
+    await field.click();
+    await tiles.filesBar.getByRole("tab").click({ button: "middle" });
+    await expect.element(tiles.filesBar).not.toBeInTheDocument();
+    await userEvent.keyboard("ls");
+    await expect.element(field).toHaveValue("ls");
+  },
+);
