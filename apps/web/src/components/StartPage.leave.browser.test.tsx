@@ -35,6 +35,7 @@ import {
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { runningClock } from "../../test/runningClock";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -119,10 +120,7 @@ type App = Awaited<ReturnType<typeof openApp>>;
 async function clickThread({ screen, router }: App, name: string) {
   const row = screen.getByRole("navigation", { name: "Threads" }).getByText(`Thread ${name}`);
   {
-    // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
-    // The clock runs on, or a row that moves during the click would count as moved just now.
-    let now = 1e12;
-    using _clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 1_000));
+    using _clock = runningClock();
     await userEvent.click(row.first());
   }
   await arriveAt(router, `/${ENVIRONMENT_ID}/${name}`);

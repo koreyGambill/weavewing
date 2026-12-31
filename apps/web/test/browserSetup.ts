@@ -33,6 +33,8 @@ Object.defineProperty(reactInternals, "recentlyCreatedOwnerStacks", {
 // with what an earlier one left, such as a remembered arc that its own data does not have.
 localStorage.clear();
 sessionStorage.clear();
+// The saved lists of threads and folders are in here. A later open waits until this is done.
+for (const { name } of await indexedDB.databases()) if (name) indexedDB.deleteDatabase(name);
 
 // Playwright's mouse outlives each test and each file, so whatever the next test mounts
 // under its last position starts hovered. Registered here rather than in render() so tests

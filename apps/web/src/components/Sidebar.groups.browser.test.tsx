@@ -39,6 +39,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { runningClock } from "../../test/runningClock";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -358,11 +359,8 @@ it("moves a thread between folders and onto Pinned", async () => {
   using _release = {
     [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
   };
-  // The shift guard ignores presses on rows that moved in the last 500ms; each drag starts far
-  // enough ahead to put that window behind it.
-  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+  using _clock = runningClock();
   const dragTo = async (targetY: () => number) => {
-    vi.mocked(performance.now).mockReturnValue(performance.now() + 1e9);
     const from = row().getBoundingClientRect();
     const x = from.x + 40;
     await act(() => {

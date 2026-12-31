@@ -21,6 +21,7 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { runningClock } from "../../test/runningClock";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -77,8 +78,7 @@ async function pointAtRow(stack: AsyncDisposableStack) {
   await expect
     .element(page.getByRole("button", { name: new RegExp(`^${thread.title}`) }).first())
     .toBeVisible();
-  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
-  const clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1e9);
+  const clock = runningClock();
   stack.defer(() => clock.mockRestore());
   await userEvent.hover(rowOf(thread)!);
   await vi.waitFor(() => expect(pills()).toEqual({ open: 1, rowsWithout: 0 }));

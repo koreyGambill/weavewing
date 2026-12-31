@@ -40,6 +40,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { useGoalReviewStore } from "./initiative/goalReviews";
 import { act, render } from "../../test/render";
+import { runningClock } from "../../test/runningClock";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -530,8 +531,7 @@ it("keeps a row's mark in reach under the pointer, away from snooze and settle",
   await expect
     .element(page.getByText("Blocked: Waits for the app store", { exact: true }))
     .toBeVisible();
-  // The shift guard ignores presses on rows that moved in the last 500ms, as this one did on load.
-  using _clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1e9);
+  using _clock = runningClock();
   await userEvent.click(mark);
   await expect.poll(() => router.state.location.pathname).toContain(loose.id);
   expect(dispatchedCommands().filter(({ type }) => type === "thread.settle")).toEqual([]);
