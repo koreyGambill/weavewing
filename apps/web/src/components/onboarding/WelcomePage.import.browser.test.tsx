@@ -847,7 +847,7 @@ it("keeps saved picks when Start comes before the project list loads", async () 
   expect(localStorage.getItem(welcomeImportSelectionKey(primaryId))).toBe(saved);
 });
 
-it("offers Update for a signed-in agent whose version is broken, and keeps Start off", async () => {
+it("says why a signed-in agent needs a setup whose version is broken, and keeps Start off", async () => {
   using _now = setup();
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
     {
@@ -862,10 +862,10 @@ it("offers Update for a signed-in agent whose version is broken, and keeps Start
   ]);
   await using _screen = await mountWelcome();
   await vi.waitFor(() => expect(pageText()).toContain("Update Claude Code to 2.0 or later."));
-  const update = [...document.querySelectorAll("a")].find(
-    (element) => element.textContent?.trim() === "Update",
+  const setUp = [...document.querySelectorAll("a")].find(
+    (element) => element.textContent?.trim() === "Set up",
   );
-  expect(update?.getAttribute("href")).toContain("/settings/providers");
+  expect(setUp?.getAttribute("href")).toContain("/settings/providers");
   expect(button("Import 2 projects and start").disabled).toBe(true);
 });
 
@@ -885,8 +885,12 @@ it("checks an agent again once its install command finishes in the setup termina
     { ...readyClaude, installed: false, status: "error", auth: { status: "unknown" } },
   ]);
   await using _screen = await mountWelcome();
-  await vi.waitFor(() => button("Install"));
-  await click("Install");
+  const setUp = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>('[aria-label^="Set up: "]');
+    if (element === null) throw new Error("No agent to set up yet");
+    return element;
+  });
+  await act(async () => setUp.click());
   await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
   const { terminalId } = state.openTerminal.mock.calls[0]![0].input;
   const runningTerminalIds = state.runningTerminalIds as Atom.Writable<ReadonlyArray<string>>;
@@ -914,36 +918,24 @@ it("keeps an import opt-out on the page when storage cannot save it", async () =
   expect(state.createProject).not.toHaveBeenCalled();
 });
 
-it("opens the list of agents to add once the checks find none, even after a wrong first status", async () => {
+it("lists every agent A to Z with the same button, except one that is ready", async () => {
   using _now = setup();
-  const pi = {
+  const agent = (driver: string, overrides: object): ServerProvider => ({
     ...readyClaude,
-    instanceId: ProviderInstanceId.make("pi"),
-    driver: ProviderDriverKind.make("pi"),
-  };
-  // Pi's first status says installed before its check runs.
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    ...overrides,
+  });
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
-    { ...pi, status: "warning", auth: { status: "unknown" } },
+    agent("pi", { enabled: false, status: "disabled" }),
+    agent("grok", { status: "error", auth: { status: "unauthenticated" } }),
+    agent("claudeAgent", {}),
+    agent("cursor", { installed: false, status: "error", auth: { status: "unknown" } }),
   ]);
   await using _screen = await mountWelcome();
-  await act(async () =>
-    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
-      { ...pi, installed: false, status: "error", auth: { status: "unknown" } },
-    ]),
-  );
-  const fold = () =>
-    [...document.querySelectorAll("button")].find((element) =>
-      element.textContent?.startsWith("Set up an agent"),
-    );
-  await vi.waitFor(() => expect(fold()?.getAttribute("aria-expanded")).toBe("true"));
-
-  // Turning an agent on starts a new check; the open list stays where the user is working.
-  await act(async () =>
-    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
-      { ...pi, installed: false, status: "warning", auth: { status: "unknown" } },
-    ]),
-  );
-  expect(fold()?.getAttribute("aria-expanded")).toBe("true");
+  await vi.waitFor(() => expect(pageText()).toContain("Choose an agent"));
+  expect(pageText()).toMatch(/Claude.*Ready.*Cursor.*Set up.*Grok.*Set up.*Pi.*Set up/s);
+  expect(document.querySelectorAll('[aria-label^="Set up: "]')).toHaveLength(3);
 });
 
 it("starts without importing when this connection cannot import projects", async () => {

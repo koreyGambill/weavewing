@@ -29,7 +29,6 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   ChevronDownIcon,
-  PlusIcon,
   SmartphoneIcon,
   TerminalIcon,
 } from "lucide-react";
