@@ -771,6 +771,35 @@ it("compiles a changed phone file with only the cases that name it", () => {
       expect(text.split("\n")[0]).toContain(file);
 });
 
+it("leaves out the server tests a landing's suite has passed, and says which run that was", () => {
+  const server = "apps/server/src/thing.test.ts";
+  using project = launcherFixture();
+  project.write(server, "");
+  project.write("packages/example/other.test.ts", "");
+  const run = (suite: string) => {
+    const before = project.calls().length;
+    const result = project.run("", {
+      CHECK_CHANGED_CACHE: "off",
+      CHECK_CHANGED_SERVER_SUITE: suite,
+    });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(project.calls().length).toBeGreaterThan(before);
+    return result.stdout;
+  };
+  const tested = () =>
+    project
+      .calls()
+      .filter(({ args }) => args[0] === "test")
+      .map(({ args }) => args.filter((arg) => arg.endsWith(".test.ts")));
+  expect(run("run-1, finished today")).toMatch(
+    /Left out \d+ server test files: the whole server suite passed on exactly this tree in run-1, finished today\./,
+  );
+  expect(tested().flat()).toContain("packages/example/other.test.ts");
+  expect(tested().flat()).not.toContain(server);
+  expect(run("")).not.toContain("Left out");
+  expect(tested().flat()).toContain(server);
+});
+
 it("takes a browser test over that passed with the same change, unless it is red on main", () => {
   using project = launcherFixture();
   for (const args of [

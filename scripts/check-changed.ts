@@ -598,7 +598,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   for (const test of unscannedTests(files, affected)) tests.add(test);
   // A moved file can be one that .sparkwing/lib/server-run.ts names.
   if (present.length < files.length) tests.add(".sparkwing/lib/server-run.test.ts");
-  const { vitestTests: chosenTests, nodeTests } = splitTests(tests);
+  const { vitestTests: allChosenTests, nodeTests } = splitTests(tests);
+  // Only the landing gate sets this, once a receipt shows that every server test passed on this tree.
+  const serverSuite = Option.getOrElse(
+    yield* Config.option(Config.String("CHECK_CHANGED_SERVER_SUITE")),
+    () => "",
+  );
+  const chosenTests = allChosenTests.filter(
+    (test) => serverSuite === "" || !test.startsWith("apps/server/"),
+  );
+  if (chosenTests.length < allChosenTests.length)
+    yield* Console.log(
+      `Left out ${allChosenTests.length - chosenTests.length} server test files: the whole server suite passed on exactly this tree in ${serverSuite}.`,
+    );
   const store = Option.getOrUndefined(yield* Config.option(Config.String(GREEN_TESTS_DIR)));
   const environment = Option.getOrUndefined(yield* Config.option(Config.String(GREEN_TESTS_ENV)));
   const time = yield* Clock.currentTimeMillis;
