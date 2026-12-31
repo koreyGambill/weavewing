@@ -359,6 +359,37 @@ it("gives way to a floated tile only while that is over it, without flickering",
   await shownPage();
 });
 
+it("keeps the button for minimized tiles in the bar, clear of the page", async () => {
+  await using _app = await openDropdown(1280, () => {
+    showPage();
+    useRightPanelStore.getState().applyTileAction(ref, {
+      type: "new-group",
+      targetGroupId: groups()[0]!.id,
+      axis: "horizontal",
+      side: "after",
+      groupId: "notes",
+      splitId: "split",
+    });
+    useRightPanelStore.getState().openFilesAt(ref, "/notes");
+  });
+  await act(() =>
+    useRightPanelStore
+      .getState()
+      .applyTileAction(ref, { type: "minimize-group", groupId: "notes" }),
+  );
+  await shownPage();
+  const button = page.getByRole("button", { name: "Minimized tiles (1)" });
+  await expect.element(button).toBeVisible();
+  const box = button.element().getBoundingClientRect();
+  expect(button.element().contains(onTop(...middleOf(box)))).toBe(true);
+  expect(box.bottom).toBeLessThanOrEqual(webPage().getBoundingClientRect().top);
+  await button.click();
+  await page.getByRole("menuitem", { name: /^Restore tile: / }).click();
+  await vi.waitFor(() => expect(groups().some((group) => group.minimized)).toBe(false));
+  // It takes no room while nothing is minimized.
+  await expect.element(button).not.toBeInTheDocument();
+});
+
 it("shows the sign of the leader key above the page", async () => {
   for (const width of [1280, 420]) {
     await using _app = await openDropdown(width, showPage);

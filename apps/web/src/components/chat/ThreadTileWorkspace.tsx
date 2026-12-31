@@ -28,6 +28,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Columns2,
   ArrowRightFromLine,
@@ -197,7 +198,7 @@ import {
 } from "../../savedTileLayouts";
 import { SaveTileLayoutDialog } from "./TileLayoutDialog";
 import { WorkspaceMenu } from "./WorkspaceMenu";
-import { MinimizedTileStack } from "./MinimizedTileStack";
+import { MinimizedTilesBarButton, MinimizedTileStack } from "./MinimizedTileStack";
 import { WorkspaceStripControls } from "../WorkspaceTitlebar";
 import { fitOverflowCount } from "../../workspaceControlFit";
 import { moveViewToSidePanel, placeDroppedView } from "./viewTileActions";
@@ -496,6 +497,8 @@ export function ThreadTileWorkspace(props: {
   renderTerminalTabActions?: (terminalId: string) => ReactNode;
   /** Runs instead of the maximize command when there is only one tile to maximize. */
   onMaximizeOnlyTile?: () => void;
+  /** Where the button for minimized tiles goes; without it, a corner above the tiles. */
+  minimizedTilesBar?: HTMLElement | null;
   /** Mounted over another workspace: takes tile keys and menu actions only while it holds focus. */
   overlay?: boolean;
 }) {
@@ -2257,6 +2260,11 @@ export function ThreadTileWorkspace(props: {
     handle.addEventListener("pointercancel", stop, { once: true });
     handle.addEventListener("lostpointercapture", stop, { once: true });
   };
+  const minimizedTiles = {
+    groups: minimizedGroups.map((group) => ({ id: group.id, title: title(group.activeTabId) })),
+    onRestore: restoreMinimized,
+    buttonRef: minimizedStackRef,
+  };
   const dropRect = dropTarget
     ? visibleGroups.find((group) => group.id === dropTarget.groupId)?.rect
     : undefined;
@@ -3696,16 +3704,11 @@ export function ThreadTileWorkspace(props: {
               <div className="size-full rounded-(--tile-corner-radius) border border-ring/70 bg-ring/14" />
             </div>
           )}
-          {minimizedGroups.length > 0 && (
-            <MinimizedTileStack
-              groups={minimizedGroups.map((group) => ({
-                id: group.id,
-                title: title(group.activeTabId),
-              }))}
-              onRestore={restoreMinimized}
-              buttonRef={minimizedStackRef}
-            />
-          )}
+          {minimizedGroups.length === 0 ? null : props.minimizedTilesBar === undefined ? (
+            <MinimizedTileStack {...minimizedTiles} />
+          ) : props.minimizedTilesBar ? (
+            createPortal(<MinimizedTilesBarButton {...minimizedTiles} />, props.minimizedTilesBar)
+          ) : null}
         </div>
       </div>
       {sharedTitlebar ? (

@@ -1070,6 +1070,7 @@ function DropdownTerminalPanel() {
   const sideAreaOpen = useToolSidebarStore((state) => state.open);
   const sideAreaBeside = useMediaQuery(SIDE_AREA_WIDE_MEDIA_QUERY);
   const sideSheetOpen = sideAreaOpen && !sideAreaBeside;
+  const [minimizedTilesBar, setMinimizedTilesBar] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Opening the drop-down asks the side area, a separate store, to make room for it.
   useEffect(() => makeRoomBesideSideArea(), []);
   const [pinned, setPinned] = useLocalStorage(PIN_STORAGE_KEY, false, Schema.Boolean);
@@ -1429,6 +1430,7 @@ function DropdownTerminalPanel() {
           />
         )}
         <div className="ml-auto flex shrink-0 items-center">
+          <div ref={setMinimizedTilesBar} className="contents" />
           {workspace && target && root !== null ? (
             <DropdownAreasButton
               key={workspace.id}
@@ -1490,6 +1492,7 @@ function DropdownTerminalPanel() {
             themes={themes}
             sessionTheme={sessionTheme}
             covered={sideSheetOpen}
+            minimizedTilesBar={minimizedTilesBar}
           />
         </ChosenViewEnvironment>
       ) : activeTab === null ? (
@@ -1612,6 +1615,7 @@ function DropdownTerminalWorkspace({
   themes,
   sessionTheme,
   covered,
+  minimizedTilesBar,
 }: {
   sessionId: string;
   tabId: string;
@@ -1622,6 +1626,7 @@ function DropdownTerminalWorkspace({
   sessionTheme: ThemeDefinition | undefined;
   /** The side panel's sheet hides the drop-down, but a page is drawn over the window. */
   covered: boolean;
+  minimizedTilesBar: HTMLElement | null;
 }) {
   const { resolvedTheme } = useTheme();
   const [themeRules] = useTerminalThemeRules();
@@ -1819,6 +1824,7 @@ function DropdownTerminalWorkspace({
         renderChooserQuestion={question}
         onCloseLastTile={removeWorkspace}
         overlay
+        minimizedTilesBar={minimizedTilesBar}
         onMaximizeOnlyTile={() => useDropdownTerminalStore.getState().toggleExpanded()}
         renderTerminalTabActions={(terminalId) => {
           const matchKey = terminalThemeMatchKey(ref.environmentId, ref.threadId, terminalId);
