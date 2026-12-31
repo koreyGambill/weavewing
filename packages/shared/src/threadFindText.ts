@@ -256,15 +256,43 @@ export function searchableMessageSegments(
 }
 
 /**
- * What can show words a message does not hold as written, or join two of its words into one:
- * entities and encoded addresses, tags, links and images inside a word, alerts and footnotes with
- * their headings, directives, references with a scheme of their own, old context markers, and a
- * file in code right after a word, which shows without its folder.
+ * What can show words a message does not hold as written, or join two of its words into one in a way
+ * that INSIDE_WORD does not cover: links and images inside a word, encoded addresses, footnotes and
+ * alerts with their headings, directives, references with a scheme of their own, comments, and old
+ * context markers.
  */
 const SHOWS_OTHER_WORDS =
-  /&[#\p{L}]|%[\da-f]{2}|<[\p{L}/!?]|[\p{L}\p{N}]!?\[|[\])>][\p{L}\p{N}]|\[[!^]|:[a-z][\w-]*[[{]|\]\((?!https?:)[a-z][\w+.-]*:|\]:|\uFFFC|[\p{L}\p{N}]`[^`\n]*[/\\]/iu;
-/** Marks that Markdown takes out of the middle of a word. */
-const MARKS = /[*_~`\\]/g;
+  /%[\da-f]{2}|<[!?]|<(?:terminal_context|element_context|preview_annotation|review_comment)|[\p{L}\p{N}]!?\[|[\])][\p{L}\p{N}]|\[[!^]|:[a-z][\w-]*[[{]|\]\((?!https?:)[a-z][\w+.-]*:|\]:|\uFFFC/iu;
+/** Letters by their name or number; those that stand for a mark between words change none. */
+const LETTER_ENTITY = /&(?!(?:amp|lt|gt|quot|apos|nbsp);)(?:#\w+|\w+);/iu;
+/** An HTML parser also reads an entity without its semicolon. */
+const LOOSE_ENTITY = /&(?!(?:amp|lt|gt|quot|apos|nbsp);)[#\p{L}]/iu;
+/** More marks in a row than INSIDE_WORD looks through. */
+const LONG_RUN = /(?:[*_~`\\<>()[\]][^\p{L}\p{N}\s*_~`\\<>()[\]]*){40}/u;
+const TAG = /<\/?\p{L}[^<>]*>/u;
+/** An attribute whose value holds the end of a tag. */
+const BRACKET_IN_QUOTES = /(?:"[^"<>]*[<>][^"]*"|'[^'<>]*[<>][^']*')/u.source;
+/**
+ * Taken out of the middle of a word: marks, brackets, tags, and the folder of a file in code. The
+ * bound keeps a long run of marks from being read again from each of them, and no text fits two of
+ * the choices, which would double the ways to read it with each repetition.
+ */
+const INSIDE_WORD = `(?:${[
+  /[*_~`\\<>()[\]]/u.source,
+  /<\/?\p{L}[^<>]*>/u.source,
+  `${/<\/?\p{L}[^<>]*/u.source}(?:${BRACKET_IN_QUOTES}[^<>]*)+>`,
+  /`[^`\n]*[/\\]/u.source,
+].join("|")}){0,40}`;
+
+/**
+ * Links to two files of one name show the folder of each, and what follows a link without a space
+ * runs into it: "docs" and "word" of `docs/a.ts`word. Every way to cut the word in two like that.
+ */
+const afterFolder = (word: string) =>
+  [...word].slice(1).map((_, index, letters) => ({
+    name: [...word].slice(0, index + 1).join(""),
+    rest: new RegExp(`[\`)]${INSIDE_WORD}${letters.slice(index).join(INSIDE_WORD)}`, "u"),
+  }));
 
 /**
  * Tells for a user or assistant message, from its text alone, that nothing it shows can hold
@@ -281,22 +309,36 @@ export function threadFindRuleOut(
   // follow them without a space.
   const words = foldThreadSearchCase(query)
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word !== "" && !/^[lc](\d|$)/.test(word));
+    .filter((word) => word !== "" && !/^[lc](\d|$)/.test(word))
+    .map((word) => ({
+      word,
+      interrupted: new RegExp([...word].join(INSIDE_WORD), "u"),
+      afterFolder: afterFolder(word),
+    }));
   if (words.length === 0) return () => false;
   const skillNames = foldThreadSearchCase(
     skills.map((skill) => ` ${formatProviderSkillDisplayName(skill)}`).join(""),
   );
-  const folder = foldThreadSearchCase(` ${cwd ?? ""}`);
+  const folder = foldThreadSearchCase(cwd ?? "");
   return (text) => {
     // An empty reply shows a text of its own.
     if (text.trim() === "") return false;
-    const shown =
-      foldThreadSearchCase(text) +
-      (/\p{Sc}/u.test(text) ? skillNames : "") +
-      (/[/\\]/.test(text) ? folder : "");
-    const missing = words.filter((word) => !shown.includes(word));
-    if (missing.length === 0) return false;
-    const unmarked = shown.replace(MARKS, "");
-    return missing.some((word) => !unmarked.includes(word)) && !SHOWS_OTHER_WORDS.test(text);
+    const folded = foldThreadSearchCase(text);
+    const missing = words.filter(({ word }) => !folded.includes(word));
+    if (missing.length === 0 || LONG_RUN.test(text) || SHOWS_OTHER_WORDS.test(text)) return false;
+    if (LETTER_ENTITY.test(text) || (LOOSE_ENTITY.test(text) && TAG.test(text))) return false;
+    return missing.some(
+      ({ word, interrupted, afterFolder }) =>
+        !(skillNames.includes(word) && /\p{Sc}/u.test(text)) &&
+        !(folder.includes(word) && /[/\\]/.test(text)) &&
+        !interrupted.test(folded) &&
+        !afterFolder.some(
+          ({ name, rest }) =>
+            (folder.includes(name) ||
+              folded.includes(`${name}/`) ||
+              folded.includes(`${name}\\`)) &&
+            rest.test(folded),
+        ),
+    );
   };
 }

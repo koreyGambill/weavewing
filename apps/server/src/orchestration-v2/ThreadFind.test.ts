@@ -826,7 +826,7 @@ describe("V2 thread find", () => {
       yield* putItems([
         item("pier", 1, "rule out: the **pier** was walked", "user_message"),
         item("boat", 2, "rule out: a boat came in"),
-        item("unsure", 3, "rule out: fish &amp; chips"),
+        item("unsure", 3, "rule out: caf&eacute;"),
       ]);
       const parses = () =>
         vi

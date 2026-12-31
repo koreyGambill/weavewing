@@ -236,6 +236,10 @@ const PIECES = [
   `fix ${citation} thanks`,
   "A note[^1] here.\n\n[^1]: The foot of it.",
   "<details><summary>Outer</summary><p>in<b>ner</b></p></details>",
+  "in<b>n`src/deep/er.ts`</b>most x<y foo**bar** z> a<i title=\"b>c\" lang='d>e'>d</i>e",
+  "word**`src/main.ts`** f<u>o</u>o_bar_ `ge-name <registry>/w` and [`Runner`](../../a/b.ts)",
+  "<p>caf&eacute au lait &amp;eacute; R&D</p> a &lt;b&gt; c",
+  "[`Runner`](../../a/b.ts)[guide](docs/guide.md)`x/y.ts`[z](https://example.com)<https://example.com/q>end",
   "wo<!-- nothing -->rd and Map<string, number>",
   "![picture of a boat](https://example.com/boat.png)si![x](y.png)de",
   "\u{1F389} party \u{1F468}\u200D\u{1F469}\u200D\u{1F467} family :tada:",
@@ -297,8 +301,20 @@ it("rules out plain messages without the words, and keeps those in doubt", () =>
   expect(without("The **pier** was walked, see `notes`.\n\n- An order came.")).toBe(true);
   expect(without("An order, too late.")).toBe(false);
   expect(without("An or**der**, too l_a_te.")).toBe(false);
-  expect(without("Fish &amp; chips")).toBe(false);
+  expect(without("Fish &amp; chips, `<name>` and [`Runner`](../src/run.ts)")).toBe(true);
+  expect(without("Caf&eacute;")).toBe(false);
+  expect(without("L<b>a</b>te, an o`docs/rder`")).toBe(false);
   expect(without("")).toBe(false);
   // Nothing but marks to go by: any message can show them.
   expect(threadFindRuleOut("->", cwd, skills)("The pier")).toBe(false);
 });
+
+// A pattern that can read the same marks in two ways would not come to an end here.
+it.each(["`", "`*", "<w>", "w<w>", '<w a="', "`/", ")w", "w`*", "`w "])(
+  "gets through a very long text of nothing but %s",
+  (marks) => {
+    const isRuledOut = threadFindRuleOut("warehouse", "/w/wa", []);
+    expect(isRuledOut(`w/ wa/ wareho/ ${marks.repeat(60_000)} warehouse`)).toBe(false);
+    expect(isRuledOut(`w/ wa/ wareho/ ${marks.repeat(60_000)}`)).toBeTypeOf("boolean");
+  },
+);
