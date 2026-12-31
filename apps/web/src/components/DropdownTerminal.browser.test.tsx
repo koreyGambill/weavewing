@@ -1923,11 +1923,15 @@ it("keeps the keyboard when a menu or a dialog closes", async () => {
   await using _terminal = await renderOpenTerminal();
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
 
+  // The tile in use goes on, not the button in the bar, where letters do nothing.
+  const inTile = () => vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
   await sessionPicker().click();
   await userEvent.keyboard("{Escape}");
+  await inTile();
   await expectTypingStaysInDropdown(chat.message, "the session list");
   await dropdownTerminal().getByRole("button", { name: "Areas", exact: true }).click();
   await userEvent.keyboard("{Escape}");
+  await inTile();
   await expectTypingStaysInDropdown(chat.message, "the Areas menu");
 
   // Its tile goes with the question, so nothing that had the keyboard is left.
@@ -1939,8 +1943,35 @@ it("keeps the keyboard when a menu or a dialog closes", async () => {
   const setupDevices = page.getByRole("dialog", { name: "Set up devices" });
   await setupDevices.getByRole("button", { name: "Cancel" }).click();
   await vi.waitFor(() => expect(tabsIn(ref)).toEqual(["terminal:term-1"]));
+  await inTile();
   await expectTypingStaysInDropdown(chat.message, "Set up devices");
-  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+
+  await chooseArea("v");
+  await setupDevices.getByRole("button", { name: "Cancel" }).click();
+  await inTile();
+
+  // Under load a closing dialog hands the keyboard to its button only after the tile has it.
+  const areasButton = dropdownTerminal()
+    .getByRole("button", { name: "Areas", exact: true })
+    .element() as HTMLElement;
+  areasButton.focus();
+  await inTile();
+  await expectTypingStaysInDropdown(chat.message, "a late return to the button");
+  // What the user went to meanwhile wins.
+  await chooseArea("e");
+  const search = dropdownTerminal().getByPlaceholder("Search projects or type a path...");
+  await search.click();
+  areasButton.focus();
+  await expect.element(search).toHaveFocus();
+
+  // The bar stays within reach for whoever goes there.
+  const expand = dropdownTerminal().getByRole("button", { name: "Fill the window" });
+  await expand.click();
+  await userEvent.keyboard("{Tab}");
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: "Pin drop-down terminal" }))
+    .toHaveFocus();
+  await dropdownTerminal().getByRole("button", { name: "Restore drop-down height" }).click();
 });
 
 it("lets the keyboard go to the chat when the user clicks there, and keeps it from returning by itself", async () => {

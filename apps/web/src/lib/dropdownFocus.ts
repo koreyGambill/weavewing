@@ -9,6 +9,8 @@ const OWN_SELECTOR = `${PANEL_SELECTOR}, [data-preview-over-dropdown]`;
 const LAYER_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-base-ui-portal], [data-context-menu], [data-slot$="backdrop"]';
 
+const BAR_SELECTOR = ".dropdown-terminal-titlebar";
+
 interface OpenDropdown {
   readonly panel: HTMLElement;
   readonly focusTile: () => void;
@@ -41,6 +43,8 @@ export function releaseDropdownFocus() {
 
 const isUsable = (element: HTMLElement) =>
   element.isConnected &&
+  // A button in the bar only opened what is gone now, and typing into it does nothing.
+  element.closest(BAR_SELECTOR) === null &&
   // A page can go away with its tile, and the keyboard with it.
   !isPage(element) &&
   !element.matches(":disabled") &&
@@ -67,6 +71,13 @@ export function restoreDropdownFocus() {
   });
 }
 
+/** Gives the keyboard to the tile in use after a menu of the bar, or to the panel without one. */
+export function returnToDropdownTile() {
+  if (!dropdown) return;
+  dropdown.panel.focus({ preventScroll: true });
+  dropdown.focusTile();
+}
+
 const pathElements = (event: Event) =>
   event.composedPath().filter((entry): entry is Element => entry instanceof Element);
 
@@ -76,11 +87,20 @@ export function startDropdownFocus(panel: HTMLElement, focusTile: () => void): (
   dropdown = opened;
   held = false;
   let tabbing = false;
+  let pressedBar = false;
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    const from = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+    const isAsked = tabbing || pressedBar || from?.closest(BAR_SELECTOR);
+    pressedBar = false;
     if (isInDropdown(target)) {
       held = true;
+      // A closing layer goes back to the button that once opened one, even after the tile has it.
+      if (!isAsked && target.matches("button") && target.closest(BAR_SELECTOR)) {
+        focusDropdown();
+        return;
+      }
       const [inner] = event.composedPath();
       opened.last = inner instanceof HTMLElement ? inner : null;
       return;
@@ -95,6 +115,7 @@ export function startDropdownFocus(panel: HTMLElement, focusTile: () => void): (
   };
   const onPointerDown = (event: PointerEvent) => {
     const path = pathElements(event);
+    pressedBar = path.some((element) => element.matches(BAR_SELECTOR));
     if (path.some((element) => element.matches(OWN_SELECTOR))) held = true;
     else if (!path.some((element) => element.matches(LAYER_SELECTOR))) held = false;
   };
