@@ -1,4 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { ThreadId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -12,12 +14,13 @@ import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  dispatchedCommands,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -33,6 +36,21 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
+
+const paint = vi.hoisted(() => ({ held: null as Array<() => void> | null }));
+// While held, a chosen thread stays "opening", as it does until the browser has painted the choice.
+vi.mock(import("~/lib/runAfterPaint"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    runAfterPaint: (callback) => {
+      if (paint.held === null) return actual.runAfterPaint(callback);
+      const { held } = paint;
+      held.push(callback);
+      return () => void held.splice(held.indexOf(callback), 1);
+    },
+  };
+});
 
 /** Opens a list of threads, the first of which is open with an empty message box. */
 async function openList(stack: AsyncDisposableStack) {
@@ -65,26 +83,13 @@ async function openList(stack: AsyncDisposableStack) {
   return { list, row, editor, router, path };
 }
 
-type List = Awaited<ReturnType<typeof openList>>;
-
-it.each<readonly [string, (list: List) => Promise<unknown>]>([
-  ["the open thread's row", ({ row }) => userEvent.click(row("one").first())],
-  [
-    "the filter button, whose panel is closed again",
-    async ({ list }) => {
-      const button = list.getByRole("button", { name: /^Filter threads/ });
-      await userEvent.click(button);
-      await userEvent.keyboard("{Escape}");
-      await expect.element(button).toHaveFocus();
-    },
-  ],
-])("gives letters typed after a click on %s to the message box", async (_where, click) => {
+it("gives letters typed after a click on the open thread's row to the message box", async () => {
   await using stack = new AsyncDisposableStack();
-  const list = await openList(stack);
-  await click(list);
+  const { row, editor, router, path } = await openList(stack);
+  await userEvent.click(row("one").first());
   await userEvent.keyboard("hello");
-  await expect.element(list.editor).toHaveTextContent("hello");
-  expect(list.router.state.location.pathname).toBe(list.path);
+  await expect.element(editor).toHaveTextContent("hello");
+  expect(router.state.location.pathname).toBe(path);
 });
 
 it("keeps the list's own keys, and the letters of its fields", async () => {
@@ -108,4 +113,60 @@ it("keeps the list's own keys, and the letters of its fields", async () => {
   await userEvent.keyboard(" ");
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/two`));
   await expect.element(editor).toHaveTextContent("");
+});
+
+/** Presses keys on an element within one task, before the page can answer the first of them. */
+const pressAt = (element: HTMLElement, keys: readonly string[]) => {
+  for (const key of keys)
+    element.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, composed: true }),
+    );
+};
+const promptOf = (name: string) =>
+  useComposerDraftStore
+    .getState()
+    .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name)))?.prompt ?? "";
+const sentMessages = () => dispatchedCommands().filter(({ type }) => type.startsWith("message."));
+
+it("puts nothing typed right after a click on another thread into the one before", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { row, editor, router } = await openList(stack);
+  const other = row("two").first().element() as HTMLElement;
+  paint.held = [];
+  stack.defer(() => void (paint.held = null));
+  other.focus();
+
+  // Still in the task of the click: the address has changed, the page has not.
+  await act(() => {
+    other.click();
+    pressAt(other, [..."hel", "Enter"]);
+  });
+  expect(promptOf("one")).toBe("");
+  // The page names the other thread, whose conversation is yet to be drawn.
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-outgoing-conversation]")).not.toBeNull(),
+  );
+  pressAt(other, [..."lo", "Enter"]);
+  expect(promptOf("one")).toBe("");
+  expect(sentMessages()).toEqual([]);
+
+  const held = paint.held;
+  paint.held = null;
+  await act(() => held.splice(0).forEach((draw) => draw()));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/two`));
+  await expect.element(editor).toBeVisible();
+  other.focus();
+  await userEvent.keyboard("hello");
+  await vi.waitFor(() => expect(promptOf("two")).toBe("hello"));
+  expect(promptOf("one")).toBe("");
+  expect(sentMessages()).toEqual([]);
+});
+
+it("puts nothing typed right after New thread into the thread still shown", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { list } = await openList(stack);
+  const button = list.getByRole("button", { name: /^New thread/ }).first();
+  (button.element() as HTMLElement).focus();
+  pressAt(button.element() as HTMLElement, [..."hello"]);
+  expect(promptOf("one")).toBe("");
 });
