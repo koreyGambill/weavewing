@@ -112,7 +112,10 @@ const CLIENT_HISTORY_OPT_INS = {
   deferWork: "1",
   clientCapabilities: ASSISTANT_TEXT_PARTS_CAPABILITY,
 } satisfies Required<
-  Omit<typeof EnvironmentOrchestrationThreadHistoryQuery.Type, "cursor" | "throughEntryId" | "view">
+  Omit<
+    typeof EnvironmentOrchestrationThreadHistoryQuery.Type,
+    "cursor" | "throughEntryId" | "view" | "wide"
+  >
 >;
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",

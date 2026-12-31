@@ -4,6 +4,9 @@
  */
 export type ThreadHistoryLoadOutcome = "loaded" | "failed" | "busy" | "skipped";
 
+/** `missing` means the history does not hold the entry; `stopped`, that the reader ended it. */
+export type ThreadHistoryJumpOutcome = ThreadHistoryLoadOutcome | "missing" | "stopped";
+
 /** What the feed shows above its oldest loaded row. */
 export type ThreadHistoryPrefetchStatus = "idle" | "loading" | "failed" | "paused" | "offline";
 

@@ -288,6 +288,7 @@ export const layer = HttpApiBuilder.group(
                 : args.query.deferWork === "1"
                   ? "deferred"
                   : undefined,
+              args.query.wide === "1",
             )
             .pipe(
               Effect.map((page) =>

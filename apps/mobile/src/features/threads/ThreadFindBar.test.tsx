@@ -62,6 +62,7 @@ vi.mock("../../state/query", () => ({
   },
 }));
 vi.mock("./threadMessageJump", () => ({
+  finishThreadMessageJump: () => {},
   pendingThreadMessageJump: () => null,
   subscribeThreadMessageJump: (listener: () => void) => {
     harness.landed = listener;

@@ -181,6 +181,7 @@ import {
   decodeThreadHistoryCursor,
   deferWorkHistoryRows,
   findCursorEndIndex,
+  findEntryBeforeCursor,
   selectDeferredWorkPage,
   encodeThreadHistoryCursor,
   olderHistoryPagePolicy,
@@ -672,6 +673,8 @@ export interface ProjectionStoreV2Shape {
     throughEntryId?: string,
     conversationOnly?: boolean,
     workMode?: "deferred" | "work",
+    /** As large as a page toward an entry. */
+    wide?: boolean,
   ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, ProjectionStoreV2Error>;
   readonly getTimelinePage: (
     threadId: ThreadId,
@@ -9208,6 +9211,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       throughEntryId,
       conversationOnly,
       workMode,
+      wide,
     ) =>
       sql
         .withTransaction(
@@ -9236,7 +9240,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 try: () => {
                   const historyItems =
                     workMode === "deferred" ? deferWorkHistoryRows(indexed) : indexed;
-                  const policy = olderHistoryPagePolicy({ items: indexed, cursor, throughEntryId });
+                  const policy = olderHistoryPagePolicy({
+                    items: indexed,
+                    cursor,
+                    throughEntryId,
+                    wide,
+                  });
                   // Folding can hide the cursor's row: a snapshot folds no work in a thread with no
                   // user turn. The page then ends at the first row kept from the cursor on.
                   const cursorRow =
@@ -9427,8 +9436,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ...row,
               position,
             }));
+            const target =
+              throughEntryId === undefined || workMode !== undefined
+                ? undefined
+                : findEntryBeforeCursor({ items: indexed, cursor, entryId: throughEntryId });
             return {
               snapshotSequence,
+              ...(target === undefined
+                ? {}
+                : { throughEntry: target && { turnsAway: target.turnsAway } }),
               items: conversationOnly
                 ? pageItems.filter((row) => isConversationHistoryItem(row.item))
                 : pageItems,
