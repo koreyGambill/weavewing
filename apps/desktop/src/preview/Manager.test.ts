@@ -1305,6 +1305,7 @@ describe("PreviewManager", () => {
               ["l", "KeyL", false, "workspace.tile.focusRight", true],
               ["Tab", "Tab", false, "workspace.tile.nextTab", false],
               ["Tab", "Tab", true, "workspace.tile.previousTab", false],
+              ["j", "KeyJ", false, "terminal.dropdown", false],
             ] as const;
             yield* manager.setForwardedShortcuts(
               chords.map(([key, _code, shift, command, alt]) => ({

@@ -45,6 +45,7 @@ import {
 import { toastManager } from "./ui/toast";
 
 const PREVIEW_FORWARDED_COMMANDS = [
+  "terminal.dropdown",
   ...WORKSPACE_TILE_KEYBINDING_COMMANDS,
   "workspace.focusNext",
   "workspace.focusPrevious",

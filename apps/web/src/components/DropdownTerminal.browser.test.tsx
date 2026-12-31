@@ -45,6 +45,8 @@ import { environmentShell } from "../state/shell";
 import type { EnvironmentPresentation } from "../state/environments";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { registerWorkspaceFocusCommands } from "./AppSidebarLayout";
+import { shouldTypeToFocusComposer } from "./chat/composerFocusRedirect";
+import { startWorkspaceFocus } from "../lib/workspaceFocus";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { DropdownTerminalButton, DropdownTerminalHost } from "./DropdownTerminal";
 // Files loads it on demand, which takes longer than one test may on a cold start.
@@ -1832,4 +1834,132 @@ it("keeps an open chooser when the last terminal closes, and ends the session fr
   await expect
     .element(dropdownTerminal().getByRole("heading", { name: "Choose computer" }))
     .toBeVisible();
+});
+
+/**
+ * The chat behind the drop-down: a message box that had the keyboard before, with the app's own
+ * focus recovery and the letters it takes when nothing else does.
+ */
+function installChatBehind() {
+  using stack = new DisposableStack();
+  const area = document.createElement("div");
+  Object.assign(area.dataset, { workspaceArea: "composer", workspaceOrder: "2" });
+  area.tabIndex = -1;
+  const message = area.appendChild(document.createElement("textarea"));
+  message.setAttribute("aria-label", "Message");
+  message.dataset.workspaceFocusDefault = "";
+  document.body.prepend(area);
+  stack.defer(() => area.remove());
+  stack.defer(startWorkspaceFocus());
+  const listening = new AbortController();
+  stack.defer(() => listening.abort());
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!shouldTypeToFocusComposer(event)) return;
+      event.preventDefault();
+      message.value += event.key;
+      message.focus();
+    },
+    { capture: true, signal: listening.signal },
+  );
+  message.focus();
+  const owned = stack.move();
+  return { message, [Symbol.dispose]: () => owned.dispose() };
+}
+
+/** Types as a person would next, and checks that none of it reached the message box. */
+async function expectTypingStaysInDropdown(message: HTMLTextAreaElement, after: string) {
+  await vi.waitFor(() => expect(document.activeElement, after).not.toBe(document.body));
+  await userEvent.keyboard("xyz");
+  expect(message.value, after).toBe("");
+  expect(document.activeElement, after).not.toBe(message);
+  expect(dropdownTerminal().element().contains(document.activeElement), after).toBe(true);
+}
+
+it("keeps the keyboard when any of its tiles closes", async () => {
+  using _environment = installFakeEnvironment([]);
+  using chat = installChatBehind();
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  fixture.notesOffered = true;
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  const areas = { Files: "e", Notes: "n", "Pull requests": "r", Calendar: "c", Devices: "v" };
+  for (const [name, letter] of Object.entries(areas)) {
+    await chooseArea(letter);
+    await vi.waitFor(() => expect(keyboardIn()).not.toMatch(/^(terminal|chooser)/));
+    const tab = keyboardIn();
+    expect(tabsIn(ref).join(" "), name).toContain(tab);
+    await userEvent.hover(areaTile(tab)!);
+    await dropdownTerminal().getByRole("button", { name: "Close tile" }).last().click();
+    await vi.waitFor(() => expect(tabsIn(ref)).toEqual(["terminal:term-1"]));
+    await expectTypingStaysInDropdown(chat.message, name);
+  }
+
+  // A chooser, and then the last tile of all.
+  await chooseArea();
+  await userEvent.keyboard("{Escape}");
+  await expectTypingStaysInDropdown(chat.message, "a chooser");
+  await closeFirstTerminal(ref);
+  await expect
+    .element(dropdownTerminal().getByRole("heading", { name: "Choose computer" }))
+    .toBeVisible();
+  await expectTypingStaysInDropdown(chat.message, "the last tile");
+});
+
+it("keeps the keyboard when a menu or a dialog closes", async () => {
+  using _environment = installFakeEnvironment([]);
+  using chat = installChatBehind();
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  using _devices = vi
+    .spyOn(deviceEnvironment, "state")
+    .mockReturnValue(
+      Atom.make(
+        AsyncResult.success({ ...phones, onboardingCompleted: false, hostStatus: "disabled" }),
+      ).pipe(Atom.keepAlive) as never,
+    );
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+
+  await sessionPicker().click();
+  await userEvent.keyboard("{Escape}");
+  await expectTypingStaysInDropdown(chat.message, "the session list");
+  await dropdownTerminal().getByRole("button", { name: "Areas", exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expectTypingStaysInDropdown(chat.message, "the Areas menu");
+
+  // Its tile goes with the question, so nothing that had the keyboard is left.
+  await dropdownTerminal().getByRole("button", { name: "Areas", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Areas" })
+    .getByRole("button", { name: "Devices" })
+    .click();
+  const setupDevices = page.getByRole("dialog", { name: "Set up devices" });
+  await setupDevices.getByRole("button", { name: "Cancel" }).click();
+  await vi.waitFor(() => expect(tabsIn(ref)).toEqual(["terminal:term-1"]));
+  await expectTypingStaysInDropdown(chat.message, "Set up devices");
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+});
+
+it("lets the keyboard go to the chat when the user clicks there, and keeps it from returning by itself", async () => {
+  using _environment = installFakeEnvironment([]);
+  using chat = installChatBehind();
+  localStorage.setItem("weave:dropdown-terminal-pinned", "true");
+  using _pinned = {
+    [Symbol.dispose]: () => localStorage.removeItem("weave:dropdown-terminal-pinned"),
+  };
+  setup();
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  // Something behind takes the keyboard without being asked to.
+  chat.message.focus();
+  await expectTypingStaysInDropdown(chat.message, "an uninvited message box");
+
+  Object.assign(chat.message.style, { position: "fixed", bottom: "0", left: "0", height: "40px" });
+  await userEvent.click(chat.message);
+  await userEvent.keyboard("xyz");
+  expect(chat.message.value).toBe("xyz");
+  await expect.element(dropdownTerminal()).toBeVisible();
 });
