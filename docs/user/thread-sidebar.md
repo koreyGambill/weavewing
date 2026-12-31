@@ -18,6 +18,8 @@ an automation show beside the project. The computer shows while the list has cha
 Touch and hold a chat to open its actions in a sheet: **Labels**, **Settle**, **Snooze**,
 **Unread**, **Rename** and **Delete** on top, everything else as a list below. **Filter by** in the
 same sheet leaves only the chats that share this one's arc, label, project, provider or computer.
+A linked pull request and the notice that a snoozed chat woke open and close there too. On a
+connection that can only read, the sheet offers filtering, copying and the pull request.
 **Filter** above the list offers the same for every chat, on Android and on an iPad's sidebar from
 the filter button in the header. Each filter that is on shows as a chip above the list. Tap a chip to
 remove that filter, or **Clear** to remove them all. The line below says how many chats are left and
