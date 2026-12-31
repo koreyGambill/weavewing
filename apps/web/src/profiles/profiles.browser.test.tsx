@@ -540,13 +540,16 @@ it("keeps the hits of another profile closed in the search, until they are opene
   await expect.element(search.getByText("Nothing in Work")).toBeVisible();
   expect(trip.query()).toBeNull();
   await expect.poll(() => asked).toContain(PROFILES[0]!.id);
-  // The line is the first row, so Enter opens it in place, and the arrows go on into it.
+  // The line is the first row, so Enter opens it in place, and the arrows go on into it. A row is
+  // marked a moment after it shows, and Enter takes only a marked one.
+  await expect.element(line).toHaveAttribute("data-highlighted");
   await userEvent.keyboard("{Enter}");
   await expect.element(trip).toBeVisible();
   // Typing on closes it again.
   await userEvent.keyboard(" t");
   await expect.element(line).toBeVisible();
   await expect.poll(() => trip.query()).toBeNull();
+  await expect.element(line).toHaveAttribute("data-highlighted");
   await userEvent.keyboard("{Enter}");
   await expect.element(trip).toBeVisible();
   await userEvent.keyboard("{ArrowDown}{Enter}");
