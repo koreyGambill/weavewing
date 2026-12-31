@@ -45,6 +45,16 @@ import { FetchHttpClient } from "effect/http";
 
 import { APP_VERSION } from "../branding";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import {
+  forgetConfirmedSignIn,
+  hasConfirmedSignIn,
+} from "../environments/primary/confirmedSignIns";
+import {
+  earlyMachine,
+  knownEarlyMachine,
+  mayOpenConnections,
+  type EarlyMachine,
+} from "../environments/primary/earlyStart";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import {
   readPrimaryEnvironmentTarget,
@@ -529,6 +539,8 @@ function startingConnectionRegistration(
   entry: DesktopEnvironmentBootstrap,
 ): StartingConnectionRegistration | null {
   if (entry.expectedEnvironmentId === undefined) return null;
+  // Without it the last answer was a refusal, or there was none yet.
+  if (!hasConfirmedSignIn(entry.expectedEnvironmentId)) return null;
   return new StartingConnectionRegistration({
     target: new BearerConnectionTarget({
       environmentId: entry.expectedEnvironmentId,
@@ -537,6 +549,16 @@ function startingConnectionRegistration(
     }),
   });
 }
+
+/** This computer before its server has answered. As a primary target it would count as connected to. */
+const earlyRegistration = ({ environmentId, label }: EarlyMachine) =>
+  new StartingConnectionRegistration({
+    target: new BearerConnectionTarget({
+      environmentId,
+      label,
+      connectionId: desktopLocalConnectionId(PRIMARY_LOCAL_ENVIRONMENT_ID),
+    }),
+  });
 
 const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
 
@@ -669,6 +691,8 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
   );
 }
 
+const mayConnect = Effect.promise(mayOpenConnections);
+
 const layerPlatformConnectionSource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
   Effect.gen(function* () {
@@ -721,6 +745,11 @@ const layerPlatformConnectionSource = Layer.effect(
             const cacheEntry = { signature, registration: built.value };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
             registrations.push(built.value);
+          } else {
+            // A server too slow to describe itself has refused nothing, so its saved list stays.
+            const early = knownEarlyMachine();
+            if (early !== null && hasConfirmedSignIn(early.environmentId))
+              registrations.push(earlyRegistration(early));
           }
         }
       }
@@ -783,7 +812,19 @@ const layerPlatformConnectionSource = Layer.effect(
             Effect.tapError((error) =>
               isRejectedBootstrapCredentialError(error)
                 ? // Start backoff at rejection; this poll can outlast the first delay.
-                  Clock.currentTimeMillis.pipe(
+                  Effect.sync(() => {
+                    // The registration that is kept below still works.
+                    const works =
+                      cached !== undefined &&
+                      canRetainCachedPlatformRegistrationAfterRefreshFailure(
+                        cached,
+                        endpointSignature,
+                        nowEpochMs,
+                      );
+                    if (!works && bootstrap.expectedEnvironmentId !== undefined)
+                      forgetConfirmedSignIn(bootstrap.expectedEnvironmentId);
+                  }).pipe(
+                    Effect.andThen(Clock.currentTimeMillis),
                     Effect.map((rejectedAtEpochMs) =>
                       nextRejected.set(
                         bootstrap.id,
@@ -833,6 +874,8 @@ const layerPlatformConnectionSource = Layer.effect(
 
     // A starting backend can hold its first answer back for seconds, and nothing waits for it.
     const announceStarting = Effect.gen(function* () {
+      yield* Effect.raceFirst(Effect.promise(earlyMachine), mayConnect);
+      const early = knownEarlyMachine();
       const topologyRead = readDesktopSecondaryBootstrapsResult();
       if (topologyRead._tag === "Failure") return [];
       const cached = yield* Ref.get(cacheRef);
@@ -841,17 +884,35 @@ const layerPlatformConnectionSource = Layer.effect(
         if (cached.has(bootstrap.id) || refused.has(bootstrap.id)) return [];
         return startingConnectionRegistration(bootstrap) ?? [];
       });
-      if (starting.length === 0) return [];
-      return [...[...cached.values()].map(({ registration }) => registration), ...starting];
+      const own =
+        early !== null &&
+        hasConfirmedSignIn(early.environmentId) &&
+        !cached.has(PRIMARY_LOCAL_ENVIRONMENT_ID)
+          ? [earlyRegistration(early)]
+          : [];
+      if (own.length + starting.length === 0) return [];
+      return [...own, ...[...cached.values()].map(({ registration }) => registration), ...starting];
     });
+    const announcements = Stream.filter(
+      Stream.fromEffect(announceStarting),
+      ({ length }) => length > 0,
+    );
 
     return PlatformConnectionSource.PlatformConnectionSource.of({
       // Polls reuse registrations until bearer renewal; failed refreshes retain them until expiry.
       registrations: desktopLocalRefreshes(() => window.desktopBridge).pipe(
         Stream.flatMap(() =>
-          Stream.concat(
-            Stream.filter(Stream.fromEffect(announceStarting), ({ length }) => length > 0),
-            Stream.fromEffect(buildPlatformRegistrations),
+          announcements.pipe(
+            // The desktop app can learn of another machine while the sign-in still runs.
+            Stream.concat(
+              Stream.tick("250 millis").pipe(
+                Stream.flatMap(() => announcements),
+                Stream.interruptWhen(mayConnect),
+              ),
+            ),
+            Stream.concat(
+              Stream.fromEffect(Effect.andThen(mayConnect, buildPlatformRegistrations)),
+            ),
           ),
         ),
       ),

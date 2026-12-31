@@ -42,6 +42,7 @@ import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
+import { startConfirmedSignInNotes, startSignInGate } from "./state/signInGate";
 import { startSilentEnvironmentTracking } from "./state/silentEnvironments";
 import {
   getClientSettings,
@@ -309,6 +310,8 @@ export function startAppServices(): AppRouter {
   startSilentEnvironmentTracking();
   startLegacyThreadMigrationToast();
   startStrandedMessageToasts();
+  startSignInGate(() => void router.invalidate());
+  startConfirmedSignInNotes();
   startPermissionUpdateNotices(router);
   startThreadNotifications(appAtomRegistry, router);
   // One shared stream per environment, so a thread view reads automations without opening one.

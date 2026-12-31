@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { Persistence } from "@weave/client-runtime/platform";
 import {
   type DesktopBridge,
@@ -7,6 +8,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   ProfileId,
   type ProfileList,
+  ThreadId,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
@@ -21,7 +23,15 @@ import "~/index.css";
 import * as ConnectionStorage from "~/connection/storage";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { rememberProfiles } from "~/profiles/profiles";
+import { revealQuestionReference } from "~/components/chat/questionReferenceReveal";
+import { toastManager } from "~/components/ui/toast";
+import {
+  forgetConfirmedSignIn,
+  rememberConfirmedSignIn,
+} from "~/environments/primary/confirmedSignIns";
+import { environmentCatalog } from "~/connection/catalog";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { offlineOutbox } from "~/state/offlineOutbox";
 import {
   installFakeEnvironment,
@@ -47,6 +57,9 @@ vi.mock(
 );
 
 const WSL = EnvironmentId.make("environment-wsl");
+/** One for each test: the page keeps the machines of an earlier one. */
+const AWAY = EnvironmentId.make("environment-away");
+const WRITTEN = EnvironmentId.make("environment-written");
 const PROFILES: ProfileList = [
   { id: ProfileId.make("work"), name: "Work", symbol: "briefcase", color: "indigo", first: true },
   { id: ProfileId.make("home"), name: "Home", symbol: "home", color: "emerald", first: false },
@@ -75,27 +88,27 @@ const starting: DesktopEnvironmentBootstrap = {
 };
 
 /** Leaves on the device what an earlier run saved of WSL, one thread of it in another profile. */
-const saveList = Effect.gen(function* () {
+const saveList = Effect.fnUntraced(function* (wsl: EnvironmentId) {
   const cache = yield* Persistence.EnvironmentCacheStore;
-  yield* Effect.addFinalizer(() => Effect.ignore(cache.clear(WSL)));
-  const threads = ["saved", "moved"].map((name) => threadWithHistory(name, 1));
+  yield* Effect.addFinalizer(() => Effect.ignore(cache.clear(wsl)));
+  const threads = ["saved", "moved", "unread"].map((name) => threadWithHistory(name, 1));
   using _wsl = installFakeEnvironment(threads, { profiles: PROFILES });
   const { snapshot } = shellSnapshot();
-  yield* cache.saveShell(WSL, {
+  yield* cache.saveShell(wsl, {
     ...snapshot,
     threads: snapshot.threads.map((thread) =>
       thread.id === "moved" ? { ...thread, homeProfileId: PROFILES[1]!.id } : thread,
     ),
   });
-  yield* cache.saveServerConfig(WSL, serverConfig());
-  yield* cache.saveThread(WSL, {
+  yield* cache.saveServerConfig(wsl, serverConfig());
+  yield* cache.saveThread(wsl, {
     snapshotSequence: snapshot.snapshotSequence,
     projection: projectionOf(threads[0]!),
   });
 });
 
-async function showsTheSavedList() {
-  await using stack = new AsyncDisposableStack();
+/** Starts the app beside a WSL that is still starting. */
+async function startApp(stack: AsyncDisposableStack, wsl: EnvironmentId) {
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
   __setClientSettingsForTests({
@@ -104,7 +117,7 @@ async function showsTheSavedList() {
   });
   rememberProfiles(PROFILES);
   stack.defer(() => rememberProfiles([]));
-  let backends = [primary, starting];
+  let backends = [primary, { ...starting, expectedEnvironmentId: wsl }];
   const bridge: Partial<DesktopBridge> = {
     getLocalEnvironmentEnabled: () => true,
     getWindowZoomFactor: () => 1,
@@ -123,11 +136,27 @@ async function showsTheSavedList() {
     }),
   );
   stack.defer(() => void vi.unstubAllGlobals());
+  rememberConfirmedSignIn(wsl);
+  stack.defer(() => forgetConfirmedSignIn(wsl));
 
   await page.viewport(1440, 900);
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
+  // The page asks for its machines every three seconds, and shows those of the last test until then.
+  const startingMachines = () =>
+    [...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries]
+      .filter(([, entry]) => entry.starting)
+      .map(([environmentId]) => environmentId);
+  await expect.poll(startingMachines, { timeout: 7_000 }).toEqual([wsl]);
+  return (next: Array<DesktopEnvironmentBootstrap>) => {
+    backends = next;
+  };
+}
+
+async function showsTheSavedList() {
+  await using stack = new AsyncDisposableStack();
+  await startApp(stack, WSL);
 
   const list = page.getByRole("navigation", { name: "Threads" });
   const saved = list.getByRole("button", { name: /^Thread saved/ }).first();
@@ -146,7 +175,14 @@ async function showsTheSavedList() {
   await expect.element(note).not.toBeInTheDocument();
   await profiles.getByRole("button", { name: "Work" }).click();
   await expect.element(note).toBeVisible();
+}
 
+/** A message written while the machine starts, and then the machine goes, as when WSL cannot start. */
+async function keepsAnEarlyMessage() {
+  await using stack = new AsyncDisposableStack();
+  const setBackends = await startApp(stack, WRITTEN);
+  const list = page.getByRole("navigation", { name: "Threads" });
+  const saved = list.getByRole("button", { name: /^Thread saved/ }).first();
   await saved.click();
   await expect.element(page.getByText("WSL (Ubuntu) is starting")).toBeVisible();
   await expect.element(page.getByText("saved: question 0")).toBeVisible();
@@ -162,9 +198,7 @@ async function showsTheSavedList() {
   await userEvent.keyboard("{Enter}");
   expect(offlineOutbox.getSnapshot()).toHaveLength(1);
 
-  // Gone without another machine in its place, as when WSL cannot start.
-  backends = [primary];
-  await expect.element(note).not.toBeInTheDocument();
+  setBackends([primary]);
   await expect.element(saved).not.toBeInTheDocument();
   await expect.element(page.getByText("WSL (Ubuntu) is not available")).toBeVisible();
   await expect.element(page.getByText("saved: question 0")).toBeVisible();
@@ -175,10 +209,39 @@ async function showsTheSavedList() {
     .toBeDisabled();
 }
 
+/** A thread that this device has no messages of, on a machine that then goes. */
+async function saysThatItCannotLoad() {
+  await using stack = new AsyncDisposableStack();
+  const setBackends = await startApp(stack, AWAY);
+  const toast = stack.use(vi.spyOn(toastManager, "add"));
+  await page
+    .getByRole("navigation", { name: "Threads" })
+    .getByRole("button", { name: /^Thread unread/ })
+    .first()
+    .click();
+  await expect.element(page.getByText("This thread loads when it's ready.")).toBeVisible();
+  setBackends([primary]);
+  await expect.element(page.getByText("This thread loads when it's back.")).toBeVisible();
+  revealQuestionReference(scopeThreadRef(AWAY, ThreadId.make("unread")), "Q1", "question-1");
+  await vi.waitFor(() =>
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "This can't be loaded right now" }),
+    ),
+  );
+}
+
 // Live, as the saved list carries the time.
-it.live("shows a starting machine's saved threads of the open profile, and says so", () =>
+it.live.each([
+  [
+    "shows a starting machine's saved threads of the open profile, and says so",
+    WSL,
+    showsTheSavedList,
+  ],
+  ["keeps a message that was written early when its machine goes", WRITTEN, keepsAnEarlyMessage],
+  ["says that a thread cannot load while its machine is gone", AWAY, saysThatItCannotLoad],
+] as const)("%s", ([, wsl, check]) =>
   Effect.gen(function* () {
-    yield* saveList;
+    yield* saveList(wsl);
     yield* Effect.acquireDisposable(
       Effect.sync(() =>
         installFakeEnvironment(
@@ -187,6 +250,6 @@ it.live("shows a starting machine's saved threads of the open profile, and says 
         ),
       ),
     );
-    yield* Effect.promise(showsTheSavedList);
+    yield* Effect.promise(check);
   }).pipe(Effect.provide(ConnectionStorage.layer)),
 );

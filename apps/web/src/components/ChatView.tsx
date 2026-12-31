@@ -471,6 +471,7 @@ import { useComposerHandleContext } from "../composerHandleContext";
 import { clampFileAttachmentUploadBytes } from "@weave/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
+import { confirmingSignInAtom } from "../environments/primary/earlyStart";
 import { canSendOrQueueAtom } from "../state/offlineOutbox";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -1429,6 +1430,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const missingEnvironmentLabel = useMissingEnvironmentLabel(environmentId);
+  const confirmingSignIn = useAtomValue(confirmingSignInAtom);
   const activeEnvironmentUnavailable =
     activeEnvironment === null
       ? missingEnvironmentLabel !== null
@@ -1572,6 +1574,7 @@ export default function ChatView(props: ChatViewProps) {
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     missingEnvironmentLabel,
+    confirmingSignIn,
     activeThreadEnvironmentId: activeThread?.environmentId ?? null,
     activeThreadMessagesLoaded: !threadDetailLoading,
     serverConfig,
@@ -4197,7 +4200,8 @@ export default function ChatView(props: ChatViewProps) {
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
                   unreachable={
-                    activeEnvironment !== null && connectionIsDown(activeEnvironment.connection)
+                    missingEnvironmentLabel !== null ||
+                    (activeEnvironment !== null && connectionIsDown(activeEnvironment.connection))
                   }
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
@@ -4495,21 +4499,23 @@ export default function ChatView(props: ChatViewProps) {
                               canResume={canResume}
                               isRevertingCheckpoint={isRevertingCheckpoint}
                               sendDisabledReason={
-                                missingEnvironmentLabel !== null
-                                  ? `${missingEnvironmentLabel} is not available`
-                                  : !canSendOrQueue
-                                    ? "This connection cannot change threads."
-                                    : isEnvironmentChanging
-                                      ? "Preparing machine"
-                                      : isRevertingCheckpoint
-                                        ? "Rewinding conversation"
-                                        : feedbackUploading
-                                          ? "Sending feedback"
-                                          : threadDetailLoading
-                                            ? "Messages loading"
-                                            : worktreeSetupBlocksSend
-                                              ? "Preparing worktree"
-                                              : projectCloneSendBlockReason
+                                confirmingSignIn
+                                  ? "Signing in"
+                                  : missingEnvironmentLabel !== null
+                                    ? `${missingEnvironmentLabel} is not available`
+                                    : !canSendOrQueue
+                                      ? "This connection cannot change threads."
+                                      : isEnvironmentChanging
+                                        ? "Preparing machine"
+                                        : isRevertingCheckpoint
+                                          ? "Rewinding conversation"
+                                          : feedbackUploading
+                                            ? "Sending feedback"
+                                            : threadDetailLoading
+                                              ? "Messages loading"
+                                              : worktreeSetupBlocksSend
+                                                ? "Preparing worktree"
+                                                : projectCloneSendBlockReason
                               }
                               isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                               bannerItems={

@@ -56,7 +56,7 @@ import {
 import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
 import { getPairingTokenFromUrl } from "@weave/shared/remote";
-import { resolveInitialServerAuthGateState } from "../environments/primary";
+import { resolveAuthGate } from "../state/signInGate";
 import { isHostedPairingUrl, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
@@ -115,7 +115,7 @@ export const Route = createRootRoute({
       });
     }
 
-    const authGateState = await resolveInitialServerAuthGateState(url);
+    const authGateState = await resolveAuthGate(url);
     if (authGateState.status === "authenticated") {
       // Idempotent, so every navigation can ask for it.
       void configureClientTracing();
@@ -208,7 +208,7 @@ function RootRouteBranch() {
   }
 
   const isWelcome = pathname === "/welcome";
-  if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
+  if (authGateState.status === "requires-auth" || authGateState.status === "hosted-pairing") {
     return <Outlet />;
   }
 

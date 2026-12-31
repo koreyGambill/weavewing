@@ -1,0 +1,500 @@
+import { BearerConnectionTarget } from "@weave/client-runtime/connection";
+import { EMPTY_SHELL_STATE } from "@weave/client-runtime/state/shell";
+import { EnvironmentId } from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+
+import { toastManager } from "../components/ui/toast";
+import { environmentCatalog } from "../connection/catalog";
+import * as Auth from "../environments/primary/auth";
+import {
+  forgetConfirmedSignIn,
+  hasConfirmedSignIn,
+  rememberConfirmedSignIn,
+  stuckNoteAtom,
+} from "../environments/primary/confirmedSignIns";
+import {
+  __resetEarlyStartForTests,
+  confirmingSignInAtom,
+  mayOpenConnections,
+} from "../environments/primary/earlyStart";
+import { __setClientSettingsForTests } from "../hooks/useSettings";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import * as Shell from "./shell";
+import { isRefusedAtom, localSignInsAtom } from "./localSignIns";
+import { environmentPresentations } from "./presentation";
+import { environmentSession } from "./session";
+import { resolveAuthGate, startConfirmedSignInNotes, startSignInGate } from "./signInGate";
+import { environmentThreadShells, olderSettledThreads } from "./threads";
+
+/** Another one for each test, as the app remembers what it knows of a machine. */
+let home = EnvironmentId.make("environment-home");
+let homes = 0;
+const start = new URL("http://localhost/");
+const refusal = { status: "requires-auth", auth: null, refused: true } as const;
+/** The sign-in broke off, as when the server restarts in the middle. */
+const failure = { status: "requires-auth", auth: null } as const;
+
+/** What this device saved, and what a sign-in will answer. */
+function setUp(options: {
+  readonly desktop?: boolean;
+  readonly home?: EnvironmentId | null;
+  readonly threads?: number;
+  readonly setUpDone?: boolean;
+}) {
+  const stored = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => void stored.set(key, value),
+    removeItem: (key: string) => void stored.delete(key),
+  };
+  vi.stubGlobal("localStorage", storage);
+  const bridge = {
+    getLocalEnvironmentEnabled: () => true,
+    getHostEnvironmentId: async () => (options.home === undefined ? home : options.home),
+    getLocalEnvironmentBootstraps: () => [],
+  };
+  vi.stubGlobal("window", { location: start, desktopBridge: bridge });
+  rememberConfirmedSignIn(home);
+  if (options.desktop === false) vi.stubGlobal("window", { location: start });
+  __resetEarlyStartForTests();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: options.setUpDone === false ? null : "2026-01-01T00:00:00.000Z",
+  });
+  const threads = options.threads ?? 1;
+  vi.spyOn(Shell.environmentShell, "stateValueAtom").mockReturnValue(
+    Atom.make({ snapshot: threads === 0 ? Option.none() : Option.some({}) }) as never,
+  );
+  vi.spyOn(Shell, "allEnvironmentShellsBootstrappedAtom", "get").mockReturnValue(
+    Atom.make(true) as never,
+  );
+  vi.spyOn(environmentThreadShells, "threadRefsAtom", "get").mockReturnValue(
+    Atom.make(Array.from({ length: threads }, () => ({}))) as never,
+  );
+  type SignIn = Awaited<ReturnType<typeof Auth.resolveInitialServerAuthGateState>>;
+  let answer = (_: SignIn) => {};
+  let fail = (_: Error) => {};
+  const signIn = vi.spyOn(Auth, "resolveInitialServerAuthGateState").mockReturnValue(
+    new Promise<SignIn>((resolve, reject) => {
+      answer = resolve;
+      fail = reject;
+    }),
+  );
+  const connected = vi.fn();
+  void mayOpenConnections().then(connected);
+  const askedAgain = new Promise<void>((resolve) => startSignInGate(resolve));
+  return { answer, fail, signIn, connected, askedAgain, storage };
+}
+
+const confirming = () => appAtomRegistry.get(confirmingSignInAtom);
+/** Whether a promise is still open once everything that can run now has run. */
+async function isOpen(promise: Promise<unknown>) {
+  let open = true;
+  void promise.finally(() => (open = false));
+  for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+  return open;
+}
+
+beforeEach(() => {
+  home = EnvironmentId.make(`environment-home-${homes++}`);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("asks the sign-in only once, however often a page is opened meanwhile", async () => {
+  const { answer, signIn, connected, askedAgain } = setUp({});
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(confirming()).toBe(true);
+  expect(connected).not.toHaveBeenCalled();
+
+  answer({ status: "authenticated" });
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(confirming()).toBe(false);
+  expect(connected).toHaveBeenCalledOnce();
+});
+
+it("forgets the machine at a refusal, and opens no connection", async () => {
+  const { answer, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  answer(refusal);
+  await askedAgain;
+  expect(hasConfirmedSignIn(home)).toBe(false);
+  expect(await resolveAuthGate(start)).toBe(refusal);
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(connected).not.toHaveBeenCalled();
+});
+
+const refuse = () => {
+  throw new Error("The storage takes nothing");
+};
+
+it("deletes every note when the storage takes no shorter list", async () => {
+  const { answer, askedAgain, storage } = setUp({});
+  rememberConfirmedSignIn(EnvironmentId.make("environment-wsl"));
+  await resolveAuthGate(start);
+  storage.setItem = refuse;
+  answer(refusal);
+  await askedAgain;
+  expect(hasConfirmedSignIn(home)).toBe(false);
+  expect(appAtomRegistry.get(stuckNoteAtom)).toBe(false);
+  expect(await resolveAuthGate(start)).toBe(refusal);
+});
+
+it("takes the list away and says that it may show again when the storage keeps the note", async () => {
+  const { answer, askedAgain, storage } = setUp({});
+  const toast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  const stop = startConfirmedSignInNotes();
+  await resolveAuthGate(start);
+  storage.setItem = refuse;
+  storage.removeItem = refuse;
+  answer(refusal);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toBe(refusal);
+  expect(confirming()).toBe(false);
+  expect(toast).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: "The saved thread list may show again", timeout: 0 }),
+  );
+  stop();
+  appAtomRegistry.set(stuckNoteAtom, false);
+});
+
+it("takes the list away even when something fails on the way", async () => {
+  const { answer, askedAgain, storage } = setUp({});
+  await resolveAuthGate(start);
+  // Reading it is never expected to fail; whatever does, the list must not stay.
+  using _failing = vi.spyOn(appAtomRegistry, "set").mockImplementation(refuse);
+  using report = vi.spyOn(console, "error").mockReturnValue(undefined);
+  storage.setItem = refuse;
+  answer(refusal);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toBe(refusal);
+  expect(report).toHaveBeenCalledOnce();
+});
+
+it("opens the connections when a second sign-in succeeds after a refusal", async () => {
+  const { answer, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  answer(refusal);
+  await askedAgain;
+  await resolveAuthGate(start);
+  expect(connected).not.toHaveBeenCalled();
+  signIn.mockResolvedValue({ status: "authenticated" });
+  expect(await resolveAuthGate(new URL("http://localhost/pair"))).toEqual({
+    status: "authenticated",
+  });
+  await mayOpenConnections();
+  expect(connected).toHaveBeenCalledOnce();
+});
+
+it("asks again behind the list when the server restarts in the middle of the sign-in", async () => {
+  vi.useFakeTimers();
+  const { fail, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  signIn.mockResolvedValueOnce(failure).mockResolvedValue({ status: "authenticated" });
+  fail(new Error("HTTP 500"));
+  await vi.advanceTimersByTimeAsync(1_000);
+  // The list still shows, and nothing may leave the page yet.
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(connected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(2_000);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+  expect(hasConfirmedSignIn(home)).toBe(true);
+  expect(signIn).toHaveBeenCalledTimes(3);
+});
+
+it("takes the list away and keeps the note when the sign-in keeps failing", async () => {
+  vi.useFakeTimers();
+  const { answer, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  signIn.mockResolvedValue(failure);
+  answer(failure);
+  await vi.advanceTimersByTimeAsync(7_000);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toBe(failure);
+  expect(hasConfirmedSignIn(home)).toBe(true);
+  // As in every other start, they come back by themselves.
+  expect(connected).toHaveBeenCalledOnce();
+});
+
+it("keeps the note when no server answers, and reports that as before", async () => {
+  vi.useFakeTimers();
+  const { fail, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  signIn.mockImplementation(() => Promise.reject(new Error("No answer")));
+  fail(new Error("No answer"));
+  await vi.advanceTimersByTimeAsync(7_000);
+  await askedAgain;
+  await expect(resolveAuthGate(start)).rejects.toThrow("No answer");
+  expect(hasConfirmedSignIn(home)).toBe(true);
+  // The error page waits for a connection to come back.
+  expect(connected).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["nothing readable was saved", { threads: 0 }],
+  ["another server lies in the app's home", { home: EnvironmentId.make("environment-other") }],
+  ["no server has run there yet", { home: null }],
+  ["the page is open in a browser", { desktop: false }],
+  ["the setup was never finished", { setUpDone: false }],
+] as const)("waits for the sign-in as before when %s", async (_, options) => {
+  const { answer } = setUp(options);
+  const gate = resolveAuthGate(start);
+  expect(await isOpen(gate)).toBe(true);
+  expect(confirming()).toBe(false);
+  answer({ status: "authenticated" });
+  expect(await gate).toEqual({ status: "authenticated" });
+});
+
+it("stops asking after 15 seconds, also in the middle of a try", async () => {
+  vi.useFakeTimers();
+  const { fail, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  // As when the desktop app waits a minute for its server.
+  signIn.mockReturnValue(new Promise(() => {}));
+  fail(new Error("No answer"));
+  await vi.advanceTimersByTimeAsync(14_000);
+  expect(confirming()).toBe(true);
+  await vi.advanceTimersByTimeAsync(1_000);
+  await askedAgain;
+  await expect(resolveAuthGate(start)).rejects.toThrow("No answer");
+  expect(confirming()).toBe(false);
+  expect(hasConfirmedSignIn(home)).toBe(true);
+  expect(connected).toHaveBeenCalledOnce();
+});
+
+it("waits for a slow first sign-in as long as a start without a list", async () => {
+  vi.useFakeTimers();
+  const { answer, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(connected).not.toHaveBeenCalled();
+  answer({ status: "authenticated" });
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+});
+
+it("still asks again when a server that took long to start breaks off", async () => {
+  vi.useFakeTimers();
+  const { fail, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  await vi.advanceTimersByTimeAsync(25_000);
+  signIn.mockResolvedValue({ status: "authenticated" });
+  fail(new Error("HTTP 500"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(connected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+});
+
+it("takes a refusal that the sign-in throws for one, at the first answer", async () => {
+  const { fail, signIn, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  fail(
+    new Auth.PrimaryEnvironmentRequestError({
+      operation: "fetch-session-state",
+      status: 401,
+      cause: null,
+    }),
+  );
+  await askedAgain;
+  await expect(resolveAuthGate(start)).rejects.toThrow("HTTP 401");
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(hasConfirmedSignIn(home)).toBe(false);
+});
+
+it.each([
+  ["throws", (page: ReturnType<typeof setUp>) => page.fail(new Error("No answer"))],
+  ["only fails", (page: ReturnType<typeof setUp>) => page.answer(failure)],
+])(
+  "opens the connections when the check on the pairing page %s, and shows no list after it",
+  async (_, end) => {
+    const page = setUp({});
+    const gate = resolveAuthGate(new URL("http://localhost/pair")).catch(() => null);
+    expect(await isOpen(gate)).toBe(true);
+    expect(page.connected).not.toHaveBeenCalled();
+    end(page);
+    await gate;
+    await mayOpenConnections();
+    expect(page.connected).toHaveBeenCalledOnce();
+    expect(hasConfirmedSignIn(home)).toBe(true);
+    page.signIn.mockReturnValue(new Promise(() => {}));
+    expect(await isOpen(resolveAuthGate(start))).toBe(true);
+    expect(confirming()).toBe(false);
+  },
+);
+
+it("keeps the connections shut when the pairing page is refused", async () => {
+  const { answer, connected } = setUp({});
+  answer(refusal);
+  await resolveAuthGate(new URL("http://localhost/pair"));
+  expect(await isOpen(mayOpenConnections())).toBe(true);
+  expect(connected).not.toHaveBeenCalled();
+  expect(hasConfirmedSignIn(home)).toBe(false);
+});
+
+it("never shows a saved list on the pairing page", async () => {
+  const { answer } = setUp({});
+  const gate = resolveAuthGate(new URL("http://localhost/pair"));
+  expect(await isOpen(gate)).toBe(true);
+  answer(refusal);
+  expect(await gate).toBe(refusal);
+});
+
+/** Machines of the app and one other, with what each server and connection says. */
+function setUpMachines() {
+  setUp({ home: null });
+  forgetConfirmedSignIn(home);
+  const wsl = EnvironmentId.make(`${home}-wsl`);
+  const starting = EnvironmentId.make(`${home}-starting`);
+  const remote = EnvironmentId.make(`${home}-remote`);
+  const entry = (
+    environmentId: EnvironmentId,
+    connectionId: string,
+  ): { target: BearerConnectionTarget; starting?: true } => ({
+    target: new BearerConnectionTarget({ environmentId, label: "Machine", connectionId }),
+  });
+  type Session = AsyncResult.AsyncResult<object, unknown>;
+  const sessions = new Map(
+    [home, wsl, starting, remote].map((id) => [id, Atom.make<Session>(AsyncResult.initial(true))]),
+  );
+  vi.spyOn(environmentCatalog, "catalogValueAtom", "get").mockReturnValue(
+    Atom.make({
+      isReady: true,
+      entries: new Map([
+        [home, entry(home, "local:primary")],
+        [wsl, entry(wsl, "local:wsl:default")],
+        [starting, { ...entry(starting, "local:wsl:other"), starting: true }],
+        [remote, entry(remote, "laptop")],
+      ]),
+    }) as never,
+  );
+  const phases = Atom.make(new Map<EnvironmentId, { connection: { phase: string } }>());
+  vi.spyOn(environmentPresentations, "presentationsAtom", "get").mockReturnValue(phases as never);
+  vi.spyOn(environmentSession, "sessionStateAtom").mockImplementation(
+    (id) => sessions.get(id) as never,
+  );
+  appAtomRegistry.refresh(localSignInsAtom);
+  return {
+    wsl,
+    starting,
+    remote,
+    says: (id: EnvironmentId, session: Session) => appAtomRegistry.set(sessions.get(id)!, session),
+    phase: (id: EnvironmentId, phase: string) =>
+      appAtomRegistry.set(phases, new Map([[id, { connection: { phase } }]])),
+    stop: startConfirmedSignInNotes(),
+  };
+}
+
+const grants = (...scopes: ReadonlyArray<string>) =>
+  AsyncResult.success({ authenticated: true, scopes, permissions: scopes });
+const reads = grants("orchestration:read");
+const isHidden = (id: EnvironmentId) => appAtomRegistry.get(isRefusedAtom(id));
+
+it("notes which machines of the app confirmed the sign-in", () => {
+  const { wsl, starting, remote, says, stop } = setUpMachines();
+  for (const id of [home, wsl, starting, remote]) says(id, reads);
+  expect([home, wsl, starting, remote].map(hasConfirmedSignIn)).toEqual([true, true, false, false]);
+  stop();
+});
+
+it("leaves a deleted note deleted while the machine says nothing new", () => {
+  const { wsl, says, stop } = setUpMachines();
+  says(wsl, reads);
+  // WSL has moved to another port and rejected the new sign-in.
+  forgetConfirmedSignIn(wsl);
+  says(home, reads);
+  expect(hasConfirmedSignIn(home)).toBe(true);
+  expect(hasConfirmedSignIn(wsl)).toBe(false);
+  stop();
+});
+
+it("counts no older threads of a machine that refused the saved list", () => {
+  const { wsl, says, stop } = setUpMachines();
+  const shell = {
+    ...EMPTY_SHELL_STATE,
+    snapshot: Option.some({
+      threads: [],
+      olderSettled: {
+        before: "2026-01-01T00:00:00.000Z",
+        counts: [{ projectId: "project", count: 3 }],
+      },
+    }),
+  };
+  vi.spyOn(Shell.environmentShell, "stateAtom").mockReturnValue(
+    Atom.make(AsyncResult.success(shell)) as never,
+  );
+  const older = () => appAtomRegistry.get(olderSettledThreads.olderSettledAtom(wsl));
+  expect(older()?.counts.size).toBe(1);
+  says(wsl, grants());
+  expect(older()).toBeNull();
+  stop();
+});
+
+it("hides a machine that refuses before it has confirmed, until it does", () => {
+  const { wsl, says, phase, stop } = setUpMachines();
+  rememberConfirmedSignIn(wsl);
+  says(wsl, grants());
+  expect(isHidden(wsl)).toBe(true);
+  expect(hasConfirmedSignIn(wsl)).toBe(false);
+  // An answer without a connection, while a new attempt runs, brings nothing back.
+  says(wsl, reads);
+  expect(isHidden(wsl)).toBe(true);
+  phase(wsl, "connected");
+  expect(isHidden(wsl)).toBe(false);
+  expect(hasConfirmedSignIn(wsl)).toBe(true);
+  stop();
+});
+
+it.each([
+  ["before the first answer", false],
+  ["after the access was confirmed", true],
+] as const)(
+  "never hides a machine that restarts, updates or is out of reach, %s",
+  (_, confirmed) => {
+    const { wsl, says, phase, stop } = setUpMachines();
+    rememberConfirmedSignIn(wsl);
+    if (confirmed) says(wsl, reads);
+    for (const [state, session] of [
+      ["reconnecting", null],
+      ["offline", null],
+      ["error", null],
+      ["connecting", AsyncResult.fail(new TypeError("Failed to fetch"))],
+      ["connecting", AsyncResult.fail({ _tag: "EnvironmentInternalError" })],
+      ["available", AsyncResult.fail({ _tag: "EnvironmentTooManyAttemptsError" })],
+      ["connected", AsyncResult.initial(true)],
+    ] as const) {
+      phase(wsl, state);
+      if (session !== null) says(wsl, session);
+      expect(isHidden(wsl)).toBe(false);
+      expect(hasConfirmedSignIn(wsl)).toBe(true);
+    }
+    stop();
+  },
+);
+
+it("keeps the threads when an access that was fine runs out, as after a long sleep", () => {
+  const { wsl, says, phase, stop } = setUpMachines();
+  says(wsl, reads);
+  phase(wsl, "session-expired");
+  // Only the next start waits for the sign-in again.
+  expect(isHidden(wsl)).toBe(false);
+  expect(hasConfirmedSignIn(wsl)).toBe(false);
+  // The app has renewed it by itself.
+  phase(wsl, "connected");
+  expect(isHidden(wsl)).toBe(false);
+  expect(hasConfirmedSignIn(wsl)).toBe(true);
+  stop();
+});
