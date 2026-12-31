@@ -58,7 +58,7 @@ export function useSignInNotOfferedItems(input: {
       description:
         next === undefined
           ? `Choose another model to go on, or offer it again in the settings of ${home.name}.`
-          : `Your next message goes to ${next.displayName}. You can choose another model below.`,
+          : `Your next message goes to ${next.displayName}.`,
       // Settings change the open profile, so from another one the button would lead astray.
       actions:
         open?.id === home.id ? (
