@@ -375,7 +375,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         archived: true,
         missing: true,
       },
-    ])("rejects unforced removal of a project with $label", ({ archived, missing }) =>
+    ])("keeps a project with $label, and points to the app", ({ archived, missing }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
@@ -393,11 +393,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         ]).pipe(
           Effect.match({
             onFailure: (error) => error,
-            onSuccess: () => assert.fail("Removing a nonempty project must require --force."),
+            onSuccess: () => assert.fail("A project with threads must stay."),
           }),
         );
 
-        assert.include(error.message, "not empty");
+        assert.include(error.message, "delete it in the app");
         assert.deepEqual(
           (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
           [project.id],
@@ -407,57 +407,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       }),
     );
 
-    it.effect.each(["present", "missing"] as const)(
-      "force-removes active and archived V2 threads with the workspace %s, preserving unrelated projects",
-      (workspace) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
-          const otherWorkspace = `${workspaceRoot}-other`;
-          yield* fs.makeDirectory(otherWorkspace);
-          yield* runCli(["project", "add", otherWorkspace, "--base-dir", baseDir]);
-          const otherProject = (yield* readProjects(baseDir)).projects.find(
-            (entry) => entry.workspaceRoot === otherWorkspace,
-          );
-          assert.isDefined(otherProject);
-          const activeId = ThreadId.make("project-cli-deleted-active");
-          const archivedId = ThreadId.make("project-cli-deleted-archived");
-          const unrelatedId = ThreadId.make("project-cli-unrelated-thread");
-          yield* seedNativeThreads(baseDir, [
-            { id: activeId, projectId: project.id, archived: false },
-            { id: archivedId, projectId: project.id, archived: true },
-            { id: unrelatedId, projectId: otherProject!.id, archived: false },
-          ]);
-          const unrelatedBefore = yield* readNativeThreadState(baseDir, unrelatedId);
-          if (workspace === "missing") {
-            yield* fs.rename(workspaceRoot, `${workspaceRoot}-removed`);
-          }
-
-          yield* runCli([
-            "project",
-            "remove",
-            workspace === "missing" ? workspaceRoot : project.id,
-            "--force",
-            "--base-dir",
-            baseDir,
-          ]);
-
-          assert.deepEqual(
-            (yield* readProjects(baseDir)).projects.map((entry) => entry.id),
-            [otherProject!.id],
-          );
-          for (const threadId of [activeId, archivedId]) {
-            const state = yield* readNativeThreadState(baseDir, threadId);
-            assert.isNotNull(state.thread.deletedAt);
-            assert.lengthOf(
-              state.events.filter((record) => record.event.type === "thread.deleted"),
-              1,
-            );
-          }
-          assert.deepEqual(yield* readNativeThreadState(baseDir, unrelatedId), unrelatedBefore);
-          assert.equal(yield* fs.exists(workspaceRoot), workspace === "present");
-          assert.isTrue(yield* fs.exists(otherWorkspace));
-        }),
+    it.effect("no longer takes --force, which removed the threads too", () =>
+      Effect.gen(function* () {
+        const { baseDir, project } = yield* makeProjectLookupFixture();
+        const threadId = ThreadId.make("project-cli-forced-thread");
+        yield* seedNativeThreads(baseDir, [
+          { id: threadId, projectId: project.id, archived: true },
+        ]);
+        const before = yield* readNativeThreadState(baseDir, threadId);
+        yield* runCli(["project", "remove", project.id, "--force", "--base-dir", baseDir]).pipe(
+          Effect.flip,
+        );
+        assert.deepEqual(yield* readNativeThreadState(baseDir, threadId), before);
+      }),
     );
   },
 );
@@ -499,7 +461,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           "project",
           "remove",
           project.id,
-          "--force",
           "--base-dir",
           replacementDir,
         ]).pipe(Effect.flip);
