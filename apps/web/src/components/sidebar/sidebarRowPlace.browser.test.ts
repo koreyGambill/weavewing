@@ -52,6 +52,33 @@ it("closes the space a second after the press, and says so before", () => {
   expect(beforeRest).toHaveBeenCalledOnce();
 });
 
+it("slides the list to its new place from where it was", () => {
+  using stack = new DisposableStack();
+  const { list } = pressedList(stack);
+  const top = () => Math.round(list.getBoundingClientRect().top);
+  const before = top();
+  vi.advanceTimersByTime(1_000);
+  const [slide] = list.getAnimations();
+  slide!.pause();
+  slide!.currentTime = 0;
+  expect(top()).toBe(before);
+  slide!.finish();
+  expect(top()).toBe(before - 120);
+});
+
+it("holds the row where another press meets the list still sliding", () => {
+  using stack = new DisposableStack();
+  const { above, list, press } = pressedList(stack);
+  vi.advanceTimersByTime(1_000);
+  const [slide] = list.getAnimations();
+  slide!.pause();
+  slide!.currentTime = 50;
+  const row = list.lastElementChild!;
+  const top = row.getBoundingClientRect().top;
+  press(() => list.prepend(...above));
+  expect(row.getBoundingClientRect().top).toBeCloseTo(top, 0);
+});
+
 it("starts the second anew at another press", () => {
   using stack = new DisposableStack();
   const { above, given, press } = pressedList(stack);

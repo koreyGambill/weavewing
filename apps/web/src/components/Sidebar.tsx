@@ -5701,11 +5701,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             openThreadListContextMenu({ x: event.clientX, y: event.clientY });
           }}
         >
-          <div
-            aria-hidden
-            ref={attachSpace}
-            className="h-0 shrink-0 transition-[height] duration-200 ease-out motion-reduce:transition-none"
-          />
+          <div aria-hidden ref={attachSpace} className="h-0 shrink-0" />
           {isSearchingThreads ? (
             searchEntries.length > 0 ? (
               <TooltipProvider
@@ -6516,11 +6512,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </DndContext>
             </TooltipProvider>
           ) : null}
-          <div
-            aria-hidden
-            ref={attachRoom}
-            className="h-0 shrink-0 transition-[height] duration-200 ease-out motion-reduce:transition-none"
-          />
+          <div aria-hidden ref={attachRoom} className="h-0 shrink-0" />
         </SidebarGroup>
       </SidebarContent>
       <SavedListNote rows={threadByKey} />
