@@ -23,6 +23,8 @@ export type { ShellCacheOrigin };
 
 export interface CachedShellSnapshot extends DeferredShellSnapshot {
   readonly origin?: ShellCacheOrigin;
+  /** When this device saved the rows, which the origin's own time does not tell. */
+  readonly savedAt?: number;
 }
 
 export class ConnectionPersistenceError extends Schema.TaggedError<ConnectionPersistenceError>()(

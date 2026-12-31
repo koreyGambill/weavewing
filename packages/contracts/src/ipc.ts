@@ -430,6 +430,11 @@ export interface DesktopEnvironmentBootstrap {
   bootstrapToken?: string;
   // Its loopback is the primary's: WSL with mirrored networking, never NAT.
   sharesHostLoopback?: boolean;
+  /**
+   * The environment this backend had at an earlier start. It only finds what this device saved of
+   * it: until the server answers, nothing proves that it is still the same one.
+   */
+  expectedEnvironmentId?: EnvironmentId;
 }
 
 export const DesktopEnvironmentBootstrapSchema = Schema.Struct({
@@ -440,6 +445,7 @@ export const DesktopEnvironmentBootstrapSchema = Schema.Struct({
   wsBaseUrl: Schema.NullOr(Schema.String),
   bootstrapToken: Schema.optionalKey(Schema.String),
   sharesHostLoopback: Schema.optionalKey(Schema.Boolean),
+  expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
 });
 
 export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
