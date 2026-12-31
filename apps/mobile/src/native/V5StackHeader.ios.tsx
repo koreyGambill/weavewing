@@ -22,6 +22,7 @@ import {
   type HeaderBarButtonItemWithMenu,
   type HeaderBarButtonSearchBarPlacementItem,
 } from "react-native-screens";
+import { ScrollToTopGuard } from "react-native-screens/experimental";
 
 // UIKit's bar margins, and the width of a glass bar button.
 const BAR_MARGINS = 32;
@@ -128,7 +129,9 @@ function convertItems(items: NativeStackHeaderItem[], prefix: string): HeaderIte
         return {
           type: "item",
           id,
-          render: () => item.element,
+          // UIKit sees no control in a view React draws, so since iOS 27 a tap on it would also
+          // scroll the page to its top, as a tap on the bare bar does.
+          render: () => <ScrollToTopGuard>{item.element}</ScrollToTopGuard>,
           hidesSharedBackground: item.hidesSharedBackground,
         };
       case "menu":
