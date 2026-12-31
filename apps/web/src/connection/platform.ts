@@ -44,7 +44,10 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import { APP_VERSION } from "../branding";
-import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
+import {
+  isDesktopCredentialRejected,
+  readDesktopPrimaryBearerToken,
+} from "../environments/primary/desktopAuth";
 import {
   forgetConfirmedSignIn,
   hasConfirmedSignIn,
@@ -369,10 +372,17 @@ const layerCapabilities = Layer.effectContext(
       bearerToken: Effect.tryPromise({
         try: readDesktopPrimaryBearerToken,
         catch: (cause) =>
-          new ConnectionTransientError({
-            reason: "remote-unavailable",
-            detail: `Could not load the desktop primary credential: ${String(cause)}`,
-          }),
+          // Nothing asks again by itself after a refusal; Reconnect does.
+          isDesktopCredentialRejected(cause)
+            ? new ConnectionBlockedError({
+                reason: "authentication",
+                hop: "device",
+                detail: cause.message,
+              })
+            : new ConnectionTransientError({
+                reason: "remote-unavailable",
+                detail: `Could not load the desktop primary credential: ${String(cause)}`,
+              }),
       }).pipe(Effect.map(Option.fromNullishOr)),
     });
     const ssh = ClientCapabilities.SshEnvironmentGateway.of({
