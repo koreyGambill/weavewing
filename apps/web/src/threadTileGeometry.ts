@@ -14,6 +14,12 @@ export interface TileRect {
   height: number;
 }
 
+export const tilesOverlap = (left: TileRect, right: TileRect) =>
+  left.x < right.x + right.width &&
+  right.x < left.x + left.width &&
+  left.y < right.y + right.height &&
+  right.y < left.y + left.height;
+
 export function tileDropOrder<T extends { id: string }>(
   groups: readonly T[],
   focusedFloatingId: string | null,

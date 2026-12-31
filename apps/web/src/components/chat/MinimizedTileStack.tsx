@@ -36,15 +36,66 @@ interface Drag {
   offset: { x: number; y: number } | null;
 }
 
-export function MinimizedTileStack({
-  groups,
-  onRestore,
-  buttonRef,
-}: {
+interface MinimizedTiles {
   readonly groups: ReadonlyArray<{ readonly id: string; readonly title: string }>;
   readonly onRestore: (groupId: string | null) => void;
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
-}) {
+}
+
+function RestoreItems({ groups, onRestore }: Omit<MinimizedTiles, "buttonRef">) {
+  return (
+    <>
+      <MenuGroup>
+        <MenuGroupLabel>Minimized tiles</MenuGroupLabel>
+        {groups.map((group) => (
+          <MenuItem key={group.id} onClick={() => onRestore(group.id)}>
+            <span className="max-w-56 truncate">Restore tile: {group.title}</span>
+          </MenuItem>
+        ))}
+      </MenuGroup>
+      {groups.length > 1 && (
+        <>
+          <MenuSeparator />
+          <MenuItem onClick={() => onRestore(null)}>Restore all tiles</MenuItem>
+        </>
+      )}
+    </>
+  );
+}
+
+/** The minimized tiles as a button in a bar, where web pages would cover one above the tiles. */
+export function MinimizedTilesBarButton({ groups, onRestore, buttonRef }: MinimizedTiles) {
+  return (
+    <Menu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  ref={buttonRef}
+                  data-minimized-tiles
+                  aria-label={`Minimized tiles (${groups.length})`}
+                />
+              }
+            />
+          }
+        >
+          <Layers />
+          <span aria-hidden="true">{groups.length}</span>
+        </TooltipTrigger>
+        <TooltipPopup side="bottom">Minimized tiles</TooltipPopup>
+      </Tooltip>
+      <MenuPopup side="bottom" align="end">
+        <RestoreItems groups={groups} onRestore={onRestore} />
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+export function MinimizedTileStack({ groups, onRestore, buttonRef }: MinimizedTiles) {
   const [corner, setCorner] = useLocalStorage(
     CORNER_STORAGE_KEY,
     DEFAULT_MINIMIZED_TILE_STACK_CORNER,
@@ -179,20 +230,7 @@ export function MinimizedTileStack({
             side={vertical === "bottom" ? "top" : "bottom"}
             align={horizontal === "right" ? "end" : "start"}
           >
-            <MenuGroup>
-              <MenuGroupLabel>Minimized tiles</MenuGroupLabel>
-              {groups.map((group) => (
-                <MenuItem key={group.id} onClick={() => onRestore(group.id)}>
-                  <span className="max-w-56 truncate">Restore tile: {group.title}</span>
-                </MenuItem>
-              ))}
-            </MenuGroup>
-            {groups.length > 1 && (
-              <>
-                <MenuSeparator />
-                <MenuItem onClick={() => onRestore(null)}>Restore all tiles</MenuItem>
-              </>
-            )}
+            <RestoreItems groups={groups} onRestore={onRestore} />
           </MenuPopup>
         </Menu>
       </div>
