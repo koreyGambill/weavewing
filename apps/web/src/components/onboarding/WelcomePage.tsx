@@ -20,6 +20,7 @@ import {
   AuthTerminalOperateScope,
   AuthEnvironmentMaintainScope,
   isManagedDriverAllowed,
+  managedPolicyDeniedMessage,
   ProviderDriverKind,
   ThreadId,
 } from "@weave/contracts";
@@ -599,7 +600,21 @@ function AgentsSection({
   }, [environmentId, refreshProviders]);
 
   const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
-  const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, serverConfig?.settings);
+  const [turningOn, setTurningOn] = useState<ReadonlySet<ProviderInstanceId>>(new Set());
+  const stateOf = (provider: ServerProvider) => {
+    const state = welcomeAgentState(provider, serverConfig?.settings);
+    // From the click on, so the button is gone before it would do the next thing.
+    return state === "disabled" && turningOn.has(provider.instanceId) ? "checking" : state;
+  };
+  const policy = serverConfig?.managedPolicy;
+  // Agents of the ACP Registry are listed once added, so a policy for those alone starts empty.
+  const emptyReason =
+    providers === null || policy?.limits?.providers?.allowedDrivers === undefined
+      ? `Checking ${label}…`
+      : managedPolicyDeniedMessage(
+          policy.organization,
+          acpAllowed ? "agents from outside the ACP Registry" : "any agent",
+        );
   const needsInstallOrSignIn = (provider: ServerProvider) => {
     const state = stateOf(provider);
     return (
@@ -667,15 +682,20 @@ function AgentsSection({
 
   const turnOn = async (provider: ServerProvider) => {
     if (serverConfig === null) return;
-    const instance = serverConfig.settings.providerInstances[provider.instanceId] ?? {
+    const { instanceId } = provider;
+    const instance = serverConfig.settings.providerInstances[instanceId] ?? {
       driver: provider.driver,
     };
+    const settle = () =>
+      setTurningOn((current) => new Set([...current].filter((id) => id !== instanceId)));
+    setTurningOn((current) => new Set([...current, instanceId]));
     const result = await persistProviderInstance({
       operation: "upsert",
-      instanceId: provider.instanceId,
+      instanceId,
       instance: turnedOnInstance(instance),
     });
     if (result._tag === "Failure") {
+      settle();
       if (!isAtomCommandInterrupted(result)) {
         const cause = squashAtomCommandFailure(result);
         toastManager.add({
@@ -686,8 +706,9 @@ function AgentsSection({
       }
       return;
     }
-    void refreshProviders({ environmentId, input: { instanceId: provider.instanceId } });
     if (isImportSource(provider.driver)) onImportSourceEnabled();
+    await refreshProviders({ environmentId, input: { instanceId } });
+    settle();
   };
 
   // One action per agent, the same in the list and in the grid.
@@ -778,8 +799,8 @@ function AgentsSection({
       <p className="mt-0.5 mb-2 text-sm text-pretty text-muted-foreground">
         An agent does the work in your threads. One is enough. You sign in with your own account.
       </p>
-      {providers === null || agents.length === 0 ? (
-        <p className="text-sm leading-10 text-muted-foreground">Checking {label}…</p>
+      {agents.length === 0 ? (
+        <p className="text-sm leading-10 text-muted-foreground">{emptyReason}</p>
       ) : null}
       <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
         {agents.map((provider) => (

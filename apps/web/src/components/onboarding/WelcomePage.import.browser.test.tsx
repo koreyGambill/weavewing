@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
@@ -59,6 +60,7 @@ const state = vi.hoisted(() => ({
   openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
+  mutateProviderInstance: vi.fn(),
 }));
 
 vi.mock(import("@weave/client-runtime/state/session"), async (original) => {
@@ -97,6 +99,7 @@ vi.mock(import("../../state/server"), async (original) => {
       providersValueAtom: (() => state.providers) as never,
       configValueAtom: (() => state.config) as never,
       refreshProviders: "refreshProviders" as never,
+      mutateProviderInstance: "mutateProviderInstance" as never,
     },
   };
 });
@@ -171,7 +174,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       | "refreshProviders"
       | "openTerminal"
       | "writeTerminal"
-      | "closeTerminal",
+      | "closeTerminal"
+      | "mutateProviderInstance",
   ) => state[command]) as never,
 }));
 
@@ -936,6 +940,86 @@ it("lists every agent A to Z with the same button, except one that is ready", as
   await vi.waitFor(() => expect(pageText()).toContain("Choose an agent"));
   expect(pageText()).toMatch(/Claude.*Ready.*Cursor.*Set up.*Grok.*Set up.*Pi.*Set up/s);
   expect(document.querySelectorAll('[aria-label^="Set up: "]')).toHaveLength(3);
+});
+
+it("shows that an agent is being turned on from the click until its check is back", async () => {
+  using _now = setup();
+  const pi = {
+    ...readyClaude,
+    instanceId: ProviderInstanceId.make("pi"),
+    driver: ProviderDriverKind.make("pi"),
+  };
+  const report = (provider: ServerProvider) =>
+    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+      provider,
+    ]);
+  report({ ...pi, enabled: false, status: "disabled" });
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthProvidersManageScope])),
+  );
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+  });
+  const saved = deferred<unknown>();
+  const checked = deferred<unknown>();
+  state.mutateProviderInstance.mockReset().mockReturnValue(saved.promise);
+  await using _screen = await mountWelcome();
+  state.refreshProviders.mockReturnValue(checked.promise);
+  const setUp = () => document.querySelector<HTMLElement>('[aria-label="Set up: Pi"]');
+  await act(async () => setUp()?.click());
+  expect(setUp()).toBeNull();
+  expect(pageText()).toContain("Checking…");
+
+  await act(async () => saved.resolve(AsyncResult.success(undefined)));
+  expect(setUp()).toBeNull();
+  await act(async () => {
+    report({ ...pi, installed: false, status: "error", auth: { status: "unknown" } });
+    checked.resolve(AsyncResult.success(undefined));
+  });
+  expect(setUp()).not.toBeNull();
+  expect(state.mutateProviderInstance).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { allowed: "agentFromElsewhere", refused: "any agent" },
+  { allowed: "acpRegistry", refused: "agents from outside the ACP Registry" },
+])("says so when a policy for $allowed leaves no agent to list", async ({ allowed, refused }) => {
+  using _now = setup();
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    managedPolicy: {
+      organization: "Example Corp",
+      lockedSettings: [],
+      limits: { providers: { allowedDrivers: [allowed] } },
+    },
+  });
+  await using _screen = await mountWelcome();
+  await vi.waitFor(() =>
+    expect(pageText()).toContain(`Example Corp's policy does not allow ${refused}.`),
+  );
+  expect(pageText()).not.toContain("Checking");
+});
+
+it("keeps checking when a policy says nothing about agents", async () => {
+  using _now = setup();
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, []);
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    managedPolicy: { organization: "Example Corp", lockedSettings: [] },
+  });
+  await using _screen = await mountWelcome();
+  await vi.waitFor(() => expect(pageText()).toContain("Checking"));
+  expect(pageText()).not.toContain("Example Corp");
 });
 
 it("starts without importing when this connection cannot import projects", async () => {
