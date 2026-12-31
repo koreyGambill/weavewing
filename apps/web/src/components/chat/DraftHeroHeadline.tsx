@@ -6,6 +6,7 @@ import { isScratchProject } from "@weave/client-runtime/state/projects";
 import { isTriagePrompt } from "@weave/shared/triagePrompt";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useStartNewThread } from "~/hooks/useStartNewThread";
 import { StartNewThread } from "../StartNewThread";
 import { TriageDraftHero } from "./TriageDraftHero";
@@ -23,6 +24,7 @@ export function DraftHeroHeadline({
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
   const projects = useProjects();
+  const defaultProject = useClientSettings((settings) => settings.defaultProject);
   const serverConfigs = useServerConfigs();
   const { environments } = useEnvironments();
   // A boolean, so typing in a draft does not re-render the hero.
@@ -41,6 +43,13 @@ export function DraftHeroHeadline({
     activeProject !== null &&
     isScratchProject(activeProject, serverConfigs.get(activeProject.environmentId) ?? null);
 
+  // The folder all new threads use needs no name of its own here.
+  const isDefaultPlace =
+    defaultProject !== null &&
+    activeProjectRef !== null &&
+    defaultProject.environmentId === activeProjectRef.environmentId &&
+    defaultProject.projectId === activeProjectRef.projectId;
+
   if (isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(
       (entry) => entry.environmentId === activeProject.environmentId,
@@ -55,7 +64,7 @@ export function DraftHeroHeadline({
 
   const heading = (
     <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
-      {activeProjectTitle === null || isScratchDraft
+      {activeProjectTitle === null || isScratchDraft || isDefaultPlace
         ? "What should we work on?"
         : activeProjectTitle}
     </h1>

@@ -5877,7 +5877,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (isMobile) setOpenMobile(false);
                       newThread.start();
                     }}
-                    offersFolder={projects.length === 0}
+                    offersFolder={projects.every((project) => project.isScratch === true)}
                   />
                 </>
               ) : isFilteredBeyondProjects ? (
