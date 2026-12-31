@@ -43,7 +43,8 @@ export function SavedListNote({
       [...rows.values()].some(({ environmentId }) => environmentId === list.environmentId),
     ) ?? null;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const shown = useEnvironmentStateHeldFor(saved?.environmentId ?? null, NOTE_AFTER_MS);
+  // One wait for all of them, so the note does not go and come back from one machine to the next.
+  const shown = useEnvironmentStateHeldFor(saved === null ? null : "saved lists", NOTE_AFTER_MS);
   const savedAt = saved?.savedAt;
   return (
     <div className="pointer-events-none relative z-10 h-0 shrink-0" role="status">

@@ -349,6 +349,36 @@ export function threadFindStepIndex(
   return above + here === 0 ? null : Math.max(0, above + here - presses);
 }
 
+/** `result` as if it had been asked for `match`, or null when it does not name that entry. */
+export function threadFindAnswerAt(
+  result: OrchestrationV2SearchThreadResult,
+  match: ThreadFindMatch,
+): OrchestrationV2SearchThreadResult | null {
+  const entry = result.navigation?.find(({ entryId }) => entryId === match.entryId);
+  return entry && match.occurrence < entry.count
+    ? { ...result, activeIndex: entry.startIndex + match.occurrence, match }
+    : null;
+}
+
+/**
+ * What the server's answer before the counts says about one way: the nearest match, null when none
+ * lies there, undefined while that is not certain. From the screen, `view` tells what the reader sees.
+ */
+export function nearestThreadFindMatch(
+  { above, below }: NonNullable<OrchestrationV2SearchThreadResult["nearest"]>,
+  view: ThreadFindView | null,
+  direction: 1 | -1,
+): ThreadFindMatch | null | undefined {
+  const found = direction === 1 ? below : above;
+  if (view === null) return found;
+  // Nothing that way is an end only when a match lies the other way. A word without any is not found.
+  if (above === undefined || (found === null && !(direction === 1 ? above : below)))
+    return undefined;
+  const side = above === null ? "above" : view.sideOf(above);
+  // Of the matches on screen this names the last. The first of them, for a step down, takes the counts.
+  return side === "above" || (side === "here" && direction === -1) ? found : undefined;
+}
+
 /** The match at `index`, when the answer names its entry. */
 export function threadFindMatchAt(
   result: OrchestrationV2SearchThreadResult,

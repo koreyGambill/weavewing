@@ -57,6 +57,7 @@ import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
 import { getPairingTokenFromUrl } from "@weave/shared/remote";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
+import { resolveAuthGate } from "../state/signInGate";
 import { isHostedPairingUrl, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
@@ -73,6 +74,7 @@ import {
 } from "../environments/primary/auth";
 import { environmentCatalog } from "../connection/catalog";
 import { BootstrapReconnect } from "../components/auth/BootstrapReconnect";
+import { RetryFailedSignIn } from "../components/auth/RetryFailedSignIn";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -115,7 +117,7 @@ export const Route = createRootRoute({
       });
     }
 
-    const authGateState = await resolveInitialServerAuthGateState(url);
+    const authGateState = await resolveAuthGate(url);
     if (authGateState.status === "authenticated") {
       // Idempotent, so every navigation can ask for it.
       void configureClientTracing();
@@ -208,7 +210,7 @@ function RootRouteBranch() {
   }
 
   const isWelcome = pathname === "/welcome";
-  if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
+  if (authGateState.status === "requires-auth" || authGateState.status === "hosted-pairing") {
     return <Outlet />;
   }
 
@@ -276,6 +278,10 @@ function RootRouteBranch() {
   );
 }
 
+/** A refusal stays one until someone acts. Any other failure can pass, as when a server restarts. */
+const canSignInRecover = (error: unknown) =>
+  isPrimaryEnvironmentRequestError(error) && error.status !== 401 && error.status !== 403;
+
 function RootRouteErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();
   const message = errorMessage(error);
@@ -294,9 +300,23 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
     );
   }
 
+  const retries = canSignInRecover(error);
+  const retrySignIn = async () => {
+    try {
+      await resolveInitialServerAuthGateState();
+    } catch (failure) {
+      // Drawing the page again would take the focus and any selected text with it.
+      if (canSignInRecover(failure)) return;
+    }
+    await router.invalidate();
+  };
   return (
     <StandalonePage>
-      <StandalonePageHeader title="Something went wrong." description={message} />
+      {retries ? <RetryFailedSignIn onRetry={retrySignIn} /> : null}
+      <StandalonePageHeader
+        title="Something went wrong."
+        description={retries ? `${message} Still trying.` : message}
+      />
 
       <div className="mt-5 flex flex-wrap gap-2">
         <Button

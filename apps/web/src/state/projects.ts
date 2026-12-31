@@ -1,7 +1,7 @@
 import { createEnvironmentProjectAtoms } from "@weave/client-runtime/state/projects";
 import { createProjectEnvironmentAtoms } from "@weave/client-runtime/state/projects";
 import { createEnvironmentRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
-import { WS_METHODS } from "@weave/contracts";
+import { type EnvironmentId, WS_METHODS } from "@weave/contracts";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -9,11 +9,18 @@ import { environmentShell, environmentSnapshotAtom, expectsPrimaryEnvironment } 
 import { parseScopedProjectKey } from "@weave/client-runtime/environment";
 import { AVAILABLE_CONNECTION_STATE } from "@weave/client-runtime/connection";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { isRefusedAtom } from "./localSignIns";
 import { serverEnvironment } from "./server";
 
+/** The projects of a machine, or none when its server refused the saved ones. */
+const shownSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    get(isRefusedAtom(environmentId)) ? null : get(environmentSnapshotAtom(environmentId)),
+  ).pipe(Atom.withLabel(`web-shown-project-snapshot:${environmentId}`)),
+);
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  snapshotAtom: environmentSnapshotAtom,
+  snapshotAtom: shownSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
