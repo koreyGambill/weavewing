@@ -903,6 +903,7 @@ describe("environment shell synchronization", () => {
         kind: "group",
         order: 0,
         status: null,
+        statusChangedAt: null,
         leadThread: null,
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
