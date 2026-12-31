@@ -252,6 +252,7 @@ function timelineListStateFor(
   readonly identity: string;
   readonly rememberedPosition: RememberedTimelinePosition | undefined;
   readonly workGroupViewState: WorkGroupViewState;
+  readonly keyExtractor: (item: MessagesTimelineRow) => string;
 } {
   const rememberedPosition = readTimelinePosition(positionKey);
   return {
@@ -261,6 +262,7 @@ function timelineListStateFor(
       scrollPositions: new Map(),
       expandedEntries: new Set(),
     },
+    keyExtractor: createKeyExtractor(),
   };
 }
 
@@ -665,7 +667,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
   const identityChanged = listState.identity !== listIdentityKey;
-  const { rememberedPosition, workGroupViewState } = identityChanged
+  const { rememberedPosition, workGroupViewState, keyExtractor } = identityChanged
     ? timelineListStateFor(listIdentityKey, positionKey)
     : listState;
   if (identityChanged) {
@@ -674,6 +676,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       identity: listIdentityKey,
       rememberedPosition,
       workGroupViewState,
+      keyExtractor,
       findOpenAtOpening: findOpen,
     });
     setPositionedThreadKey(null);
@@ -2795,8 +2798,13 @@ function placeTimelineAnswers(
   );
 }
 
-function keyExtractor(item: MessagesTimelineRow) {
-  return item.id;
+/**
+ * A new function for each opened thread. LegendList keeps the row heights of a closed list for as
+ * long as this function lives, and with them everything the list drew: the whole loaded thread. The
+ * React compiler shares an inline function between all lists, so this one is made out here.
+ */
+function createKeyExtractor() {
+  return (item: MessagesTimelineRow) => item.id;
 }
 
 // LegendList estimates unmeasured rows from their type's average. Long messages of equal length
