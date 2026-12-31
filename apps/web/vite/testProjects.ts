@@ -1,4 +1,7 @@
-// Their values name no test. Any other word that is no test file may name a folder of browser tests.
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+// Their values name no test.
 const FLAGS_WITH_A_VALUE = new Set([
   "-t",
   "--testNamePattern",
@@ -7,30 +10,43 @@ const FLAGS_WITH_A_VALUE = new Set([
   "--project",
   "--reporter",
 ]);
+const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
+
+/** The files of the two browser projects, as their `include` patterns choose them. */
+export const browserProjectFiles = (webRoot: string) => {
+  const list = (folder: string, recursive: boolean, matches: RegExp) =>
+    NodeFS.readdirSync(NodePath.join(webRoot, folder), { recursive, encoding: "utf8" })
+      .filter((file) => matches.test(file))
+      .map((file) => `${folder}/${file.replaceAll("\\", "/")}`);
+  return {
+    browser: list("src", true, /\.browser\.test\.tsx?$/),
+    renders: list("test", false, /\.renders\.tsx$/),
+  };
+};
 
 /**
- * Which browser test projects a Vitest command can need. Vitest starts a Vite server for every project
- * it is given, and each browser one bundles the app's dependencies again, about 100 MB of writes, even
- * for a single server test. So one is left out only when the command names nothing but other test files.
+ * Which browser projects a Vitest command needs. Vitest starts a Vite server for every project it is
+ * given, and each browser one bundles the app's dependencies again: 100 MB of writes and a minute of
+ * CPU, even for a single server test. A project is left out only when every word of the command is the
+ * name of a test file and no file of the project matches one. So no test can stay out unnoticed.
  */
 export function neededBrowserProjects(
   args: ReadonlyArray<string>,
-  env: { readonly WEAVE_RENDER_REPORT_DIR?: string | undefined },
+  files: () => ReturnType<typeof browserProjectFiles>,
 ) {
+  const all = { browser: true, renders: true };
   // knip and Vite itself read this configuration too, and need to see every project.
-  if (args[0] !== "run") return { browser: true, renders: true };
-  const testFile = /\.test\.[cm]?[jt]sx?$/;
-  const words = args.filter(
-    (arg, index) => !arg.startsWith("-") && !FLAGS_WITH_A_VALUE.has(args[index - 1] ?? ""),
-  );
-  const files = words.filter((word) => word !== "run");
-  const onlyOtherTests =
-    files.length > 0 &&
-    files.every((file) => testFile.test(file)) &&
-    !args.some((arg) => arg.includes("browser"));
-  return {
-    browser: !onlyOtherTests,
-    // scripts/render-metrics.ts sets the folder; no other command runs this project.
-    renders: Boolean(env.WEAVE_RENDER_REPORT_DIR) || args.includes("renders"),
-  };
+  if (args[0] !== "run") return all;
+  const words = args
+    .slice(1)
+    .filter((arg, index) => !arg.startsWith("-") && !FLAGS_WITH_A_VALUE.has(args[index] ?? ""));
+  if (words.length === 0 || !words.every((word) => TEST_FILE.test(word))) return all;
+  // Vitest looks for a word anywhere in a path, in any case. Its last part finds at least as much.
+  const names = args
+    .slice(1)
+    .filter((arg) => !arg.startsWith("-"))
+    .map((arg) => NodePath.basename(arg).toLowerCase());
+  const matches = (file: string) => names.some((name) => file.toLowerCase().includes(name));
+  const { browser, renders } = files();
+  return { browser: browser.some(matches), renders: renders.some(matches) };
 }

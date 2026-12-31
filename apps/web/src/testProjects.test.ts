@@ -1,35 +1,61 @@
+import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 
-import { neededBrowserProjects } from "../vite/testProjects";
+import { browserProjectFiles, neededBrowserProjects } from "../vite/testProjects";
 
-const browser = (...args: Array<string>) => neededBrowserProjects(args, {}).browser;
+const real = browserProjectFiles(NodePath.resolve(import.meta.dirname, ".."));
+const needed = (...args: Array<string>) => neededBrowserProjects(args, () => real);
+const all = { browser: true, renders: true };
+const none = { browser: false, renders: false };
+const server = "apps/server/src/ws.test.ts";
 
 it("starts no browser project for a command that names only other test files", () => {
-  expect(browser("run", "apps/server/src/ws.test.ts")).toBe(false);
-  expect(browser("run", "--reporter=json", "-t", "opens a tab", "src/a.test.ts")).toBe(false);
-  expect(browser("run", "src/a.test.ts", "scripts/b.test.mts", "src/c.test.tsx")).toBe(false);
+  expect(needed("run", server)).toEqual(none);
+  expect(needed("run", "--reporter=json", "-t", "opens a tab", server)).toEqual(none);
+  expect(needed("run", "src/a.test.ts", "scripts/b.test.mts", "src/c.test.tsx")).toEqual(none);
 });
 
-it("keeps the browser project whenever a browser test could be meant", () => {
-  expect(browser("run")).toBe(true);
-  expect(browser("run", "src/a.browser.test.tsx")).toBe(true);
-  expect(browser("run", "src/a.test.ts", "src/b.browser.test.ts")).toBe(true);
-  expect(browser("run", "src/a.test.ts", "src/components")).toBe(true);
-  expect(browser("run", "src/a.test.ts", "Sidebar")).toBe(true);
-  expect(browser("run", "--project", "browser", "src/a.test.ts")).toBe(true);
-  expect(browser("run", "--project", "unit", "--project=browser")).toBe(true);
-  expect(browser("run", "--run", "src/a.browser.test.tsx", "src/b.test.ts")).toBe(true);
-  expect(browser("run", "--run", "src/components", "src/a.test.ts")).toBe(true);
+it("never leaves out a browser test, however a command names it", () => {
+  expect(real.browser.length).toBeGreaterThan(200);
+  const missed = real.browser.flatMap((file) => {
+    const path = `apps/web/${file}`;
+    const commands = [
+      // The landing's check and `xwing app test`, then with --files, then by hand.
+      ["run", "--reporter=agent", "--reporter=./scripts/lib/green-tests-reporter.ts", server, path],
+      ["run", "--maxWorkers=2", "--reporter=agent", server, path],
+      ["run", path],
+      ["run", file, server],
+      ["run", `./${path}`, server],
+      ["run", NodePath.resolve(import.meta.dirname, "..", file), server],
+      ["run", NodePath.basename(file)],
+      ["run", NodePath.basename(file).toUpperCase(), server],
+      ["run", NodePath.dirname(path)],
+      ["run", NodePath.dirname(path), server],
+      ["run", "-t", "opens a tab", path],
+      ["run", path, "-t", "opens a tab", server],
+      ["run", "--run", path, server],
+      ["run", "--bail", "1", path, server],
+    ];
+    return commands.filter((command) => !needed(...command).browser);
+  });
+  expect(missed).toEqual([]);
 });
 
-it("starts the render scenarios only for the script that measures them", () => {
-  expect(neededBrowserProjects(["run"], {}).renders).toBe(false);
-  expect(neededBrowserProjects(["run"], { WEAVE_RENDER_REPORT_DIR: "/tmp/r" }).renders).toBe(true);
-  expect(neededBrowserProjects(["run", "--project", "renders"], {}).renders).toBe(true);
+it("keeps every project when a command names no single test file", () => {
+  // The web suite, a whole run, a test's name alone, a folder, part of a name, and an unknown flag.
+  expect(needed("run", "--passWithNoTests", "--project", "unit", "--project", "browser")).toEqual(
+    all,
+  );
+  expect(needed("run")).toEqual(all);
+  expect(needed("run", "-t", "opens a tab")).toEqual(all);
+  expect(needed("run", "apps/web/src/components", server)).toEqual(all);
+  expect(needed("run", "Sidebar", server)).toEqual(all);
+  expect(needed("run", "--bail", "1", server)).toEqual(all);
+  expect(needed("run", "--project", "renders")).toEqual(all);
 });
 
 it("shows every project to a tool that only reads the configuration", () => {
-  const all = { browser: true, renders: true };
-  expect(neededBrowserProjects(["--include", "files", "--no-config-hints"], {})).toEqual(all);
-  expect(neededBrowserProjects([], {})).toEqual(all);
+  expect(needed("--include", "files", "--no-config-hints")).toEqual(all);
+  expect(needed("list", server)).toEqual(all);
+  expect(needed()).toEqual(all);
 });
