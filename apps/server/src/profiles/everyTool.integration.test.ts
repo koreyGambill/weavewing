@@ -199,7 +199,7 @@ const CALLS: Readonly<Record<string, ReadonlyArray<Record<string, unknown>>>> = 
     { projectId, archived: true },
     { projectId, workspaceRoot: "/elsewhere" },
   ],
-  weave_project_delete: [{ projectId }, { projectId, force: true }],
+  weave_project_delete: [{ projectId }],
   comment_post: [{ target: { type: "head" }, path: "a.ts", start: 1, end: 1, text: "T" }],
   context_rewind: [{ summary: "S", tool_calls: 1 }],
   context_rewind_turn: [{ summary: "S" }],
@@ -682,7 +682,7 @@ it.live("a refusal for the sake of another profile tells only that there is one"
       const { worktreesDir } = yield* ServerConfig.ServerConfig;
       const refusals: Array<string> = [];
       for (const [name, args] of [
-        ["weave_project_delete", { projectId, force: true }],
+        ["weave_project_delete", { projectId }],
         ["weave_project_update", { projectId, archived: true }],
         ["weave_project_update", { projectId, workspaceRoot: "/elsewhere" }],
         ["weave_project_update", { projectId, scripts: [] }],

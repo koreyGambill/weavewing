@@ -57,6 +57,10 @@ export const layer = HttpApiBuilder.group(
           for (const scope of requiredScopesForProjectMutation(args.payload)) {
             yield* requireEnvironmentScope(scope);
           }
+          // Apps use the socket. Only an older `weavewing project remove --force` asks for this here,
+          // and an agent could have typed it. A reason of its own would be unreadable to it.
+          if (args.payload.type === "project.delete" && args.payload.force === true)
+            return yield* failEnvironmentInvalidRequest("invalid_command");
           const operation = mutateProjectWithClone(projects, projectClones, args.payload);
           return yield* startup.enqueueCommand(operation).pipe(Effect.catch(failProjectMutation));
         }),

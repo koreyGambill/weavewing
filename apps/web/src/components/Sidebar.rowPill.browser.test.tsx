@@ -85,6 +85,13 @@ async function pointAtRow(stack: AsyncDisposableStack) {
   return { thread, threads, errors };
 }
 
+it("offers only to settle the thread", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { thread } = await pointAtRow(stack);
+  const buttons = [...rowOf(thread)!.querySelectorAll<HTMLElement>("[data-row-actions] button")];
+  expect(buttons.map((button) => button.ariaLabel)).toEqual(["Settle thread"]);
+});
+
 it("lets go of its buttons when the rename field takes their place and the focus", async () => {
   await using stack = new AsyncDisposableStack();
   const { thread, errors } = await pointAtRow(stack);
