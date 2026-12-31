@@ -31,6 +31,7 @@ import {
 } from "./threadTileLayout";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { readReturningPage, type ReturningPage } from "./browser/returningPage";
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import {
@@ -84,7 +85,13 @@ type TerminalSurfaceLaunchContext = {
 };
 
 export type RightPanelSurface =
-  | { id: `browser:${string}`; kind: "preview"; resourceId: string }
+  | {
+      id: `browser:${string}`;
+      kind: "preview";
+      resourceId: string;
+      /** What opens the page again after the server restarted. */
+      page?: ReturningPage;
+    }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
   | {
@@ -335,6 +342,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     tabIds: readonly string[],
     hiddenTabIds?: ReadonlySet<string>,
+    returning?: ReturningTabs,
   ) => void;
   reconcileFileSurfaces: (ref: ScopedThreadRef, workspaceAvailable: boolean) => void;
   show: (ref: ScopedThreadRef) => void;
@@ -353,6 +361,25 @@ interface RightPanelStoreState {
   toggleThreadPanel: (ref: ScopedThreadRef, presentation: ThreadPanelPresentation) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
+
+/** Tells a tab that was closed from one whose server restarted. */
+export interface ReturningTabs {
+  readonly serverEpoch: string;
+  readonly pageOf: (tabId: string, before: ReturningPage | null) => ReturningPage | null;
+}
+
+type BrowserTab = Extract<RightPanelSurface, { kind: "preview"; resourceId: string }>;
+
+function withPage(surface: BrowserTab, { pageOf }: ReturningTabs): BrowserTab {
+  const { page: before = null, ...tab } = surface;
+  const page = pageOf(surface.resourceId, before);
+  if (JSON.stringify(page) === JSON.stringify(before)) return surface;
+  return page === null ? tab : { ...tab, page };
+}
+
+/** A tab that waits for its page: the server that had it is gone, and nobody closed it. */
+const outlivedItsServer = (surface: BrowserTab, { serverEpoch }: ReturningTabs) =>
+  surface.page !== undefined && surface.page.serverEpoch !== serverEpoch;
 
 const EMPTY_THREAD_STATE: ThreadRightPanelState = {
   isOpen: false,
@@ -864,6 +891,11 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       if (!view) return [];
                       viewIds.add(view.id);
                       return [view];
+                    }
+                    if (surface.kind === "preview" && surface.resourceId !== null) {
+                      const { page: saved, ...tab } = surface;
+                      const page = readReturningPage(saved);
+                      return [page === null ? tab : { ...tab, page }];
                     }
                     if (surface.kind === "related-thread")
                       return isThreadRef(surface.threadRef) &&
@@ -1732,19 +1764,26 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...current, surfaces };
           }),
         ),
-      reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds) =>
+      reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds, returning) =>
         set((state) =>
           automaticUpdate(state, scopedThreadKey(ref), (current) => {
             const validIds = new Set(tabIds.map((tabId) => `browser:${tabId}`));
-            const kept = current.surfaces.filter(
-              (surface) =>
-                surface.kind !== "preview" ||
-                (surface.id !== "browser:new" && validIds.has(surface.id)),
-            );
+            const kept = current.surfaces.flatMap<RightPanelSurface>((surface) => {
+              if (surface.kind !== "preview") return [surface];
+              if (surface.resourceId === null) return [];
+              if (validIds.has(surface.id))
+                return [returning ? withPage(surface, returning) : surface];
+              return returning && outlivedItsServer(surface, returning) ? [surface] : [];
+            });
             const knownIds = new Set(kept.map((surface) => surface.id));
             const added = tabIds
               .filter((tabId) => !knownIds.has(`browser:${tabId}`) && !hiddenTabIds?.has(tabId))
-              .map((tabId) => browserSurface(tabId));
+              .map((tabId) => browserSurface(tabId))
+              .map((surface) =>
+                returning && surface.kind === "preview" && surface.resourceId !== null
+                  ? withPage(surface, returning)
+                  : surface,
+              );
             const surfaces = [...kept, ...added];
             const opened = added[0];
             const placeholder = current.surfaces.some((surface) => surface.id === "browser:new");

@@ -17,7 +17,11 @@ import {
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
 } from "../../previewStateStore";
-import { selectThreadTileLayout, useRightPanelStore } from "../../rightPanelStore";
+import {
+  migratePersistedRightPanelState,
+  selectThreadTileLayout,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { getTileGroups } from "../../threadTileLayout";
 import {
   applyDeviceSnapshot,
@@ -319,6 +323,56 @@ describe("followPreviewSessions", () => {
     followPreviewSessions(ref, previewState([]));
     expect(browserTabs()).toEqual([]);
     expect(miniPlayerSource()).toBeUndefined();
+  });
+
+  const inRun = (serverEpoch: string, ...tabIds: string[]) => ({
+    ...previewState(tabIds.map((tabId) => snapshot(tabId))),
+    serverEpoch,
+  });
+  const storedAndLoaded = () =>
+    migratePersistedRightPanelState(
+      JSON.parse(JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey })),
+    );
+
+  it("keeps a tab whose server restarted, and drops one that was closed", () => {
+    setup();
+    followPreviewSessions(ref, inRun("run-1", "tab_a", "tab_b"));
+    followPreviewSessions(ref, inRun("run-1", "tab_b"));
+    expect(browserTabs()).toEqual(["browser:tab_b"]);
+
+    useRightPanelStore.setState(storedAndLoaded());
+    followPreviewSessions(ref, inRun("run-2"));
+    expect(browserTabs()).toEqual(["browser:tab_b"]);
+    // A page another client opens in the new run does not push it out.
+    followPreviewSessions(ref, inRun("run-2", "tab_c"));
+    expect(browserTabs()).toEqual(["browser:tab_b", "browser:tab_c"]);
+  });
+
+  it("leaves a waiting tab in its tile", () => {
+    setup();
+    const panels = useRightPanelStore.getState();
+    panels.openFile(ref, "notes.md");
+    followPreviewSessions(ref, inRun("run-1", "tab_a"));
+    const layout = () => selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref);
+    const before = layout();
+    expect(JSON.stringify(before)).toContain("browser:tab_a");
+    followPreviewSessions(ref, inRun("run-2"));
+    expect(layout()).toEqual(before);
+  });
+
+  it("drops only the saved page it cannot read", () => {
+    setup();
+    useRightPanelStore.getState().openFile(ref, "notes.md");
+    followPreviewSessions(ref, inRun("run-1", "tab_a", "tab_b"));
+    const loaded = storedAndLoaded();
+    const [tab] = loaded.byThreadKey[threadKey]!.surfaces.filter(
+      ({ id }) => id === "browser:tab_a",
+    );
+    Object.assign(tab!, { page: { url: 7 } });
+    useRightPanelStore.setState(migratePersistedRightPanelState(loaded));
+    followPreviewSessions(ref, inRun("run-2"));
+    expect(browserTabs()).toEqual(["browser:tab_b"]);
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]!.surfaces).toHaveLength(2);
   });
 });
 
