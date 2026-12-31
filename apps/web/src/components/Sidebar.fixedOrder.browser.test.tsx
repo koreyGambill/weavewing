@@ -512,6 +512,8 @@ it("makes an agent's label the user's when they add it, and removes it at one cl
   await expect
     .element(page.getByRole("menuitemcheckbox", { name: "api" }))
     .toHaveAccessibleDescription(/^Added by /);
+  await userEvent.hover(document.querySelector('[data-agent-label="api"]')!);
+  await expect.element(page.getByText("Set by an agent")).toBeVisible();
   await page.getByRole("menuitem", { name: "New label…" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit labels" });
   const name = dialog.getByRole("textbox", { name: "New label" });

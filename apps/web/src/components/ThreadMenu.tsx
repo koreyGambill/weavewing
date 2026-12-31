@@ -67,6 +67,7 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
 } from "./ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 const ICONS: Readonly<Record<string, LucideIcon>> = {
   "alarm-clock": AlarmClockIcon,
@@ -343,13 +344,21 @@ function ThreadLabelItems({
           closeOnClick={false}
           disabled={!canEdit}
           aria-description={agent && `Added by ${agent.by}`}
-          title={agent && `Added by ${agent.by}`}
           onCheckedChange={(checked) => void setLabel(label, checked)}
         >
           <span className="flex min-w-0 items-center gap-2">
             <ThreadLabelDot label={label} />
             <MenuItemLabel title={label.length > 24 ? label : undefined}>{label}</MenuItemLabel>
-            {agent ? <BotIcon aria-hidden className="ms-auto text-muted-foreground" /> : null}
+            {agent ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={<span aria-hidden data-agent-label={label} className="ms-auto" />}
+                >
+                  <BotIcon className="text-muted-foreground" />
+                </TooltipTrigger>
+                <TooltipPopup>Set by {agent.by}</TooltipPopup>
+              </Tooltip>
+            ) : null}
           </span>
         </MenuCheckboxItem>
       ))}

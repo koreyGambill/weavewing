@@ -47,7 +47,7 @@ touch and hold a heading in the list. A saved view remembers its headings.
 
 Ask an agent to label threads, and it uses your labels before it makes a new one. In **Labels** a small
 robot marks a label an agent added; point at it to see which thread did, and choose the label to take it
-off. The row menu has the same under **Remove an agent's label**. An agent cannot remove a label you set.
+off. An agent cannot remove a label you set.
 To make an agent's label yours, choose **New label…**, type its name and choose **Add**.
 
 Labels do not travel along when a thread moves to another computer.

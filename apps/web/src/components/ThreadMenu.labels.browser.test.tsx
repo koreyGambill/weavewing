@@ -69,6 +69,8 @@ it.each(["the thread list", "the title"])(
     await expect.element(label("support")).toBeChecked();
     await expect.element(label("shop")).not.toBeChecked();
 
+    // Its own dialog, apart from the list's.
+    if (place === "the thread list") return;
     await page.getByRole("menuitem", { name: "New label…" }).click();
     await expect.element(page.getByRole("dialog", { name: "Edit labels" })).toBeVisible();
   },

@@ -165,9 +165,8 @@ export interface ThreadActionMenuState {
   } | null;
 }
 
-/** Entries only the thread list has, because they come from its arcs, labels and computers. */
+/** Entries only the thread list has, because they come from its arcs and computers. */
 export interface ThreadMenuExtras<T extends string> {
-  readonly agentLabels?: ThreadMenuItem<T> | undefined;
   /** What "Arc or folder" opens. */
   readonly groups?: readonly ThreadMenuItem<T | ThreadActionMenuId>[] | undefined;
   readonly removeEnvironment?: ThreadMenuItem<T> | undefined;
@@ -437,7 +436,6 @@ export function buildThreadActionMenuItems<Extra extends string = never>(
     ...allowed(rowItems(state)),
     ...allowed(open),
     ...below<ThreadActionMenuId | Extra>([
-      ...(extras.agentLabels ? [extras.agentLabels] : []),
       ...(extras.groups
         ? [
             {
