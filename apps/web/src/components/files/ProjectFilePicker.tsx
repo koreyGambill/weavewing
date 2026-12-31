@@ -11,6 +11,7 @@ import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteEmptyState, CommandPaletteResults } from "../CommandPaletteResults";
 import { buildLookInCommandsItem } from "../lookInCommandsItem";
+import { useEnterAfterSearch } from "../useEnterAfterSearch";
 import {
   getProjectFilePickerMatches,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
@@ -117,6 +118,14 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     },
   }));
 
+  const execute = (item: CommandPaletteActionItem) => {
+    if (!item.keepOpen) props.setOpen(false);
+    void item.run();
+  };
+  const enterAfterSearch = useEnterAfterSearch(query, result.isPending, () => {
+    if (items[0]) execute(items[0]);
+  });
+
   const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending);
   const lookInCommandsItem =
     props.offerCommands && items.length === 0 && !result.isPending
@@ -134,7 +143,14 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       autoHighlight="always"
       escapeLabel="Close"
       footerActionLabel={lookInCommandsItem ? "Look in commands" : "Open file"}
-      inputProps={{ placeholder: "Search files…" }}
+      inputProps={{
+        placeholder: "Search files…",
+        onKeyDown: (event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229)
+            return;
+          if (/\S/.test(query) && enterAfterSearch()) event.preventDefault();
+        },
+      }}
       mode="none"
       onItemHighlighted={(value) => {
         setHighlightedItemValue(typeof value === "string" ? value : null);
@@ -156,9 +172,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
         isActionsOnly={false}
         keybindings={keybindings}
         onExecuteItem={(item) => {
-          if (item.kind !== "action") return;
-          if (!item.keepOpen) props.setOpen(false);
-          void item.run();
+          if (item.kind === "action") execute(item);
         }}
         emptyStateMessage={emptyStateMessage}
       />

@@ -10,9 +10,11 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
+import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { typeAhead } from "~/lib/typeAhead";
 import { installChatRouteCommands } from "~/shortcuts/chatRouteCommands";
@@ -24,7 +26,7 @@ import {
   installFakeEnvironment,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -76,6 +78,7 @@ async function openThread(slowdown: number) {
   const size = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(size.width, size.height));
   await page.viewport(1280, 800);
+  useRightPanelStore.setState({ byThreadKey: {} });
   const drafts = useComposerDraftStore.getState();
   stack.defer(() => {
     useComposerDraftStore.setState(drafts, true);
@@ -95,6 +98,24 @@ async function openThread(slowdown: number) {
         byteLength: 0,
         truncated: false,
         exists: false,
+      }),
+    ),
+  );
+  let giveHits = () => {};
+  const hits = new Promise<void>((resolve) => {
+    giveHits = resolve;
+  });
+  const onHits = <A,>(answer: A) => Effect.promise(() => hits).pipe(Effect.as(answer));
+  stack.use(
+    answerRpc(WS_METHODS.projectsSearchEntries, () =>
+      onHits({ entries: [{ path: "src/train.ts", kind: "file" }], truncated: false }),
+    ),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.projectsSearchContents, () =>
+      onHits({
+        matches: [{ path: "src/train.ts", lineNumber: 3, lineContent: "train", matchRanges: [] }],
+        truncated: false,
       }),
     ),
   );
@@ -143,6 +164,12 @@ async function openThread(slowdown: number) {
     reachedPage,
     /** A new thread in the default folder waits for this. */
     prepareNewThread,
+    /** The file and project searches wait for this. */
+    giveHits,
+    openFiles: () =>
+      Object.values(useRightPanelStore.getState().byThreadKey).flatMap(({ surfaces }) =>
+        surfaces.flatMap((surface) => (surface.kind === "file" ? [surface.relativePath] : [])),
+      ),
     wordAtEnter: () => wordAtEnter,
     /** What is written and unsent. Sending empties the message box. */
     unsent: () =>
@@ -294,4 +321,47 @@ it("picks the model that a fast word finds", async () => {
   await using _app = app.stack;
   await press([chord("m", MOD | SHIFT), ...[..."gpt55"].map(letter), ENTER]);
   await expect.element(page.getByRole("button", { name: "GPT-5.5" }).first()).toBeVisible();
+});
+
+const SEARCHES = [
+  { name: "file search", mode: "files" },
+  { name: "project search", mode: "content" },
+] as const;
+
+it.each(SEARCHES)(
+  "opens the first hit of the $name for an Enter that came first",
+  async ({ mode }) => {
+    const app = await openThread(1);
+    await using _app = app.stack;
+    await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode }));
+    await press([..."train"].map(letter).concat(ENTER));
+    await vi.waitFor(() => expect(app.wordAtEnter()).toBe("train"));
+    expect(app.openFiles()).toEqual([]);
+    app.giveHits();
+    await vi.waitFor(() => expect(app.openFiles()).toEqual(["src/train.ts"]));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  },
+);
+
+it.each(SEARCHES)("forgets an Enter in the $name once the text changes", async ({ mode }) => {
+  const app = await openThread(1);
+  await using _app = app.stack;
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode }));
+  await press([...[..."trai"].map(letter), ENTER, letter("n")]);
+  await vi.waitFor(() => expect(app.wordAtEnter()).toBe("trai"));
+  app.giveHits();
+  await expect.element(page.getByRole("dialog").getByText("train.ts").first()).toBeVisible();
+  expect(app.openFiles()).toEqual([]);
+});
+
+it("marks the command that Enter runs, and moves on at the first arrow", async () => {
+  const app = await openThread(1);
+  await using _app = app.stack;
+  await press([chord("p", MOD), ...[..."new"].map(letter)]);
+  const option = (index: number) => page.getByRole("option").nth(index);
+  await expect.element(option(1)).toBeVisible();
+  await expect.element(option(0)).toHaveAttribute("data-highlighted");
+  await press([{ key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 }]);
+  await expect.element(option(1)).toHaveAttribute("data-highlighted");
+  await expect.element(option(0)).not.toHaveAttribute("data-highlighted");
 });
