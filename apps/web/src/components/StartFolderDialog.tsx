@@ -181,7 +181,9 @@ function StartFolderQuestion() {
       <DialogHeader>
         <DialogTitle>Where should new threads work?</DialogTitle>
         <DialogDescription>
-          Agents read and write their files in this folder. You can pick another one for any thread.
+          Agents read and write their files in this folder.
+          {choice.isInUse ? null : " If it doesn't exist yet, it is created."} You can pick another
+          one for any thread.
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
