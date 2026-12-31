@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  ProfileId,
   ProjectId,
   ThreadId,
   type OrchestrationSearchThreadsResult,
@@ -164,6 +165,26 @@ it("asks environments that omit older settled threads for their rows, with the c
   registry.get(search.results(makeThreadSearchKey([envB], "needle")));
   expect(inputs).toEqual([[envB, { query: "needle" }]]);
 
+  registry.dispose();
+});
+
+it("names the open profile only to the computer that knows it", () => {
+  const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: (environmentId, input) => {
+      inputs.push([environmentId, input]);
+      return Atom.make(AsyncResult.success({ matches: [] }));
+    },
+    labelPrefix: "test:thread-search",
+  });
+  const registry = AtomRegistry.make();
+  const id = ProfileId.make("personal");
+  const scope = { profile: { environmentId: envA, id } };
+  registry.get(search.results(makeThreadSearchKey([envA, envB], "needle", scope)));
+  expect(inputs).toEqual([
+    [envA, { query: "needle", profileId: id }],
+    [envB, { query: "needle" }],
+  ]);
   registry.dispose();
 });
 
