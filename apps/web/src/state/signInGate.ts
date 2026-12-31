@@ -67,6 +67,23 @@ let askAgain = () => {};
 const outcomeOf = (signIn: SignIn) =>
   signIn.status === "authenticated" ? "confirmed" : signIn.refused ? "refused" : "unanswered";
 
+const RETRY_AFTER_MS = [1_000, 2_000, 4_000];
+
+/**
+ * A sign-in behind a list that already shows. A server that restarts in the middle breaks it off
+ * without refusing, so it is tried again before the list goes for an error page.
+ */
+async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
+  let attempt = first;
+  for (const delay of RETRY_AFTER_MS) {
+    const outcome = await attempt.then(outcomeOf, () => "unanswered" as const);
+    if (outcome !== "unanswered") break;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    attempt = resolveInitialServerAuthGateState(location);
+  }
+  return attempt;
+}
+
 /** Lets the gate have its routes asked again when a sign-in ends behind a drawn list. */
 export function startSignInGate(invalidate: () => void): void {
   askAgain = invalidate;
@@ -97,9 +114,9 @@ async function resolveGate(location: URL): Promise<AuthGate> {
   ]);
   if (first === "list" && mayShowEarly()) {
     if (before === null) {
-      running = signIn;
+      running = signInBehindTheList(signIn, location);
       appAtomRegistry.set(confirmingSignInAtom, true);
-      signIn
+      running
         .then(
           (result) => endEarlyStart(outcomeOf(result)),
           () => endEarlyStart("unanswered"),
