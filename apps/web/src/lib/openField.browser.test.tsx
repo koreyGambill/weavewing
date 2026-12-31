@@ -1,7 +1,15 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { isMacPlatform } from "@weave/shared/keybindings";
-import { ProjectId, WEAVE_PROJECT_FILE_NAME, WS_METHODS } from "@weave/contracts";
+import {
+  type AuthEnvironmentScope,
+  AuthFilesystemReadScope,
+  AuthStandardClientScopes,
+  ProjectId,
+  WEAVE_PROJECT_FILE_NAME,
+  WS_METHODS,
+} from "@weave/contracts";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -13,6 +21,8 @@ import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
 import { getRouter } from "~/router";
 import { typeAhead } from "~/lib/typeAhead";
 import { installChatRouteCommands } from "~/shortcuts/chatRouteCommands";
@@ -24,7 +34,7 @@ import {
   installFakeEnvironment,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -71,7 +81,7 @@ const press = (keys: ReadonlyArray<Key>) =>
   );
 
 /** A thread with a half-written message under the cursor. */
-async function openThread(slowdown: number) {
+async function openThread(slowdown: number, scopes?: ReadonlyArray<AuthEnvironmentScope>) {
   await using stack = new AsyncDisposableStack();
   const size = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(size.width, size.height));
@@ -83,6 +93,7 @@ async function openThread(slowdown: number) {
   stack.use(
     installFakeEnvironment([threadWithHistory("keys", 2), threadWithHistory("training", 1)], {
       threadFind: true,
+      ...(scopes ? { scopes } : {}),
       scratchWorkspaceRoot: "/workspace/scratch",
       extraProjects: [{ id: SCRATCH_ID, title: "scratch" }],
     }),
@@ -294,4 +305,44 @@ it("picks the model that a fast word finds", async () => {
   await using _app = app.stack;
   await press([chord("m", MOD | SHIFT), ...[..."gpt55"].map(letter), ENTER]);
   await expect.element(page.getByRole("button", { name: "GPT-5.5" }).first()).toBeVisible();
+});
+
+it("keeps keys from the message when the project search cannot take any", async () => {
+  // The session outlives a test in the app's registry, so it is read again on both sides of this one.
+  const readSession = () =>
+    act(() =>
+      executeAtomQuery(appAtomRegistry, environmentSession.sessionStateAtom(ENVIRONMENT_ID), {
+        refresh: true,
+      }),
+    );
+  await using after = new AsyncDisposableStack();
+  after.defer(async () => {
+    await readSession();
+  });
+  const app = await openThread(
+    1,
+    AuthStandardClientScopes.filter((scope) => scope !== AuthFilesystemReadScope),
+  );
+  await using _app = app.stack;
+  await readSession();
+  const pressed: string[] = [];
+  const listening = new AbortController();
+  app.stack.defer(() => listening.abort());
+  window.addEventListener(
+    "keydown",
+    ({ key, target }) => {
+      if (target instanceof Element && target.closest("[data-command-palette]")) pressed.push(key);
+    },
+    { capture: true, signal: listening.signal },
+  );
+  await press([chord("f", MOD | SHIFT), ...[..."ab"].map(letter), ENTER]);
+  await vi.waitFor(() => expect([...pressed, ...app.reachedPage].at(-1)).toBe("Enter"));
+  await expect.element(page.getByRole("dialog").getByRole("combobox")).toBeDisabled();
+  expect(pressed).toEqual(["a", "b", "Enter"]);
+  expect(app.unsent()).toContain(HALF);
+  // The first Escape leads back to the command list, the second one closes it.
+  await press([ESCAPE]);
+  await expect.element(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+  await press([ESCAPE]);
+  await expect.element(app.box).toHaveFocus();
 });
