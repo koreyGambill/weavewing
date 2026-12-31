@@ -1,4 +1,8 @@
-import { DEFAULT_SERVER_SETTINGS, type RuntimeMode } from "@weave/contracts";
+import {
+  AuthStandardClientScopes,
+  DEFAULT_SERVER_SETTINGS,
+  type RuntimeMode,
+} from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,10 +12,11 @@ const mocks = await vi.hoisted(async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     save: vi.fn(),
+    supervise: vi.fn(),
+    session: Atom.make<object>({}),
     phase: Atom.make("connected"),
     config: Atom.make<object>({}),
     threads: Atom.make<ReadonlyArray<object>>([]),
-    allowed: Atom.make(true),
     catalog: Atom.make({ isReady: true, entries: new Map([["env-1", {}]]) }),
     Atom,
   };
@@ -43,40 +48,59 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     configValueAtom: () => mocks.config,
-    updateSettings: { permissionAtom: () => mocks.allowed },
+    updateSettings: "save",
   },
 }));
 vi.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellsAtom: mocks.threads },
+  threadEnvironment: { applyRuntimeMode: "supervise" },
 }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.save }));
+vi.mock("../../state/session", () => ({
+  environmentSession: { sessionStateAtom: () => mocks.session },
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (command: unknown) => (command === "supervise" ? mocks.supervise : mocks.save),
+}));
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { RegistryContext } from "@effect/atom-react";
 import { useFullAccessNotice } from "./useFullAccessNotice";
 
-function Screen() {
+function Screen({ provider }: { provider: object }) {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
-  const { notice, onSent } = useFullAccessNotice({
+  const notice = useFullAccessNotice({
+    environmentId: "env-1" as never,
     projectId: null,
     runtimeMode: mode,
-    provider: {} as never,
+    provider: provider as never,
     onRuntimeModeChange: setMode,
   });
   return (
     <>
       <i>{mode}</i>
       {notice}
-      <button onClick={onSent}>Send</button>
     </>
   );
 }
 
-function open(awaitsFirstMessage: boolean) {
+const operates = { authenticated: true, scopes: AuthStandardClientScopes };
+
+function open(awaitsFirstMessage: boolean, provider: object = {}) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.save.mockReset().mockResolvedValue(AsyncResult.success({}));
+  mocks.supervise.mockReset().mockResolvedValue(AsyncResult.success({}));
+  appAtomRegistry.set(mocks.session, AsyncResult.success(operates));
+  appAtomRegistry.set(mocks.threads, [
+    {
+      id: "stored",
+      environmentId: "env-1",
+      itemCount: 0,
+      latestRun: null,
+      runtimeMode: "full-access",
+    },
+  ]);
   appAtomRegistry.set(mocks.config, {
-    environment: { environmentId: "env-1" },
+    environment: { environmentId: "env-1", label: "Studio" },
     settings: DEFAULT_SERVER_SETTINGS,
     ...(awaitsFirstMessage ? { awaitsFirstMessage } : {}),
   });
@@ -85,7 +109,7 @@ function open(awaitsFirstMessage: boolean) {
   act(() =>
     root.render(
       <RegistryContext.Provider value={appAtomRegistry}>
-        <Screen />
+        <Screen provider={provider} />
       </RegistryContext.Provider>,
     ),
   );
@@ -102,35 +126,57 @@ function open(awaitsFirstMessage: boolean) {
 }
 const saved = () => mocks.save.mock.calls.map(([{ input }]) => input.patch);
 
-it("makes this thread and new ones ask first, and says so", async () => {
+const explained = { fullAccessExplained: true };
+
+it("makes this thread, new ones and those on the computer ask first, and says so", async () => {
   using screen = open(true);
   expect(screen.text()).toContain("The agent doesn't ask first.");
+  expect(screen.text()).toContain("on Studio.");
   await screen.press("Ask me first");
   expect(screen.text()).toContain("approval-required");
-  expect(screen.text()).toContain("Agents now ask first, in this thread and in new ones.");
-  expect(saved()).toEqual([{ fullAccessExplained: true, defaultRuntimeMode: "approval-required" }]);
+  expect(screen.text()).toContain("This thread and new ones are Supervised now.");
+  expect(saved()).toEqual([{ defaultRuntimeMode: "approval-required" }, explained]);
+  expect(mocks.supervise).toHaveBeenCalledWith(
+    expect.objectContaining({ input: expect.objectContaining({ threadId: "stored" }) }),
+  );
 });
 
-it.each(["Keep", "Send"])("goes away with %s and changes no permission", async (label) => {
+it("goes away with Keep and changes no permission", async () => {
   using screen = open(true);
-  await screen.press(label);
-  expect(screen.text()).toBe("full-accessSend");
-  expect(saved()).toEqual([{ fullAccessExplained: true }]);
+  await screen.press("Keep");
+  expect(screen.text()).toBe("full-access");
+  expect(saved()).toEqual([explained]);
+  expect(mocks.supervise).not.toHaveBeenCalled();
 });
 
-it("says when only this thread could be changed", async () => {
+it.each(["save", "supervise"] as const)("names the computer when a %s fails", async (step) => {
   using screen = open(true);
-  mocks.save.mockResolvedValue(AsyncResult.fail(new Error("offline")));
+  mocks[step].mockResolvedValue(AsyncResult.fail(new Error("offline")));
   await screen.press("Ask me first");
-  expect(screen.text()).toContain("approval-required");
-  expect(screen.text()).toContain("New threads could not be changed.");
+  expect(screen.text()).toContain("Could not change everything on Studio.");
+  expect(screen.text()).toContain("Ask me first");
+  expect(saved()).not.toContainEqual(explained);
+});
+
+it("offers no question that the agent cannot ask", () => {
+  using screen = open(true, { displayName: "Cursor", asksForApproval: false });
+  expect(screen.text()).toContain("Cursor can't ask.");
+  expect(screen.text()).not.toContain("Ask me first");
+  expect(screen.text()).toContain("Close");
 });
 
 it("never shows where somebody has written, or while a computer is not connected", () => {
   using withThreads = open(false);
-  expect(withThreads.text()).toBe("full-accessSend");
+  expect(withThreads.text()).toBe("full-access");
   appAtomRegistry.set(mocks.phase, "offline");
   using disconnected = open(true);
-  expect(disconnected.text()).toBe("full-accessSend");
+  expect(disconnected.text()).toBe("full-access");
   appAtomRegistry.set(mocks.phase, "connected");
+});
+
+it("offers nothing to a connection that may not save the answer", () => {
+  using screen = open(true);
+  expect(screen.text()).toContain("Ask me first");
+  act(() => appAtomRegistry.set(mocks.session, AsyncResult.success({ ...operates, scopes: [] })));
+  expect(screen.text()).toBe("full-access");
 });

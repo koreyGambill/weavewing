@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ProjectId, RuntimeMode, ServerConfig, ServerProvider } from "@weave/contracts";
-import { explainsFullAccess, FULL_ACCESS_NOTICE } from "@weave/shared/fullAccessNotice";
-import { Atom } from "effect/reactivity";
+import { answerFullAccess, createNewcomerConfigsAtom } from "@weave/client-runtime/state/newcomer";
+import type { EnvironmentId, ProjectId, RuntimeMode, ServerProvider } from "@weave/contracts";
+import {
+  explainsFullAccess,
+  fullAccessAnswerText,
+  fullAccessNoticeText,
+} from "@weave/shared/fullAccessNotice";
 import { type ReactNode, useState } from "react";
 import { View } from "react-native";
 
@@ -9,95 +13,86 @@ import { environmentCatalog } from "../../connection/catalog";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
-import { environmentThreadShells } from "../../state/threads";
+import { environmentSession } from "../../state/session";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-/** Every computer of a user who may never have written a message, or null for everybody else. */
-const newcomerComputersAtom = Atom.make((get) => {
-  const catalog = get(environmentCatalog.catalogValueAtom);
-  const presentations = get(environmentPresentations.presentationsAtom);
-  if (!catalog.isReady || presentations.size < catalog.entries.size) return null;
-  const configs: ServerConfig[] = [];
-  for (const [environmentId, { connection }] of presentations) {
-    const config = get(serverEnvironment.configValueAtom(environmentId));
-    if (config?.awaitsFirstMessage !== true || connection.phase !== "connected") return null;
-    if (!get(serverEnvironment.updateSettings.permissionAtom(environmentId))) return null;
-    configs.push(config);
-  }
-  const hasStarted = get(environmentThreadShells.threadShellsAtom).some(
-    (thread) => thread.latestRun !== null || thread.itemCount > 0,
-  );
-  return hasStarted ? null : configs;
-}).pipe(Atom.withLabel("mobile-newcomer-computers"));
+const newcomerConfigsAtom = createNewcomerConfigsAtom({
+  catalog: environmentCatalog.catalogValueAtom,
+  presentations: environmentPresentations.presentationsAtom,
+  config: serverEnvironment.configValueAtom,
+  session: environmentSession.sessionStateAtom,
+  threads: environmentThreadShells.threadShellsAtom,
+});
+const quiet = { reportFailure: false } as const;
 
 /** Explains full access once, before somebody's very first message, and never holds one up. */
 export function useFullAccessNotice(input: {
+  readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
   readonly runtimeMode: RuntimeMode;
   readonly provider: ServerProvider | null;
   readonly onRuntimeModeChange: (mode: RuntimeMode) => void;
-}): { readonly notice: ReactNode; readonly onSent: () => void } {
-  const configs = useAtomValue(newcomerComputersAtom);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "permission answer",
-    reportFailure: false,
-  });
-  const [isAnswered, setIsAnswered] = useState(false);
+}): ReactNode {
+  const { environmentId, provider } = input;
+  const configs = useAtomValue(newcomerConfigsAtom);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, quiet);
+  const applyRuntimeMode = useAtomCommand(threadEnvironment.applyRuntimeMode, quiet);
+  const [answer, setAnswer] = useState<"none" | "given" | "failed">("none");
   const [result, setResult] = useState<string | null>(null);
-  if (result !== null)
-    return {
-      notice: <Notice message={result} onDismiss={() => setResult(null)} />,
-      onSent: () => setResult(null),
-    };
-  if (
-    configs === null ||
-    isAnswered ||
-    !explainsFullAccess({ ...input, configs, hasStartedThread: false, canSave: true })
-  )
-    return { notice: null, onSent: () => {} };
+  const isRetry = answer === "failed";
+  const isShown =
+    configs !== null &&
+    provider !== null &&
+    answer !== "given" &&
+    explainsFullAccess({ ...input, configs, isRetry });
+  const outcome =
+    result === null ? null : <Notice message={result} onDismiss={() => setResult(null)} />;
+  if (!isShown) return outcome;
 
-  // Saved on every computer, for all devices; asking first also becomes the default.
-  const save = async (asksFirst: boolean) => {
-    const saved = await Promise.all(
-      configs.map(({ environment }) =>
-        updateSettings({
-          environmentId: environment.environmentId,
-          input: {
-            patch: {
-              fullAccessExplained: true,
-              ...(asksFirst ? { defaultRuntimeMode: "approval-required" as const } : {}),
-            },
-          },
-        }),
-      ),
-    );
-    return saved.every(({ _tag }) => _tag === "Success");
+  const give = async (asksFirst: boolean) => {
+    setAnswer("given");
+    setResult(null);
+    // At once on this phone, so the next message is safe while the computers still save.
+    if (asksFirst) input.onRuntimeModeChange("approval-required");
+    const failed = await answerFullAccess({
+      configs,
+      asksFirst,
+      readThreads: () => appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      save: async (target, patch) =>
+        (await updateSettings({ environmentId: target, input: { patch } }))._tag === "Success",
+      supervise: async (target, threadId) => {
+        const createdAt = new Date().toISOString();
+        const change = { threadId, runtimeMode: "approval-required" as const, createdAt };
+        return (
+          (await applyRuntimeMode({ environmentId: target, input: change }))._tag === "Success"
+        );
+      },
+    });
+    if (!asksFirst) return;
+    if (failed.length > 0) setAnswer("failed");
+    setResult(fullAccessAnswerText(failed));
   };
-  const keep = () => {
-    setIsAnswered(true);
-    void save(false);
-  };
-  const askFirst = async () => {
-    setIsAnswered(true);
-    // This thread first, so the next message is safe even when the default cannot be saved.
-    input.onRuntimeModeChange("approval-required");
-    setResult((await save(true)) ? FULL_ACCESS_NOTICE.asks : FULL_ACCESS_NOTICE.asksHere);
-  };
-  return {
-    onSent: keep,
-    notice: (
+  // Never the phone in the user's hand, so always by its name.
+  const computer = configs.find(({ environment }) => environment.environmentId === environmentId);
+  const text = fullAccessNoticeText(provider, computer?.environment.label ?? "the computer");
+  return (
+    <View className="gap-2">
+      {outcome}
       <View className="gap-2 rounded-2xl border border-border bg-card px-3.5 py-3">
         <Text className="text-sm">
-          <Text className="font-weave-medium text-sm">{FULL_ACCESS_NOTICE.title}</Text>{" "}
-          {FULL_ACCESS_NOTICE.body}
+          <Text className="font-weave-medium text-sm">{text.title}</Text> {text.body}
         </Text>
         <View className="flex-row flex-wrap justify-end gap-2">
-          <Button label={FULL_ACCESS_NOTICE.ask} tone="secondary" onPress={() => void askFirst()} />
-          <Button label={FULL_ACCESS_NOTICE.keep} tone="secondary" onPress={keep} />
+          {text.ask === null ? null : (
+            <Button label={text.ask} tone="secondary" onPress={() => void give(true)} />
+          )}
+          <Button label={text.keep} tone="secondary" onPress={() => void give(false)} />
         </View>
       </View>
-    ),
-  };
+    </View>
+  );
 }

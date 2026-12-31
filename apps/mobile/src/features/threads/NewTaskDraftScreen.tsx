@@ -575,7 +575,8 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
-  const fullAccess = useFullAccessNotice({
+  const fullAccessNotice = useFullAccessNotice({
+    environmentId: selectedProject?.environmentId ?? null,
     projectId: selectedProject?.id ?? null,
     runtimeMode: flow.runtimeMode,
     provider: flow.selectedProviderStatus,
@@ -671,7 +672,6 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
-    fullAccess.onSent();
     const strandedGoal = goalContextsOutsideEnvironment({
       text: draft.text,
       records: draft.context?.records ?? [],
@@ -976,7 +976,7 @@ export function NewTaskDraftScreen(props: {
 
   const draftControls = (viewportHeight: number) => (
     <View className="pb-1">
-      {fullAccess.notice === null ? null : <View className="px-1 pb-2">{fullAccess.notice}</View>}
+      {fullAccessNotice === null ? null : <View className="px-1 pb-2">{fullAccessNotice}</View>}
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner

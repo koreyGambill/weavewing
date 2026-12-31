@@ -1,127 +1,126 @@
 import { useAtomValue } from "@effect/atom-react";
+import { answerFullAccess, createNewcomerConfigsAtom } from "@weave/client-runtime/state/newcomer";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
-import type { ProjectId, RuntimeMode, ServerConfig, ServerProvider } from "@weave/contracts";
-import { explainsFullAccess, FULL_ACCESS_NOTICE } from "@weave/shared/fullAccessNotice";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ProjectId, RuntimeMode, ServerProvider } from "@weave/contracts";
+import {
+  explainsFullAccess,
+  fullAccessAnswerText,
+  fullAccessNoticeText,
+} from "@weave/shared/fullAccessNotice";
 import { useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { threadHasStarted } from "../../lib/chatThreadActions";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentConnected, environmentsAtom } from "../../state/environments";
+import { clientHostEnvironmentAtom } from "../../state/clientHostEnvironment";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
-import { environmentThreadShells } from "../../state/threads";
+import { environmentSession } from "../../state/session";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
+import { receiptSequence, releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
 import { runtimeModeConfig } from "./runtimeModeConfig";
 
-/**
- * Every computer of a user who may never have written a message, or null. It stays null for
- * everybody else, so their chat view does not follow each config and thread.
- */
-const newcomerComputersAtom = Atom.make((get) => {
-  const catalog = get(environmentCatalog.catalogValueAtom);
-  const environments = get(environmentsAtom);
-  if (!catalog.isReady || environments.length < catalog.entries.size) return null;
-  const configs: ServerConfig[] = [];
-  for (const environment of environments) {
-    const config = get(serverEnvironment.configValueAtom(environment.environmentId));
-    if (config?.awaitsFirstMessage !== true || !environmentConnected(environment)) return null;
-    if (!get(serverEnvironment.updateSettings.permissionAtom(environment.environmentId)))
-      return null;
-    configs.push(config);
-  }
-  return get(environmentThreadShells.threadShellsAtom).some(threadHasStarted) ? null : configs;
-}).pipe(Atom.withLabel("web-newcomer-computers"));
-
-/** Saves the answer on every computer, for all devices; asking first also becomes the default. */
-async function saveAnswer(configs: ReadonlyArray<ServerConfig>, asksFirst: boolean) {
-  const saved = await Promise.all(
-    configs.map(({ environment }) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        {
-          environmentId: environment.environmentId,
-          input: {
-            patch: {
-              fullAccessExplained: true,
-              ...(asksFirst ? { defaultRuntimeMode: "approval-required" as const } : {}),
-            },
-          },
-        },
-        { label: "permission answer", reportFailure: false },
-      ),
-    ),
-  );
-  return saved.every(({ _tag }) => _tag === "Success");
-}
+const newcomerConfigsAtom = createNewcomerConfigsAtom({
+  catalog: environmentCatalog.catalogValueAtom,
+  presentations: environmentPresentations.presentationsAtom,
+  config: serverEnvironment.configValueAtom,
+  session: environmentSession.sessionStateAtom,
+  threads: environmentThreadShells.threadShellsAtom,
+});
+const quiet = { reportFailure: false } as const;
 
 /** Explains full access once, before somebody's very first message, and never holds one up. */
 export function useFullAccessNotice(input: {
+  readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly runtimeMode: RuntimeMode;
   readonly provider: ServerProvider | null;
   readonly onRuntimeModeChange: (mode: RuntimeMode) => void;
-}): { readonly item: ComposerBannerStackItem | null; readonly onSent: () => void } {
-  const { onRuntimeModeChange, projectId, provider, runtimeMode } = input;
-  const configs = useAtomValue(newcomerComputersAtom);
-  const [isAnswered, setIsAnswered] = useState(false);
+}): ComposerBannerStackItem | null {
+  const { environmentId, onRuntimeModeChange, provider } = input;
+  const configs = useAtomValue(newcomerConfigsAtom);
+  const isInFrontOfUser = useAtomValue(clientHostEnvironmentAtom(environmentId));
+  const [answer, setAnswer] = useState<"none" | "given" | "failed">("none");
+  const isRetry = answer === "failed";
   if (
     configs === null ||
-    isAnswered ||
-    !explainsFullAccess({
-      configs,
-      hasStartedThread: false,
-      projectId,
-      runtimeMode,
-      provider,
-      canSave: true,
-    })
+    provider === null ||
+    answer === "given" ||
+    !explainsFullAccess({ ...input, configs, isRetry })
   )
-    return { item: null, onSent: () => {} };
+    return null;
 
-  const keep = () => {
-    setIsAnswered(true);
-    void saveAnswer(configs, false);
+  const give = async (asksFirst: boolean) => {
+    setAnswer("given");
+    // At once in this window, so the next message is safe while the computers still save.
+    if (asksFirst) onRuntimeModeChange("approval-required");
+    const failed = await answerFullAccess({
+      configs,
+      asksFirst,
+      readThreads: () => appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      save: async (target, patch) => {
+        const request = { environmentId: target, input: { patch } };
+        const command = serverEnvironment.updateSettings;
+        return (await runAtomCommand(appAtomRegistry, command, request, quiet))._tag === "Success";
+      },
+      supervise: async (target, threadId) => {
+        const runtimeMode = "approval-required";
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          threadEnvironment.applyRuntimeMode,
+          {
+            environmentId: target,
+            input: { threadId, runtimeMode, createdAt: new Date().toISOString() },
+          },
+          quiet,
+        );
+        if (result._tag !== "Success") return false;
+        releaseRuntimeModeChange(
+          { environmentId: target, threadId },
+          runtimeMode,
+          receiptSequence(result.value),
+        );
+        return true;
+      },
+    });
+    if (!asksFirst) return;
+    if (failed.length > 0) setAnswer("failed");
+    toastManager.add({
+      type: failed.length > 0 ? "warning" : "success",
+      title: fullAccessAnswerText(failed),
+    });
   };
-  const askFirst = async () => {
-    setIsAnswered(true);
-    // This thread first, so the next message is safe even when the default cannot be saved.
-    onRuntimeModeChange("approval-required");
-    const isSaved = await saveAnswer(configs, true);
-    toastManager.add(
-      isSaved
-        ? { type: "success", title: FULL_ACCESS_NOTICE.asks }
-        : { type: "warning", title: FULL_ACCESS_NOTICE.asksHere },
-    );
-  };
+  const computer = configs.find(({ environment }) => environment.environmentId === environmentId);
+  const text = fullAccessNoticeText(
+    provider,
+    isInFrontOfUser ? null : (computer?.environment.label ?? null),
+  );
   const { icon: Icon } = runtimeModeConfig["full-access"];
   return {
-    onSent: keep,
-    item: {
-      id: "full-access",
-      variant: "info",
-      icon: <Icon />,
-      // A description folds away in a narrow window, and this one is the point.
-      interactiveTitle: true,
-      title: (
-        <span className="block whitespace-normal leading-5">
-          <span>{FULL_ACCESS_NOTICE.title}</span>{" "}
-          <span className="font-normal text-muted-foreground">{FULL_ACCESS_NOTICE.body}</span>
-        </span>
-      ),
-      actions: (
-        <>
-          <Button size="xs" variant="outline" onClick={() => void askFirst()}>
-            {FULL_ACCESS_NOTICE.ask}
+    id: "full-access",
+    variant: "info",
+    icon: <Icon />,
+    // A description folds away in a narrow window, and this one is the point.
+    interactiveTitle: true,
+    title: (
+      <span className="block whitespace-normal leading-5">
+        <span>{text.title}</span>{" "}
+        <span className="font-normal text-muted-foreground">{text.body}</span>
+      </span>
+    ),
+    actions: (
+      <>
+        {text.ask === null ? null : (
+          <Button size="xs" variant="outline" onClick={() => void give(true)}>
+            {text.ask}
           </Button>
-          <Button size="xs" variant="ghost" onClick={keep}>
-            {FULL_ACCESS_NOTICE.keep}
-          </Button>
-        </>
-      ),
-    },
+        )}
+        <Button size="xs" variant="ghost" onClick={() => void give(false)}>
+          {text.keep}
+        </Button>
+      </>
+    ),
   };
 }

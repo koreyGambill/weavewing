@@ -6,55 +6,58 @@ import {
   type ServerProvider,
 } from "@weave/contracts";
 
-export const FULL_ACCESS_NOTICE = {
-  title: "The agent doesn't ask first.",
-  body: "It can change files and run commands on this computer.",
-  ask: "Ask me first",
-  keep: "Keep",
-  asks: "Agents now ask first, in this thread and in new ones.",
-  asksHere: "This thread asks first. New threads could not be changed.",
-} as const;
-
 type NoticeConfig = Pick<ServerConfig, "awaitsFirstMessage" | "managedPolicy" | "settings">;
+type Asking = Pick<ServerProvider, "asksForApproval" | "displayName" | "supportedRuntimeModes">;
 
-const isUntouched = (config: NoticeConfig | null): config is NoticeConfig =>
-  config !== null &&
+const canAskFirst = ({ asksForApproval, supportedRuntimeModes: modes = [] }: Asking): boolean =>
+  asksForApproval !== false && (modes.length === 0 || modes.includes("approval-required"));
+
+const isUnanswered = (config: NoticeConfig): boolean =>
   config.awaitsFirstMessage === true &&
   !config.settings.fullAccessExplained &&
-  config.settings.defaultRuntimeMode === "full-access" &&
   config.managedPolicy?.limits?.maxRuntimeMode === undefined &&
   !isManagedSettingPath(config.managedPolicy, "defaultRuntimeMode");
 
-/**
- * Whether to explain full access before somebody's very first message. Anything unknown counts
- * as a no: a computer that is offline or older may hold threads, and the notice must never reach
- * a user who has some.
- */
+/** Whether to explain full access before somebody's very first message. */
 export function explainsFullAccess(input: {
-  /** Every computer the user has added, null for one whose config is not here. */
-  readonly configs: ReadonlyArray<NoticeConfig | null>;
-  readonly hasStartedThread: boolean;
+  /** Every computer of somebody who has never written, or null for everybody else. */
+  readonly configs: ReadonlyArray<NoticeConfig> | null;
   readonly projectId: ProjectId | null;
   readonly runtimeMode: RuntimeMode;
-  readonly provider: Pick<ServerProvider, "supportedRuntimeModes"> | null | undefined;
-  /** Whether the answer can be saved on each of them. */
-  readonly canSave: boolean;
+  readonly provider: Asking | null;
+  /** An answer reached only some threads, so the user can give it again. */
+  readonly isRetry: boolean;
 }): boolean {
-  const { configs, projectId, provider } = input;
-  const modes = provider?.supportedRuntimeModes ?? [];
+  const { configs, isRetry, projectId, provider, runtimeMode } = input;
+  if (configs === null || configs.length === 0 || provider === null) return false;
   return (
-    input.canSave &&
-    !input.hasStartedThread &&
-    input.runtimeMode === "full-access" &&
-    configs.length > 0 &&
-    configs.every(isUntouched) &&
+    configs.every(isUnanswered) &&
     // A project's own permission would outlast the answer.
-    (projectId === null ||
-      configs.every(
-        (config) =>
-          config?.settings.projectSettingsOverrides[projectId]?.defaultRuntimeMode === undefined,
-      )) &&
-    provider != null &&
-    (modes.length === 0 || modes.includes("approval-required"))
+    configs.every(
+      ({ settings }) =>
+        projectId === null ||
+        settings.projectSettingsOverrides[projectId]?.defaultRuntimeMode === undefined,
+    ) &&
+    (isRetry ||
+      (runtimeMode === "full-access" &&
+        configs.some(({ settings }) => settings.defaultRuntimeMode === "full-access")))
   );
 }
+
+/** What the notice says. `computer` is the name of one that is not in front of the user. */
+export function fullAccessNoticeText(provider: Asking, computer: string | null) {
+  const canAsk = canAskFirst(provider);
+  const body = `It can change files and run commands on ${computer ?? "this computer"}.`;
+  return {
+    title: "The agent doesn't ask first.",
+    body: canAsk ? body : `${body} ${provider.displayName ?? "This agent"} can't ask.`,
+    ask: canAsk ? "Ask me first" : null,
+    keep: canAsk ? "Keep" : "Close",
+  };
+}
+
+/** What the user reads after "Ask me first". `failed` names the computers with something left. */
+export const fullAccessAnswerText = (failed: ReadonlyArray<string>): string =>
+  failed.length === 0
+    ? "This thread and new ones are Supervised now."
+    : `Could not change everything on ${failed.join(", ")}. Threads there may still have Full access. Try again.`;

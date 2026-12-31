@@ -247,6 +247,10 @@
       "types": "./src/operations/index.ts",
       "default": "./src/operations/index.ts"
     },
+    "./state/newcomer": {
+      "types": "./src/state/newcomer.ts",
+      "default": "./src/state/newcomer.ts"
+    },
     "./operations/projects": {
       "types": "./src/operations/projects.ts",
       "default": "./src/operations/projects.ts"

@@ -11,9 +11,12 @@ mode of the thread you were viewing. The initial default is **Full access**; exi
 and modes you choose in a draft keep their permissions.
 
 Before your very first message, a notice by the message box explains Full access. **Ask me first**
-sets that thread and the default for new threads to **Supervised**; **Keep** changes nothing. It
-does not come back after your answer or your first message, and it does not appear when you
-already have threads, chose another default or have a managed policy for permissions.
+sets that thread, every other thread without a message and the default for new threads to
+**Supervised**, on each connected computer. If a computer could not be changed, the notice names it
+and stays. **Keep** changes nothing. An agent that cannot ask, such as Cursor, gets no such choice.
+The notice does not come back after your answer or your first message, and it does not appear when
+you already have threads, chose another default, may not change settings or have a managed policy
+for permissions.
 
 | Mode                  | Behavior                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------- |
