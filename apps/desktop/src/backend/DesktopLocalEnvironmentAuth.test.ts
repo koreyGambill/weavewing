@@ -18,6 +18,7 @@ import {
 } from "@weave/shared/desktopBootstrapToken";
 import * as TestClock from "effect/testing/TestClock";
 
+import { getLocalEnvironmentBearerToken } from "../ipc/methods/window.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "./DesktopLocalEnvironmentAuth.ts";
 
@@ -218,9 +219,15 @@ describe("DesktopLocalEnvironmentAuth", () => {
       return { auth, requestCount };
     });
 
+  const askFromPage = (auth: DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth["Service"]) =>
+    getLocalEnvironmentBearerToken.handler(undefined).pipe(
+      Effect.provideService(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, auth),
+      Effect.mapError((error) => (error as { readonly _tag: string })._tag),
+    );
+
   it.effect("does not retry a rejected bootstrap credential", () =>
     Effect.gen(function* () {
-      const { auth, requestCount } = yield* makeExchange(1, () =>
+      const { auth, requestCount } = yield* makeExchange(2, () =>
         Response.json(
           {
             _tag: "EnvironmentAuthInvalidError",
@@ -236,8 +243,20 @@ describe("DesktopLocalEnvironmentAuth", () => {
       yield* TestClock.adjust(Duration.seconds(1));
       const error = yield* Fiber.join(fiber);
 
-      assert.strictEqual(error._tag, "DesktopLocalEnvironmentAuthSessionBootstrapError");
+      assert.strictEqual(error._tag, "DesktopLocalEnvironmentAuthCredentialRejectedError");
       assert.strictEqual(yield* Ref.get(requestCount), 1);
+      // The page learns of a rejection as an answer; an error would reach it as text only.
+      assert.isNull(yield* askFromPage(auth));
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("tells the page of a sign-in that only failed with an error", () =>
+    Effect.gen(function* () {
+      const { auth } = yield* makeExchange(1, () => new Response(null, { status: 500 }));
+      assert.strictEqual(
+        yield* askFromPage(auth).pipe(Effect.catch((tag) => Effect.succeed(tag))),
+        "DesktopLocalEnvironmentAuthSessionBootstrapError",
+      );
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

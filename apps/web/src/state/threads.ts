@@ -4,6 +4,7 @@ import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useLayoutEffect } from "react";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import { EMPTY_SHELL_STATE } from "@weave/client-runtime/state/shell";
 import { arrayElementsEqual } from "@weave/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -26,6 +27,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { isRefusedAtom } from "./localSignIns";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 
@@ -33,9 +35,16 @@ export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
+/** Counts nothing for a machine whose server refused the saved list. */
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
-  environmentShell.stateAtom,
+  Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      get(isRefusedAtom(environmentId))
+        ? AsyncResult.success(EMPTY_SHELL_STATE)
+        : get(environmentShell.stateAtom(environmentId)),
+    ).pipe(Atom.withLabel(`web-shown-older-settled:${environmentId}`)),
+  ),
 );
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
@@ -57,9 +66,15 @@ export function mountThreadDetail({ environmentId, threadId }: ScopedThreadRef):
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+/** The rows of a machine, or none when its server refused the saved ones. */
+const shownSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    get(isRefusedAtom(environmentId)) ? null : get(threadEnvironment.snapshotAtom(environmentId)),
+  ).pipe(Atom.withLabel(`web-shown-thread-snapshot:${environmentId}`)),
+);
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  snapshotAtom: threadEnvironment.snapshotAtom,
+  snapshotAtom: shownSnapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({

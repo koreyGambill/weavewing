@@ -148,6 +148,23 @@ export function useThreadFind({
   /** The nearest match that way, null when there is none, undefined while that is not certain. */
   const nearestTo = (side: "above" | "below") =>
     remote.nearest ? certainNearest(remote.nearest, place, threadKey, side) : undefined;
+  const goToIndex = (data: OrchestrationV2SearchThreadResult, index: number) => {
+    const entry = data.navigation?.find(
+      ({ startIndex, count }) => index >= startIndex && index < startIndex + count,
+    );
+    goTo(
+      entry
+        ? {
+            kind: "match",
+            match: {
+              entryId: entry.entryId,
+              runId: entry.runId,
+              occurrence: index - entry.startIndex,
+            },
+          }
+        : { kind: "seek", index },
+    );
+  };
   /** Takes steps that all go one way. */
   const step = (taken: readonly ThreadFindStep[]) => {
     if (!isOpen || threadKey === null || query === "") return;
@@ -165,13 +182,19 @@ export function useThreadFind({
     const { data, answered } = remote.counted ?? { data: null, answered: null };
     const here = data && answered && countsFrom({ data, answered }, now, threadKey);
     if (!data || !here) {
-      const near = now === place ? nearestTo(steps < 0 ? "above" : "below") : undefined;
+      let near = now === place ? nearestTo(steps < 0 ? "above" : "below") : undefined;
+      if (near === null && turnsUp(steps, now)) near = nearestTo("above");
       if (near === undefined) {
         queue(taken, "first");
         return;
       }
       if (near !== null) goTo({ kind: "match", match: near });
       else pushEnd(steps < 0 ? "first" : "last");
+      if (taken.length > 1) queue(taken.slice(1), "first");
+      return;
+    }
+    if (here.below === 0 && here.above > 0 && turnsUp(steps, now)) {
+      goToIndex(data, here.above - 1);
       if (taken.length > 1) queue(taken.slice(1), "first");
       return;
     }
@@ -184,21 +207,7 @@ export function useThreadFind({
     // From a match the next one down is one further; from the end of the view it is the first below.
     const index =
       steps < 0 ? here.above - moves : here.above + moves - (now.kind === "match" ? 0 : 1);
-    const entry = data.navigation?.find(
-      ({ startIndex, count }) => index >= startIndex && index < startIndex + count,
-    );
-    goTo(
-      entry
-        ? {
-            kind: "match",
-            match: {
-              entryId: entry.entryId,
-              runId: entry.runId,
-              occurrence: index - entry.startIndex,
-            },
-          }
-        : { kind: "seek", index },
-    );
+    goToIndex(data, index);
   };
 
   // The server names the match a search result or a far step asked for.
@@ -283,6 +292,11 @@ export interface TimelineFields {
   readonly findQuery: string;
   readonly activeFindMatch: ThreadFindMatch | null;
   readonly findNavigationId: number;
+}
+
+/** A step down with every match above the screen goes up to the nearest one. At a match it is an end. */
+function turnsUp(steps: number, from: ThreadFindPlace) {
+  return steps > 0 && from.kind === "view";
 }
 
 function sameTimeline(a: TimelineFields, b: TimelineFields) {
