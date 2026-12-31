@@ -2015,6 +2015,10 @@ export const layerWsRpc = (
           : "";
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
         const sourceCommit = yield* ServerConfig.SourceCommit;
+        const awaitsFirstMessage = yield* threadSearch.hasMessages.pipe(
+          Effect.map((hasMessages) => !hasMessages),
+          Effect.orElseSucceed(() => false),
+        );
         const tailcatStatus = tailcatForSession(
           yield* tailcat.status,
           currentSession.scopes.includes(AuthAccessWriteScope),
@@ -2074,6 +2078,7 @@ export const layerWsRpc = (
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
+          ...(awaitsFirstMessage ? { awaitsFirstMessage } : {}),
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,

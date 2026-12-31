@@ -744,6 +744,11 @@ export const ServerConfig = Schema.Struct({
   settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  /**
+   * True while this computer holds no message at all, archived and older threads included. Absent
+   * otherwise, from servers that predate it, and when the server could not tell.
+   */
+  awaitsFirstMessage: Schema.optionalKey(Schema.Boolean),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and

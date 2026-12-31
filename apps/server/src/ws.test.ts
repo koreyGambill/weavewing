@@ -1094,7 +1094,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(MessageSummaryService.MessageSummaryService)({}),
   Layer.mock(CommentService.CommentService)({}),
   Layer.mock(ProviderSwitchConsentService.ProviderSwitchConsentService)({}),
-  Layer.mock(ThreadSearch.ThreadSearch)({}),
+  Layer.mock(ThreadSearch.ThreadSearch)({ hasMessages: Effect.succeed(true) }),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
