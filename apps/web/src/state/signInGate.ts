@@ -1,15 +1,13 @@
-import { AuthOrchestrationReadScope, type EnvironmentId } from "@weave/contracts";
-import { sessionDeniesScope } from "@weave/client-runtime/state/session";
-import { connectionNeedsPairing } from "@weave/client-runtime/connection";
+import type { EnvironmentId } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
-import { environmentCatalog } from "../connection/catalog";
-import { isEnvironmentOnThisComputer } from "../connection/desktopLocal";
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { resolveInitialServerAuthGateState } from "../environments/primary/auth";
 import {
   forgetConfirmedSignIn,
   rememberConfirmedSignIn,
+  stuckNoteAtom,
 } from "../environments/primary/confirmedSignIns";
 import {
   confirmingSignInAtom,
@@ -19,8 +17,7 @@ import {
 } from "../environments/primary/earlyStart";
 import { ensureClientSettingsHydrated, getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentPresentations } from "./presentation";
-import { environmentSession, sessionHasScope } from "./session";
+import { localSignInsAtom } from "./localSignIns";
 import { allEnvironmentShellsBootstrappedAtom, environmentShell } from "./shell";
 import { environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -98,6 +95,7 @@ export async function resolveAuthGate(location: URL): Promise<AuthGate> {
           (result) => endEarlyStart(outcomeOf(result)),
           () => endEarlyStart("unanswered"),
         )
+        .catch((error: unknown) => console.error("Could not end the early start.", error))
         .then(() => askAgain());
     }
     return { status: "confirming" };
@@ -114,34 +112,35 @@ export async function resolveAuthGate(location: URL): Promise<AuthGate> {
   }
 }
 
-/** What the server of a machine in this app last said of this device's access, while it says so. */
-const localSignInsAtom = Atom.make((get) => {
-  const answers: Array<readonly [EnvironmentId, boolean]> = [];
-  const connections = get(environmentPresentations.presentationsAtom);
-  for (const [environmentId, entry] of get(environmentCatalog.catalogValueAtom).entries) {
-    if (entry.starting === true || !isEnvironmentOnThisComputer(entry.target, true)) continue;
-    const session = get(environmentSession.sessionStateAtom(environmentId));
-    const phase = connections.get(environmentId)?.connection.phase;
-    if (
-      sessionDeniesScope(session, AuthOrchestrationReadScope) ||
-      (phase !== undefined && connectionNeedsPairing(phase))
-    )
-      answers.push([environmentId, false]);
-    else if (sessionHasScope(session, AuthOrchestrationReadScope))
-      answers.push([environmentId, true]);
-  }
-  return answers;
-}).pipe(Atom.withLabel("web-local-sign-ins"));
-
 /** Notes for the next start which machines of the desktop app have confirmed the sign-in. */
 export function startConfirmedSignInNotes(): () => void {
   if (window.desktopBridge === undefined) return () => {};
-  return appAtomRegistry.subscribe(
+  const stopNotes = appAtomRegistry.subscribe(
     localSignInsAtom,
     (answers) => {
-      for (const [environmentId, confirmed] of answers)
-        (confirmed ? rememberConfirmedSignIn : forgetConfirmedSignIn)(environmentId);
+      for (const [environmentId, answer] of answers)
+        (answer === "confirmed" ? rememberConfirmedSignIn : forgetConfirmedSignIn)(environmentId);
     },
     { immediate: true },
   );
+  const stopStuck = appAtomRegistry.subscribe(
+    stuckNoteAtom,
+    (stuck) => {
+      if (!stuck) return;
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: "The saved thread list may show again",
+          description:
+            "Access was refused, so the list is hidden. This device could not store that, and may show the list for a moment at the next start.",
+          timeout: 0,
+        }),
+      );
+    },
+    { immediate: true },
+  );
+  return () => {
+    stopNotes();
+    stopStuck();
+  };
 }

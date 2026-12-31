@@ -20,6 +20,38 @@ export const ownMachine: DesktopEnvironmentBootstrap = {
   bootstrapToken: "token",
 };
 
+export const WSL = EnvironmentId.make("environment-wsl");
+export const wslMachine = {
+  id: "wsl:default",
+  label: "WSL (Ubuntu)",
+  runningDistro: "Ubuntu",
+  httpBaseUrl: "http://wsl.test/",
+  wsBaseUrl: "ws://wsl.test/",
+  bootstrapToken: "token",
+  expectedEnvironmentId: WSL,
+};
+
+/** WSL's server is up, and does not take the sign-in of this app. */
+export const refuseWsl =
+  (reason: "invalid_credential" | "expired_credential" | "revoked_credential") => (url: URL) =>
+    url.pathname === "/.well-known/weave/environment"
+      ? Response.json({
+          environmentId: WSL,
+          label: "WSL",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "1.0.0",
+          capabilities: { repositoryIdentity: true },
+        })
+      : Response.json(
+          {
+            _tag: "EnvironmentAuthInvalidError",
+            code: "auth_invalid",
+            reason,
+            traceId: "trace",
+          },
+          { status: 401 },
+        );
+
 let nameHost = (_: string | null) => {};
 const host = new Promise<string | null>((resolve) => (nameHost = resolve));
 

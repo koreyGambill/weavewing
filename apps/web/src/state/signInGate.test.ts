@@ -5,12 +5,14 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
+import { toastManager } from "../components/ui/toast";
 import { environmentCatalog } from "../connection/catalog";
 import * as Auth from "../environments/primary/auth";
 import {
   forgetConfirmedSignIn,
   hasConfirmedSignIn,
   rememberConfirmedSignIn,
+  stuckNoteAtom,
 } from "../environments/primary/confirmedSignIns";
 import {
   __resetEarlyStartForTests,
@@ -20,6 +22,7 @@ import {
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as Shell from "./shell";
+import { isRefusedAtom, localSignInsAtom } from "./localSignIns";
 import { environmentPresentations } from "./presentation";
 import { environmentSession } from "./session";
 import { resolveAuthGate, startConfirmedSignInNotes, startSignInGate } from "./signInGate";
@@ -39,11 +42,12 @@ function setUp(options: {
   readonly setUpDone?: boolean;
 }) {
   const stored = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
+  const storage = {
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => void stored.set(key, value),
     removeItem: (key: string) => void stored.delete(key),
-  });
+  };
+  vi.stubGlobal("localStorage", storage);
   const bridge = {
     getLocalEnvironmentEnabled: () => true,
     getHostEnvironmentId: async () => (options.home === undefined ? home : options.home),
@@ -79,7 +83,7 @@ function setUp(options: {
   const connected = vi.fn();
   void mayOpenConnections().then(connected);
   const askedAgain = new Promise<void>((resolve) => startSignInGate(resolve));
-  return { answer, fail, signIn, connected, askedAgain };
+  return { answer, fail, signIn, connected, askedAgain, storage };
 }
 
 const confirming = () => appAtomRegistry.get(confirmingSignInAtom);
@@ -123,6 +127,53 @@ it("forgets the machine at a refusal, and opens no connection", async () => {
   expect(await resolveAuthGate(start)).toBe(refusal);
   expect(signIn).toHaveBeenCalledOnce();
   expect(connected).not.toHaveBeenCalled();
+});
+
+const refuse = () => {
+  throw new Error("The storage takes nothing");
+};
+
+it("deletes every note when the storage takes no shorter list", async () => {
+  const { answer, askedAgain, storage } = setUp({});
+  rememberConfirmedSignIn(EnvironmentId.make("environment-wsl"));
+  await resolveAuthGate(start);
+  storage.setItem = refuse;
+  answer(refusal);
+  await askedAgain;
+  expect(hasConfirmedSignIn(home)).toBe(false);
+  expect(appAtomRegistry.get(stuckNoteAtom)).toBe(false);
+  expect(await resolveAuthGate(start)).toBe(refusal);
+});
+
+it("takes the list away and says that it may show again when the storage keeps the note", async () => {
+  const { answer, askedAgain, storage } = setUp({});
+  const toast = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+  const stop = startConfirmedSignInNotes();
+  await resolveAuthGate(start);
+  storage.setItem = refuse;
+  storage.removeItem = refuse;
+  answer(refusal);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toBe(refusal);
+  expect(confirming()).toBe(false);
+  expect(toast).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: "The saved thread list may show again", timeout: 0 }),
+  );
+  stop();
+  appAtomRegistry.set(stuckNoteAtom, false);
+});
+
+it("takes the list away even when something fails on the way", async () => {
+  const { answer, askedAgain, storage } = setUp({});
+  await resolveAuthGate(start);
+  // Reading it is never expected to fail; whatever does, the list must not stay.
+  using _failing = vi.spyOn(appAtomRegistry, "set").mockImplementation(refuse);
+  using report = vi.spyOn(console, "error").mockReturnValue(undefined);
+  storage.setItem = refuse;
+  answer(refusal);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toBe(refusal);
+  expect(report).toHaveBeenCalledOnce();
 });
 
 it("keeps the note when no server answers, and reports that as before", async () => {
@@ -189,16 +240,27 @@ it("notes which machines of the app confirmed the sign-in, and forgets one that 
       ]),
     }) as never,
   );
+  const presentations = Atom.make(new Map<EnvironmentId, { connection: { phase: string } }>());
   vi.spyOn(environmentPresentations, "presentationsAtom", "get").mockReturnValue(
-    Atom.make(new Map()) as never,
+    presentations as never,
   );
   vi.spyOn(environmentSession, "sessionStateAtom").mockImplementation(
     (id) => answers.get(id) as never,
   );
   forgetConfirmedSignIn(home);
+  appAtomRegistry.refresh(localSignInsAtom);
   const stop = startConfirmedSignInNotes();
   expect([home, wsl, starting, remote].map(hasConfirmedSignIn)).toEqual([true, true, false, false]);
+  expect(appAtomRegistry.get(isRefusedAtom(wsl))).toBe(false);
   appAtomRegistry.set(answers.get(wsl)!, session([]));
   expect([home, wsl].map(hasConfirmedSignIn)).toEqual([true, false]);
+  expect(appAtomRegistry.get(isRefusedAtom(wsl))).toBe(true);
+  // An answer from before the refusal, while a new attempt runs, brings nothing back.
+  appAtomRegistry.set(answers.get(wsl)!, session(["orchestration:read"]));
+  expect(appAtomRegistry.get(isRefusedAtom(wsl))).toBe(true);
+  expect(hasConfirmedSignIn(wsl)).toBe(false);
+  appAtomRegistry.set(presentations, new Map([[wsl, { connection: { phase: "connected" } }]]));
+  expect(appAtomRegistry.get(isRefusedAtom(wsl))).toBe(false);
+  expect(hasConfirmedSignIn(wsl)).toBe(true);
   stop();
 });

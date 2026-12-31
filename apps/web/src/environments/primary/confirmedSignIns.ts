@@ -1,7 +1,9 @@
 import type { EnvironmentId } from "@weave/contracts";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { ofBrowser, readStored, writeStored } from "../../profiles/profileStorage";
 
 const STORAGE_KEY = "weave:confirmed-sign-ins:v1";
@@ -30,7 +32,17 @@ export function rememberConfirmedSignIn(environmentId: EnvironmentId): void {
   write([...read(), environmentId]);
 }
 
+/** True once this device has kept a note that it was told to delete. */
+export const stuckNoteAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web-stuck-sign-in-note"),
+);
+
 export function forgetConfirmedSignIn(environmentId: EnvironmentId): void {
   const ids = read();
-  if (ids.includes(environmentId)) write(ids.filter((id) => id !== environmentId));
+  if (!ids.includes(environmentId)) return;
+  write(ids.filter((id) => id !== environmentId));
+  // A full storage takes no shorter list, but lets all of it go. The others are noted again.
+  if (read().includes(environmentId)) write([]);
+  if (read().includes(environmentId)) appAtomRegistry.set(stuckNoteAtom, true);
 }

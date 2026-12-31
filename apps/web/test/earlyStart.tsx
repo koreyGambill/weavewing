@@ -3,7 +3,7 @@ import { Persistence } from "@weave/client-runtime/platform";
 import type { EnvironmentId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import * as Effect from "effect/Effect";
-import { vi } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -11,6 +11,7 @@ import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSetti
 import { getRouter } from "~/router";
 import { startConfirmedSignInNotes, startSignInGate } from "~/state/signInGate";
 import {
+  dispatchedCommands,
   fakeDriver,
   installFakeEnvironment,
   projectionOf,
@@ -18,7 +19,15 @@ import {
   shellSnapshot,
   threadWithHistory,
 } from "./fakeEnvironment";
-import { desktop, HOST } from "./earlyStartDesktop";
+import {
+  desktop,
+  HOST,
+  NOTES_KEY,
+  ownMachine,
+  refuseWsl,
+  WSL,
+  wslMachine,
+} from "./earlyStartDesktop";
 import { render } from "./render";
 
 /** Leaves on the device what an earlier run saved of a machine; the first thread with its messages. */
@@ -38,6 +47,42 @@ export const saveList = Effect.fnUntraced(function* (
     projection: projectionOf(threads[0]!),
   });
 });
+
+/** The servers take the page's sign-in, and then refuse the connection for `reason`. */
+export async function losesListsToRefusedConnections(
+  reason: "session-expired" | "access-removed",
+  credential: "expired_credential" | "revoked_credential",
+) {
+  await using stack = new AsyncDisposableStack();
+  desktop.machines = [ownMachine, wslMachine];
+  localStorage.setItem(NOTES_KEY, JSON.stringify([HOST, WSL]));
+  const { answer, requests, connect } = await startBeforeSignIn(stack, refuseWsl(credential));
+  // Loaded here, as it brings the driver that tests replace with the one of `fakeEnvironment`.
+  const { ConnectionBlockedError } = await import("@weave/client-runtime/connection");
+  connect.mockReturnValue(
+    Effect.fail(new ConnectionBlockedError({ reason, detail: "Pair this device again." })),
+  );
+  const list = page.getByRole("navigation", { name: "Threads" });
+  const own = list.getByRole("button", { name: /^Thread saved/ }).first();
+  const far = list.getByRole("button", { name: /^Thread far/ }).first();
+  await expect.element(own).toBeVisible();
+  await expect.element(far).toBeVisible();
+
+  answer("confirmed");
+  await expect.element(own).not.toBeInTheDocument();
+  await expect.element(far).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(localStorage.getItem(NOTES_KEY)).toBeNull());
+  expect(dispatchedCommands()).toEqual([]);
+  // Who am I, which machine is this, and the sign-in that WSL refused. No thread was asked for.
+  expect(new Set(requests.map((path) => path.replace("http://wsl.test", "wsl ")))).toEqual(
+    new Set([
+      "/api/auth/session",
+      "/.well-known/weave/environment",
+      "wsl /.well-known/weave/environment",
+      "wsl /oauth/token",
+    ]),
+  );
+}
 
 /** Starts the desktop app's page while its server has not answered the sign-in yet. */
 export async function startBeforeSignIn(

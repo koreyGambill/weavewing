@@ -75,6 +75,8 @@ export const mayShowEarly = (): boolean => !current().over;
 
 export function endEarlyStart(outcome: "confirmed" | "refused" | "unanswered"): void {
   const ending = current();
+  // First, so that nothing that fails below can leave the list standing.
+  ending.over = true;
   if (outcome === "refused") {
     // Before anything is drawn again, so that closing the app now cannot bring the list back.
     ending.refused = true;
@@ -82,7 +84,6 @@ export function endEarlyStart(outcome: "confirmed" | "refused" | "unanswered"): 
   } else {
     ending.open();
   }
-  ending.over = true;
   appAtomRegistry.set(confirmingSignInAtom, false);
 }
 

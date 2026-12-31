@@ -26,6 +26,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { isRefusedAtom } from "./localSignIns";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 
@@ -57,9 +58,15 @@ export function mountThreadDetail({ environmentId, threadId }: ScopedThreadRef):
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+/** The rows of a machine, or none once a machine of the desktop app has refused this device. */
+const shownSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    get(isRefusedAtom(environmentId)) ? null : get(threadEnvironment.snapshotAtom(environmentId)),
+  ).pipe(Atom.withLabel(`web-shown-thread-snapshot:${environmentId}`)),
+);
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  snapshotAtom: threadEnvironment.snapshotAtom,
+  snapshotAtom: shownSnapshotAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({

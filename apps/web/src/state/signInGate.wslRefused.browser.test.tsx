@@ -1,5 +1,12 @@
-import { desktop, HOST, NOTES_KEY, ownMachine } from "../../test/earlyStartDesktop";
-import { EnvironmentId } from "@weave/contracts";
+import {
+  desktop,
+  HOST,
+  NOTES_KEY,
+  ownMachine,
+  refuseWsl,
+  WSL,
+  wslMachine,
+} from "../../test/earlyStartDesktop";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
@@ -26,42 +33,11 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-const WSL = EnvironmentId.make("environment-wsl");
-const wslMachine = {
-  id: "wsl:default",
-  label: "WSL (Ubuntu)",
-  runningDistro: "Ubuntu",
-  httpBaseUrl: "http://wsl.test/",
-  wsBaseUrl: "ws://wsl.test/",
-  bootstrapToken: "token",
-  expectedEnvironmentId: WSL,
-};
-
-/** WSL's server is up, and does not take the sign-in of this app. */
-const refuses = (url: URL) =>
-  url.pathname === "/.well-known/weave/environment"
-    ? Response.json({
-        environmentId: WSL,
-        label: "WSL",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "1.0.0",
-        capabilities: { repositoryIdentity: true },
-      })
-    : Response.json(
-        {
-          _tag: "EnvironmentAuthInvalidError",
-          code: "auth_invalid",
-          reason: "invalid_credential",
-          traceId: "trace",
-        },
-        { status: 401 },
-      );
-
 async function losesOnlyTheListOfWsl() {
   await using stack = new AsyncDisposableStack();
   desktop.machines = [ownMachine, wslMachine];
   localStorage.setItem(NOTES_KEY, JSON.stringify([HOST, WSL]));
-  const { answer, requests } = await startBeforeSignIn(stack, refuses);
+  const { answer, requests } = await startBeforeSignIn(stack, refuseWsl("invalid_credential"));
   const list = page.getByRole("navigation", { name: "Threads" });
   const own = list.getByRole("button", { name: /^Thread saved/ }).first();
   const far = list.getByRole("button", { name: /^Thread far/ }).first();
