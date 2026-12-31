@@ -5,6 +5,7 @@ import {
   OrchestrationThreadSearchSource,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadOpens,
+  type ProfileId,
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
   type OrchestrationSearchThreadsInput,
@@ -34,7 +35,12 @@ import {
   type ThreadSearchSubject,
 } from "@weave/shared/paletteSearch";
 import { threadSearchPullRequests } from "@weave/shared/threadPullRequests";
-import { agentHome, makeStoreReads, threadsElsewhere } from "../profiles/homes.ts";
+import {
+  agentHome,
+  makeStoreReads,
+  threadsElsewhere,
+  threadsNotListed,
+} from "../profiles/homes.ts";
 import {
   foldedMessageSearchText,
   indexedMessageCondition,
@@ -82,6 +88,8 @@ const SearchRequest = Schema.Struct({
   projectId: Schema.NullOr(ProjectId),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  /** The only threads to search, or null for all. */
+  onlyThreadIds: Schema.NullOr(TokenList),
 });
 const SearchRow = Schema.Struct({
   messageRowid: Schema.Number,
@@ -166,7 +174,7 @@ function accentInsensitiveGlob(token: string): string {
 function buildMessageSearch(
   query: string,
   hasIndex: boolean,
-): Omit<typeof SearchRequest.Type, "projectId" | "excludedThreadIds"> | null {
+): Omit<typeof SearchRequest.Type, "projectId" | "excludedThreadIds" | "onlyThreadIds"> | null {
   const { long, short } = messageSearchTokens(query);
   if (long.length === 0) return null;
   // Two-character CJK words are too short for trigrams.
@@ -227,7 +235,14 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
 // accented queries and non-Latin case can still miss: "fermée"/"fermee", "ОШИБКА"/"ошибка".
 export const messageHitsQuery = (
   sql: SqlClient.SqlClient,
-  { match, substrings, shortSpellings, projectId, excludedThreadIds }: typeof SearchRequest.Encoded,
+  {
+    match,
+    substrings,
+    shortSpellings,
+    projectId,
+    excludedThreadIds,
+    onlyThreadIds,
+  }: typeof SearchRequest.Encoded,
 ) => sql`
     WITH eligible AS MATERIALIZED (
       SELECT threads.thread_id, threads.project_id
@@ -239,6 +254,8 @@ export const messageHitsQuery = (
         AND projects.deleted_at IS NULL
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+        AND (${onlyThreadIds} IS NULL
+          OR threads.thread_id IN (SELECT value FROM json_each(${onlyThreadIds})))
         AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
           IS NOT 'subagent'
         AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
@@ -333,7 +350,7 @@ export class ThreadSearch extends Context.Service<
   {
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
-      input: OrchestrationSearchThreadsInput,
+      input: OrchestrationSearchThreadsInput & { readonly profileId?: ProfileId | undefined },
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -355,6 +372,8 @@ export class ThreadSearch extends Context.Service<
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
       readonly limit?: number | undefined;
+      /** As in `search`: what this profile lists and what it does not each fill the limits. */
+      readonly profileId?: ProfileId | undefined;
     }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
   }
 >()("weave/orchestration-v2/ThreadSearch") {}
@@ -508,6 +527,7 @@ export const make = Effect.gen(function* () {
       readonly projectId: ProjectId | null;
       /** Threads the caller already lists, which must not use up the limit. */
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
+      readonly onlyThreadIds?: ReadonlySet<ThreadId>;
       /** Off for an agent's search, which has no use for the user's picks. */
       readonly picks?: boolean;
     },
@@ -542,6 +562,7 @@ export const make = Effect.gen(function* () {
               ...messageSearch,
               projectId: input.projectId,
               excludedThreadIds: [...(input.excludedThreadIds ?? []), ...hidden],
+              onlyThreadIds: input.onlyThreadIds ? [...input.onlyThreadIds] : null,
             });
       }),
     );
@@ -606,8 +627,27 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectId: null });
+  /** What `profileId` does not list. Empty without one, and while there is one profile. */
+  const elsewhereFor = (profileId: ProfileId | undefined) =>
+    profileId === undefined
+      ? Effect.succeed(new Set<ThreadId>())
+      : threadsNotListed(sql, profileId).pipe(
+          Effect.mapError((cause) => new ThreadSearchError({ operation: "query", cause })),
+        );
+
+  const search: ThreadSearch["Service"]["search"] = Effect.fn("ThreadSearch.searchPerProfile")(
+    function* ({ profileId, ...input }) {
+      const elsewhere = yield* elsewhereFor(profileId);
+      if (elsewhere.size === 0) return yield* searchMessages({ ...input, projectId: null });
+      const here = yield* searchMessages({
+        ...input,
+        projectId: null,
+        excludedThreadIds: elsewhere,
+      });
+      const there = yield* searchMessages({ ...input, projectId: null, onlyThreadIds: elsewhere });
+      return { matches: [...here.matches, ...there.matches] };
+    },
+  );
 
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
@@ -676,7 +716,15 @@ export const make = Effect.gen(function* () {
 
   const searchOlderSettled: ThreadSearch["Service"]["searchOlderSettled"] = Effect.fn(
     "ThreadSearch.searchOlderSettled",
-  )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds, limit }) {
+  )(function* ({
+    query,
+    before,
+    projectIds,
+    environmentLabel,
+    messageThreadIds,
+    limit,
+    profileId,
+  }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const candidates = yield* read(
@@ -697,12 +745,18 @@ export const make = Effect.gen(function* () {
       activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
       opens: Option.getOrNull(decodeThreadOpens(row.opens)),
     });
+    const elsewhere = yield* elsewhereFor(profileId);
     // Picks on, as in the command palette: a thread picked for this query must make the cut.
-    const titleIds = rankSearchItems(candidates, (row, options) =>
-      scoreThreadSearch(normalizedQuery, subjectOf(row), now, { ...options, picks: true }),
-    )
-      .slice(0, OLDER_SETTLED_TITLE_ROWS)
-      .map(({ item }) => item.id);
+    // Each side ranked alone, as a strong match in one can drop the other's weaker ones.
+    const titleIds = [false, true].flatMap((isElsewhere) =>
+      rankSearchItems(
+        candidates.filter(({ id }) => elsewhere.has(id) === isElsewhere),
+        (row, options) =>
+          scoreThreadSearch(normalizedQuery, subjectOf(row), now, { ...options, picks: true }),
+      )
+        .slice(0, OLDER_SETTLED_TITLE_ROWS)
+        .map(({ item }) => item.id),
+    );
     const shown = new Set(titleIds);
     const messageCandidates = [...new Set(messageThreadIds)].filter((id) => !shown.has(id));
     const older =
@@ -719,9 +773,11 @@ export const make = Effect.gen(function* () {
           );
     return [
       ...titleIds,
-      ...messageCandidates
-        .filter((id) => older.has(id))
-        .slice(0, limit ?? OLDER_SETTLED_MESSAGE_ROWS),
+      ...[false, true].flatMap((isElsewhere) =>
+        messageCandidates
+          .filter((id) => older.has(id) && elsewhere.has(id) === isElsewhere)
+          .slice(0, limit ?? OLDER_SETTLED_MESSAGE_ROWS),
+      ),
     ];
   });
 
@@ -744,7 +800,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
 )(function* <E1, E2, E3, E4, E5>(input: {
   readonly request: OrchestrationV2SearchThreadsInput;
   readonly search: (
-    input: OrchestrationSearchThreadsInput,
+    input: Parameters<ThreadSearch["Service"]["search"]>[0],
   ) => Effect.Effect<OrchestrationSearchThreadsResult, E1>;
   readonly searchOlderSettled: (
     input: Parameters<ThreadSearch["Service"]["searchOlderSettled"]>[0],
@@ -768,6 +824,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
     environmentLabel,
     messageThreadIds: messages.matches.map((match) => match.threadId),
     limit: request.limit,
+    profileId: request.profileId,
   });
   const older = yield* loadOlderSettledThreadsPage({
     sql: input.sql,
