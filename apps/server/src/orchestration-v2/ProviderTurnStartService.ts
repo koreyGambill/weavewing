@@ -3340,6 +3340,7 @@ export const layer: Layer.Layer<
                   nativeSessionId: nativeBoundary.nativeSessionId,
                   nativeTurnId: nativeBoundary.nativeTurnId,
                   modelSelection: nativeBoundary.run.modelSelection,
+                  homeProfileId: projection.thread.homeProfileId,
                 })
                 .pipe(
                   Effect.map(({ summary }) => summary.trim() || null),
@@ -3397,6 +3398,7 @@ export const layer: Layer.Layer<
               message: transcript,
               purpose: "handoff",
               modelSelection: summaryModelSelection,
+              homeProfileId: projection.thread.homeProfileId,
             })
             .pipe(
               Effect.map(({ summary }) => {

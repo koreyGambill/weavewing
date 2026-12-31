@@ -249,11 +249,26 @@ const make = Effect.gen(function* () {
       return yield* new CommentServiceError({ reason: "The commented thread is out of reach." });
   });
 
-  const answererInstance = Effect.gen(function* () {
-    const instances = yield* providers.listInstances;
+  /** The accounts that may read what a thread says. */
+  const offeredInstances = Effect.fn("CommentService.offeredInstances")(function* (
+    threadId: ThreadId,
+  ) {
+    return yield* Effect.filter(yield* providers.listInstances, (instance) =>
+      instance.enabled
+        ? serverSettings
+            .signInRefusal({ threadId }, instance.instanceId)
+            .pipe(Effect.map((refusal) => refusal === null))
+        : Effect.succeed(false),
+    );
+  });
+
+  const answererInstance = Effect.fn("CommentService.answererInstance")(function* (
+    ownerThreadId: ThreadId,
+  ) {
     return (
-      instances.find((instance) => instance.enabled && instance.driverKind === "claudeAgent")
-        ?.instanceId ?? null
+      (yield* offeredInstances(ownerThreadId)).find(
+        ({ driverKind }) => driverKind === "claudeAgent",
+      )?.instanceId ?? null
     );
   });
 
@@ -355,7 +370,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => 1),
     ),
     create: Effect.fn("CommentService.createSession")(function* (ownerThreadId: ThreadId) {
-      const instanceId = yield* answererInstance;
+      const instanceId = yield* answererInstance(ownerThreadId);
       if (instanceId === null)
         return yield* new CommentServiceError({ reason: "Quick answers need a Claude provider." });
       const { thread: owner } = yield* threads.getThreadRecords(ownerThreadId, []);
@@ -442,7 +457,7 @@ const make = Effect.gen(function* () {
     readonly replacing?: boolean;
   }) => Effect.Effect<void> = Effect.fn("CommentService.warmNow")(
     function* (input: { readonly threadId: ThreadId; readonly replacing?: boolean }) {
-      const instanceId = yield* answererInstance;
+      const instanceId = yield* answererInstance(input.threadId);
       if (instanceId === null) return;
       // A warm-up that finds no session starts a paid one, so each thread gets one at most
       // every four minutes; replacing a spent session is not limited.
@@ -526,7 +541,7 @@ const make = Effect.gen(function* () {
           timing: { requestedAt, firstTokenAt: null, completedAt: now },
         });
       });
-      const instanceId = yield* answererInstance;
+      const instanceId = yield* answererInstance(input.threadId);
       if (instanceId === null) return yield* fail("Quick answers need a Claude provider.");
 
       const { thread: owner, conversation } = yield* conversationOf(input.threadId);
@@ -1142,10 +1157,9 @@ const make = Effect.gen(function* () {
       }).length >= COMMENT_LEDGER_BUDGET_CHARS;
     if (candidates.length < minimum && !overBudget) return;
     const { thread: owner } = yield* threads.getThreadRecords(input.threadId, []);
-    const instances = yield* providers.listInstances;
+    const instances = yield* offeredInstances(input.threadId);
     const owned = instances.find(
       (instance) =>
-        instance.enabled &&
         instance.instanceId === owner.modelSelection.instanceId &&
         instance.textGeneration.generateToolFreeText !== undefined,
     );
@@ -1153,7 +1167,6 @@ const make = Effect.gen(function* () {
       owned ??
       instances.find(
         (candidate) =>
-          candidate.enabled &&
           candidate.driverKind === "claudeAgent" &&
           candidate.textGeneration.generateToolFreeText !== undefined,
       );

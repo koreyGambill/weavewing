@@ -2473,7 +2473,18 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.launchThread]: Effect.fnUntraced(function* (input) {
           // An app that names neither starts it in the first profile, where its settings are from.
-          const homeProfileId = input.homeProfileId ?? (yield* OpenProfile);
+          const homeProfileId = yield* serverSettings.homeOfCaller.pipe(
+            Effect.provideService(OpenProfile, input.homeProfileId ?? (yield* OpenProfile)),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2ThreadLaunchError({
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  message: "The profile this thread was written in is no longer there.",
+                  cause,
+                }),
+            ),
+          );
           return yield* Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": input.commandId,
             "orchestration_v2.project_id": input.projectId,
@@ -2501,7 +2512,7 @@ export const layerWsRpc = (
                         ...(input.groupSource === undefined
                           ? {}
                           : { groupSource: input.groupSource }),
-                        ...(homeProfileId === undefined ? {} : { homeProfileId }),
+                        homeProfileId,
                         ...(input.generateTitle === undefined
                           ? {}
                           : { generateTitle: input.generateTitle }),
@@ -3128,6 +3139,7 @@ export const layerWsRpc = (
             const added = ServerSettings.addedProviderInstances(
               yield* serverSettings.getSettings,
               nextPatch.providerInstances,
+              providerInstanceMutation,
             );
             if (added.length > 0) {
               yield* authorize(yield* serverSettings.settingsOfCaller);

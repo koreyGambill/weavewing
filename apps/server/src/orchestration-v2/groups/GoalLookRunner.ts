@@ -205,8 +205,12 @@ const make = Effect.gen(function* () {
   const lookModel = Effect.fn("GoalLookRunner.lookModel")(function* (
     homeProfileId: ProfileId | undefined,
   ) {
-    const instances = (yield* providers.listInstances).filter(
-      ({ enabled, driverKind }) => enabled && driverKind === CODEX,
+    const instances = yield* Effect.filter(yield* providers.listInstances, (instance) =>
+      instance.enabled && instance.driverKind === CODEX
+        ? settings
+            .signInRefusal({ homeProfileId }, instance.instanceId)
+            .pipe(Effect.map((refusal) => refusal === null))
+        : Effect.succeed(false),
     );
     const { defaultModelSelection: chosen } = yield* settings.settingsOfHome({
       homeProfileId,

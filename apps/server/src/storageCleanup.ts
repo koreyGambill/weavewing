@@ -1003,10 +1003,13 @@ const make = Effect.gen(function* () {
   /** A worktree is the computer's, so it is kept as soon as one profile's thread may go on in it. */
   const cleanupSettings = Effect.gen(function* () {
     const all = (yield* settingsService.settingsOfEveryProfile).map(({ settings }) => settings);
+    // What a profile that can't be read has set is unknown, and in doubt nothing is removed.
+    const inDoubt = !(yield* settingsService.canReadEveryProfile);
     return {
       ...all[0]!,
-      autoResumeLimitedThreads: all.some((settings) => settings.autoResumeLimitedThreads),
-      snoozeLimitedThreads: all.some((settings) => settings.snoozeLimitedThreads),
+      autoResumeLimitedThreads:
+        inDoubt || all.some((settings) => settings.autoResumeLimitedThreads),
+      snoozeLimitedThreads: inDoubt || all.some((settings) => settings.snoozeLimitedThreads),
     };
   });
 

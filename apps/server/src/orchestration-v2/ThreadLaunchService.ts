@@ -100,7 +100,8 @@ interface LaunchInput {
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly groupSource?: GroupThreadSource;
-  readonly homeProfileId?: ProfileId;
+  /** Whose thread it is, undefined for the first profile. Required, so no caller leaves it open. */
+  readonly homeProfileId: ProfileId | undefined;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly generateTitle?: boolean;
@@ -136,7 +137,12 @@ export type ThreadLaunchInput =
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
-  "commandId" | "projectId" | "modelSelection" | "workspaceStrategy" | "developmentEnvironment"
+  | "commandId"
+  | "homeProfileId"
+  | "projectId"
+  | "modelSelection"
+  | "workspaceStrategy"
+  | "developmentEnvironment"
 > & {
   readonly initialMessage?: Omit<ThreadLaunchInitialMessage, "origin"> | undefined;
   readonly reusedWorktree?: { readonly baseRef: string };
@@ -613,6 +619,7 @@ const make = Effect.gen(function* () {
               attachments: message.attachments,
               ...(message.context ? { context: message.context } : {}),
               modelSelection,
+              homeProfileId: input.homeProfileId,
               projectId: input.projectId,
             })
             .pipe(
@@ -1675,6 +1682,7 @@ const make = Effect.gen(function* () {
     return yield* schedulePreparation(
       {
         commandId: input.commandId,
+        homeProfileId: thread.homeProfileId,
         projectId: thread.projectId,
         modelSelection: thread.modelSelection,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,

@@ -269,8 +269,13 @@ function applySettingsPatchWithCompactionGenerations(
 export const addedProviderInstances = (
   { providerInstances }: Pick<ServerSettings, "providerInstances">,
   next: ServerSettingsPatch["providerInstances"],
+  mutation?: ProviderInstanceMutation,
 ) =>
-  (Object.keys(next ?? {}) as Array<ProviderInstanceId>).filter(
+  [
+    ...(Object.keys(next ?? {}) as Array<ProviderInstanceId>),
+    // Any change to one that isn't there yet writes it, so all but the removal count.
+    ...(mutation === undefined || mutation.operation === "remove" ? [] : [mutation.instanceId]),
+  ].filter(
     (id) => !Object.hasOwn(providerInstances, id) && !isUnconfiguredDefaultInstanceEnabled(id),
   );
 

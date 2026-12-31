@@ -362,6 +362,7 @@ function launchInput(input: {
   readonly workspace?: ThreadLaunch.ThreadLaunchWorkspaceStrategy;
 }) {
   return {
+    homeProfileId: undefined,
     commandId: CommandId.make(input.command),
     threadId: ThreadId.make(input.thread),
     projectId,

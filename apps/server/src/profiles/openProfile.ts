@@ -13,7 +13,10 @@ export const OpenProfile = Context.Reference<ProfileId | undefined>("weave/profi
 
 const isProfileId = Schema.is(ProfileId);
 
+/** A name that is no profile's is passed on as one that doesn't exist, so it's refused where it's read. */
+const UNREADABLE = ProfileId.make("unreadable-profile-name");
+
 export const openProfileOf = (headers: Headers.Headers) => {
   const named = headers[OPEN_PROFILE_HEADER];
-  return isProfileId(named) ? named : undefined;
+  return named === undefined ? undefined : isProfileId(named) ? named : UNREADABLE;
 };

@@ -413,10 +413,12 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const settingsFor = (threadId: ThreadId | undefined) =>
-    threadId === undefined
-      ? serverSettings.settingsOfCaller
-      : serverSettings.settingsOfThread(threadId);
+  const settingsFor = Effect.fnUntraced(function* (threadId: ThreadId | undefined) {
+    const homeProfileId = yield* threadId === undefined
+      ? serverSettings.homeOfCaller
+      : serverSettings.homeOfThread(threadId);
+    return { homeProfileId, settings: yield* serverSettings.settingsOfHome({ homeProfileId }) };
+  });
 
   const write = Effect.fn("PullRequestReviewGuideService.write")(function* (
     input: PullRequestRef,
@@ -430,7 +432,7 @@ const make = Effect.gen(function* () {
     runId: string,
     owns: Effect.Effect<boolean>,
   ) {
-    const [activity, settings, providers, stack] = yield* Effect.all(
+    const [activity, { settings, homeProfileId }, providers, stack] = yield* Effect.all(
       [
         pullRequests.activity(input),
         settingsFor(threadId),
@@ -463,6 +465,7 @@ const make = Effect.gen(function* () {
               ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
               cwd: checkout.path,
               modelSelection,
+              homeProfileId,
               projectId: input.projectId,
               instructions: projectSettings.reviewGuideInstructions,
               stack: checkout.stack,
@@ -500,7 +503,7 @@ const make = Effect.gen(function* () {
   const generate: PullRequestReviewGuideService["Service"]["generate"] = Effect.fn(
     "PullRequestReviewGuideService.generate",
   )(function* (input) {
-    const settings = yield* settingsFor(input.threadId).pipe(
+    const { settings } = yield* settingsFor(input.threadId).pipe(
       Effect.mapError(
         (cause) =>
           new PullRequestOperationError({
@@ -768,6 +771,7 @@ const make = Effect.gen(function* () {
           title: captured.title,
           patch: captured.patch,
           modelSelection,
+          homeProfileId: thread.homeProfileId,
           projectId: thread.projectId,
           instructions: projectSettings.reviewGuideInstructions,
         });

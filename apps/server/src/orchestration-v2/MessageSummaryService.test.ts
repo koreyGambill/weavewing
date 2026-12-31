@@ -662,6 +662,7 @@ it.effect("uses the thread model and native boundary without creating a thread",
         [
           {
             cwd: workspace,
+            homeProfileId: undefined,
             sourceDriver: ProviderDriverKind.make("claudeAgent"),
             modelSelection: { ...selection, options: [{ id: "effort", value: "low" }] },
             nativeSessionId: "8d0dafab-45d3-45eb-abef-41b9e55d5ff9",

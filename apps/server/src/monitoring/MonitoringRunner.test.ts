@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
@@ -100,6 +101,7 @@ const notificationsLayer = (raised?: Ref.Ref<ReadonlyArray<Notifications.RaiseIn
       ),
   });
 const baseLayers = Layer.mergeAll(
+  ServerSettings.layerTest(),
   NodeCrypto.layer,
   NodeServices.layer,
   Layer.effectDiscard(Migration0097).pipe(

@@ -67,6 +67,7 @@ import {
   SUGGESTED_PROMPT_SECTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { signInRefusalMessage } from "../profiles/ProfileSettings.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpServerSignIn from "../mcp/McpServerSignIn.ts";
@@ -174,9 +175,6 @@ const activeTurnItemStatuses: ReadonlyArray<OrchestrationV2TurnItem["status"]> =
   "running",
   "waiting",
 ];
-
-const SIGN_IN_NOT_OFFERED_MESSAGE =
-  "This thread's profile doesn't offer this sign-in. Choose another model, or offer the sign-in in the profile's settings.";
 
 export class ProviderSessionOpenError extends Schema.TaggedError<ProviderSessionOpenError>()(
   "ProviderSessionOpenError",
@@ -547,17 +545,13 @@ export const layerWithOptions = (
         }) {
           if (Option.isNone(serverSettings)) return;
           const { instanceId } = input.modelSelection;
-          const refuse = (cause: unknown) =>
-            new ProviderSessionOpenError({
+          const refusal = yield* serverSettings.value.signInRefusal(input, instanceId);
+          if (refusal !== null)
+            return yield* new ProviderSessionOpenError({
               instanceId,
               providerSessionId: input.providerSessionId,
-              cause,
+              cause: signInRefusalMessage(refusal),
             });
-          const { withheldProviderInstances } = yield* serverSettings.value
-            .settingsOfThread(input.threadId)
-            .pipe(Effect.mapError(refuse));
-          if (withheldProviderInstances.includes(instanceId))
-            return yield* refuse(SIGN_IN_NOT_OFFERED_MESSAGE);
         },
       );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(

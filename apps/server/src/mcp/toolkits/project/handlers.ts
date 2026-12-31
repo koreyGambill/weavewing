@@ -280,9 +280,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           if (Option.isSome(limits))
             yield* limits.value.refuseOutside(caller.id, "start new threads");
         }
+        // Without it, an agent of a further profile would be measured by the first one's accounts.
+        const homeProfileId = yield* ServerSettings.ServerSettingsService.pipe(
+          Effect.flatMap((settings) => settings.homeOfCaller),
+          Effect.mapError(unavailable),
+        );
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,
+          homeProfileId,
           projectId,
           title: input.title,
           modelSelection,

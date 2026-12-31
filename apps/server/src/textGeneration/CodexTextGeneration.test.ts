@@ -27,6 +27,7 @@ import { CodexSettings, ProviderInstanceId } from "@weave/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
+import type { ProviderTextGeneration } from "@weave/provider-core/server/textGeneration";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
@@ -206,7 +207,7 @@ function withFakeCodexEnv<A, E, R>(
     customModels?: ReadonlyArray<string>;
     managedRuntime?: boolean;
   },
-  effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
+  effectFn: (textGeneration: ProviderTextGeneration) => Effect.Effect<A, E, R>,
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -744,7 +745,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)(
           enabled: true,
           snapshot: { getSnapshot: Effect.succeed(snapshot) } as ProviderInstance["snapshot"],
           orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
-          textGeneration: TextGeneration.TextGeneration.of({
+          textGeneration: {
             generateCommitMessage: () => Effect.die("unused"),
             generatePrContent: () => Effect.die("unused"),
             generateBranchName: () => Effect.die("unused"),
@@ -755,7 +756,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)(
                 calls.push(input.modelSelection);
                 return { title: "Generated title" };
               }),
-          }),
+          },
         };
       });
       const service = yield* TextGeneration.make.pipe(
@@ -788,6 +789,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)(
           cwd: "/tmp",
           message: "hello",
           linkedContext: "",
+          homeProfileId: undefined,
           modelSelection: selection,
           projectId,
         }),
@@ -825,7 +827,7 @@ it.effect(
           }),
         } as ProviderInstance["snapshot"],
         orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
-        textGeneration: TextGeneration.TextGeneration.of({
+        textGeneration: {
           generateCommitMessage: () => Effect.die("unused"),
           generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
@@ -836,7 +838,7 @@ it.effect(
               calls.push(input.modelSelection);
               return {} as TextGeneration.ReviewGuideGenerationResult;
             }),
-        }),
+        },
       } satisfies ProviderInstance;
       const serviceWith = (instances: ReadonlyArray<ProviderInstance>) =>
         TextGeneration.make.pipe(
@@ -871,6 +873,7 @@ it.effect(
         baseBranch: "main",
         baseCommit: "abc",
         settledReview: "",
+        homeProfileId: undefined,
         modelSelection: { instanceId: ProviderInstanceId.make("openrouter"), model: "some/model" },
       };
       const failure = yield* Effect.flip(

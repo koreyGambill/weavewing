@@ -39,9 +39,6 @@ const make = Effect.gen(function* () {
     process: Effect.fn("SpeechPostProcessing.process")(
       function* (input) {
         if (input.transcript.trim().length === 0) return { text: input.transcript };
-        const environmentSettings = yield* input.threadId === undefined
-          ? settingsService.settingsOfCaller
-          : settingsService.settingsOfThread(input.threadId);
         // A supplied thread that cannot be read fails the cleanup: guessing a model could send the
         // text to a different provider.
         const thread =
@@ -57,6 +54,10 @@ const make = Effect.gen(function* () {
                     }),
                 ),
               );
+        const homeProfileId = yield* thread === null
+          ? settingsService.namedHomeOfCaller
+          : Effect.succeed(thread.homeProfileId);
+        const environmentSettings = yield* settingsService.settingsOfHome({ homeProfileId });
         const settings = settingsForThread(
           resolveProjectSettings(environmentSettings, thread?.projectId ?? input.projectId ?? null)
             .settings,
@@ -78,6 +79,7 @@ const make = Effect.gen(function* () {
             input.options.speechCorrectionWord,
           ),
           modelSelection: resolveSpeechPostProcessingModelSelection(settings, providers),
+          homeProfileId,
         });
         const text = generated.transcription.trim();
         return {

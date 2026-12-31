@@ -2356,7 +2356,7 @@ export const layer = Layer.effect(
                         commandId,
                         threadId: AutomationLimits.automationThreadId(fireKey),
                         projectId: active.projectId,
-                        ...(origin?.home == null ? {} : { homeProfileId: origin.home }),
+                        homeProfileId: origin?.home ?? undefined,
                         title: active.title,
                         modelSelection: active.modelSelection,
                         runtimeMode: active.runtimeMode,
@@ -3166,13 +3166,20 @@ export const layer = Layer.effect(
       const agent = input.agent ?? existingTask?.agent;
       const review = agent?.type === "review" ? agent : null;
       if (review !== null && Option.isSome(monitor))
-        yield* monitor.value.validateModel(input.modelSelection, review.kind).pipe(
-          // The operation is the user-facing reason; the error's message wraps it for logs.
+        yield* newTaskHome(null, input.homeProfileId).pipe(
           Effect.mapError((cause) =>
-            taskError(`${cause.operation.charAt(0).toUpperCase()}${cause.operation.slice(1)}.`, {
-              taskId: id,
-              cause,
-            }),
+            taskError("Could not read the task's profile.", { taskId: id, cause }),
+          ),
+          Effect.flatMap((home) =>
+            monitor.value.validateModel(input.modelSelection, home, review.kind).pipe(
+              // The operation is the user-facing reason; the error's message wraps it for logs.
+              Effect.mapError((cause) =>
+                taskError(
+                  `${cause.operation.charAt(0).toUpperCase()}${cause.operation.slice(1)}.`,
+                  { taskId: id, cause },
+                ),
+              ),
+            ),
           ),
         );
       const threadMode = review !== null ? "new_thread" : resolveThreadMode(input, existingTask);

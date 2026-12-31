@@ -110,6 +110,7 @@ import {
 } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import { signInRefusalMessage } from "../profiles/ProfileSettings.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   attribution,
@@ -469,13 +470,12 @@ export class ThreadManagementProviderInstanceDisabledError extends Schema.Tagged
   {
     projectId: ProjectId,
     instanceId: ProviderInstanceId,
-    /** The thread's profile doesn't offer the sign-in, whatever the project says. */
-    isWithheld: Schema.optionalKey(Schema.Boolean),
+    /** Set when the thread's profile refuses, whatever the project says. */
+    refusal: Schema.optionalKey(Schema.Literals(["not-offered", "unreadable"])),
   },
 ) {
   override get message(): string {
-    if (this.isWithheld)
-      return `This thread's profile doesn't offer the sign-in "${this.instanceId}". Choose another model, or offer it in the profile's settings.`;
+    if (this.refusal !== undefined) return signInRefusalMessage(this.refusal);
     return `Provider instance "${this.instanceId}" is disabled for project ${this.projectId}.`;
   }
 }
@@ -876,25 +876,19 @@ const make = Effect.gen(function* () {
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
 
-  /** Null where a sign-in may be used, or why not. */
-  const readSignInRefusal = (input: {
+  /** Null where an account may be used, or what the error says. */
+  const readSignInRefusal = Effect.fnUntraced(function* (input: {
     readonly homeProfileId: ProfileId | undefined;
     readonly projectId: ProjectId;
     readonly instanceId: ProviderInstanceId;
-  }) =>
-    serverSettings.settingsOfHome(input).pipe(
-      Effect.map((current) =>
-        resolveProjectProviderInstanceEnabled(current, input.projectId, input.instanceId)
-          ? null
-          : { isWithheld: current.withheldProviderInstances.includes(input.instanceId) },
-      ),
-      // A profile whose settings can't be read offers no sign-in until they can.
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not read which sign-ins a profile offers.", { cause }).pipe(
-          Effect.as({ isWithheld: true }),
-        ),
-      ),
-    );
+  }) {
+    const refusal = yield* serverSettings.signInRefusal(input, input.instanceId);
+    if (refusal !== null) return { refusal };
+    const settings = yield* serverSettings.settingsOfHome(input).pipe(Effect.orDie);
+    return resolveProjectProviderInstanceEnabled(settings, input.projectId, input.instanceId)
+      ? null
+      : {};
+  });
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>

@@ -45,6 +45,10 @@ import { profileFileName } from "./profileFiles.ts";
 export interface ProfileSettings {
   /** What applies to a thread's work. A thread that is not stored is an error. */
   readonly settingsOfThread: (id: ThreadId) => Effect.Effect<ServerSettings, ServerSettingsError>;
+  /** The home itself, for work that also has to name it. */
+  readonly homeOfThread: (
+    id: ThreadId,
+  ) => Effect.Effect<ProfileId | undefined, ServerSettingsError>;
   /** The same for work with a home of its own, which is undefined for the first profile. */
   readonly settingsOfHome: (work: {
     readonly homeProfileId: ProfileId | undefined;
@@ -56,6 +60,21 @@ export interface ProfileSettings {
   readonly settingsOfCaller: Effect.Effect<ServerSettings, ServerSettingsError>;
   /** The home of whoever asks, for work that starts a thread: its settings are those of its home. */
   readonly homeOfCaller: Effect.Effect<ProfileId | undefined, ServerSettingsError>;
+  /**
+   * The same for private words that go to an account. With several profiles it fails when nobody
+   * says whose words they are, where other requests take the first profile.
+   */
+  readonly namedHomeOfCaller: Effect.Effect<ProfileId | undefined, ServerSettingsError>;
+  /**
+   * Why a profile's work may not use an account, or null where it may. Everything that picks an
+   * account for a thread or for a text of one asks here, whatever chose the model.
+   */
+  readonly signInRefusal: (
+    work: { readonly threadId: ThreadId } | { readonly homeProfileId: ProfileId | undefined },
+    instanceId: ProviderInstanceId,
+  ) => Effect.Effect<SignInRefusal | null>;
+  /** Whether every profile's settings can be read, for work that must not guess what one says. */
+  readonly canReadEveryProfile: Effect.Effect<boolean>;
   /** Every profile's, for work that goes through all threads. Leaves out one that cannot be read. */
   readonly settingsOfEveryProfile: Effect.Effect<
     ReadonlyArray<{
@@ -100,6 +119,12 @@ export interface ProfileSettings {
   readonly hasProfileSettings: (id: ProfileId) => Effect.Effect<boolean, ServerSettingsError>;
 }
 
+export type SignInRefusal = "not-offered" | "unreadable";
+export const signInRefusalMessage = (refusal: SignInRefusal) =>
+  refusal === "unreadable"
+    ? "The settings that say which accounts this profile offers could not be read. The server's log names the file."
+    : "This thread's profile doesn't offer this account. Choose another model, or offer the account in the profile's settings.";
+
 /** The profile's part of the settings service for tests in which there is one profile. */
 export const oneProfileSettings = (
   getSettings: Effect.Effect<ServerSettings, ServerSettingsError>,
@@ -107,9 +132,19 @@ export const oneProfileSettings = (
     Effect.die("These test settings are only read."),
 ): ProfileSettings => ({
   settingsOfThread: () => getSettings,
+  homeOfThread: () => Effect.undefined,
   settingsOfHome: () => getSettings,
   settingsOfCaller: getSettings,
   homeOfCaller: Effect.undefined,
+  namedHomeOfCaller: Effect.undefined,
+  signInRefusal: (_work, instanceId) =>
+    getSettings.pipe(
+      Effect.map(({ withheldProviderInstances }): SignInRefusal | null =>
+        withheldProviderInstances.includes(instanceId) ? "not-offered" : null,
+      ),
+      Effect.orElseSucceed((): SignInRefusal => "unreadable"),
+    ),
+  canReadEveryProfile: Effect.succeed(true),
   settingsOfEveryProfile: Effect.map(getSettings, (settings) => [
     { homeProfileId: undefined, settings },
   ]),
@@ -195,18 +230,23 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
   const effective = (shared: ServerSettings, own: ServerSettings) =>
     providers.applyLimits(managed.applyLocks(combine(shared, own)));
 
+  /** With the lock, or a save that ends during the read would be undone in memory. */
+  const readFirst = Effect.fn("ProfileSettings.readFirst")(function* (id: ProfileId) {
+    const own = known.get(id) ?? (yield* read(fileOf(id))).own;
+    known.set(id, own);
+    return own;
+  }, oneAtATime.withPermit);
+
   const get = Effect.fn("ProfileSettings.get")(function* (id: ProfileId) {
     const shared = yield* computer.getSettings;
     if (yield* isFirst(id)) return shared;
-    const own = known.get(id) ?? (yield* read(fileOf(id))).own;
-    known.set(id, own);
-    return effective(shared, own);
+    return effective(shared, known.get(id) ?? (yield* readFirst(id)));
   });
 
   const forHome: ProfileSettings["settingsOfHome"] = ({ homeProfileId }) =>
     homeProfileId === undefined ? computer.getSettings : get(homeProfileId);
 
-  const forThread: ProfileSettings["settingsOfThread"] = Effect.fn("ProfileSettings.forThread")(
+  const homeOfThread: ProfileSettings["homeOfThread"] = Effect.fn("ProfileSettings.homeOfThread")(
     function* (id) {
       const [row] = yield* sql<{ readonly found: number | null; readonly home: ProfileId | null }>`
         SELECT (SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ${id}) AS found,
@@ -215,12 +255,14 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
         WHERE EXISTS (SELECT 1 FROM profiles)
       `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed(settingsPath, "find-profile")));
       // With one profile there is nothing to look up, and nothing that could fail.
-      if (row === undefined) return yield* computer.getSettings;
+      if (row === undefined) return undefined;
       if (row.found === null)
         return yield* new ServerSettingsError({ settingsPath, operation: "find-profile" });
-      return yield* forHome({ homeProfileId: row.home ?? undefined });
+      return row.home ?? undefined;
     },
   );
+  const forThread: ProfileSettings["settingsOfThread"] = (id) =>
+    Effect.flatMap(homeOfThread(id), (homeProfileId) => forHome({ homeProfileId }));
 
   const furtherProfiles = sql<{ readonly id: ProfileId }>`
     SELECT profile_id AS id FROM profiles WHERE is_first = 0
@@ -236,6 +278,16 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
       Effect.mapError(failed(settingsPath, "find-profile")),
     );
   }).pipe(Effect.withSpan("ProfileSettings.homeOfCaller"));
+  const namedHomeOfCaller = Effect.gen(function* () {
+    const isNamed =
+      (yield* furtherProfiles).length === 0 ||
+      (yield* OpenProfile) !== undefined ||
+      (yield* agentHome(sql).pipe(Effect.mapError(failed(settingsPath, "find-profile")))) !==
+        undefined;
+    if (!isNamed)
+      return yield* new ServerSettingsError({ settingsPath, operation: "find-profile" });
+    return yield* homeOfCaller;
+  }).pipe(Effect.withSpan("ProfileSettings.namedHomeOfCaller"));
   const settingsOfCaller = Effect.flatMap(homeOfCaller, (homeProfileId) =>
     forHome({ homeProfileId }),
   );
@@ -271,15 +323,18 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
     return (id: ThreadId) => all.get(homeOf.get(id));
   }).pipe(Effect.withSpan("ProfileSettings.settingsByThread"));
 
-  const update = Effect.fn("ProfileSettings.update")(function* <E = never>(
+  /**
+   * Nothing in here may ask the database: a profile is created with the database's writer in hand,
+   * and then waits for this lock.
+   */
+  const updateFurther = Effect.fn("ProfileSettings.updateFurther")(function* <E = never>(
     id: ProfileId,
-    patch: ServerSettingsPatch,
+    patchOf: (own: ServerSettings) => ServerSettingsPatch,
     authorize?: (current: ServerSettings) => Effect.Effect<void, E>,
   ) {
-    if (yield* isFirst(id)) return yield* computer.updateSettings(patch, authorize);
     // Read again, so a file somebody damaged meanwhile is left for them to repair.
     const { own, stored } = yield* read(fileOf(id));
-    const parts = splitServerSettingsPatch(patch);
+    const parts = splitServerSettingsPatch(patchOf(own));
     const current = yield* computer.getSettings;
     yield* authorize?.(combine(current, own)) ?? Effect.void;
     const next = yield* normalizeServerSettings(
@@ -293,16 +348,63 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
         managedSetting: vetted.path,
         managedBy: summary?.organization,
       });
+    const changesOwn = Object.keys(parts.profile).length > 0;
+    // Both parts or none: the one that can be taken back goes first.
+    if (changesOwn) yield* write(id, vetted.settings, stored);
     const shared =
       Object.keys(parts.computer).length === 0
         ? current
-        : yield* computer.updateSettings(parts.computer);
-    if (Object.keys(parts.profile).length > 0) {
-      yield* write(id, vetted.settings, stored);
-      yield* computer.changed;
-    }
+        : yield* computer
+            .updateSettings(parts.computer)
+            .pipe(
+              Effect.onError(() =>
+                changesOwn
+                  ? write(id, own, stored).pipe(
+                      Effect.ignore({
+                        log: "Error",
+                        message: "Could not take back a profile's part.",
+                      }),
+                    )
+                  : Effect.void,
+              ),
+            );
+    if (changesOwn) yield* computer.changed;
     return effective(shared, vetted.settings);
   }, oneAtATime.withPermit);
+
+  const update = Effect.fn("ProfileSettings.update")(function* <E = never>(
+    id: ProfileId,
+    patch: ServerSettingsPatch,
+    authorize?: (current: ServerSettings) => Effect.Effect<void, E>,
+  ) {
+    return yield* (yield* isFirst(id))
+      ? computer.updateSettings(patch, authorize)
+      : updateFurther(id, () => patch, authorize);
+  });
+
+  const signInRefusal: ProfileSettings["signInRefusal"] = Effect.fn(
+    "ProfileSettings.signInRefusal",
+  )(
+    function* (work, instanceId) {
+      // With one profile there is nothing to withhold, and nothing that could fail here.
+      if ((yield* furtherProfiles).length === 0) return null;
+      const { withheldProviderInstances } = yield* "threadId" in work
+        ? forThread(work.threadId)
+        : forHome(work);
+      return withheldProviderInstances.includes(instanceId) ? "not-offered" : null;
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not read which accounts a profile offers.", { cause }).pipe(
+        Effect.as("unreadable" as const),
+      ),
+    ),
+  );
+
+  const canReadEveryProfile = furtherProfiles.pipe(
+    Effect.flatMap(Effect.forEach(({ id }) => get(id), { discard: true })),
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
 
   const offerOnlyToCaller = Effect.fn("ProfileSettings.offerOnlyToCaller")(function* (
     added: ReadonlyArray<ProviderInstanceId>,
@@ -310,14 +412,18 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
     const further = yield* furtherProfiles;
     if (added.length === 0 || further.length === 0) return;
     const home = yield* homeOfCaller;
-    for (const id of [undefined, ...further.map(({ id }) => id)]) {
-      const { withheldProviderInstances: before } = yield* forHome({ homeProfileId: id });
+    const next = (id: ProfileId | undefined, before: ReadonlyArray<ProviderInstanceId>) => {
       const others = before.filter((instanceId) => !added.includes(instanceId));
-      const withheldProviderInstances = id === home ? others : [...others, ...added];
-      if (Equal.equals(before, withheldProviderInstances)) continue;
-      const patch = { withheldProviderInstances };
-      yield* id === undefined ? computer.updateSettings(patch) : update(id, patch);
-    }
+      return id === home ? others : [...others, ...added];
+    };
+    const { withheldProviderInstances: before } = yield* computer.getSettings;
+    const ofFirst = next(undefined, before);
+    if (!Equal.equals(before, ofFirst))
+      yield* computer.updateSettings({ withheldProviderInstances: ofFirst });
+    for (const { id } of further)
+      yield* updateFurther(id, (own) => ({
+        withheldProviderInstances: next(id, own.withheldProviderInstances),
+      }));
   });
 
   const create: ProfileSettings["createProfileSettings"] = Effect.fn("ProfileSettings.create")(
@@ -350,9 +456,13 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
 
   return {
     settingsOfThread: forThread,
+    homeOfThread,
     settingsOfHome: forHome,
     settingsOfCaller,
     homeOfCaller,
+    namedHomeOfCaller,
+    signInRefusal,
+    canReadEveryProfile,
     settingsOfEveryProfile,
     settingsByThread,
     updateSettingsOfCaller: Effect.fn("ProfileSettings.updateSettingsOfCaller")(function* (patch) {

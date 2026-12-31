@@ -6,6 +6,7 @@ import {
   MonitoringError,
   MonitoringFindingId,
   MonitoringReviewOutput,
+  type ProfileId,
   ProjectId,
   isProviderAvailable,
   scheduledTaskEventProjectIds,
@@ -26,6 +27,8 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerConfig from "../config.ts";
+import { signInRefusalMessage } from "../profiles/ProfileSettings.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as MonitoringDelivery from "./MonitoringDelivery.ts";
 import * as MonitoringStore from "./MonitoringStore.ts";
 import * as MonitoringSnapshot from "./MonitoringSnapshot.ts";
@@ -101,6 +104,7 @@ export class MonitoringRunner extends Context.Service<
   {
     readonly validateModel: (
       selection: ModelSelection,
+      homeProfileId: ProfileId | undefined,
       kind?: ReviewProfile["kind"],
     ) => Effect.Effect<void, MonitoringError>;
     /** Reviews the task's targets, or only `threadId` when an event names one. */
@@ -129,6 +133,7 @@ const make = Effect.gen(function* () {
   const snapshots = yield* MonitoringSnapshot.MonitoringSnapshot;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const config = yield* ServerConfig.ServerConfig;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const delivery = yield* MonitoringDelivery.MonitoringDelivery;
@@ -192,8 +197,16 @@ const make = Effect.gen(function* () {
   });
   const instanceFor = Effect.fn("MonitoringRunner.instanceFor")(function* (
     selection: ModelSelection,
+    homeProfileId: ProfileId | undefined,
     kind?: ReviewProfile["kind"],
   ) {
+    // A review reads what the profile's threads say, so only an account it offers may run one.
+    const refusal = yield* settings.signInRefusal({ homeProfileId }, selection.instanceId);
+    if (refusal !== null)
+      return yield* new MonitoringError({
+        // Whoever shows it adds the full stop.
+        operation: signInRefusalMessage(refusal).replace(/\.$/, ""),
+      });
     const instance = yield* registry
       .getInstance(selection.instanceId)
       .pipe(
@@ -233,7 +246,11 @@ const make = Effect.gen(function* () {
     threadId?: ThreadId,
     runId?: string | null,
   ) {
-    const instance = yield* instanceFor(profile.modelSelection, profile.kind);
+    // The snapshot below reads the threads of this same profile.
+    const homeProfileId = yield* settings.homeOfCaller.pipe(
+      Effect.mapError((cause) => new MonitoringError({ operation: "find the profile", cause })),
+    );
+    const instance = yield* instanceFor(profile.modelSelection, homeProfileId, profile.kind);
     const standards = profile.kind !== "context-review";
     // A thread's turn-end review reads only what arrived since its previous one.
     const watermark =
@@ -444,9 +461,11 @@ const make = Effect.gen(function* () {
     );
   });
   return MonitoringRunner.of({
-    validateModel: Effect.fn("MonitoringRunner.validateModel")(function (selection, kind) {
-      return instanceFor(selection, kind).pipe(Effect.asVoid);
-    }),
+    validateModel: Effect.fn("MonitoringRunner.validateModel")(
+      function (selection, homeProfileId, kind) {
+        return instanceFor(selection, homeProfileId, kind).pipe(Effect.asVoid);
+      },
+    ),
     review,
     runTask,
   });

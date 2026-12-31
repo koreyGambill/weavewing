@@ -240,6 +240,7 @@ const make = Effect.gen(function* () {
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
+        homeProfileId: projection.thread.homeProfileId,
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();
