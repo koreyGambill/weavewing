@@ -5,6 +5,7 @@ import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { useFloatingWindow } from "../hooks/useFloatingWindow";
 import { FloatingWindowResizeHandles } from "./FloatingWindowResizeHandles";
+import { restoreDropdownFocus } from "../lib/dropdownFocus";
 import { cn } from "../lib/utils";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
@@ -97,7 +98,10 @@ export function AppRouteModal({
           <DialogPrimitive.Popup
             ref={popupRef}
             initialFocus={popupRef}
-            finalFocus={false}
+            finalFocus={() => {
+              restoreDropdownFocus();
+              return false;
+            }}
             aria-label={label}
             data-slot="dialog-popup"
             data-app-modal=""

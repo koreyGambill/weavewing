@@ -12,7 +12,7 @@ const state = vi.hoisted(() => ({
   workspaceAvailable: true,
   navigate: vi.fn(),
   openPreview: vi.fn(),
-  setShortcuts: vi.fn(async () => undefined),
+  setShortcuts: vi.fn(async (_shortcuts: unknown) => undefined),
   toast: vi.fn(),
 }));
 
@@ -327,4 +327,20 @@ describe("root reopen shortcut", () => {
       ),
     );
   });
+});
+
+it("has a web page hand back the drop-down's key, but not the leader key", async () => {
+  setup();
+  await using _view = await renderShortcut();
+  const forwarded = state.setShortcuts.mock.lastCall![0] as ReadonlyArray<{
+    command: string;
+    shortcut: { key: string; leader?: boolean };
+  }>;
+  expect(
+    forwarded
+      .filter(({ command }) => command === "terminal.dropdown")
+      .map((entry) => entry.shortcut.key),
+  ).toEqual(["j"]);
+  // In a page Ctrl+A selects everything.
+  expect(forwarded.some(({ shortcut }) => shortcut.key === "a" || shortcut.leader)).toBe(false);
 });
