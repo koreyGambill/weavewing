@@ -1233,7 +1233,9 @@ or **Settled** to drag a parked thread back into either live section. Each drop 
 saves the order, so it survives a refresh and appears on your other connected devices.
 
 To move several threads at once, Ctrl-click (Cmd-click on Mac) or Shift-click to select them,
-then drag one of them. In folders, the selected active threads land together where you drop.
+then drag one of them. The first Ctrl-click also selects the open thread, unless one of the two is pinned or
+otherwise listed apart; Ctrl-click it to take it out. Selected threads are filled, and all but the open one
+have a dotted outline. In folders, the selected active threads land together where you drop.
 
 When the list is grouped by project and its order is **Fixed**, project
 folders stay where you put them instead of following recent activity. Drag a folder header to

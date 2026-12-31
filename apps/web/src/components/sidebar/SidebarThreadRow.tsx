@@ -140,6 +140,7 @@ import { SidebarNeedLine } from "./SidebarArcs";
 import { sidebarNeedKinds, sidebarThreadNeed } from "./sidebarArcs.logic";
 import {
   activeThreadBorder,
+  SELECTED_THREAD_OUTLINE,
   draftPenClassName,
   draftSurfaceClassName,
   ROW_HOVER_DELAY_MS,
@@ -1006,22 +1007,32 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     }
   };
 
-  const rowHasSelectedFill = props.isActive || isSelected || props.sweepAction !== null;
+  // The open thread shows by its fill whether it is one of the selected ones.
+  const isLeftOut = useThreadSelectionStore(
+    (state) => props.isActive && !isSelected && state.selectedThreadKeys.size > 0,
+  );
+  const rowHasSelectedFill =
+    (props.isActive && !isLeftOut) || isSelected || props.sweepAction !== null;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-    props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground"
-      : isSelected || props.sweepAction !== null
-        ? "bg-sidebar-row-selected text-sidebar-foreground"
-        : hasUnsentDraft
-          ? cn(draftSurfaceClassName, "text-sidebar-foreground")
-          : shouldRecede
-            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            : "text-sidebar-foreground hover:bg-sidebar-row-hover",
+    isSelected
+      ? "bg-primary/10 text-sidebar-foreground dark:bg-primary/25"
+      : isLeftOut
+        ? "text-sidebar-foreground hover:bg-sidebar-row-hover"
+        : props.isActive
+          ? "bg-sidebar-row-active text-sidebar-foreground"
+          : props.sweepAction !== null
+            ? "bg-sidebar-row-selected text-sidebar-foreground"
+            : hasUnsentDraft
+              ? cn(draftSurfaceClassName, "text-sidebar-foreground")
+              : shouldRecede
+                ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                : "text-sidebar-foreground hover:bg-sidebar-row-hover",
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
-    rowHasSelectedFill && "ring-1 ring-inset ring-sidebar-border/70",
+    rowHasSelectedFill && !isSelected && "ring-1 ring-inset ring-sidebar-border/70",
+    isSelected && !props.isActive && SELECTED_THREAD_OUTLINE,
     activeThreadBorder(props.activeOutlineColor),
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",

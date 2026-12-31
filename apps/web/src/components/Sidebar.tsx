@@ -214,6 +214,7 @@ import {
   SidebarHiddenNeeds,
 } from "./sidebar/SidebarArcs";
 import {
+  OPEN_THREAD_OUTLINE_COLOR,
   ROW_HOVER_DELAY_MS,
   type SidebarFolderDepth,
   sidebarFolderEdge,
@@ -3805,6 +3806,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const threadKey = scopedThreadKey(threadRef);
     if (isModClick) {
       event.preventDefault();
+      const openKey = routeThreadRef && scopedThreadKey(routeThreadRef);
+      // As in lists of files or mail, the open one is the first of a new selection.
+      if (
+        openKey !== null &&
+        openKey !== threadKey &&
+        !useThreadSelectionStore.getState().hasSelection() &&
+        orderedThreadKeysRef.current.includes(openKey) &&
+        // Threads of two sections could not be dragged together.
+        sectionByThreadKey.get(openKey) === sectionByThreadKey.get(threadKey)
+      ) {
+        toggleThreadSelection(openKey);
+      }
       toggleThreadSelection(threadKey);
       return;
     }
@@ -5927,6 +5940,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     role="presentation"
                     className={cn(
                       "relative isolate flex flex-col gap-px",
+                      OPEN_THREAD_OUTLINE_COLOR[activeOutlineColor ?? "green"],
                       sidebarListItems.length > 0 && "flex-1",
                       actionSweep !== null && "**:pointer-events-none",
                       // A drag reads the pointer itself. Rows would only open their tooltips, which stalls it.
