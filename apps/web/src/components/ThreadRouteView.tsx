@@ -20,6 +20,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatView from "./ChatView";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { OpeningThreadCover } from "./chat/OpeningThreadCover";
+import { useTypedAhead } from "./chat/useTypedAhead";
 import { cn } from "~/lib/utils";
 import { SidebarInset } from "./ui/sidebar";
 import { OutgoingConversation } from "./WorkspaceTitlebar";
@@ -330,6 +331,7 @@ export function ThreadRouteView({
     threadHandoffStore.setState({ presentedKey: drawnKey });
     return () => threadHandoffStore.setState({ presentedKey: null });
   }, [drawnKey]);
+  useTypedAhead({ enabled: !background, drawnKey, composerRef: composerHandleRef });
 
   return (
     <SidebarInset
