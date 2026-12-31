@@ -664,7 +664,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </WorkEntryIconTooltip>
           ) : null}
           {canExpandProjectedItem ? (
-            <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
+            <span
+              className={cn(
+                "flex w-4 shrink-0 items-center justify-center",
+                showWarningIndicator ? "h-6" : "h-4",
+              )}
+              aria-hidden
+            >
               <ChevronRightIcon
                 className={cn(
                   "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
