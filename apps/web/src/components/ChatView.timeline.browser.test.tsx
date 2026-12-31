@@ -807,6 +807,48 @@ it("unfolding a message while an answer streams keeps the answer in view", async
   await grow(20, 40, 60);
 });
 
+/** How far from its end the thread stood in each painted frame that showed its text. */
+function recordShownPlaces() {
+  const places: number[] = [];
+  const painted = new MessageChannel();
+  painted.port1.onmessage = () => {
+    const rows = document.querySelectorAll(".messages-timeline-scroll [data-timeline-row-id]");
+    if ([...rows].some((row) => row.checkVisibility({ opacityProperty: true })))
+      places.push(Math.round(timelineFromEnd()));
+  };
+  let recording = true;
+  const next = () => {
+    if (!recording) return;
+    painted.port2.postMessage(null);
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- reads each frame after it was painted; the test waits on the thread itself
+    requestAnimationFrame(next);
+  };
+  // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- reads each frame after it was painted; the test waits on the thread itself
+  requestAnimationFrame(next);
+  return {
+    places,
+    [Symbol.dispose]: () => {
+      recording = false;
+      painted.port1.close();
+    },
+  };
+}
+
+it("shows a thread that is there at once only at its end, as after a start", async () => {
+  const thread = threadEndingInLongMessage("saved-copy");
+  using _environment = installFakeEnvironment([thread]);
+  await using app = await openTimelineAtEnd([thread]);
+  // Back from the start page the thread is still in memory, as its saved copy is after a start.
+  await act(() => app.router.navigate({ href: "/" }));
+  await vi.waitFor(() => expect(document.querySelector(".messages-timeline-scroll")).toBeNull());
+  using shown = recordShownPlaces();
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${thread.id}` }));
+  await expectOpenedAtEnd(thread.id);
+  await expectSettledAtEnd();
+  expect(shown.places.length).toBeGreaterThan(0);
+  expect(shown.places.filter((fromEnd) => fromEnd > 1)).toEqual([]);
+});
+
 it("unfolding a message and leaving at once opens the next thread at its end", async () => {
   const left = threadEndingInLongMessage("left-fold");
   const next = threadEndingInLongMessage("next-fold");

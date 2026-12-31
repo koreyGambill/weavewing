@@ -24,7 +24,7 @@ export const isThreadOpening = () => threadHandoffStore.getState().opening;
 
 let readAddressKey: (() => string | null) | null = null;
 
-/** Lets the main view say which thread the address names, until it unmounts. */
+/** Lets the chat layout say which thread the address names, until it unmounts. */
 export function followAddress(read: () => string | null) {
   readAddressKey = read;
   return () => {
@@ -40,7 +40,8 @@ export const addressedThreadKey = () => readAddressKey?.() ?? null;
  * at once, a moment before the page starts `opening`, and what is typed then is not for the last one.
  */
 export const isNamedThreadDrawn = () =>
-  readAddressKey === null || readAddressKey() === threadHandoffStore.getState().presentedKey;
+  readAddressKey === null ||
+  readAddressKey() === (threadHandoffStore.getState().presentedKey ?? null);
 
 /**
  * Asks, when an event arrives, whether the surrounding conversation is being replaced. Its window

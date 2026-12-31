@@ -158,7 +158,11 @@ it.each([
     link: link(message),
   });
   await expect.element(mainAnswer()).toBeVisible();
-  await expect.element(sideAnswer()).not.toBeVisible();
+  // A chat that was covered before it was drawn has no rows yet.
+  await expect.poll(() => sideAnswer().query()?.checkVisibility() ?? false).toBe(false);
+  await userEvent.click(page.getByRole("tab", { name: "Thread beside" }));
+  await expect.element(sideAnswer()).toBeVisible();
+  await expect.element(mainAnswer()).not.toBeVisible();
 });
 
 it("brings the main chat before a tab in its own tile for a question", async () => {

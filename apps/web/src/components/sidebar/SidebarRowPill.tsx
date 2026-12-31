@@ -1,27 +1,17 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { ROW_MOVED_EVENT } from "../Sidebar.shiftGuard";
 
-/** How far the first button reaches into the row, over the time at its end. */
+/** How far it reaches into the row, over the time at its end. */
 const OVER_ROW = 32;
-/** What stays free between it and the edge of the window. */
-const EDGE = 2;
 
 /**
- * The buttons of the row it is in, on a small raised pill that reaches past the list's edge. The
- * browser's top layer draws it, as the list clips what leaves it; it stays in the row's own markup,
- * so the pointer on it is still on the row and the Tab key goes from one to the other.
+ * The button of the row it is in, on a small raised pill. The browser's top layer draws it; it stays
+ * in the row's own markup, so the pointer on it is still on the row and the Tab key goes from one to
+ * the other.
  */
-export function SidebarRowPill({
-  held,
-  children,
-}: {
-  /** Keeps it while a menu opened from it is. */
-  readonly held: boolean;
-  readonly children: ReactNode;
-}) {
+export function SidebarRowPill({ children }: { readonly children: ReactNode }) {
   const pillRef = useRef<HTMLSpanElement>(null);
-  const heldRef = useRef(held);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- follows the pointer, the focus and the list's scrolling, which React does not hold
   useLayoutEffect(() => {
     const pill = pillRef.current;
@@ -34,12 +24,7 @@ export function SidebarRowPill({
     const place = () => {
       const { right } = row.getBoundingClientRect();
       const { top, height } = anchor.getBoundingClientRect();
-      const space = window.innerWidth - EDGE - (right - OVER_ROW);
-      // Narrower buttons rather than ones that cover the sign beside the time.
-      pill.toggleAttribute("data-tight", false);
-      pill.toggleAttribute("data-tight", pill.offsetWidth > space);
-      const left = right - OVER_ROW - Math.max(0, pill.offsetWidth - space);
-      const next = `translate(${Math.round(left)}px, ${Math.round(top + (height - pill.offsetHeight) / 2)}px)`;
+      const next = `translate(${Math.round(right - OVER_ROW)}px, ${Math.round(top + (height - pill.offsetHeight) / 2)}px)`;
       if (pill.style.transform === next) return false;
       pill.style.transform = next;
       return true;
@@ -67,19 +52,19 @@ export function SidebarRowPill({
       if (event.pointerType !== "touch" && event.buttons === 0) show();
     };
     const onLeave = () => {
-      if (!heldRef.current && !hasKeyboard()) hide();
+      if (!hasKeyboard()) hide();
     };
     const onFocus = () => {
       if (hasKeyboard()) show();
     };
     const onBlur = (event: FocusEvent) => {
       const stays = event.relatedTarget instanceof Node && row.contains(event.relatedTarget);
-      if (!stays && !heldRef.current && !row.matches(":hover")) hide();
+      if (!stays && !row.matches(":hover")) hide();
     };
     // A resting pointer gets no event when its row leaves it. Its next move shows the right buttons.
     const onMoved = () => {
       if (!isOpen()) return;
-      if (heldRef.current || hasKeyboard()) show();
+      if (hasKeyboard()) show();
       else hide();
     };
     const listening = new AbortController();
@@ -99,16 +84,6 @@ export function SidebarRowPill({
       hide();
     };
   }, []);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the menu closes after the pointer has left, which sends the row no event
-  useEffect(() => {
-    heldRef.current = held;
-    const pill = pillRef.current;
-    const row = pill?.closest<HTMLElement>("[data-sidebar-row]");
-    if (held || !pill || !row || row.matches(":hover") || row.contains(document.activeElement))
-      return;
-    if (pill.matches(":popover-open")) pill.hidePopover();
-    row.toggleAttribute("data-row-pill", false);
-  }, [held]);
   return (
     <span
       ref={pillRef}
@@ -125,6 +100,6 @@ export function SidebarRowPill({
   );
 }
 
-/** One of its buttons: the first is as wide as the time it covers. */
-export const rowPillButtonClass = (first: boolean) =>
-  `inline-flex h-full cursor-pointer items-center justify-center outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${first ? "w-7" : "w-6"} in-data-tight:w-5`;
+/** Its button, as wide as the time it covers. */
+export const rowPillButtonClass =
+  "inline-flex h-full w-7 cursor-pointer items-center justify-center outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";

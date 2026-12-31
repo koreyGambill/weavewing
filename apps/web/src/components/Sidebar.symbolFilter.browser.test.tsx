@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environme
 import { ProviderInstanceId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -12,9 +13,11 @@ import "~/index.css";
 import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useThreadSelectionStore } from "~/threadSelectionStore";
 import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
+  emitThreadShell,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
@@ -214,6 +217,92 @@ it("lists the threads in their own order at once when a filter goes", async () =
   await press(pressed);
   await expect.poll(shown).toHaveLength(all.length);
   expect(inPlace()).toEqual(all);
+});
+
+/** Selects or takes out a thread, away from its symbols. */
+const ctrlClick = (thread: FakeThread) =>
+  userEvent.click(rowOf(thread)!.querySelector("span[dir]")!, { modifiers: ["ControlOrMeta"] });
+const selected = (threads: readonly FakeThread[]) => {
+  const keys = useThreadSelectionStore.getState().selectedThreadKeys;
+  return threads.filter((thread) => keys.has(keyOf(thread)));
+};
+const looksOf = (thread: FakeThread) => {
+  const { outlineStyle, backgroundColor } = getComputedStyle(
+    rowOf(thread)!.querySelector("[data-sidebar-row]")!,
+  );
+  return { outline: outlineStyle, fill: backgroundColor };
+};
+
+it("selects the open thread with the first other one, and outlines the others with dots", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+  const { mount, shown } = await openList(stack);
+  await using _app = await mount();
+  const threads = shown();
+  const [first, open, second, plain] = threads;
+  // The rows slide into place when the list opens.
+  await expect.poll(() => rowOf(first!)!.getAnimations()).toEqual([]);
+  const tops = threads.map(topOf);
+
+  await ctrlClick(first!);
+  await ctrlClick(second!);
+
+  expect(selected(threads)).toEqual([first, open, second]);
+  await expect.poll(() => looksOf(second!).outline).toBe("dotted");
+  expect(looksOf(first!).outline).toBe("dotted");
+  expect(looksOf(open!).outline).toBe("none");
+  expect(looksOf(open!).fill).toBe(looksOf(second!).fill);
+  expect(threads.map(topOf)).toEqual(tops);
+
+  await ctrlClick(open!);
+
+  expect(selected(threads)).toEqual([first, second]);
+  await userEvent.hover(page.getByTestId("composer-editor"));
+  await expect.poll(() => looksOf(open!)).toEqual(looksOf(plain!));
+});
+
+it("names how many threads Delete takes, with the open one only while it is selected", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+  const { mount, shown } = await openList(stack);
+  await using _app = await mount();
+  const [first, open, second] = shown();
+  const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  await ctrlClick(first!);
+  await ctrlClick(second!);
+  await userEvent.click(rowOf(second!)!.querySelector("span[dir]")!, { button: "right" });
+  await expect.element(item("Delete (3)")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  await ctrlClick(open!);
+  await userEvent.click(rowOf(second!)!.querySelector("span[dir]")!, { button: "right" });
+  await userEvent.click(item("Delete (2)"));
+
+  await expect.element(page.getByText("Delete 2 threads?")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+  expect(shown()).toHaveLength(14);
+});
+
+it("leaves the open thread out where it could not be dragged with the other", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+  const { mount, shown } = await openList(stack);
+  await using _app = await mount();
+  const threads = shown();
+  const [other, open] = threads;
+  const top = topOf(open!);
+  await act(() =>
+    emitThreadShell({
+      ...open!,
+      shell: { pinnedAt: DateTime.makeUnsafe("2026-03-18T00:00:00.000Z") },
+    }),
+  );
+  await expect.poll(() => topOf(open!)).not.toBe(top);
+  using _clock = runningClock();
+
+  await ctrlClick(other!);
+
+  expect(selected(threads)).toEqual([other]);
 });
 
 it("adds no Tab stop to a row, and leaves the focus where it is", async () => {
