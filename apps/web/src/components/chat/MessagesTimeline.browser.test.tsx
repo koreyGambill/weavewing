@@ -1281,14 +1281,44 @@ async function waitForHistoryListLoaded(viewport: HTMLElement) {
   });
 }
 
-function historyWheelUp(viewport: HTMLElement) {
-  viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+function historyWheelUp(viewport: HTMLElement, deltaY = -10) {
+  viewport.dispatchEvent(new WheelEvent("wheel", { deltaY }));
 }
 
 function setHistoryScrollTop(viewport: HTMLElement, top: number) {
   viewport.scrollTop = top;
   viewport.dispatchEvent(new Event("scroll"));
 }
+
+it("lets a closed thread go", async () => {
+  const session = cdp();
+  const props = baseProps();
+  const timeline = (threadKey: string, shown: Entry[]) => (
+    <MessagesTimeline {...props} routeThreadKey={threadKey} timelineEntries={shown} />
+  );
+  // On its own, so that this test holds nothing of the closed thread itself.
+  const openAndClose = async () => {
+    const entries = Array.from({ length: 30 }, (_, index) =>
+      message(`Reply ${index} ${"words ".repeat(80)}`, { role: "assistant" }, `kept-${index}`),
+    );
+    const last = entries.at(-1)!;
+    const screen = await renderElement(timeline(`${props.routeThreadKey}-closed`, entries));
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[data-timeline-row-id="entry-kept-29"]')).toBeTruthy(),
+    );
+    await screen.unmount();
+    return new WeakRef(last.kind === "message" ? last.message : last);
+  };
+  const closed = await openAndClose();
+  // Another list takes the place of the closed one in the list library's own variables.
+  await using _other = await renderElement(
+    timeline(`${props.routeThreadKey}-other`, [message("Something else", { role: "assistant" })]),
+  );
+  await vi.waitFor(async () => {
+    await session.send("HeapProfiler.collectGarbage");
+    expect(closed.deref()).toBeUndefined();
+  });
+});
 
 describe("MessagesTimeline messages", () => {
   it("fetches a single earlier page per upward gesture across prepend layout", async () => {
@@ -1547,8 +1577,9 @@ describe("MessagesTimeline messages", () => {
     await screen.rerender(timeline());
     expect(props.listRef.current!.getScrollableNode()).toBe(viewport);
     await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
-    // The reader can interrupt a restore that is still waiting on row measurements.
-    await act(() => historyWheelUp(viewport));
+    // The reader can interrupt a restore that is still waiting on row measurements. Right after the
+    // last wheel event, only a stronger one is a new gesture and not the old one coasting on.
+    await act(() => historyWheelUp(viewport, -60));
     await act(() => {
       setHistoryScrollTop(viewport, 100);
       historyWheelUp(viewport);
