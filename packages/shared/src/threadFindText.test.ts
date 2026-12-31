@@ -1,7 +1,14 @@
+import * as NodeFS from "node:fs";
 import { EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import { serializeAssistantCitation } from "./assistantCitations.ts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "./composerContextReferences.ts";
+import {
+  CHAT_MARKDOWN_REHYPE_PLUGINS,
+  CHAT_MARKDOWN_REMARK_PLUGINS,
+  CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS,
+  CHAT_USER_MARKDOWN_REMARK_PLUGINS,
+} from "./markdownPipeline.ts";
 import {
   searchableMessageSegments,
   searchablePlanSegments,
@@ -257,6 +264,19 @@ const PIECES = [
   "",
 ];
 
+/** Real text besides the invented pieces, cut where a paragraph or a heading begins. */
+const DOCS = [
+  "user/keybindings.md",
+  "user/terminal.md",
+  "internals/web-ui.md",
+  "internals/overview.md",
+  "operations/development.md",
+].flatMap((file) =>
+  NodeFS.readFileSync(new URL(`../../../docs/${file}`, import.meta.url), "utf8")
+    .split(/\n(?=\n|#)/)
+    .filter((part) => part.trim() !== ""),
+);
+
 /** The same numbers in every run, so that a failure can be repeated. */
 function numbers(seed: number) {
   let at = seed;
@@ -266,35 +286,41 @@ function numbers(seed: number) {
   };
 }
 
-it("never rules out a message that shows the query, whatever piece of it that is", () => {
-  const next = numbers(20_261_230);
-  const wrong: string[] = [];
-  let shown = 0;
-  for (let round = 0; round < 900; round += 1) {
-    const joint = ["\n\n", " ", "\n", ""][next(4)]!;
-    const text =
-      round < PIECES.length
-        ? PIECES[round]!
-        : Array.from({ length: 1 + next(4) }, () => PIECES[next(PIECES.length)]!).join(joint);
-    for (const role of ["assistant", "user"] as const)
-      for (const segment of searchableMessageSegments(
-        { role, text, streaming: false },
-        cwd,
-        skills,
-      ) ?? [])
-        for (let piece = 0; piece < 6; piece += 1) {
-          const from = piece === 0 ? 0 : next(segment.length);
-          const cut = segment.slice(from, piece === 0 ? undefined : from + 1 + next(24)).trim();
-          const query = [cut, cut.toUpperCase(), cut.toLowerCase()][next(3)]!;
-          if (countThreadSearchOccurrences(segment, query) === 0) continue;
-          shown += 1;
-          if (threadFindRuleOut(query, cwd, skills)(text))
-            wrong.push(`${role}: ${JSON.stringify(query)} in ${JSON.stringify(text)}`);
-        }
-  }
-  expect(shown).toBeGreaterThan(5_000);
-  expect(wrong).toEqual([]);
-});
+it.each([
+  ["invented pieces", PIECES, 500],
+  ["the docs", DOCS, 200],
+] as const)(
+  "never rules out a message that shows the query, tried with %s",
+  (_, pieces, rounds) => {
+    const next = numbers(20_261_230);
+    const wrong: string[] = [];
+    let shown = 0;
+    for (let round = 0; round < rounds; round += 1) {
+      const joint = ["\n\n", " ", "\n", ""][next(4)]!;
+      const text =
+        round < pieces.length
+          ? pieces[round]!
+          : Array.from({ length: 1 + next(4) }, () => pieces[next(pieces.length)]!).join(joint);
+      for (const role of ["assistant", "user"] as const)
+        for (const segment of searchableMessageSegments(
+          { role, text, streaming: false },
+          cwd,
+          skills,
+        ) ?? [])
+          for (let piece = 0; piece < 6; piece += 1) {
+            const from = piece === 0 ? 0 : next(segment.length);
+            const cut = segment.slice(from, piece === 0 ? undefined : from + 1 + next(24)).trim();
+            const query = [cut, cut.toUpperCase(), cut.toLowerCase()][next(3)]!;
+            if (countThreadSearchOccurrences(segment, query) === 0) continue;
+            shown += 1;
+            if (threadFindRuleOut(query, cwd, skills)(text))
+              wrong.push(`${role}: ${JSON.stringify(query)} in ${JSON.stringify(text)}`);
+          }
+    }
+    expect(shown).toBeGreaterThan(rounds * 5);
+    expect(wrong).toEqual([]);
+  },
+);
 
 it("rules out plain messages without the words, and keeps those in doubt", () => {
   const without = threadFindRuleOut("late order", cwd, skills);
@@ -318,3 +344,66 @@ it.each(["`", "`*", "<w>", "w<w>", '<w a="', "`/", ")w", "w`*", "`w "])(
     expect(isRuledOut(`w/ wa/ wareho/ ${marks.repeat(60_000)}`)).toBeTypeOf("boolean");
   },
 );
+
+// A step that shows words in a new way can keep threadFindRuleOut from seeing them, and a search
+// would then miss a message. Whoever changes a list adds a sample of the new syntax to PIECES; when
+// the test above fails with it, threadFindRuleOut has to learn it, or leave such messages in doubt.
+it("knows the steps that turn a message into what it shows", () => {
+  const names = (steps: readonly unknown[]) =>
+    steps.map((step) => (Array.isArray(step) ? step[0] : step).name);
+  expect({
+    assistant: names(CHAT_MARKDOWN_REMARK_PLUGINS),
+    withBreaks: names(CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS),
+    user: names(CHAT_USER_MARKDOWN_REMARK_PLUGINS),
+    html: names(CHAT_MARKDOWN_REHYPE_PLUGINS),
+  }).toMatchInlineSnapshot(`
+    {
+      "assistant": [
+        "remarkGfm",
+        "remarkCjkFriendly",
+        "remarkGfmStrikethroughCjkFriendly",
+        "remarkEndAutolinksAtScriptPunctuation",
+        "remarkKeepAutolinkSuffixes",
+        "remarkKeepWindowsPaths",
+        "remarkGithubAlerts",
+        "remarkKeepOrderedListNumbers",
+        "attachListItemIndentationNormalizer",
+        "remarkLinkAbsoluteFilePaths",
+        "attachCodexDirectives",
+        "remarkBreakAroundImageLines",
+        "remarkPreserveCodeMeta",
+        "remarkNormalizeLinksAndTagInlineCode",
+      ],
+      "html": [
+        "rehypePreserveBareAnchorPlaceholders",
+        "rehypeRawWhenPresent",
+        "rehypePreserveImageSourceMeta",
+        "rehypeNormalizeLocalFileLinks",
+        "rehypeSanitize",
+      ],
+      "user": [
+        "remarkGfm",
+        "remarkGfmStrikethroughCjkFriendly",
+        "remarkEnableLeadingWhitespace",
+      ],
+      "withBreaks": [
+        "remarkGfm",
+        "remarkCjkFriendly",
+        "remarkGfmStrikethroughCjkFriendly",
+        "remarkEndAutolinksAtScriptPunctuation",
+        "remarkKeepAutolinkSuffixes",
+        "remarkKeepLeadingWhitespace",
+        "remarkKeepWindowsPaths",
+        "remarkGithubAlerts",
+        "remarkKeepOrderedListNumbers",
+        "attachListItemIndentationNormalizer",
+        "remarkLinkAbsoluteFilePaths",
+        "attachCodexDirectives",
+        "remarkBreakAroundImageLines",
+        "remarkBreaks",
+        "remarkPreserveCodeMeta",
+        "remarkNormalizeLinksAndTagInlineCode",
+      ],
+    }
+  `);
+});

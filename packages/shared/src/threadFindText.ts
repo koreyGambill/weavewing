@@ -284,15 +284,36 @@ const INSIDE_WORD = `(?:${[
   /`[^`\n]*[/\\]/u.source,
 ].join("|")}){0,40}`;
 
+/** Whether `folded` can show `word` with marks, a tag or a folder in the middle of it. */
+function interruptedWord(word: string) {
+  let pattern: RegExp | undefined;
+  return (folded: string) =>
+    (pattern ??= new RegExp([...word].join(INSIDE_WORD), "u")).test(folded);
+}
+
 /**
  * Links to two files of one name show the folder of each, and what follows a link without a space
- * runs into it: "docs" and "word" of `docs/a.ts`word. Every way to cut the word in two like that.
+ * runs into it: "docs" and "word" of `docs/a.ts`word. Tries every way to cut the word in two.
  */
-const afterFolder = (word: string) =>
-  [...word].slice(1).map((_, index, letters) => ({
-    name: [...word].slice(0, index + 1).join(""),
-    rest: new RegExp(`[\`)]${INSIDE_WORD}${letters.slice(index).join(INSIDE_WORD)}`, "u"),
-  }));
+function wordAfterFolder(word: string, folder: string) {
+  const letters = [...word];
+  const patterns = new Map<number, RegExp>();
+  return (folded: string) =>
+    letters.some((_, cut) => {
+      const name = letters.slice(0, cut).join("");
+      if (
+        cut === 0 ||
+        !(folder.includes(name) || folded.includes(`${name}/`) || folded.includes(`${name}\\`))
+      )
+        return false;
+      let rest = patterns.get(cut);
+      if (!rest) {
+        rest = new RegExp(`[\`)]${INSIDE_WORD}${letters.slice(cut).join(INSIDE_WORD)}`, "u");
+        patterns.set(cut, rest);
+      }
+      return rest.test(folded);
+    });
+}
 
 /**
  * Tells for a user or assistant message, from its text alone, that nothing it shows can hold
@@ -307,19 +328,19 @@ export function threadFindRuleOut(
   // Between words, rendering changes a lot: line breaks, list marks, the dots in a file's label.
   // "L12" and "C3" name a place in a file, which its link writes in other ways, and a word can
   // follow them without a space.
+  const folder = foldThreadSearchCase(cwd ?? "");
   const words = foldThreadSearchCase(query)
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word !== "" && !/^[lc](\d|$)/.test(word))
     .map((word) => ({
       word,
-      interrupted: new RegExp([...word].join(INSIDE_WORD), "u"),
-      afterFolder: afterFolder(word),
+      isInterruptedIn: interruptedWord(word),
+      isAfterFolderIn: wordAfterFolder(word, folder),
     }));
   if (words.length === 0) return () => false;
   const skillNames = foldThreadSearchCase(
     skills.map((skill) => ` ${formatProviderSkillDisplayName(skill)}`).join(""),
   );
-  const folder = foldThreadSearchCase(cwd ?? "");
   return (text) => {
     // An empty reply shows a text of its own.
     if (text.trim() === "") return false;
@@ -328,17 +349,11 @@ export function threadFindRuleOut(
     if (missing.length === 0 || LONG_RUN.test(text) || SHOWS_OTHER_WORDS.test(text)) return false;
     if (LETTER_ENTITY.test(text) || (LOOSE_ENTITY.test(text) && TAG.test(text))) return false;
     return missing.some(
-      ({ word, interrupted, afterFolder }) =>
+      ({ word, isInterruptedIn, isAfterFolderIn }) =>
         !(skillNames.includes(word) && /\p{Sc}/u.test(text)) &&
         !(folder.includes(word) && /[/\\]/.test(text)) &&
-        !interrupted.test(folded) &&
-        !afterFolder.some(
-          ({ name, rest }) =>
-            (folder.includes(name) ||
-              folded.includes(`${name}/`) ||
-              folded.includes(`${name}\\`)) &&
-            rest.test(folded),
-        ),
+        !isInterruptedIn(folded) &&
+        !isAfterFolderIn(folded),
     );
   };
 }
