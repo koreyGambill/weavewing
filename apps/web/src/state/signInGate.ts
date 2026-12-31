@@ -115,8 +115,11 @@ export async function resolveAuthGate(location: URL): Promise<AuthGate> {
     staysLocked =
       gate.status === "confirming" || (gate.status === "requires-auth" && gate.refused === true);
     return gate;
+  } catch (error) {
+    staysLocked = isRefusal(error);
+    throw error;
   } finally {
-    // Every other way out opens them, also one that throws: its page waits for a connection.
+    // Every way out but a refusal opens them, also one that throws: its page waits for a connection.
     if (!staysLocked) openConnections();
   }
 }

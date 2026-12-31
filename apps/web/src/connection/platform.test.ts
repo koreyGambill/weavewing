@@ -9,9 +9,11 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { afterEach, vi } from "vite-plus/test";
-import { ClientCapabilities } from "@weave/client-runtime/platform";
+import { ClientCapabilities, PlatformConnectionSource } from "@weave/client-runtime/platform";
 import { ConnectionBlockedError, ConnectionTransientError } from "@weave/client-runtime/connection";
 
 import {
@@ -27,6 +29,7 @@ import {
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
+import * as Runtime from "../lib/runtime.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
   alias: "devbox",
@@ -521,3 +524,58 @@ describe("primary topology cache", () => {
     ).toBe(cached);
   });
 });
+
+it.live.each([
+  ["has not come yet", () => new Promise<string>(() => {})],
+  ["could not be had", () => Promise.reject(new Error("The backend stopped."))],
+])("finds this computer and WSL while the token of this computer %s", ([, token]) =>
+  Effect.gen(function* () {
+    const machine = (id: string, port: number) => ({
+      id,
+      label: id,
+      httpBaseUrl: `http://127.0.0.1:${port}/`,
+      wsBaseUrl: `ws://127.0.0.1:${port}/`,
+      bootstrapToken: "token",
+    });
+    vi.stubGlobal("window", {
+      location: new URL("http://localhost/"),
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      desktopBridge: {
+        getClientPlatform: () => "win32",
+        getLocalEnvironmentEnabled: () => true,
+        getLocalEnvironmentBootstraps: () => [
+          machine(PRIMARY_LOCAL_ENVIRONMENT_ID, 3201),
+          machine("wsl:Ubuntu", 3202),
+        ],
+        getLocalEnvironmentBearerToken: token,
+      },
+    });
+    vi.stubGlobal("fetch", async (input: Request | URL | string) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      return url.pathname === "/oauth/token"
+        ? Response.json({
+            access_token: "bearer-token",
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "Bearer",
+            expires_in: 3600,
+            scope: AuthStandardClientScopes.join(" "),
+          })
+        : Response.json({
+            environmentId: `environment-${url.port}`,
+            label: url.port,
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: true },
+          });
+    });
+    const source = yield* PlatformConnectionSource.PlatformConnectionSource.pipe(
+      Effect.provide(layer.pipe(Layer.provide(Runtime.layer))),
+    );
+    const found = yield* source.registrations.pipe(
+      Stream.map((all) => all.map(({ target }) => target.environmentId)),
+      Stream.filter((ids) => ids.length === 2),
+      Stream.runHead,
+    );
+    expect(Option.getOrNull(found)).toEqual(["environment-3201", "environment-3202"]);
+  }),
+);

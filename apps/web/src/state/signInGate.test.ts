@@ -300,7 +300,7 @@ it("still asks again when a server that took long to start breaks off", async ()
 });
 
 it("takes a refusal that the sign-in throws for one, at the first answer", async () => {
-  const { fail, signIn, askedAgain } = setUp({});
+  const { fail, signIn, connected, askedAgain } = setUp({});
   await resolveAuthGate(start);
   fail(
     new Auth.PrimaryEnvironmentRequestError({
@@ -313,6 +313,15 @@ it("takes a refusal that the sign-in throws for one, at the first answer", async
   await expect(resolveAuthGate(start)).rejects.toThrow("HTTP 401");
   expect(signIn).toHaveBeenCalledOnce();
   expect(hasConfirmedSignIn(home)).toBe(false);
+  // Neither this computer nor WSL is contacted behind the error page.
+  expect(await isOpen(mayOpenConnections())).toBe(true);
+  expect(connected).not.toHaveBeenCalled();
+
+  // "Try again" on that page.
+  signIn.mockResolvedValue({ status: "authenticated" });
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+  await mayOpenConnections();
+  expect(connected).toHaveBeenCalledOnce();
 });
 
 it.each([

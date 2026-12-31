@@ -55,7 +55,6 @@ import {
   mayOpenConnections,
   type EarlyMachine,
 } from "../environments/primary/earlyStart";
-import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import {
   readPrimaryEnvironmentTarget,
   type PrimaryEnvironmentTarget,
@@ -466,15 +465,16 @@ const layerCapabilities = Layer.effectContext(
   }),
 );
 
+/**
+ * Asks without the sign-in, which this needs none of: the desktop app has a token only once its
+ * server is up, and a token that is late or fails would hold WSL up too.
+ */
 const loadPrimaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadPrimaryConnectionRegistration",
 )(function* (resolved: PrimaryEnvironmentTarget) {
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: resolved.target.httpBaseUrl,
-  }).pipe(
-    Effect.provide(PrimaryEnvironmentHttpLayer.layer),
-    Effect.mapError(mapRemoteEnvironmentError),
-  );
+  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
   return new PrimaryConnectionRegistration({
     target: new PrimaryConnectionTarget({
       environmentId: descriptor.environmentId,
