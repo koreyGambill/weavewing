@@ -7,6 +7,7 @@ import {
   nextDropdownTerminalSessionName,
   restoreDropdownTerminalTabs,
 } from "./dropdownTerminal.logic";
+import { isInDropdown } from "./lib/dropdownFocus";
 import { resolveStorage } from "./lib/storage";
 
 export interface DropdownTerminalTarget {
@@ -243,10 +244,7 @@ export const useDropdownTerminalStore = create<DropdownTerminalState>()(
         if (!get().open) return;
         // Focus the user moved elsewhere while it was open stays where they put it.
         const active = document.activeElement;
-        const focusInPanel =
-          active === null ||
-          active === document.body ||
-          active.closest("[data-dropdown-terminal]") !== null;
+        const focusInPanel = active === null || active === document.body || isInDropdown(active);
         set({ open: false });
         const target = returnFocus;
         returnFocus = null;

@@ -555,6 +555,41 @@ it("keeps the hits of another profile closed in the search, until they are opene
   await expect.poll(at).toBe("trip");
 });
 
+it("keeps counting another profile's hits while the new ones are looked up", async () => {
+  await using stack = new AsyncDisposableStack();
+  const slow = Deferred.makeUnsafe<void>();
+  const hits = (...ids: ReadonlyArray<string>) => ({
+    matches: ids.map((id) => ({
+      threadId: ThreadId.make(id),
+      projectId: ProjectId.make("render"),
+      source: "user" as const,
+      snippet: "The harbor",
+      messageCreatedAt: null,
+    })),
+  });
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.searchThreads,
+      ({ query, elsewhere }: OrchestrationV2SearchThreadsInput) =>
+        query === "harbor"
+          ? Effect.succeed(elsewhere ? hits("recipes") : hits("delivery"))
+          : elsewhere
+            ? Effect.as(Deferred.await(slow), hits("recipes", "trip"))
+            : Effect.succeed(hits("checkout")),
+    ),
+  );
+  await mount(stack);
+  await act(() => openCommandPalette({ query: "harbor" }));
+  const search = page.getByRole("dialog");
+  await expect.element(search.getByText("Show delivery dates")).toBeVisible();
+  await expect.element(search.getByRole("option", { name: "1 in Personal" })).toBeVisible();
+  await userEvent.keyboard("s");
+  await expect.element(search.getByText("Shorten the checkout")).toBeVisible();
+  expect(search.getByRole("option", { name: "1 in Personal" }).query()).not.toBeNull();
+  Deferred.doneUnsafe(slow, Effect.void);
+  await expect.element(search.getByRole("option", { name: "2 in Personal" })).toBeVisible();
+});
+
 it("keeps the hits of another profile closed in the thread list's search", async () => {
   await using stack = new AsyncDisposableStack();
   const { listed, at } = await mount(stack);

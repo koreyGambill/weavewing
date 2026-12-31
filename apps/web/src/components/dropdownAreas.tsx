@@ -18,6 +18,7 @@ import { createElement, useRef, useState, type ReactNode } from "react";
 
 import { closeDropdownPage } from "../dropdownCloses";
 import { startDropdownFiles } from "../dropdownFilesStore";
+import { returnToDropdownTile } from "../lib/dropdownFocus";
 import { randomUUID } from "../lib/utils";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import {
@@ -424,8 +425,9 @@ export function DropdownAreasButton({
   return (
     <Popover
       open={open}
-      onOpenChange={(next) => {
-        opened.current = false;
+      onOpenChange={(next, { reason }) => {
+        // A click elsewhere has chosen where the keyboard goes.
+        opened.current = !next && reason === "outside-press";
         setOpen(next);
         setAsking(null);
       }}
@@ -446,8 +448,11 @@ export function DropdownAreasButton({
         data-dropdown-session-menu
         // The tiles under it take the drop, while the dragged row has to stay mounted.
         style={dragging ? { opacity: 0, pointerEvents: "none" } : undefined}
-        // An area that opened keeps the focus it took.
-        finalFocus={() => !opened.current}
+        // An area that opened keeps the focus it took; otherwise the tile in use goes on.
+        finalFocus={() => {
+          if (!opened.current) returnToDropdownTile();
+          return false;
+        }}
       >
         {asking ? (
           <ThreadQuestion

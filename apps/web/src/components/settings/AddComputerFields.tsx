@@ -349,8 +349,9 @@ export function AddComputerFields({
     }
   };
 
-  const handleSavedBackendHostChange = (value: string) => {
-    const parsedPairingUrl = parsePairingUrlFields(value);
+  const handleSavedBackendHostChange = (value: string, pasted: boolean) => {
+    // A link typed by hand looks complete from the first letter of its code, so submitting reads it.
+    const parsedPairingUrl = pasted ? parsePairingUrlFields(value) : null;
     if (parsedPairingUrl) {
       setSavedBackendHost(parsedPairingUrl.pairingUrl ?? parsedPairingUrl.host);
       setSavedBackendPairingCode(parsedPairingUrl.pairingUrl ? "" : parsedPairingUrl.pairingCode);
@@ -368,7 +369,12 @@ export function AddComputerFields({
           </span>
           <Input
             value={savedBackendHost}
-            onChange={(event) => handleSavedBackendHostChange(event.target.value)}
+            onChange={({ target, nativeEvent }) =>
+              handleSavedBackendHostChange(
+                target.value,
+                nativeEvent instanceof InputEvent && nativeEvent.inputType === "insertFromPaste",
+              )
+            }
             placeholder="backend.example.com"
             disabled={isAddingSavedBackend}
             spellCheck={false}
