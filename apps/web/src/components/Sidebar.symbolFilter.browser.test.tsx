@@ -240,6 +240,8 @@ it("selects the open thread with the first other one, and outlines the others wi
   await using _app = await mount();
   const threads = shown();
   const [first, open, second, plain] = threads;
+  // The rows slide into place when the list opens.
+  await expect.poll(() => rowOf(first!)!.getAnimations()).toEqual([]);
   const tops = threads.map(topOf);
 
   await ctrlClick(first!);
@@ -257,6 +259,28 @@ it("selects the open thread with the first other one, and outlines the others wi
   expect(selected(threads)).toEqual([first, second]);
   await userEvent.hover(page.getByTestId("composer-editor"));
   await expect.poll(() => looksOf(open!)).toEqual(looksOf(plain!));
+});
+
+it("names how many threads Delete takes, with the open one only while it is selected", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+  const { mount, shown } = await openList(stack);
+  await using _app = await mount();
+  const [first, open, second] = shown();
+  const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  await ctrlClick(first!);
+  await ctrlClick(second!);
+  await userEvent.click(rowOf(second!)!.querySelector("span[dir]")!, { button: "right" });
+  await expect.element(item("Delete (3)")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  await ctrlClick(open!);
+  await userEvent.click(rowOf(second!)!.querySelector("span[dir]")!, { button: "right" });
+  await userEvent.click(item("Delete (2)"));
+
+  await expect.element(page.getByText("Delete 2 threads?")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+  expect(shown()).toHaveLength(14);
 });
 
 it("leaves the open thread out where it could not be dragged with the other", async () => {
