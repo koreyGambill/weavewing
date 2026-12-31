@@ -109,6 +109,9 @@ against the inventory and checksums, then records the release URL and asset IDs 
 The pipeline stages packages and previous draft downloads in a private temporary directory.
 Plan and draft runs discard those files when the publication step exits, including on errors.
 A plan leaves no installable packages. Use a draft to retain the packages on GitHub.
+A draft compares the checksum GitHub reports for each uploaded file with the built one. It then keeps
+the Linux AppImage in `keyboard-check/` of its evidence directory, for the keyboard check before
+promotion, and promotion deletes it. The next draft of the same channel deletes those of older drafts.
 Promotion removes its downloads when it exits. If the build stops before publication or the
 runner is killed, look in the release host’s temporary directory (usually `/tmp`).
 Build directories start with `weavewing-release-` and promotion downloads with
