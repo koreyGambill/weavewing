@@ -493,6 +493,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       renderImage={props.renderImage}
       renderReasoning={props.renderReasoning}
       onPressPreview={props.onPressPreview}
+      rowSizing={props.rowSizing}
       themeAppearance={props.themeAppearance}
     />
   );
@@ -859,7 +860,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     | "copiedRowId"
     | "edgeFadeColor"
     | "expandedRows"
-    | "rowSizing"
     | "scrollPositions"
   > & {
     readonly row: ThreadFeedActivity;
@@ -970,6 +970,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     row.projectedItem.item.type === "error" &&
     row.projectedItem.item.failure.class === "usage_limit" &&
     row.projectedItem.item.status !== "completed";
+  const isWarning = isUsageLimit || (isSystemNotice && row.icon === "warning");
+  const firstLineHeight = isWarning ? props.rowSizing.estimatedRowHeight : undefined;
   const iconIsDestructive =
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
@@ -983,6 +985,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
     >
       <WorkLogPressable
+        wraps={isWarning}
         accessibilityRole={
           notifiedSubagentThreadId !== undefined ? "link" : canExpand ? "button" : undefined
         }
@@ -1023,7 +1026,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           />
         ) : (
           <>
-            <WorkLogIconSlot>
+            <WorkLogIconSlot
+              {...(firstLineHeight === undefined ? {} : { height: firstLineHeight })}
+            >
               {toolIcon ? (
                 <ToolActivityIconView
                   environmentId={props.environmentId}
@@ -1037,7 +1042,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   icon={icon}
                   color={props.iconSubtleColor}
                   colorClassName={
-                    isUsageLimit
+                    isWarning
                       ? "accent-warning-foreground"
                       : iconIsDestructive
                         ? "accent-adaptive-rose-600-400"
@@ -1056,7 +1061,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               />
             ) : (
               <WorkLogLabel
-                tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
+                tone={isWarning ? "warning" : iconIsDestructive ? "danger" : "default"}
+                wrap={isWarning ? props.rowSizing.wrap : undefined}
               >
                 {displayText}
                 {answerPreview ? (
@@ -1075,7 +1081,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </>
         )}
 
-        <View className="shrink-0 flex-row items-center gap-px">
+        <View
+          className="shrink-0 flex-row items-center gap-px"
+          style={firstLineHeight === undefined ? undefined : { height: firstLineHeight }}
+        >
           {/* An inherited approval was answered in its source thread, which this feed does not load. */}
           {failureItem.type === "approval_request" && row.projectedItem.visibility === "local" ? (
             <ApprovalRowStatus
