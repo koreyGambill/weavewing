@@ -669,6 +669,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
     threadId: ThreadId,
     nodeIds: ReadonlyArray<NodeId>,
   ) => Effect.Effect<UnsettledWork, ProjectionStoreV2Error>;
+  readonly findEarlierSubagent?: ProviderAdapter.ProviderAdapterV2TurnInput["findEarlierSubagent"];
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
@@ -2257,6 +2258,9 @@ export const layer: Layer.Layer<
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),
+          ...(input.findEarlierSubagent === undefined
+            ? {}
+            : { findEarlierSubagent: input.findEarlierSubagent }),
         };
         // Check after the context read: ingestion can settle the run while
         // it awaits. A failed ownership read fails the start below.
