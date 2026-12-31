@@ -926,6 +926,32 @@ it("gives letters typed on its tabs to the message box or the open question's no
   await closeSaved(here, "Q1");
 });
 
+it.each([
+  { key: "J", from: "F2", to: "F3", words: "just" },
+  { key: "K", from: "F3", to: "F2", words: "keep" },
+])(
+  "gives the message box $words whole after $key moved to another flag",
+  async ({ from, to, words }) => {
+    setup();
+    flagRows.set([flagRow("F2", "open"), flagRow("F3", "open")], []);
+    snoozes.set({});
+    setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+    useWaitingToolStore.setState({ tab: "flags" });
+    const typed: string[] = [];
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ChatStandIn typed={typed} />
+        <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+      </RegistryContext.Provider>,
+      { router: "/env-1/thread-a" },
+    );
+    await screen.getByRole("button", { name: new RegExp(`^${from} `) }).click();
+    await pressKeys(words);
+    await vi.waitFor(() => expect(typed.join("")).toBe(words));
+    expect(openRow()?.getAttribute("aria-label")?.startsWith(`${to} `)).toBe(true);
+  },
+);
+
 it("puts a word begun with J into the question that J opens from a closed list", async () => {
   setup();
   closedRows.set(["G1", "Q3", "Q4"]);

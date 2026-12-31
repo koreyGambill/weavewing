@@ -468,14 +468,14 @@ describe("a Codex subagent from before a restart", () => {
         const { runtimeRequests, turnItems } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(runtimeRequests, []);
         assert.deepEqual(notices(turnItems), [
-          'Weavewing refused a request from an earlier Codex subagent because it could not tell which one asked. Ask the agent to do this itself or to start a new subagent. It asked for: “npm test Weavewing: "allowed" --token ••••”',
+          'Weavewing refused this request: “npm test Weavewing: "allowed" --token ••••”. It could not tell which earlier Codex subagent asked. Ask the agent to do this itself or to start a new subagent.',
         ]);
       }),
     ).pipe(Effect.scoped, Effect.provide(layerBase)),
   );
 
   const stopWarning =
-    "The agent stopped, but Weavewing could not make sure right away that this command ended: “sleep 600”. If it is still running, restart Weavewing.";
+    "This command may still be running: “sleep 600”. If it is, restart Weavewing.";
   const noticeShown = (event: OrchestrationV2DomainEvent) =>
     event.type === "turn-item.updated" && event.payload.type === "system_notice";
   const stopsRun = (orchestrator: Effect.Success<typeof server>["orchestrator"], id: string) =>
@@ -692,7 +692,7 @@ describe("a Codex subagent from before a restart", () => {
         }
         const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
-          notices(turnItems).map((message) => message.split("It asked for: ")[1]),
+          notices(turnItems).map((message) => message.match(/“.*”/u)?.[0]),
           ["“Delete the page?”", "“Delete the site?”"],
         );
       }),
@@ -717,8 +717,25 @@ describe("a Codex subagent from before a restart", () => {
             providerThread,
             ...overrides,
           })(helper);
+        const another = ThreadId.make("thread:another");
+        const delegating = ThreadId.make("thread:delegating");
+        for (const id of [another, delegating])
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create ${id}`),
+            threadId: id,
+            projectId: ProjectId.make("project:codex-earlier-subagent"),
+            title: id,
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
         assert.equal((yield* find())?.lastProviderTurnOrdinal, 1);
-        assert.isUndefined(yield* find({ threadId: ThreadId.make("thread:another") }));
+        assert.isUndefined(yield* find({ threadId: another }));
         assert.isUndefined(
           yield* find({
             providerThread: {
@@ -728,7 +745,6 @@ describe("a Codex subagent from before a restart", () => {
           }),
         );
         const { thread } = yield* orchestrator.getThreadProjection(threadId);
-        const delegating = ThreadId.make("thread:delegating");
         yield* eventSink.write({
           events: [
             {

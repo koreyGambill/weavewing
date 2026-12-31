@@ -1578,6 +1578,9 @@ Closing a side chat you never sent a message in deletes it. To delete one you us
 choose **Delete** at the top of the side chat. Deleting a thread also deletes its
 side chats.
 
+Deleting removes a thread from Weavewing, and you can't bring it back. Its messages stay in the
+database on the computer it ran on.
+
 ### Forks and subagent tabs
 
 Choose **Fork from this response** to start a separate thread with the conversation

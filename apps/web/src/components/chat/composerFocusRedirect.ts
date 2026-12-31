@@ -1,3 +1,4 @@
+import { isNamedThreadDrawn } from "../../threadHandoff";
 import { dropdownHoldsFocus } from "~/lib/dropdownFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { shouldHandleComposerAttachmentPaste } from "./composerAttachmentFiles";
@@ -106,8 +107,14 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (
     eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR) &&
-    // A click on one of its tabs leaves the keyboard there, where a letter does nothing.
-    !eventPathContainsSelector(event, '[data-takes-typing="composer"] button')
+    // A click on a tab of a panel, or on a thread's row, leaves the keyboard there, where a letter
+    // does nothing. It is for the thread chosen last, so never for one that is about to go.
+    !(
+      eventPathContainsSelector(
+        event,
+        '[data-takes-typing="composer"] button, [data-thread-item]',
+      ) && isNamedThreadDrawn()
+    )
   )
     return false;
   if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;

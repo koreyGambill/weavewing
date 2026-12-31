@@ -149,6 +149,8 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
+  /** The server knows no such thread, as in the drop-down, so the file is named by its folder. */
+  readonly draft?: boolean;
   readonly httpBaseUrl: string;
   readonly createAssetUrl: (input: {
     readonly environmentId: EnvironmentId;
@@ -171,13 +173,20 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     );
   }
   const hostRef = rightPanelHostRef(input.threadRef);
-  const insideWorkspace =
-    mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
-  const resource: AssetResource = {
-    _tag: insideWorkspace ? "workspace-file" : "media-file",
-    threadId: input.threadRef.threadId,
-    path: input.filePath,
-  };
+  const { relativePath } = mediaFileReference(input.filePath, input.workspaceRoot);
+  const resource: AssetResource =
+    input.draft && input.workspaceRoot !== undefined
+      ? {
+          _tag: "draft-workspace-file",
+          cwd: input.workspaceRoot,
+          // Only a path inside the folder lets a page load the files beside it.
+          path: relativePath ?? input.filePath,
+        }
+      : {
+          _tag: relativePath === undefined ? "media-file" : "workspace-file",
+          threadId: input.threadRef.threadId,
+          path: input.filePath,
+        };
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
     input: { resource },
