@@ -414,7 +414,8 @@ it("counts and loads the older settled threads of the open profile alone", async
   await row.getByRole("button", { name: "Personal" }).click();
   await expect.element(page.getByText("Old trip")).toBeVisible();
   await expect.element(shelf).toHaveTextContent("Settled1");
-  expect(page.getByText("Old checkout").query()).toBeNull();
+  // The list fades the old row out.
+  await expect.poll(() => page.getByText("Old checkout").query()).toBeNull();
 });
 
 it.each([
@@ -519,6 +520,12 @@ it("shows the open profile's Notes page in the drop-down", async () => {
   await expect.element(notes).toHaveValue("page of personal");
 });
 
+/** Resolves once keys reach the search field, which gets the focus after its results can show. */
+async function openSearch(query: string) {
+  await act(() => openCommandPalette({ query }));
+  await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveFocus();
+}
+
 it("keeps the hits of another profile closed in the search, until they are opened", async () => {
   await using stack = new AsyncDisposableStack();
   const asked: Array<ProfileId | undefined> = [];
@@ -532,7 +539,7 @@ it("keeps the hits of another profile closed in the search, until they are opene
     ),
   );
   const { at } = await mount(stack);
-  await act(() => openCommandPalette({ query: "train" }));
+  await openSearch("train");
   const search = page.getByRole("dialog");
   const line = search.getByRole("option", { name: "1 in Personal" });
   const trip = search.getByText("Plan the train trip");
@@ -540,16 +547,13 @@ it("keeps the hits of another profile closed in the search, until they are opene
   await expect.element(search.getByText("Nothing in Work")).toBeVisible();
   expect(trip.query()).toBeNull();
   await expect.poll(() => asked).toContain(PROFILES[0]!.id);
-  // The line is the first row, so Enter opens it in place, and the arrows go on into it. A row is
-  // marked a moment after it shows, and Enter takes only a marked one.
-  await expect.element(line).toHaveAttribute("data-highlighted");
+  // The line is the first row, so Enter opens it in place, and the arrows go on into it.
   await userEvent.keyboard("{Enter}");
   await expect.element(trip).toBeVisible();
   // Typing on closes it again.
   await userEvent.keyboard(" t");
   await expect.element(line).toBeVisible();
   await expect.poll(() => trip.query()).toBeNull();
-  await expect.element(line).toHaveAttribute("data-highlighted");
   await userEvent.keyboard("{Enter}");
   await expect.element(trip).toBeVisible();
   await userEvent.keyboard("{ArrowDown}{Enter}");
@@ -592,7 +596,7 @@ it("keeps counting another profile's hits while the new ones are looked up", asy
   await using stack = new AsyncDisposableStack();
   const answer = answerOthersLater(stack, (query) => query !== "harbor");
   await mount(stack);
-  await act(() => openCommandPalette({ query: "harbor" }));
+  await openSearch("harbor");
   const search = page.getByRole("dialog");
   await expect.element(search.getByText("Show delivery dates")).toBeVisible();
   await expect.element(search.getByRole("option", { name: "1 in Personal" })).toBeVisible();
@@ -614,7 +618,7 @@ it.each(["window", "thread list"])(
       place === "window"
         ? page.getByRole("dialog")
         : page.getByRole("listbox", { name: "Thread search results" });
-    if (place === "window") await act(() => openCommandPalette({ query: "recipes" }));
+    if (place === "window") await openSearch("recipes");
     else await page.getByRole("combobox", { name: "Search threads" }).fill("recipes");
     await expect.element(results.getByText("Shorten the checkout")).toBeVisible();
     expect(results.getByRole("option", { name: /in Personal/ }).query()).toBeNull();
@@ -752,7 +756,7 @@ it("keeps a pull request's threads of another profile closed", async () => {
 it("marks no hits in the search while there is one profile", async () => {
   await using stack = new AsyncDisposableStack();
   await mount(stack, { profiles: [] });
-  await act(() => openCommandPalette({ query: "train" }));
+  await openSearch("train");
   const search = page.getByRole("dialog");
   await expect.element(search.getByText("Plan the train trip")).toBeVisible();
   expect(search.getByText(/ in /).query()).toBeNull();
