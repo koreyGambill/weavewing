@@ -13,7 +13,7 @@ import {
   SshConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
-import { environmentMcpUrl, presentConnectionState } from "./presentation.ts";
+import { connectionIsDown, environmentMcpUrl, presentConnectionState } from "./presentation.ts";
 
 const TARGET = new BearerConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -160,5 +160,16 @@ describe("connection presentation", () => {
       error: null,
       traceId: null,
     });
+  });
+
+  it("counts a connection as down once an attempt has failed, not while the first one runs", () => {
+    const down = (phase: Parameters<typeof connectionIsDown>[0]["phase"], error: string | null) =>
+      connectionIsDown({ phase, error, traceId: null });
+    expect(down("connecting", null)).toBe(false);
+    expect(down("connected", null)).toBe(false);
+    expect(down("reconnecting", null)).toBe(false);
+    expect(down("reconnecting", "No answer")).toBe(true);
+    expect(down("offline", null)).toBe(true);
+    expect(down("session-expired", null)).toBe(true);
   });
 });

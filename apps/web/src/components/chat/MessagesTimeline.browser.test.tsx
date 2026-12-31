@@ -1240,15 +1240,18 @@ function historyScrollFixture() {
     threadKey = props.routeThreadKey,
     history = {},
     fromMemory = false,
+    unreachable = false,
   }: {
     items?: Entry[];
     threadKey?: string;
     history?: Partial<NonNullable<TimelineProps["historyControls"]>>;
     fromMemory?: boolean;
+    unreachable?: boolean;
   } = {}) => (
     <MessagesTimeline
       {...props}
       {...(fromMemory ? { entriesFromMemory: true } : {})}
+      {...(unreachable ? { unreachable: true } : {})}
       routeThreadKey={threadKey}
       timelineEntries={items}
       historyControls={{
@@ -1384,6 +1387,81 @@ describe("a thread shown from memory while it loads again", () => {
       expect(screen.container.querySelector(`[data-timeline-row-id="${id}"]`)).not.toBeNull(),
     );
     expect(toast.mock.calls.filter(([shown]) => shown.type === "info")).toEqual([]);
+  });
+
+  it.each([
+    {
+      what: "a message a draft refers to",
+      go: (key: string) => revealQuestionReference(parseScopedThreadKey(key)!, "Q3", "history-3"),
+    },
+    { what: "an open question", go: (key: string) => revealQuestionInChat(key, "Q3") },
+  ])(
+    "says that $what cannot load while the computer is away, and forgets it",
+    async ({ what, go }) => {
+      const { props, entries, timeline } = historyScrollFixture();
+      const threadKey = `${props.routeThreadKey}-away-${what.replaceAll(" ", "-")}`;
+      using painted = recordPaintedRows(props.listRef);
+      using toast = vi.spyOn(toastManager, "add");
+      await using screen = await renderElement(timeline());
+      const away = {
+        threadKey,
+        items: entries.slice(20),
+        history: { hasMoreHistory: false },
+        fromMemory: true,
+        unreachable: true,
+      };
+      await screen.rerender(timeline(away));
+      await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+      await painted.next(10);
+      go(threadKey);
+      await vi.waitFor(() =>
+        expect(toast.mock.calls.map(([shown]) => shown.title)).toEqual([
+          "This can't be loaded right now",
+        ]),
+      );
+      // Back again much later, the chat stays where the reader is by then.
+      const list = props.listRef.current!;
+      using scroll = vi.spyOn(list, "scrollToIndex");
+      await screen.rerender(timeline({ threadKey, items: entries }));
+      await painted.next(10);
+      expect(scroll).not.toHaveBeenCalled();
+      expect(toast).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("goes to a message that memory holds while the computer is away", async () => {
+    const { props, entries, timeline } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-away-held`;
+    using toast = vi.spyOn(toastManager, "add");
+    await using screen = await renderElement(timeline());
+    await screen.rerender(
+      timeline({
+        threadKey,
+        items: entries,
+        history: { hasMoreHistory: false },
+        fromMemory: true,
+        unreachable: true,
+      }),
+    );
+    await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+    revealQuestionReference(parseScopedThreadKey(threadKey)!, "Q3", "history-3");
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('[data-timeline-row-id="entry-history-3"]'),
+      ).not.toBeNull(),
+    );
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("says that a message is not there when the thread loads with nothing in it", async () => {
+    const { props, timeline } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-nothing`;
+    using toast = vi.spyOn(toastManager, "add");
+    revealQuestionReference(parseScopedThreadKey(threadKey)!, "Q3", "history-3");
+    await using _screen = await renderElement(
+      timeline({ threadKey, items: [], history: { hasMoreHistory: false } }),
+    );
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledOnce());
   });
 
   it("shows a running turn from its end, and the rest of it once the thread has loaded", async () => {

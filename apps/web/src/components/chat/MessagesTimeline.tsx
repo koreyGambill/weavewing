@@ -129,6 +129,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
+import { toastManager } from "../ui/toast";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./ThreadFindBar";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
@@ -503,6 +504,8 @@ interface MessagesTimelineProps {
   historyControls?: MessagesTimelineHistoryControls | undefined;
   /** The entries are the end of what the thread last showed, until it has loaded again. */
   entriesFromMemory?: boolean;
+  /** The thread's computer cannot be reached now. */
+  unreachable?: boolean;
   /** The user's own turns from the server, so the turn rail reaches past the loaded rows. */
   userTurns?: ReadonlyArray<ThreadUserTurn>;
   onRevealMessage?: (messageId: MessageId) => void;
@@ -631,6 +634,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   topFadeEnabled = false,
   historyControls,
   entriesFromMemory = false,
+  unreachable = false,
   userTurns,
   onRevealMessage,
   onRevealBookmark,
@@ -1285,21 +1289,28 @@ const ConversationTimeline = memo(function ConversationTimeline({
     history: inFlow ? undefined : historyControls,
     reveal: revealRow,
   });
+  const awaitsEntries = entriesFromMemory || (rows.length === 0 && hideEmptyPlaceholder);
+  const cannotLoad = awaitsEntries && unreachable;
   const revealOrSearch = (
     request: TimelineHistorySearchRequest<MessagesTimelineRow>,
     search = true,
   ) => {
     const index = request.locate(rows);
-    return index >= 0 ? revealRow(index, request) : search && searchHistory(request);
+    if (index >= 0) return revealRow(index, request);
+    if (!search || !cannotLoad) return search && searchHistory(request);
+    toastManager.add({
+      type: "warning",
+      title: "This can't be loaded right now",
+      description: "The computer this chat runs on can't be reached. Try again once it is back.",
+    });
+    return true;
   };
   const revealReady =
-    !questionsLoading &&
-    !entriesFromMemory &&
-    !historyControls?.loading &&
-    (rows.length > 0 || !hideEmptyPlaceholder);
+    !questionsLoading && (!awaitsEntries || cannotLoad) && !historyControls?.loading;
   const revealCount = revealReady ? rows.length + pendingApprovals.length : null;
   const revealListReady =
     inFlow === true ||
+    cannotLoad ||
     (showsEmptyState
       ? !hideEmptyPlaceholder
       : findListReady && !restoringThreadPosition && !entriesFromMemory);
@@ -1420,7 +1431,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       search,
     );
   });
-  const loadedRowCount = entriesFromMemory ? null : rows.length;
+  const loadedRowCount = awaitsEntries && !cannotLoad ? null : rows.length;
   useQuestionReferenceReveal(routeThreadKey, loadedRowCount, (target, notFound) => {
     const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
       list.findIndex((row) => row.kind === "message" && row.message.id === target.messageId);

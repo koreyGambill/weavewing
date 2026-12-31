@@ -236,12 +236,8 @@ export function useQuestionReferenceReveal(
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
   useEffect(() => {
     const request = pending.get(threadKey);
-    if (
-      rowCount !== null &&
-      rowCount > 0 &&
-      request !== undefined &&
-      onReveal(request.target, request.notFound)
-    )
-      pending.delete(threadKey);
+    if (rowCount === null || request === undefined) return;
+    pending.delete(threadKey);
+    if (!onReveal(request.target, request.notFound)) request.notFound();
   }, [threadKey, rowCount]);
 }
