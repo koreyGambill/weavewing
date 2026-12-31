@@ -69,7 +69,10 @@ const outcomeOf = (signIn: SignIn) =>
 const outcomeOfError = (error: unknown) => (isRefusal(error) ? "refused" : "unanswered");
 
 const RETRY_AFTER_MS = [1_000, 2_000, 4_000];
-/** For all tries together. The first may take longer, as in a start without a list. */
+/**
+ * For all further tries together, from the end of the first. A slow computer can need longer than this
+ * for the first alone, and a server that breaks off then needs the time to come back.
+ */
 const RETRY_UNTIL_MS = 15_000;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -79,8 +82,9 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * without refusing, so it is tried again before the list goes for an error page.
  */
 async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
-  const end = Date.now() + RETRY_UNTIL_MS;
   let answered = first;
+  await first.catch(() => {});
+  const end = Date.now() + RETRY_UNTIL_MS;
   for (const delay of RETRY_AFTER_MS) {
     const outcome = await answered.then(outcomeOf, outcomeOfError);
     if (outcome !== "unanswered" || Date.now() + delay >= end) break;

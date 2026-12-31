@@ -284,6 +284,21 @@ it("waits for a slow first sign-in as long as a start without a list", async () 
   expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
 });
 
+it("still asks again when a server that took long to start breaks off", async () => {
+  vi.useFakeTimers();
+  const { fail, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  await vi.advanceTimersByTimeAsync(25_000);
+  signIn.mockResolvedValue({ status: "authenticated" });
+  fail(new Error("HTTP 500"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(connected).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+});
+
 it("takes a refusal that the sign-in throws for one, at the first answer", async () => {
   const { fail, signIn, askedAgain } = setUp({});
   await resolveAuthGate(start);
