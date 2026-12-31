@@ -7,11 +7,15 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
 } from "@weave/contracts";
+import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -290,13 +294,30 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
 
 /**
  * Asks at once, and holds back every answer and failure until `confirmed` ends. The answers still
- * leave the socket: a full request buffer would stop its reader ahead of the configuration.
+ * leave the socket: a full request buffer would stop its reader ahead of the configuration. After
+ * that an answer is only taken when one is wanted, so a slow consumer slows the server again.
  */
 const holdUntil = <A, E, R>(stream: Stream.Stream<A, E, R>, confirmed: Effect.Effect<unknown>) =>
-  Stream.transformPull(Stream.bufferArray(stream, { capacity: "unbounded" }), (pull) =>
-    Effect.map(Effect.cached(confirmed), (once) =>
-      Effect.exit(pull).pipe(Effect.tap(once), Effect.flatten),
-    ),
+  Stream.transformPull(
+    stream,
+    Effect.fnUntraced(function* (pull, scope) {
+      const held =
+        yield* Queue.unbounded<Exit.Exit<Arr.NonEmptyReadonlyArray<A>, E | Cause.Done<void>>>();
+      const wanted = yield* Latch.make(true);
+      yield* wanted.await.pipe(
+        Effect.andThen(Effect.exit(pull)),
+        Effect.tap((answer) => Queue.offer(held, answer)),
+        Effect.repeat({ until: Exit.isFailure }),
+        Effect.forkIn(scope),
+      );
+      const once = yield* Effect.cached(confirmed.pipe(Effect.andThen(wanted.close)));
+      const next = Effect.suspend(() =>
+        Queue.sizeUnsafe(held) > 0
+          ? Queue.take(held)
+          : wanted.open.pipe(Effect.andThen(Queue.take(held)), Effect.tap(wanted.close)),
+      );
+      return once.pipe(Effect.andThen(next), Effect.flatten);
+    }),
   );
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
