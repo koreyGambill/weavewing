@@ -185,6 +185,8 @@ it("asks before the first message goes to a folder nobody chose, then sends it",
   await using _app = app.stack;
   await expect.element(page.getByRole("button", { name: "No folder chosen yet" })).toBeVisible();
   await expect.element(page.getByText("/workspace/hidden")).not.toBeInTheDocument();
+  // Nothing says yet whether the folder has a repository, so no branch is offered.
+  await expect.element(page.getByText("Current checkout")).not.toBeInTheDocument();
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("fix the build{Enter}");
