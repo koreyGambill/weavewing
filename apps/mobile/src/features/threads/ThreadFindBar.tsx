@@ -53,6 +53,8 @@ interface ThreadFindBarProps {
   /** What covers the list above, without this bar, and below. */
   readonly coveredTop: number;
   readonly coveredBottom: () => number;
+  /** How much of `coveredBottom` is the keyboard. */
+  readonly keyboardCover: number;
 }
 
 /** Search inside the open thread, while it is on. Leaving the thread ends it. */
@@ -96,6 +98,7 @@ function OpenThreadFind({
   top,
   coveredTop,
   coveredBottom,
+  keyboardCover,
 }: ThreadFindBarProps & { readonly threadKey: string; readonly find: ThreadFind }) {
   const inputRef = useRef<TextInputInstance>(null);
   const { place, queued, end } = find;
@@ -131,10 +134,10 @@ function OpenThreadFind({
   if (shown.query !== query || (text !== null && text !== shown.text)) setShown({ query, text });
   const shownText = text ?? (shown.query === query ? shown.text : null);
 
-  const readView = (search = query) =>
+  const readView = (search = query, keyboard: "covers" | "ignored" = "covers") =>
     readThreadFindView(listRef.current, feed, search, {
       top: coveredTop + THREAD_FIND_CLEARANCE,
-      bottom: coveredBottom(),
+      bottom: coveredBottom() - (keyboard === "ignored" ? keyboardCover : 0),
     });
 
   const activeMatch = place.kind === "match" ? place.match : null;
@@ -205,7 +208,7 @@ function OpenThreadFind({
   ]);
 
   const follow = useEffectEvent(() => {
-    if (query !== "") followThreadFindView(threadKey, readView());
+    if (query !== "") followThreadFindView(threadKey, (keyboard) => readView(query, keyboard));
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens to the native list's scrolling, which React does not see
   useEffect(
@@ -215,6 +218,11 @@ function OpenThreadFind({
       }),
     [threadKey],
   );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- counts again when the native keyboard has uncovered or covered part of the thread
+  useEffect(() => {
+    follow();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The keyboard shows more or less of the thread without a scroll.
+  }, [keyboardCover]);
   const feedRef = useRef(feed);
   const refreshForFeed = useEffectEvent(() => {
     if (query === "") return;

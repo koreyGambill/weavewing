@@ -26,13 +26,16 @@ export const THREAD_END_VIEW: ThreadFindView = {
 const TEXT = { length: 45, height: 23 };
 const HEADING = { length: 36, height: 42 };
 // Code keeps to its lines and scrolls sideways.
-const CODE_LINE = 19;
+const CODE_LINE = 23;
+// What a list item measures more than its lines do.
+const LIST_ITEM = 3;
 const CODE_EDGE = 36;
 const TABLE_ROW = 38;
 const GAP = 8;
 
 const FENCE = /^\s*(`{3,}|~{3,})/;
 const TABLE = /^\s*\|.*\|\s*$/;
+const LIST = /^\s*([-+*]|\d{1,9}[.)])\s/;
 const TABLE_RULE = /^[|\-: \t]+$/;
 
 /**
@@ -64,7 +67,8 @@ export function threadFindShares(text: string, query: string): readonly number[]
         : line.trim() === ""
           ? GAP
           : wraps !== null
-            ? Math.ceil(line.length / wraps.length) * wraps.height
+            ? Math.ceil(line.length / wraps.length) * wraps.height +
+              (LIST.test(line) ? LIST_ITEM : 0)
             : TABLE_RULE.test(line)
               ? 0
               : TABLE_ROW;

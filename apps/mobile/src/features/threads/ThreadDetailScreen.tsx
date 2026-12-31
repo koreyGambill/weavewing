@@ -1143,10 +1143,11 @@ function ThreadDetailBody(
       : COMPOSER_COLLAPSED_CHROME +
         (!isProviderSubagent && (deviceType === "pad" || hasSidebarTabBar) ? 14 : 0)) +
       composerBottomInset;
+  const keyboardCover = Math.max(0, liveKeyboardHeight - composerKeyboardOffset);
   const listCoveredBottom = () =>
     (promptOverlayHeight.current ?? composerOverlapHeight) +
     FLOATING_WORKING_CONTROL_COVERAGE +
-    Math.max(0, liveKeyboardHeight - composerKeyboardOffset);
+    keyboardCover;
   const listCoveredTop =
     props.usesAutomaticContentInsets === true && Platform.OS === "ios" ? barInset : contentTopInset;
   const previousPrompt = usePreviousPromptNavigation({
@@ -2680,6 +2681,7 @@ function ThreadDetailBody(
           top={barInset}
           coveredTop={listCoveredTop}
           coveredBottom={listCoveredBottom}
+          keyboardCover={keyboardCover}
         />
       )}
     </View>

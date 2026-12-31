@@ -155,6 +155,7 @@ async function render(
     }),
   };
   draw();
+  let keyboard = 0;
   const show = (feed: readonly string[]) =>
     act(async () =>
       root.render(
@@ -172,7 +173,8 @@ async function render(
             listRef={{ current: list as never }}
             top={0}
             coveredTop={0}
-            coveredBottom={() => 0}
+            coveredBottom={() => keyboard}
+            keyboardCover={keyboard}
           />
         </RegistryContext.Provider>,
       ),
@@ -202,7 +204,12 @@ async function render(
       await vi.advanceTimersByTimeAsync(200);
     });
   };
-  return { container, press, scrollTo, show, place };
+  /** Covers the lower `height` of the screen, as an open keyboard does. */
+  const coverWithKeyboard = async (height: number) => {
+    keyboard = height;
+    await show(thread);
+  };
+  return { container, press, scrollTo, show, place, coverWithKeyboard };
 }
 
 const messages = thread.map((id) => ({ type: "message", id }));
@@ -249,6 +256,33 @@ it("goes up from the screen to the nearest match above", async () => {
   await press("type");
   await press("Match above");
   expect(harness.jumps).toEqual(["m5"]);
+});
+
+it("stays at a match the closing keyboard still covers, and goes on from it", async () => {
+  harness.search = matchesIn(["m1", "m5", "m20"]) as never;
+  const { container, press, scrollTo, coverWithKeyboard } = await render(messages, "m10");
+  await coverWithKeyboard(2 * ROW);
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  await press("Match above");
+  expect(harness.jumps).toEqual(["m5"]);
+  // The list comes to rest with the match in its middle, under a keyboard that is still going away.
+  await scrollTo("m4");
+  expect(container.textContent).toContain("1 above · 1 below");
+  await coverWithKeyboard(0);
+  await press("Match above");
+  expect(harness.jumps).toEqual(["m5", "m1"]);
+});
+
+it("counts again when the keyboard uncovers more of the thread", async () => {
+  harness.search = matchesIn(["m1", "m12"]) as never;
+  const { container, press, coverWithKeyboard } = await render(messages, "m10");
+  await coverWithKeyboard(ROW);
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  expect(container.textContent).toContain("1 above · 1 below");
+  await coverWithKeyboard(0);
+  expect(container.textContent).toContain("1 above · 1 here · 0 below");
 });
 
 it("stops at the last match with a bump, and offers the first", async () => {
@@ -444,7 +478,7 @@ it("places matches by what text, code and tables take", () => {
   const shares = threadFindShares(longText, "Release");
   [2, 9, 16, 22].forEach((index, at) => expect(shares[at]).toBeCloseTo((index + 0.15) / 24, 1));
 
-  // Forty lines of code of 19 between two paragraphs of 92: a long line of it does not wrap.
+  // Forty lines of code of 23 between two paragraphs of 92: a long line of it does not wrap.
   const code = ["```ts", ...Array.from({ length: 40 }, () => "x".repeat(200)), "```"].join("\n");
   const [before, after] = threadFindShares(
     `${paragraph("A release.")}\n\n${code}\n\n${paragraph("A release.")}`,

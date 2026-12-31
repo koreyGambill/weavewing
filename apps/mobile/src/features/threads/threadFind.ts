@@ -111,19 +111,25 @@ const sameSpot = (a: ThreadFindView["end"], b: ThreadFindView["end"]) =>
 
 /**
  * Counts from the screen again once the reader has scrolled away from the match they were at. One
- * still on its way there stays the one to go to.
+ * still on its way there stays the one to go to, and one the keyboard covers stays too: a step has
+ * sent the keyboard away, but it takes a moment to go.
  */
-export function followThreadFindView(threadKey: string, view: ThreadFindView) {
+export function followThreadFindView(
+  threadKey: string,
+  readView: (keyboard: "covers" | "ignored") => ThreadFindView,
+) {
   changeThreadFind(threadKey, (find) => {
     const { place } = find;
     if (place.kind === "seek") return find;
-    if (place.kind === "match") {
-      if (pendingThreadMessageJump(threadKey) !== null || view.sideOf(place.match) === "here")
-        return find;
-      return { ...find, place: { kind: "view", view }, end: null };
-    }
-    const end = sameSpot(place.view.end, view.end) ? find.end : null;
-    return { ...find, place: { kind: "view", view }, end };
+    if (
+      place.kind === "match" &&
+      (pendingThreadMessageJump(threadKey) !== null ||
+        readView("ignored").sideOf(place.match) === "here")
+    )
+      return find;
+    const view = readView("covers");
+    const keepsEnd = place.kind === "view" && sameSpot(place.view.end, view.end);
+    return { ...find, place: { kind: "view", view }, end: keepsEnd ? find.end : null };
   });
 }
 
