@@ -73,7 +73,7 @@ import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useFullAccessNotice } from "./useFullAccessNotice";
+import { FullAccessNoticeRoom, useFullAccessNotice } from "./useFullAccessNotice";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import {
   describeUnavailableModelSelection,
@@ -974,9 +974,13 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number) => (
+  const draftControls = (viewportHeight: number, composerHeight: number) => (
     <View className="pb-1">
-      {fullAccessNotice === null ? null : <View className="px-1 pb-2">{fullAccessNotice}</View>}
+      {fullAccessNotice === null ? null : (
+        <FullAccessNoticeRoom viewportHeight={viewportHeight} composerHeight={composerHeight}>
+          {fullAccessNotice}
+        </FullAccessNoticeRoom>
+      )}
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner

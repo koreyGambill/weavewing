@@ -305,7 +305,8 @@ export interface ThreadDetailScreenProps {
       bottomInset: number,
       viewportHeight: number,
     ) => React.ReactNode;
-    readonly controls: (viewportHeight: number) => React.ReactNode;
+    /** composerHeight is the measured height of all that covers the bottom, these included. */
+    readonly controls: (viewportHeight: number, composerHeight: number) => React.ReactNode;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -2574,7 +2575,10 @@ function ThreadDetailBody(
                           approval: props.activePendingApproval,
                         })}
                         contentMaxWidth={contentMaxWidth}
-                        draftControls={props.draftMode?.controls(draftViewportHeight)}
+                        draftControls={props.draftMode?.controls(
+                          draftViewportHeight,
+                          composerOverlapHeight,
+                        )}
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}

@@ -19,7 +19,6 @@ import { environmentThreadShells, threadEnvironment } from "../../state/threads"
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
-import { receiptSequence, releaseRuntimeModeChange } from "./ComposerRuntimeModeChange";
 import { runtimeModeConfig } from "./runtimeModeConfig";
 
 const newcomerConfigsAtom = createNewcomerConfigsAtom({
@@ -66,23 +65,10 @@ export function useFullAccessNotice(input: {
         return (await runAtomCommand(appAtomRegistry, command, request, quiet))._tag === "Success";
       },
       supervise: async (target, threadId) => {
-        const runtimeMode = "approval-required";
-        const result = await runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.applyRuntimeMode,
-          {
-            environmentId: target,
-            input: { threadId, runtimeMode, createdAt: new Date().toISOString() },
-          },
-          quiet,
-        );
-        if (result._tag !== "Success") return false;
-        releaseRuntimeModeChange(
-          { environmentId: target, threadId },
-          runtimeMode,
-          receiptSequence(result.value),
-        );
-        return true;
+        const command = threadEnvironment.setRuntimeMode;
+        const input = { threadId, runtimeMode: "approval-required", onlyIfUnused: true } as const;
+        const request = { environmentId: target, input };
+        return (await runAtomCommand(appAtomRegistry, command, request, quiet))._tag === "Success";
       },
     });
     if (!asksFirst) return;

@@ -1,3 +1,4 @@
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { adapterWithoutCapabilityReport } from "./ProviderRegistry.testkit.ts";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
@@ -2443,6 +2444,35 @@ it.layer(
             assert.strictEqual(yield* Ref.get(scans), 1);
           }).pipe(Effect.provide(runtimeServices));
         }),
+    );
+
+    it.effect("says of an agent whose adapter cannot ask for approval that it cannot", () =>
+      Effect.gen(function* () {
+        const { changes, first, instances, registry } = yield* makeWorkspaceRescanHarness;
+        const { approvals } = CodexProviderCapabilitiesV2;
+        const reported = [];
+        for (const supportsCommandApproval of [false, true]) {
+          const capabilities = {
+            ...CodexProviderCapabilitiesV2,
+            approvals: { ...approvals, supportsCommandApproval },
+          };
+          const orchestrationAdapter = {
+            ...first.instance.orchestrationAdapter,
+            getCapabilities: () => Effect.succeed(capabilities),
+          };
+          yield* Ref.set(instances, [{ ...first.instance, orchestrationAdapter }]);
+          yield* PubSub.publish(changes, undefined);
+          const providers = yield* registry.getProviders.pipe(
+            Effect.repeat({
+              until: ([provider]) =>
+                provider?.supportsActiveSteering !== undefined &&
+                "asksForApproval" in provider !== supportsCommandApproval,
+            }),
+          );
+          reported.push(providers[0]?.asksForApproval);
+        }
+        assert.deepStrictEqual(reported, [false, undefined]);
+      }).pipe(Effect.scoped),
     );
 
     it.effect("rescans a requested cwd whose snapshot is still current", () =>

@@ -21,8 +21,15 @@ const mocks = await vi.hoisted(async () => {
     Atom,
   };
 });
+type Layout = (event: { nativeEvent: { layout: { height: number } } }) => void;
+const layouts = vi.hoisted(() => ({ report: (_height: number): void => {} }));
 vi.mock("react-native", () => ({
-  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  View: (props: { children: ReactNode; style?: object; onLayout?: Layout }) => {
+    const { onLayout } = props;
+    if (onLayout) layouts.report = (height) => onLayout({ nativeEvent: { layout: { height } } });
+    return <div style={props.style}>{props.children}</div>;
+  },
+  ScrollView: ({ children }: { children: ReactNode }) => <div data-scrolls="">{children}</div>,
 }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
@@ -53,7 +60,7 @@ vi.mock("../../state/server", () => ({
 }));
 vi.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellsAtom: mocks.threads },
-  threadEnvironment: { applyRuntimeMode: "supervise" },
+  threadEnvironment: { setRuntimeMode: "supervise" },
 }));
 vi.mock("../../state/session", () => ({
   environmentSession: { sessionStateAtom: () => mocks.session },
@@ -64,7 +71,7 @@ vi.mock("../../state/use-atom-command", () => ({
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { RegistryContext } from "@effect/atom-react";
-import { useFullAccessNotice } from "./useFullAccessNotice";
+import { FullAccessNoticeRoom, useFullAccessNotice } from "./useFullAccessNotice";
 
 function Screen({ provider }: { provider: object }) {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
@@ -85,7 +92,7 @@ function Screen({ provider }: { provider: object }) {
 
 const operates = { authenticated: true, scopes: AuthStandardClientScopes };
 
-function open(awaitsFirstMessage: boolean, provider: object = {}) {
+function open(awaitsFirstMessage: boolean, provider: object = {}, label = "Studio") {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.save.mockReset().mockResolvedValue(AsyncResult.success({}));
   mocks.supervise.mockReset().mockResolvedValue(AsyncResult.success({}));
@@ -100,7 +107,7 @@ function open(awaitsFirstMessage: boolean, provider: object = {}) {
     },
   ]);
   appAtomRegistry.set(mocks.config, {
-    environment: { environmentId: "env-1", label: "Studio" },
+    environment: { environmentId: "env-1", label },
     settings: DEFAULT_SERVER_SETTINGS,
     ...(awaitsFirstMessage ? { awaitsFirstMessage } : {}),
   });
@@ -114,6 +121,7 @@ function open(awaitsFirstMessage: boolean, provider: object = {}) {
     ),
   );
   return {
+    container,
     text: () => container.textContent,
     press: (label: string) =>
       act(async () =>
@@ -137,7 +145,9 @@ it("makes this thread, new ones and those on the computer ask first, and says so
   expect(screen.text()).toContain("This thread and new ones are Supervised now.");
   expect(saved()).toEqual([{ defaultRuntimeMode: "approval-required" }, explained]);
   expect(mocks.supervise).toHaveBeenCalledWith(
-    expect.objectContaining({ input: expect.objectContaining({ threadId: "stored" }) }),
+    expect.objectContaining({
+      input: expect.objectContaining({ threadId: "stored", onlyIfUnused: true }),
+    }),
   );
 });
 
@@ -179,4 +189,33 @@ it("offers nothing to a connection that may not save the answer", () => {
   expect(screen.text()).toContain("Ask me first");
   act(() => appAtomRegistry.set(mocks.session, AsyncResult.success({ ...operates, scopes: [] })));
   expect(screen.text()).toBe("full-access");
+});
+
+it("scrolls a long text and keeps the buttons outside of it", () => {
+  using screen = open(true, {}, "A-very-long-computer-name-that-wraps-over-several-lines.local");
+  const scrolling = screen.container.querySelector("[data-scrolls]")!;
+  expect(scrolling.textContent).toContain("A-very-long-computer-name");
+  expect(scrolling.querySelector("button")).toBeNull();
+  expect(screen.container.querySelectorAll("button")).toHaveLength(2);
+});
+
+it("takes the room between the header and the message box, however tall it wants to be", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  // 500 points of screen, of which the message box and its line take 200.
+  const show = (noticeHeight: number) =>
+    act(() => {
+      root.render(
+        <FullAccessNoticeRoom viewportHeight={500} composerHeight={200 + noticeHeight}>
+          notice
+        </FullAccessNoticeRoom>,
+      );
+      if (noticeHeight > 0) layouts.report(noticeHeight);
+    });
+  for (const height of [0, 640, 300]) {
+    show(height);
+    show(height);
+    expect((container.firstElementChild as HTMLElement).style.maxHeight).toBe("300px");
+  }
+  act(() => root.unmount());
 });

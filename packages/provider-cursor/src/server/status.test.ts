@@ -130,7 +130,6 @@ describe("buildCursorProviderSnapshot", () => {
       models: [],
       slashCommands: [COMPACT_SLASH_COMMAND],
       supportsConversationRollback: false,
-      asksForApproval: false,
     });
   });
 });

@@ -38,7 +38,7 @@ function notifyApplying() {
   for (const listener of applyingListeners) listener();
 }
 
-export function receiptSequence(value: unknown): number | undefined {
+function receiptSequence(value: unknown): number | undefined {
   return typeof value === "object" &&
     value !== null &&
     "sequence" in value &&

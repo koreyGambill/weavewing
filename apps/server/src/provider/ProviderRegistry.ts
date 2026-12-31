@@ -397,6 +397,7 @@ const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource
         ...snapshot,
         supportsTrackedAnswers: capabilities.tools.supportsMcpTools,
         supportsActiveSteering: capabilities.turns.supportsActiveSteering,
+        ...(capabilities.approvals.supportsCommandApproval ? {} : { asksForApproval: false }),
       })),
       Effect.orElseSucceed(() => snapshot),
     );

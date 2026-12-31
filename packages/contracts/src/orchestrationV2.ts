@@ -4511,6 +4511,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runtimeMode: RuntimeMode,
+    /** Leaves a thread alone that holds a message or a run by the time the command runs. */
+    onlyIfUnused: Schema.optional(Schema.Boolean),
   }),
   /** Sets the runtime mode and restarts a running turn under it; an idle thread only saves it. */
   Schema.Struct({

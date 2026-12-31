@@ -78,7 +78,7 @@ async function open(
   const changed: unknown[] = [];
   const dispatch = (command: OrchestrationV2Command) =>
     Effect.suspend(() => {
-      if (command.type === "thread.runtime-mode.apply")
+      if (command.type === "thread.runtime-mode.set" && command.onlyIfUnused === true)
         changed.push([command.threadId, command.runtimeMode]);
       return refuses === "threads" ? Effect.interrupt : Effect.succeed({ sequence: 1 });
     });
