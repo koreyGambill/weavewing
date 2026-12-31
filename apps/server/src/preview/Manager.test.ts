@@ -37,6 +37,34 @@ const layer = PreviewManager.layer.pipe(
 );
 
 it.layer(layer)("PreviewManager", (it) => {
+  it.effect("gives every window that brings back the same tab one page", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const collector = yield* collectEvents;
+      const bringBack = (thread: ThreadId, restores = "tab_before") =>
+        manager.open({ threadId: thread, url: "https://example.com/", restores });
+
+      const [first, second] = yield* Effect.all([bringBack(threadId), bringBack(threadId)], {
+        concurrency: "unbounded",
+      });
+      expect(second).toEqual(first);
+      expect((yield* manager.list({ threadId })).sessions).toHaveLength(1);
+      expect((yield* collector.drain).map((event) => event.type)).toEqual(["opened"]);
+
+      // Another tab, and another thread that names the same one, get pages of their own.
+      const ids = [
+        first.tabId,
+        (yield* bringBack(threadId, "tab_other")).tabId,
+        (yield* bringBack(freshThreadId())).tabId,
+      ];
+      expect(new Set(ids).size).toBe(3);
+
+      yield* manager.close({ threadId, tabId: first.tabId });
+      expect((yield* bringBack(threadId)).tabId).not.toBe(first.tabId);
+    }),
+  );
+
   it.effect("opens a session and emits opened with normalized URL", () =>
     Effect.gen(function* () {
       const threadId = freshThreadId();
@@ -54,6 +82,8 @@ it.layer(layer)("PreviewManager", (it) => {
       expect(events).toHaveLength(1);
       expect(events[0]?.type).toBe("opened");
       if (events[0]?.type === "opened") {
+        // A client keeps tabs across restarts, so a later run must not use the name again.
+        expect(snapshot.tabId.endsWith(events[0].serverEpoch)).toBe(true);
         expect(events[0].tabId).toBe(snapshot.tabId);
       }
     }),

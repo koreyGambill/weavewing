@@ -26,10 +26,15 @@ import { asLanding, LANDING_CORES, landingWorkers } from "../lib/landing.ts";
 import { passedServerSuite, serverRunMissing } from "../lib/server-run.ts";
 import { receiptsDir, serverReceiptsDir, testedTree } from "../lib/suites.ts";
 
-// Two gates fit beside the daemon's machine reserve on 16 cores. check-changed weighs typecheck
-// by its worker count, so a budget below 6 queued typecheck behind knip (+25 s measured). A smaller
-// machine asks for half its cores: 6 of 10 waits until background load drops under 2 cores.
-const GATE_CORES = Math.min(6, Math.floor(NodeOS.availableParallelism() / 2));
+const HALF_THE_CORES = Math.floor(NodeOS.availableParallelism() / 2);
+// check-changed weighs typecheck by its worker count, so a budget below 6 queued typecheck behind
+// knip (+25 s measured).
+const CHECK_CHANGED_CONCURRENCY = String(Math.min(6, HALF_THE_CORES));
+// Less than the checks use at their peak. Asking for 6, they waited 8 minutes on average and 18 on a
+// busy evening, for tests that took 3 to 4.
+const GATE_CORES = Math.min(3, HALF_THE_CORES);
+// Fits GATE_CORES. No time limit of a test depends on it.
+const GATE_TEST_FILES_AT_ONCE = "2";
 
 interface LockPackage {
   readonly version?: string;
@@ -56,7 +61,6 @@ function pipelineDepsMatchLockfile(root: string): boolean {
     return have.version === want.version && have.integrity === want.integrity;
   });
 }
-const CHECK_CHANGED_CONCURRENCY = String(GATE_CORES);
 
 /** Documents only get their format checked, so they need not wait until GATE_CORES are free. */
 function gateCores({ worktree, ref }: { readonly worktree?: string; readonly ref?: string }): number {
@@ -133,7 +137,7 @@ export const gatePipeline = definePipeline({
       const log = await logged(ctx, co, "check-changed", ["vp", "run", "check:changed", ...(ref ? [ref] : [])], {
         ...checkChangedEnv,
         ...passedServerSuite({ landing, tested: testedTree(co.root), receipts: receiptsDir(), serverReceipts: serverReceiptsDir() }),
-        ...testWorkersEnv({ workers: ctx.args.workers || (landing ? landingWorkers(NodeOS.loadavg()[0]!, NodeOS.availableParallelism()) : undefined) }),
+        ...testWorkersEnv({ workers: ctx.args.workers || (landing ? landingWorkers(NodeOS.loadavg()[0]!, NodeOS.availableParallelism()) : GATE_TEST_FILES_AT_ONCE) }),
         ...(ctx.run.noMemo ? {} : { ...greenTestsEnv(), CHECK_CHANGED_RED_ON_MAIN: JSON.stringify(redOnMain(knownFailuresFile())) }),
       });
       const after = checkChangedInputs(co.root, base, checksEnv(co));
