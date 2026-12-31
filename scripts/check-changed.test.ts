@@ -276,6 +276,12 @@ describe("check:changed", () => {
     ]) {
       assert.includeMembers(unscannedTests([file], []), migrationTests);
     }
+    // One that Migrations.ts does not import yet is still noticed.
+    const unregistered = "apps/server/src/persistence/Migrations/999_BrandNew.ts";
+    assert.include(
+      unscannedTests([unregistered], []),
+      "apps/server/src/persistence/Migrations.test.ts",
+    );
     const other = unscannedTests(["apps/server/src/persistence/Sqlite.ts"], []);
     for (const test of migrationTests) assert.notInclude(other, test);
     for (const test of migrationTests) {
@@ -289,12 +295,16 @@ describe("check:changed", () => {
       "apps/web/src/themeCssHooks.test.ts",
       "apps/web/src/cssHasSelectors.browser.test.ts",
     ];
+    const server = [
+      "apps/server/src/telemetry/WeavewingAnalytics.test.ts",
+      "apps/server/src/profiles/callers.test.ts",
+    ];
     const cases: Record<string, ReadonlyArray<string>> = {
       "apps/web/src/components/chat/NewImage.tsx": [outbound, ...css],
       "apps/web/src/index.css": css,
       "packages/shared/src/htmlRender.ts": [outbound],
       "packages/client-runtime/src/environment.ts": [outbound],
-      "apps/server/src/ws.ts": ["apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
+      "apps/server/src/profiles/brandNewFile.ts": server,
       "apps/mobile/src/features/feed/FeedPostBody.tsx": [
         "apps/mobile/src/dependency-graph.test.ts",
         "apps/mobile/src/features/threads/remoteMediaWiring.test.ts",
