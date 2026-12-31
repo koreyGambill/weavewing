@@ -3401,6 +3401,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
           );
 
+        const listForStop = (nativeThreadId: string) =>
+          listBackgroundTerminals(nativeThreadId).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.catchTags({
+              CodexAppServerProcessExitedError: () => Effect.succeed([]),
+              CodexAppServerInputStreamEndedError: () => Effect.succeed([]),
+              CodexAppServerRequestError: (error) =>
+                isCodexThreadNotFoundError(error) ? Effect.succeed([]) : Effect.fail(error),
+            }),
+          );
+
         /**
          * Codex names no process for a command that waited for approval, not even once it runs, so
          * Stop looks it up by the command's item.
@@ -3413,18 +3424,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...((yield* Ref.get(runningCommandItemsByTurn)).get(nativeTurnId)?.values() ?? []),
           ].filter((item) => item.processId === undefined);
           if (unnamed.length === 0) return;
-          const terminals = yield* listBackgroundTerminals(nativeThreadId).pipe(
-            Effect.timeout("5 seconds"),
-            Effect.catchTags({
-              CodexAppServerProcessExitedError: () => Effect.succeed([]),
-              CodexAppServerInputStreamEndedError: () => Effect.succeed([]),
-              CodexAppServerRequestError: (error) =>
-                isCodexThreadNotFoundError(error) ? Effect.succeed([]) : Effect.fail(error),
-            }),
-          );
+          const terminals = yield* listForStop(nativeThreadId);
+          let unsure = false;
           for (const item of unnamed) {
             const terminal = terminals.find(({ itemId }) => itemId === item.id);
-            if (terminal === undefined) continue;
+            if (terminal === undefined) {
+              unsure ||= terminals.some(({ itemId }) => itemId === undefined);
+              continue;
+            }
             yield* Ref.update(runningCommandItemsByTurn, (current) => {
               const items = current.get(nativeTurnId);
               const running = items?.get(item.id);
@@ -3435,6 +3442,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             });
           }
+          if (unsure)
+            return yield* toProtocolError("Codex lists a running process without its command.");
         });
 
         const terminateBackgroundTerminal = Effect.fn("CodexAdapterV2.terminateBackgroundTerminal")(
@@ -3466,6 +3475,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
           Effect.timeout("10 seconds"),
         );
+
+        /** Tries again to end what a failed turn or an unconfirmed Stop left running. */
+        const endCommandsPastTurn = Effect.fn("CodexAdapterV2.endCommandsPastTurn")(function* (
+          leadThreadId: string,
+        ) {
+          const left = [...commandsPastTurn].filter(([, { nativeThreadId }]) =>
+            worksForThread(nativeThreadId, leadThreadId),
+          );
+          const ends = yield* Effect.forEach(
+            left,
+            ([key, command]) =>
+              Effect.gen(function* () {
+                const terminals = yield* listForStop(command.nativeThreadId);
+                const process = terminals.find(({ processId, itemId }) =>
+                  command.processId === undefined
+                    ? itemId === command.id
+                    : processId === command.processId,
+                );
+                if (process !== undefined)
+                  yield* terminateBackgroundTerminal(command.nativeThreadId, process.processId);
+                else if (
+                  command.processId === undefined &&
+                  terminals.some(({ itemId }) => itemId === undefined)
+                )
+                  return;
+                commandsPastTurn.delete(key);
+              }).pipe(Effect.result),
+            { concurrency: "unbounded" },
+          );
+          const failed = ends.find((end) => end._tag === "Failure");
+          if (failed !== undefined) return yield* failed.failure;
+        });
 
         /**
          * Yielded exec cells can start MCP / dynamic tools that never receive
@@ -6880,7 +6921,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             title: "Codex command may still be running",
             // The run no longer listens once Codex has ended its turn.
             sessionScoped: true,
-            message: `The agent stopped, but Weavewing could not make sure that this command ended: ${quotedCommand(item.command) ?? "unknown"}. Restart Weavewing to end it.`,
+            message: `The agent stopped, but Weavewing could not make sure right away that this command ended: ${quotedCommand(item.command) ?? "unknown"}. If it is still running, restart Weavewing.`,
           });
         });
 
@@ -9935,7 +9976,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               ];
               if (interruptTargetContexts.length === 0) {
-                if (turnInput.requestRuntimeRestart === true) return;
+                if (turnInput.requestRuntimeRestart === true) {
+                  if (nativeThreadId != null) yield* endCommandsPastTurn(nativeThreadId);
+                  return;
+                }
                 return yield* toProtocolError(
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be interrupted.`,
                 );
@@ -10336,6 +10380,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   timeoutMs: CODEX_STOP_CONFIRM_TIMEOUT_MS,
                 });
               }
+              if (turnInput.requestRuntimeRestart === true && nativeThreadId != null)
+                yield* endCommandsPastTurn(nativeThreadId);
             },
             (effect, requestedInput) =>
               Effect.acquireUseRelease(

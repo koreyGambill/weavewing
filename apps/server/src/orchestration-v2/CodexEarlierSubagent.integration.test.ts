@@ -16,6 +16,7 @@ import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as Digest from "effect/crypto/Digest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -473,44 +474,107 @@ describe("a Codex subagent from before a restart", () => {
     ).pipe(Effect.scoped, Effect.provide(layerBase)),
   );
 
-  it.live.each([
-    {
-      name: "says that a command may go on when Codex cannot list them",
-      error: "boom",
-      ends: false,
+  const stopWarning =
+    "The agent stopped, but Weavewing could not make sure right away that this command ended: “sleep 600”. If it is still running, restart Weavewing.";
+  const noticeShown = (event: OrchestrationV2DomainEvent) =>
+    event.type === "turn-item.updated" && event.payload.type === "system_notice";
+  const stopsRun = (orchestrator: Effect.Success<typeof server>["orchestrator"], id: string) =>
+    Effect.gen(function* () {
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      yield* orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(id),
+        threadId,
+        runId: runs.at(-1)!.id,
+      });
+    });
+
+  it.live(
+    "Stop warns that a command may go on, and a later Stop ends it once Codex answers",
+    () => {
+      const list = { fails: true };
+      return restarted(
+        (codex, { orchestrator, until, send }) =>
+          Effect.gen(function* () {
+            yield* until(commandShown, commandStarts(codex, lead, codex.turnIds[0]!, "command"));
+            codex.terminals.push(
+              { threadId: lead, itemId: "command", processId: "41" },
+              { threadId: lead, itemId: "server-from-another-turn", processId: "43" },
+            );
+            yield* until(noticeShown, stopsRun(orchestrator, "stop"));
+            const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+            assert.deepEqual(notices(turnItems), [stopWarning]);
+            assert.isTrue(yield* stillWorks(lead));
+            assert.lengthOf(codex.terminals, 2);
+
+            list.fails = false;
+            yield* send("third");
+            yield* until(runIs("interrupted"), stopsRun(orchestrator, "stop again"));
+            assert.deepEqual(
+              codex.terminals.map(({ itemId }) => itemId),
+              ["server-from-another-turn"],
+            );
+            assert.isFalse(yield* stillWorks(lead));
+          }),
+        undefined,
+        (method) =>
+          list.fails && method === "thread/backgroundTerminals/list" ? "internal error" : undefined,
+      ).pipe(Effect.scoped, Effect.provide(layerBase));
     },
-    { name: "ends when Codex no longer has the thread", error: "thread not found: x", ends: true },
-  ])("Stop $name", ({ error, ends }) =>
+  );
+
+  it.live("Stop tries again by itself when Codex could not list the commands", () =>
+    Effect.gen(function* () {
+      const askedToEnd = yield* Deferred.make<void>();
+      let failures = 2;
+      yield* restarted(
+        (codex, { orchestrator, until }) =>
+          Effect.gen(function* () {
+            yield* until(commandShown, commandStarts(codex, lead, codex.turnIds[0]!, "command"));
+            codex.terminals.push({ threadId: lead, itemId: "command", processId: "41" });
+            yield* until(noticeShown, stopsRun(orchestrator, "stop"));
+            yield* Deferred.await(askedToEnd);
+            assert.isFalse(yield* stillWorks(lead));
+            assert.deepEqual(codex.terminals, []);
+          }),
+        undefined,
+        (method) => {
+          if (method === "thread/backgroundTerminals/terminate")
+            Deferred.doneUnsafe(askedToEnd, Effect.void);
+          return method === "thread/backgroundTerminals/list" && failures-- > 0
+            ? "internal error"
+            : undefined;
+        },
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerBase)),
+  );
+
+  it.live("Stop warns when Codex lists a process without its command", () =>
+    restarted((codex, { orchestrator, until }) =>
+      Effect.gen(function* () {
+        yield* until(commandShown, commandStarts(codex, lead, codex.turnIds[0]!, "command"));
+        codex.terminals.push({ threadId: lead, processId: "41" });
+        yield* until(noticeShown, stopsRun(orchestrator, "stop"));
+        const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(notices(turnItems), [stopWarning]);
+        assert.isTrue(yield* stillWorks(lead));
+      }),
+    ).pipe(Effect.scoped, Effect.provide(layerBase)),
+  );
+
+  it.live("Stop needs no warning when Codex no longer has the thread", () =>
     restarted(
       (codex, { orchestrator, until }) =>
         Effect.gen(function* () {
           yield* until(commandShown, commandStarts(codex, lead, codex.turnIds[0]!, "command"));
-          codex.terminals.push({ threadId: lead, itemId: "command", processId: "41" });
-          const { runs } = yield* orchestrator.getThreadProjection(threadId);
-          yield* until(
-            (event) =>
-              event.type === "turn-item.updated" &&
-              event.payload.type === (ends ? "run_interrupt_result" : "system_notice"),
-            orchestrator.dispatch({
-              type: "run.interrupt",
-              commandId: CommandId.make("stop"),
-              threadId,
-              runId: runs.at(-1)!.id,
-            }),
-          );
+          yield* until(runIs("interrupted"), stopsRun(orchestrator, "stop"));
           const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
-          assert.deepEqual(
-            notices(turnItems),
-            ends
-              ? []
-              : [
-                  "The agent stopped, but Weavewing could not make sure that this command ended: “sleep 600”. Restart Weavewing to end it.",
-                ],
-          );
-          assert.equal(yield* stillWorks(lead), !ends);
+          assert.deepEqual(notices(turnItems), []);
+          assert.isFalse(yield* stillWorks(lead));
         }),
       undefined,
-      (method) => (method === "thread/backgroundTerminals/list" ? error : undefined),
+      (method) =>
+        method === "thread/backgroundTerminals/list" ? "thread not found: x" : undefined,
     ).pipe(Effect.scoped, Effect.provide(layerBase)),
   );
 
