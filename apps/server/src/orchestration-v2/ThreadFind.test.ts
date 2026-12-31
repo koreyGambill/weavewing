@@ -208,6 +208,9 @@ const setup = Effect.gen(function* () {
   return yield* ProjectionStore.ProjectionStoreV2;
 });
 
+/** Code on one line, as the text that renders fastest. */
+const longCode = (length: number) => `\n\n\`\`\`\n${"x".repeat(length)}\n\`\`\``;
+
 const tracePayloadLoads = () => {
   let batches = 0;
   const tracer = Tracer.make({
@@ -814,6 +817,58 @@ describe("V2 thread find", () => {
       yield* TestClock.adjust("1 minute");
       yield* search("needle");
       assert.equal(parses(), 4);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("never searches an edited message of a long thread in its old text", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const filler = longCode(35_000);
+      yield* putItems(
+        Array.from({ length: 65 }, (_, i) => item(`long:${i}`, i, `lantern ${i} ${filler}`)),
+      );
+      const total = (query: string) =>
+        projection
+          .searchThread({ threadId, query })
+          .pipe(Effect.map(({ totalMatches }) => totalMatches));
+      assert.equal(yield* total("lantern"), 65);
+      yield* putItems([item("long:7", 7, `harbour ${filler}`)], "edited");
+      assert.equal(yield* total("lantern"), 64);
+      assert.equal(yield* total("harbour"), 1);
+      yield* putItems([item("long:new", 70, "a lantern in the harbour")]);
+      assert.equal(yield* total("harbour"), 2);
+      assert.equal(yield* total("lantern"), 65);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("drops the texts of the thread searched longest ago once they add up", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const others = ["thread:second", "thread:huge"].map((id) => ThreadId.make(id));
+      for (const [index, other] of others.entries())
+        yield* commit([thread(other, projectId), run(other, RunId.make(`run:${index}`))]);
+      const [second, huge] = others as [ThreadId, ThreadId];
+      // Source and rendered text count both: together 36 million, over the limit; the last two not.
+      const put = (owner: ThreadId, name: string, count: number) =>
+        putItems(
+          Array.from({ length: count }, (_, i) =>
+            item(`${owner}:${i}`, i, `${name} ${i} ${longCode(500_000)}`, undefined, owner),
+          ),
+        );
+      yield* put(threadId, "sum first", 4);
+      yield* put(second, "sum second", 4);
+      yield* put(huge, "sum huge", 28);
+      const parses = (name: string) =>
+        vi
+          .mocked(searchableMessageSegments)
+          .mock.calls.filter(([message]) => message.text.startsWith(name)).length;
+      const search = (owner: ThreadId, query: string) =>
+        projection.searchThread({ threadId: owner, query });
+      for (const owner of [threadId, second, huge]) yield* search(owner, "sum");
+      yield* search(second, "second");
+      assert.equal(parses("sum second"), 4);
+      yield* search(threadId, "first");
+      assert.equal(parses("sum first"), 8);
     }).pipe(Effect.provide(layerTest)),
   );
 

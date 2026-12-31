@@ -40,6 +40,8 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { startWorkspaceFocus, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { toastManager } from "../ui/toast";
+import type { ChatComposerHandle } from "../chat/ChatComposer";
+import { useChatShortcuts } from "../chat/useChatShortcuts";
 import { addQuestionAnswersToComposer, noticeQueuedAnswers } from "./questionComposer";
 import { questionDraftWriter } from "./questionDraftWriter";
 import { servePendingQuestionReveal } from "./questionReveal";
@@ -790,6 +792,113 @@ it.each(["not yet", "No", "keep both", "just the first", "why?"])(
     await closeSaved(here, "Q1");
   },
 );
+
+it.each([
+  { place: "only", key: "J", id: "Q1", words: "just the first" },
+  { place: "only", key: "K", id: "Q1", words: "keep both" },
+  { place: "last", key: "J", id: "Q2", words: "just the first" },
+  { place: "first", key: "K", id: "Q1", words: "keep both" },
+])(
+  "types $words into the $place question's note, where $key has nowhere to go",
+  async ({ place, id, words }) => {
+    setup();
+    closedRows.set(["G1", "Q3", "Q4", ...(place === "only" ? ["Q2"] : [])]);
+    await using screen = await renderList();
+    await screen.getByRole("button", { name: new RegExp(`^${id} `) }).click();
+    const field = screen.getByRole("textbox", { name: `Note for ${id}` });
+    // By itself the key still does nothing.
+    {
+      using _timers = fakeTimers();
+      await pressKeys(words[0]!);
+      vi.advanceTimersByTime(5000);
+    }
+    expect(openRow()?.getAttribute("aria-label")?.startsWith(`${id} `)).toBe(true);
+    await expect.element(field).toHaveValue("");
+    await pressKeys(words, 5000);
+    await expect.element(field).toHaveValue(words);
+    expect(openRow()?.getAttribute("aria-label")?.startsWith(`${id} `)).toBe(true);
+    await closeSaved(here, id);
+  },
+);
+
+/** The chat beside the panel, with a message box that only takes text, and keeps no focus. */
+function ChatStandIn({ typed }: { readonly typed: string[] }) {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: [],
+    scriptKeybindings: [],
+    getShortcutContext: () => ({
+      terminalFocus: false,
+      terminalOpen: false,
+      previewFocus: false,
+      previewOpen: false,
+      isWeb: true,
+      isDesktop: false,
+      modelPickerOpen: false,
+    }),
+    threadFindActive: false,
+    composerRef: {
+      current: {
+        insertTextAtEnd: (text: string) => typed.push(text) > 0,
+      } as Partial<ChatComposerHandle> as ChatComposerHandle,
+    },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return null;
+}
+
+it.each([
+  { where: "in an empty list", words: "just" },
+  { where: "in an empty list", words: "keep" },
+  { where: "among the answered approvals", words: "just" },
+  { where: "past the last question, closed again", words: "just" },
+])("gives the message box $words whole $where", async ({ where, words }) => {
+  setup();
+  closedRows.set(["G1", "Q3", "Q4", ...(where === "in an empty list" ? ["Q1", "Q2"] : [])]);
+  if (where === "among the answered approvals")
+    useWaitingToolStore.setState({ answeredApprovals: true });
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  const typed: string[] = [];
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ChatStandIn typed={typed} />
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+    </RegistryContext.Provider>,
+    { router: "/env-1/thread-a" },
+  );
+  const panel = screen.getByLabelText("Collaboration", { exact: true }).first();
+  if (where === "past the last question, closed again") {
+    await screen.getByRole("button", { name: /^Q2 / }).click();
+    await userEvent.keyboard("{Escape}");
+  } else await act(() => (panel.element() as HTMLElement).focus());
+
+  // By itself the key still does nothing, and is no part of a word begun later.
+  await pressKeys(words[0]!);
+  await pressKeys("also", 5000);
+  await vi.waitFor(() => expect(typed.join("")).toBe("also"));
+  await pressKeys(words, 10_000);
+  await vi.waitFor(() => expect(typed.join("")).toBe(`also${words}`));
+  expect(openRow()).toBeFalsy();
+});
+
+it("puts a word begun with J into the question that J opens from a closed list", async () => {
+  setup();
+  closedRows.set(["G1", "Q3", "Q4"]);
+  await using screen = await renderList();
+  await act(() =>
+    (
+      screen.getByLabelText("Collaboration", { exact: true }).first().element() as HTMLElement
+    ).focus(),
+  );
+  await pressKeys("just the first");
+  await expect
+    .element(screen.getByRole("textbox", { name: "Note for Q1" }))
+    .toHaveValue("just the first");
+  await closeSaved(here, "Q1");
+});
 
 it.each([
   { pressed: 120, arrives: 400, question: "Q1", note: "just the first" },
