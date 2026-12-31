@@ -55,8 +55,11 @@ const WORK_TYPES: ReadonlySet<string> = new Set([
 ]);
 /** Steps a timeline shows even when its tool calls are hidden. */
 const NON_TOOL_WORK: ReadonlySet<string> = new Set(["reasoning", "todo_list"]);
-/** Characters of settled steps kept while find is warm, more than the longest threads hold. */
-const WORK_TEXT_LIMIT = 33_554_432;
+/**
+ * Characters of messages, and as many of settled steps, kept while find is warm: more than the
+ * longest threads hold. Without them each new word reads and renders the whole thread again.
+ */
+const KEPT_TEXT_LIMIT = 33_554_432;
 /** Small enough that other reads on the same connection get their turn in between. */
 const WORK_BATCH = 500;
 interface FindPayload extends FindRow {
@@ -614,7 +617,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               (size, doc) =>
                 size + doc.sourceLength + doc.segments.reduce((sum, text) => sum + text.length, 0),
               0,
-            ) <= 2_097_152
+            ) <= KEPT_TEXT_LIMIT
               ? { key: documentKey, sequence, documents: ordered, workRows, sourceThreadIds }
               : undefined;
           return ordered.map(
@@ -643,7 +646,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               const loaded = { text: row.text ?? "", failed: row.failed === 1 };
               texts.set(row.id, loaded);
               if (!missing.get(row.id)?.settled || workTexts.byId.has(row.id)) continue;
-              if (workTexts.size + loaded.text.length > WORK_TEXT_LIMIT) {
+              if (workTexts.size + loaded.text.length > KEPT_TEXT_LIMIT) {
                 workTexts.byId.clear();
                 workTexts.size = 0;
               }
