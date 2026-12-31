@@ -110,7 +110,13 @@ const ICONS: Readonly<Record<string, LucideIcon>> = {
   undo: UndoIcon,
 };
 
-function ItemIcon({ name, className }: { name: string | undefined; className?: string }) {
+export function ThreadMenuIcon({
+  name,
+  className,
+}: {
+  name: string | undefined;
+  className?: string;
+}) {
   const Icon = name === undefined ? undefined : ICONS[name];
   return Icon ? <Icon aria-hidden className={className} /> : null;
 }
@@ -298,20 +304,16 @@ function SymbolItem({ item, choose }: { item: ThreadMenuItem; choose: Choose }) 
     return (
       <MenuSub>
         <MenuSubTrigger variant="icon" openOnHover={false} {...naming}>
-          <ItemIcon name={item.icon} className={SYMBOL_STRENGTH} />
+          <ThreadMenuIcon name={item.icon} className={SYMBOL_STRENGTH} />
         </MenuSubTrigger>
         <MenuSubPopup side="bottom" sideOffset={4} className={labelsOf ? "w-60" : undefined}>
-          {labelsOf ? (
-            <ThreadLabelItems threadRef={labelsOf} onNew={(event) => choose(item, event)} />
-          ) : (
-            <Lines items={children ?? []} choose={choose} />
-          )}
+          <ThreadMenuChoices item={item} choose={choose} />
         </MenuSubPopup>
       </MenuSub>
     );
   const button = (
     <MenuItem variant="icon" onClick={(event) => choose(item, event)} {...naming}>
-      <ItemIcon
+      <ThreadMenuIcon
         name={item.icon}
         className={item.destructive ? "text-destructive-foreground opacity-100" : SYMBOL_STRENGTH}
       />
@@ -321,15 +323,24 @@ function SymbolItem({ item, choose }: { item: ThreadMenuItem; choose: Choose }) 
   return item.destructive ? <div className="border-s ps-2">{button}</div> : button;
 }
 
+/** What a symbol opens: the labels of its threads, or its own lines. */
+export function ThreadMenuChoices({ item, choose }: { item: ThreadMenuItem; choose: Choose }) {
+  return item.labelsOf ? (
+    <ThreadLabelItems threadRefs={item.labelsOf} onNew={(event) => choose(item, event)} />
+  ) : (
+    <Lines items={item.children ?? []} choose={choose} />
+  );
+}
+
 /** Each click sets or removes a label, and the menu stays open for the next one. */
 function ThreadLabelItems({
-  threadRef,
+  threadRefs,
   onNew,
 }: {
-  threadRef: ScopedThreadRef;
+  threadRefs: readonly ScopedThreadRef[];
   onNew: (event: MouseEvent) => void;
 }) {
-  const { labels, canEdit, setLabel } = useThreadLabels(threadRef);
+  const { labels, canEdit, setLabel } = useThreadLabels(threadRefs);
   return (
     <>
       <MenuItem disabled={!canEdit} onClick={onNew}>
@@ -337,18 +348,23 @@ function ThreadLabelItems({
         <MenuItemLabel>New label…</MenuItemLabel>
       </MenuItem>
       {labels.length > 0 ? <MenuSeparator /> : null}
-      {labels.map(({ label, isAttached, agent }) => (
+      {labels.map(({ label, isAttached, isMixed, agent }) => (
         <MenuCheckboxItem
           key={label}
           checked={isAttached}
           closeOnClick={false}
           disabled={!canEdit}
-          aria-description={agent && `Added by ${agent.by}`}
+          aria-description={isMixed ? "On some of them" : agent && `Added by ${agent.by}`}
           onCheckedChange={(checked) => void setLabel(label, checked)}
         >
           <span className="flex min-w-0 items-center gap-2">
             <ThreadLabelDot label={label} />
             <MenuItemLabel title={label.length > 24 ? label : undefined}>{label}</MenuItemLabel>
+            {isMixed ? (
+              <span aria-hidden className="ms-auto text-muted-foreground text-xs">
+                Some
+              </span>
+            ) : null}
             {agent ? (
               <Tooltip>
                 <TooltipTrigger
@@ -401,7 +417,7 @@ function Line({ item, choose }: { item: ThreadMenuItem; choose: Choose }) {
     return (
       <MenuSub>
         <MenuSubTrigger disabled={item.disabled}>
-          <ItemIcon name={item.icon} />
+          <ThreadMenuIcon name={item.icon} />
           <MenuItemLabel>{item.label}</MenuItemLabel>
         </MenuSubTrigger>
         <MenuSubPopup className={item.id === "filter" ? "w-64" : "max-w-72"}>
@@ -430,7 +446,7 @@ function Line({ item, choose }: { item: ThreadMenuItem; choose: Choose }) {
         item.detail ? [item.label, item.detail, shown].filter(Boolean).join(", ") : undefined
       }
     >
-      <ItemIcon name={item.icon} />
+      <ThreadMenuIcon name={item.icon} />
       {/* A branch name can outgrow the menu. */}
       <MenuItemLabel title={item.label.length > 28 ? item.label : undefined}>
         {item.label}
