@@ -63,9 +63,18 @@ async function keepsWslWhileItWorks() {
 
   // The app's token has changed and WSL does not take the new one, while the old sign-in still works.
   takes = false;
-  desktop.machines = [ownMachine, { ...wslMachine, bootstrapToken: "renewed" }];
+  let asked = 0;
+  Object.defineProperty(desktop, "machines", {
+    get: () => {
+      asked += 1;
+      return [ownMachine, { ...wslMachine, bootstrapToken: "renewed" }];
+    },
+  });
   await expect.poll(exchanges, { timeout: 5_000 }).toBe(2);
-  await expect.poll(live).toBe("connected");
+  // The page asks for its machines again only once it is done with that answer.
+  const before = asked;
+  await expect.poll(() => asked, { timeout: 5_000 }).toBeGreaterThan(before);
+  expect(live()).toBe("connected");
   expect(JSON.parse(localStorage.getItem(NOTES_KEY) ?? "[]")).toContain(WSL);
 }
 
