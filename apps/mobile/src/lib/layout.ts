@@ -34,17 +34,30 @@ export function deriveThreadArrangementSizing(input: {
   };
 }
 
+/** Room for the longest line Weavewing writes itself, while a longer one cannot fill the screen. */
+const WRAPPED_LABEL_LINES = 8;
+
 export function deriveThreadWorkLogSizing(input: {
   readonly baseFontSize: number;
   readonly fontScale: number;
 }) {
   const lineHeight = scaledTypographyLineHeight(MOBILE_TYPOGRAPHY.footnote, input.baseFontSize);
+  const estimatedRowHeight = Math.max(
+    THREAD_WORK_ROW_MIN_HEIGHT,
+    Math.ceil(lineHeight * input.fontScale),
+  );
   return {
     textSizeKey: `${input.baseFontSize}:${input.fontScale}`,
-    estimatedRowHeight: Math.max(
-      THREAD_WORK_ROW_MIN_HEIGHT,
-      Math.ceil(lineHeight * input.fontScale),
-    ),
+    estimatedRowHeight,
+    /** For a label that wraps: larger text needs more lines for the same words. */
+    wrap: {
+      lines: Math.ceil(
+        WRAPPED_LABEL_LINES *
+          Math.max(1, (input.baseFontSize / MOBILE_TYPOGRAPHY.body.fontSize) * input.fontScale),
+      ),
+      /** Centers the first line in a row of one line, where the icon is. */
+      inset: (estimatedRowHeight - lineHeight * input.fontScale) / 2,
+    },
     // Accessibility scaling can exceed authored line heights; leave those rows measured.
     fixedRowHeight:
       input.fontScale <= 1 && lineHeight <= THREAD_WORK_ROW_MIN_HEIGHT

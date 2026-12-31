@@ -374,7 +374,7 @@ export function workEntryRowLabel(
   expanded = false,
   workspaceRoot?: string | null,
 ): string {
-  if (entry.itemType === "fork") return entry.label;
+  if (entry.itemType === "fork" || entry.itemType === "system_notice") return entry.label;
   if (expanded && entry.itemType === "reasoning")
     return entry.toolLifecycleStatus === "inProgress" ? "Thinking" : "Thought";
   const presentation = resolveWorkEntryToolPresentation(entry);
@@ -984,7 +984,9 @@ function toFeedActivity(
         ? readPaths.join("\n") || null
         : item.type === "notification"
           ? notificationDetail(item)
-          : formatItemFullDetail(row, item),
+          : item.type === "system_notice"
+            ? item.message
+            : formatItemFullDetail(row, item),
   );
   const getCopyText = memoizeValue(() =>
     item.type === "proposed_plan"

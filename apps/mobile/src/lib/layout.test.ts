@@ -36,6 +36,14 @@ describe("thread work-log text sizing", () => {
     },
   );
 
+  it.each([
+    { baseFontSize: 16, fontScale: 1, wrap: { lines: 8, inset: 4.5 } },
+    { baseFontSize: 16, fontScale: 3, wrap: { lines: 24, inset: 0 } },
+    { baseFontSize: 14, fontScale: 1, wrap: { lines: 8 } },
+  ])("gives a label that wraps more lines as the text grows: %j", ({ wrap, ...settings }) => {
+    expect(deriveThreadWorkLogSizing(settings)).toMatchObject({ wrap });
+  });
+
   it("invalidates native text measurements even when the minimum row height is unchanged", () => {
     const original = deriveThreadWorkLogSizing({ baseFontSize: 16, fontScale: 1 });
     for (const settings of [
