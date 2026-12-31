@@ -528,6 +528,10 @@ const INSTALLABLE_DRIVERS = ["codex", "claudeAgent"] as const;
 type OnboardingAgentDriver = (typeof INSTALLABLE_DRIVERS)[number];
 const isInstallableDriver = (driver: string): driver is OnboardingAgentDriver =>
   (INSTALLABLE_DRIVERS as ReadonlyArray<string>).includes(driver);
+const INSTALL_SOURCES: Record<OnboardingAgentDriver, string> = {
+  codex: "OpenAI, the maker of Codex",
+  claudeAgent: "Anthropic, the maker of Claude",
+};
 
 interface AgentTerminalSession {
   readonly environmentId: EnvironmentId;
@@ -535,6 +539,7 @@ interface AgentTerminalSession {
   readonly providerInstanceId: ServerProvider["instanceId"];
   readonly cwd: string;
   readonly command: string;
+  readonly isInstall: boolean;
   readonly keybindings: ServerConfig["keybindings"];
 }
 
@@ -640,6 +645,7 @@ function AgentsSection({
       driver: provider.driver,
       providerInstanceId: provider.instanceId,
       cwd: serverConfig.cwd,
+      isInstall: !provider.installed,
       command: provider.installed
         ? resolveOnboardingProviderLoginCommand(
             provider,
@@ -1357,7 +1363,8 @@ function AgentInstallTerminal({
   readonly onCommandFinished: () => void;
   readonly onClose: () => void;
 }) {
-  const { command, cwd, driver, environmentId, keybindings, providerInstanceId } = session;
+  const { command, cwd, driver, environmentId, isInstall, keybindings, providerInstanceId } =
+    session;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const [advancedTypography] = useLocalStorage(
     TYPOGRAPHY_ADVANCED_STORAGE_KEY,
@@ -1479,7 +1486,11 @@ function AgentInstallTerminal({
               terminal.
             </>
           ) : setupState === "ready" ? (
-            "Review the command, then press Enter to run it."
+            isInstall ? (
+              `This is the install command from ${INSTALL_SOURCES[driver]}. Press Enter to run it; when it has finished, come back here to sign in.`
+            ) : (
+              "Review the command, then press Enter to run it."
+            )
           ) : setupState === "openFailed" ? (
             "Could not open the setup terminal."
           ) : (
