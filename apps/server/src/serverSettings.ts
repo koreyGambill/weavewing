@@ -265,6 +265,15 @@ function applySettingsPatchWithCompactionGenerations(
     : refreshCompactionConnectionGenerations(current, next);
 }
 
+/** The sign-ins a change would add. One that every computer offers from the start is none. */
+export const addedProviderInstances = (
+  { providerInstances }: Pick<ServerSettings, "providerInstances">,
+  next: ServerSettingsPatch["providerInstances"],
+) =>
+  (Object.keys(next ?? {}) as Array<ProviderInstanceId>).filter(
+    (id) => !Object.hasOwn(providerInstances, id) && !isUnconfiguredDefaultInstanceEnabled(id),
+  );
+
 export function applyProviderInstanceMutation(
   settings: ServerSettings,
   mutation: ProviderInstanceMutation,

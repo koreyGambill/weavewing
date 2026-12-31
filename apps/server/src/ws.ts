@@ -3125,6 +3125,14 @@ export const layerWsRpc = (
               );
             const home = yield* serverSettings.homeOfCaller;
             const { profile, computer } = splitServerSettingsPatch(nextPatch);
+            const added = ServerSettings.addedProviderInstances(
+              yield* serverSettings.getSettings,
+              nextPatch.providerInstances,
+            );
+            if (added.length > 0) {
+              yield* authorize(yield* serverSettings.settingsOfCaller);
+              yield* serverSettings.offerOnlyToCaller(added);
+            }
             const settings = yield* providerInstanceMutation === undefined
               ? home === undefined
                 ? serverSettings.updateSettings(nextPatch, authorize)

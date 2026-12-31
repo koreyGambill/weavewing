@@ -141,7 +141,9 @@ export function CreateProfileDialog(props: {
                 title="Shared by all profiles"
                 items={[
                   "Projects and their files",
-                  "Calendar, browser and terminals",
+                  "Calendar and terminals",
+                  "The browser and its sign-ins",
+                  "Agents' sign-ins, unless you switch one off for a profile",
                   ...(shares && progress ? [`The channel ${progress.name}`] : []),
                 ]}
               />

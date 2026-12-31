@@ -723,15 +723,21 @@ export const make = Effect.gen(function* () {
       );
       const userRuns = unstartedRuns.filter((run) => retryableMessageIds.has(run.userMessageId));
       // Anything else waiting means that the user should see the queue before it moves.
+      const ownSettings = yield* settings
+        .settingsOfHome({ homeProfileId: projection.thread.homeProfileId })
+        .pipe(Effect.orElseSucceed(() => null));
       const resendableUserRuns =
-        enabled !== null && continueAfterRestart && queuedRuns.length === 0 && userRuns.length === 1
+        ownSettings !== null &&
+        continueAfterRestart &&
+        queuedRuns.length === 0 &&
+        userRuns.length === 1
           ? userRuns.filter(
               (run) =>
                 neverSentRunIds.has(run.id) &&
                 !continuesRun(run) &&
                 !queuedMessages.some(isNativeMaintenanceCommand) &&
                 resolveProjectProviderInstanceEnabled(
-                  enabled,
+                  ownSettings,
                   projection.thread.projectId,
                   run.providerInstanceId,
                 ),

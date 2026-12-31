@@ -39,6 +39,7 @@ import {
   readCustomModelEntries,
   toCustomModelSetting,
 } from "@weave/shared/model";
+import { SignInNotOffered, SignInOfferRow } from "../../profiles/SignInOffer";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -1205,6 +1206,9 @@ export function ProviderInstanceCard({
                     <>
                       {summary.headline}
                       {needsAttention && inlineStatusDetail ? ` · ${inlineStatusDetail}` : null}
+                      {environmentId ? (
+                        <SignInNotOffered environmentId={environmentId} instanceId={instanceId} />
+                      ) : null}
                     </>
                   )}
                 </span>
@@ -1341,6 +1345,13 @@ export function ProviderInstanceCard({
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
         <SettingsRow title="Status" status={statusContent} />
+        {environmentId && !projectOverride ? (
+          <SignInOfferRow
+            environmentId={environmentId}
+            instanceId={instanceId}
+            isReadOnly={readOnly || !canWriteSettings}
+          />
+        ) : null}
         <SettingsRow
           title="Display name"
           control={

@@ -488,6 +488,7 @@ import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
 } from "./chat/useSystemComposerBanners";
+import { useSettingsOfHome, useSignInNotOfferedItems } from "../profiles/threadSignIns";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import {
@@ -1566,9 +1567,10 @@ export default function ChatView(props: ChatViewProps) {
     automaticEnvironment,
     autoUpdateEnvironments,
   });
+  const homeSettings = useSettingsOfHome(environmentId, serverThread);
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
-    settings,
+    homeSettings ?? settings,
     activeProject?.id ?? null,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
@@ -1582,6 +1584,12 @@ export default function ChatView(props: ChatViewProps) {
     ],
     lockedProvider,
     lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
+  });
+  const signInNotOfferedItems = useSignInNotOfferedItems({
+    thread: serverThread,
+    settings: homeSettings,
+    entries: providerInstanceEntries,
+    next: selectedProviderEntry,
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
@@ -3017,6 +3025,7 @@ export default function ChatView(props: ChatViewProps) {
       return [
         ...feedbackBannerItems,
         ...fallbackItems,
+        ...signInNotOfferedItems,
         ...limitRecoveryItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
@@ -3030,6 +3039,7 @@ export default function ChatView(props: ChatViewProps) {
     return [
       ...feedbackBannerItems,
       ...fallbackItems,
+      ...signInNotOfferedItems,
       ...limitRecoveryItems,
       ...extensionStatusItems,
       ...usageLimitsItems,

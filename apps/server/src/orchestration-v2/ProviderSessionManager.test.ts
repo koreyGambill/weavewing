@@ -2202,6 +2202,46 @@ it.effect(
     }),
 );
 
+it.effect("ProviderSessionManagerV2 opens no session with a sign-in the profile withholds", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const settings = yield* ServerSettings.ServerSettingsService.pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ withheldProviderInstances: [modelSelection.instanceId] }),
+      ),
+    );
+    const threadId = ThreadId.make("thread-provider-session-manager-withheld");
+    const open = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      return yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          idleTimeoutMs: 60_000,
+          serverSettingsLayer: Layer.succeed(ServerSettings.ServerSettingsService, settings),
+        }),
+      ),
+    );
+    const refused = yield* Effect.flip(Effect.asVoid(open));
+    assert.equal(refused._tag, "ProviderSessionOpenError");
+    assert.match(String("cause" in refused && refused.cause), /doesn't offer this sign-in/);
+    // Offered again, the same thread runs.
+    yield* settings.updateSettings({ withheldProviderInstances: [] });
+    yield* open;
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 stops a session still opening when its layer shuts down", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

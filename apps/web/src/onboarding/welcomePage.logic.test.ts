@@ -5,7 +5,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  type ServerSettings,
+  type SignInSettings,
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -65,11 +65,12 @@ describe("groupWelcomeAgents", () => {
 
   it("uses this computer's settings and keeps agents that failed to load with the found ones", () => {
     const acpRegistry = ProviderDriverKind.make("acpRegistry");
-    const settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides"> = {
+    const settings: SignInSettings = {
       providerInstances: {
         [ProviderInstanceId.make("pi")]: { driver: ProviderDriverKind.make("pi") },
         [ProviderInstanceId.make("registry")]: { driver: acpRegistry },
       },
+      withheldProviderInstances: [],
       projectSettingsOverrides: {
         [ProjectId.make("project-a")]: {
           providerInstances: { [ProviderInstanceId.make("pi")]: { enabled: true } },

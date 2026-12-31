@@ -45,6 +45,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadTranscript,
   type OrchestrationV2TurnItem,
+  type ProfileId,
   ProjectId,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
@@ -468,9 +469,13 @@ export class ThreadManagementProviderInstanceDisabledError extends Schema.Tagged
   {
     projectId: ProjectId,
     instanceId: ProviderInstanceId,
+    /** The thread's profile doesn't offer the sign-in, whatever the project says. */
+    isWithheld: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
+    if (this.isWithheld)
+      return `This thread's profile doesn't offer the sign-in "${this.instanceId}". Choose another model, or offer it in the profile's settings.`;
     return `Provider instance "${this.instanceId}" is disabled for project ${this.projectId}.`;
   }
 }
@@ -630,12 +635,15 @@ export interface ThreadManagementServiceShape {
   readonly sendToThread: (
     input: ThreadManagementSendInput,
   ) => Effect.Effect<ThreadManagementSendResult, ThreadManagementFailure>;
+  /** `homeProfileId` is that of the thread that will run, undefined for the first profile. */
   readonly assertProviderInstanceEnabled: (input: {
+    readonly homeProfileId: ProfileId | undefined;
     readonly projectId: ProjectId;
     readonly commandId: CommandId;
     readonly instanceId: ProviderInstanceId;
   }) => Effect.Effect<void, ThreadManagementProviderInstanceDisabledError>;
   readonly isProviderInstanceEnabledForProject: (input: {
+    readonly homeProfileId: ProfileId | undefined;
     readonly projectId: ProjectId;
     readonly instanceId: ProviderInstanceId;
   }) => Effect.Effect<boolean>;
@@ -868,35 +876,46 @@ const make = Effect.gen(function* () {
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
 
+  /** Null where a sign-in may be used, or why not. */
+  const readSignInRefusal = (input: {
+    readonly homeProfileId: ProfileId | undefined;
+    readonly projectId: ProjectId;
+    readonly instanceId: ProviderInstanceId;
+  }) =>
+    serverSettings.settingsOfHome(input).pipe(
+      Effect.map((current) =>
+        resolveProjectProviderInstanceEnabled(current, input.projectId, input.instanceId)
+          ? null
+          : { isWithheld: current.withheldProviderInstances.includes(input.instanceId) },
+      ),
+      // A profile whose settings can't be read offers no sign-in until they can.
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read which sign-ins a profile offers.", { cause }).pipe(
+          Effect.as({ isWithheld: true }),
+        ),
+      ),
+    );
+
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
       receipts.getByCommandId(input.commandId).pipe(
         Effect.orElseSucceed(() => Option.none()),
         Effect.flatMap((receipt) =>
-          Option.isSome(receipt)
+          Option.isSome(receipt) ? Effect.succeed(null) : readSignInRefusal(input),
+        ),
+        Effect.flatMap((refusal) =>
+          refusal === null
             ? Effect.void
-            : serverSettings.getSettings.pipe(
-                Effect.orDie,
-                Effect.flatMap((current) =>
-                  resolveProjectProviderInstanceEnabled(current, input.projectId, input.instanceId)
-                    ? Effect.void
-                    : new ThreadManagementProviderInstanceDisabledError({
-                        projectId: input.projectId,
-                        instanceId: input.instanceId,
-                      }),
-                ),
-              ),
+            : new ThreadManagementProviderInstanceDisabledError({
+                projectId: input.projectId,
+                instanceId: input.instanceId,
+                ...refusal,
+              }),
         ),
       );
 
   const isProviderInstanceEnabledForProject: ThreadManagementServiceShape["isProviderInstanceEnabledForProject"] =
-    (input) =>
-      serverSettings.getSettings.pipe(
-        Effect.orDie,
-        Effect.map((current) =>
-          resolveProjectProviderInstanceEnabled(current, input.projectId, input.instanceId),
-        ),
-      );
+    (input) => Effect.map(readSignInRefusal(input), (refusal) => refusal === null);
 
   const commandAccepted: ThreadManagementServiceShape["commandAccepted"] = (commandId) =>
     receipts
@@ -1019,6 +1038,7 @@ const make = Effect.gen(function* () {
           : orchestrator.getThreadRecords(command.threadId, []).pipe(
               Effect.flatMap((projection) =>
                 assertProviderInstanceEnabled({
+                  homeProfileId: projection.thread.homeProfileId,
                   projectId: projection.thread.projectId,
                   commandId: command.commandId,
                   instanceId: projection.thread.modelSelection.instanceId,
@@ -1029,6 +1049,7 @@ const make = Effect.gen(function* () {
         return orchestrator.getThreadRecords(command.threadId, []).pipe(
           Effect.flatMap((projection) =>
             assertProviderInstanceEnabled({
+              homeProfileId: projection.thread.homeProfileId,
               projectId: projection.thread.projectId,
               commandId: command.commandId,
               instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
@@ -1039,6 +1060,7 @@ const make = Effect.gen(function* () {
         return orchestrator.getThreadRecords(command.parentThreadId, []).pipe(
           Effect.flatMap((parent) =>
             assertProviderInstanceEnabled({
+              homeProfileId: parent.thread.homeProfileId,
               projectId: parent.thread.projectId,
               commandId: command.commandId,
               instanceId: command.modelSelection.instanceId,
@@ -1055,6 +1077,7 @@ const make = Effect.gen(function* () {
               return run === undefined
                 ? Effect.void
                 : assertProviderInstanceEnabled({
+                    homeProfileId: projection.thread.homeProfileId,
                     projectId: projection.thread.projectId,
                     commandId: command.commandId,
                     instanceId: run.providerInstanceId,

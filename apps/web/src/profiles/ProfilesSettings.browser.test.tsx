@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthStandardClientScopes,
+  DEFAULT_SERVER_SETTINGS,
   type Channel,
   type ChannelDispatchInput,
   type Profile,
@@ -8,6 +9,7 @@ import {
   ProfilesError,
   type ProfilesUpdateInput,
   ProfilesRefusedError,
+  type ServerSettingsPatch,
   WS_METHODS,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
@@ -302,4 +304,34 @@ it("only shows the profiles without the permission to change settings", async ()
   await expect
     .element(page.getByText("The settings permission is required to change profiles."))
     .toBeVisible();
+});
+
+it("switches a sign-in off for the open profile alone", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router } = await mount(stack, [work, personal]);
+  let withheld: ReadonlyArray<string> = [];
+  const show = () =>
+    setFakeServerSettings({}, { [personal.id]: { withheldProviderInstances: withheld as never } });
+  const saved: unknown[] = [];
+  stack.use(
+    answerRpc(WS_METHODS.serverUpdateSettings, (input: { readonly patch: ServerSettingsPatch }) => {
+      saved.push(input.patch);
+      withheld = input.patch.withheldProviderInstances ?? withheld;
+      show();
+      return Effect.succeed(DEFAULT_SERVER_SETTINGS);
+    }),
+  );
+  await act(() => {
+    show();
+    openProfile(personal, null);
+  });
+  await act(() => router.navigate({ to: "/settings/providers" }));
+  await page.getByRole("button", { name: "Select Codex" }).click();
+  await page.getByRole("switch", { name: "Offer in Personal" }).click();
+  await expect.poll(() => saved).toEqual([{ withheldProviderInstances: ["codex"] }]);
+  await expect.element(page.getByRole("switch", { name: "Offer in Personal" })).not.toBeChecked();
+  await expect.element(page.getByText("Not offered in Personal")).toBeVisible();
+  await act(() => openProfile(work, null));
+  await expect.element(page.getByRole("switch", { name: "Offer in Work" })).toBeChecked();
+  expect(page.getByText("Not offered in").query()).toBeNull();
 });

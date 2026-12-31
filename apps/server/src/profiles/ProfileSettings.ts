@@ -2,6 +2,7 @@ import {
   globalIdleCompaction,
   PROFILE_SERVER_SETTING_KEYS,
   type ProfileId,
+  type ProviderInstanceId,
   type ProfilesUpdateInput,
   type ServerSettings,
   ServerSettingsError,
@@ -14,6 +15,7 @@ import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import { applyServerSettingsPatch } from "@weave/shared/serverSettings";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
@@ -80,6 +82,13 @@ export interface ProfileSettings {
     patch: ServerSettingsPatch,
     authorize?: (current: ServerSettings) => Effect.Effect<void, E>,
   ) => Effect.Effect<ServerSettings, ServerSettingsError | NoInfer<E>>;
+  /**
+   * Makes sign-ins that are about to be added the caller's alone: every other profile stops offering
+   * them first, so an addition that fails halfway shows nobody an account they didn't add.
+   */
+  readonly offerOnlyToCaller: (
+    ids: ReadonlyArray<ProviderInstanceId>,
+  ) => Effect.Effect<void, ServerSettingsError>;
   /** Writes the file of a profile that is being made. */
   readonly createProfileSettings: (
     id: ProfileId,
@@ -105,6 +114,7 @@ export const oneProfileSettings = (
   settingsByThread: Effect.map(getSettings, (settings) => () => settings),
   updateSettingsOfCaller: updateSettings,
   updateProfileSettings: () => Effect.die("These test settings have one profile."),
+  offerOnlyToCaller: () => Effect.void,
   createProfileSettings: () => Effect.die("These test settings have one profile."),
   hasProfileSettings: () => Effect.succeed(false),
 });
@@ -291,6 +301,22 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
     return effective(shared, vetted.settings);
   }, oneAtATime.withPermit);
 
+  const offerOnlyToCaller = Effect.fn("ProfileSettings.offerOnlyToCaller")(function* (
+    added: ReadonlyArray<ProviderInstanceId>,
+  ) {
+    const further = yield* furtherProfiles;
+    if (added.length === 0 || further.length === 0) return;
+    const home = yield* homeOfCaller;
+    for (const id of [undefined, ...further.map(({ id }) => id)]) {
+      const { withheldProviderInstances: before } = yield* forHome({ homeProfileId: id });
+      const others = before.filter((instanceId) => !added.includes(instanceId));
+      const withheldProviderInstances = id === home ? others : [...others, ...added];
+      if (Equal.equals(before, withheldProviderInstances)) continue;
+      const patch = { withheldProviderInstances };
+      yield* id === undefined ? computer.updateSettings(patch) : update(id, patch);
+    }
+  });
+
   const create: ProfileSettings["createProfileSettings"] = Effect.fn("ProfileSettings.create")(
     function* (id, from) {
       const hasFile = yield* fs
@@ -331,6 +357,7 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
       return yield* id === undefined ? computer.updateSettings(patch) : update(id, patch);
     }),
     updateProfileSettings: update,
+    offerOnlyToCaller,
     createProfileSettings: create,
     hasProfileSettings: Effect.fn("ProfileSettings.has")((id) =>
       fs.exists(fileOf(id)).pipe(Effect.mapError(failed(fileOf(id), "check-exists"))),

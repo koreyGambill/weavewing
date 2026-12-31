@@ -3627,8 +3627,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projectOverride !== undefined
           ? !projectOverride
           : machineInstance !== undefined && !resolveProviderInstanceEnabled(machineInstance);
+      const withheld = yield* serverSettings
+        .settingsOfHome({ homeProfileId: projection.thread.homeProfileId })
+        .pipe(
+          Effect.map(({ withheldProviderInstances }) =>
+            withheldProviderInstances.includes(queuedRun.providerInstanceId),
+          ),
+          // Unreadable settings offer nothing, so the queue waits for the user.
+          Effect.orElseSucceed(() => true),
+        );
       if (
         worktreeMissing ||
+        withheld ||
         instanceDisabledForProject ||
         (failureClass !== undefined &&
           failureClass !== "validation_error" &&
@@ -14302,7 +14312,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const thread = yield* projectionStore
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
-        const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+        const settings = yield* serverSettings
+          .settingsOfHome({ homeProfileId: thread.homeProfileId })
+          .pipe(mapDispatchError(command));
         if (
           !resolveProjectProviderInstanceEnabled(
             settings,

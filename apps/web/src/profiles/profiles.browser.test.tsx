@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   type Profile,
   ProfileId,
+  ProviderInstanceId,
   ProjectId,
   ThreadId,
   type ThreadNotesGetInput,
@@ -45,6 +46,9 @@ import {
   type FakeDriver,
   type FakeThread,
   installFakeEnvironment,
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
+  setFakeProviders,
   setFakeServerSettings,
   shellOf,
   threadWithHistory,
@@ -396,6 +400,38 @@ it("starts each thread with the permissions of the profile it goes to", async ()
   await expect.poll(() => launches.length).toBe(2);
   expect(launches[1]!.homeProfileId ?? "work").toBe("work");
   expect(launches[1]).toMatchObject({ runtimeMode: "approval-required" });
+});
+
+it("says which account takes over when a thread's profile no longer offers its sign-in", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { go, at } = await mount(stack);
+  await act(() => {
+    setFakeProviders([CODEX_PROVIDER, CLAUDE_PROVIDER]);
+    setFakeServerSettings(
+      {},
+      { [personal]: { withheldProviderInstances: [ProviderInstanceId.make("codex")] } },
+    );
+  });
+  // A thread of Work keeps it, and one of Personal that visits Work follows Personal.
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  expect(page.getByText("no longer offers").query()).toBeNull();
+  go("frame");
+  await expect.poll(at).toBe("frame");
+  await expect.element(page.getByText("Personal no longer offers Codex")).toBeVisible();
+  await expect.element(page.getByText(/^Your next message goes to Claude/)).toBeVisible();
+  await act(() =>
+    setFakeServerSettings(
+      {},
+      {
+        [personal]: {
+          withheldProviderInstances: ["codex", "claudeAgent"].map((id) =>
+            ProviderInstanceId.make(id),
+          ),
+        },
+      },
+    ),
+  );
+  await expect.element(page.getByText(/^Offer a sign-in in Personal/)).toBeVisible();
 });
 
 it("keeps a draft in the profile it was started in", async () => {

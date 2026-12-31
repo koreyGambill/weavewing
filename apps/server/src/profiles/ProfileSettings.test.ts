@@ -6,7 +6,9 @@ import {
   type ManagedPolicyDocument,
   PROFILE_SERVER_SETTING_KEYS,
   ProfileId,
+  ProjectId,
   ProviderInstanceId,
+  resolveProjectProviderInstanceEnabled,
   type ServerSettings as ServerSettingsValue,
   type ServerSettingsPatch,
 } from "@weave/contracts";
@@ -22,6 +24,7 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import { OpenProfile } from "./openProfile.ts";
 import * as Profiles from "./Profiles.ts";
 
 const layer = (policy?: ManagedPolicyDocument) =>
@@ -181,4 +184,40 @@ it.effect("holds every profile to the administrator's policy, without storing it
       }),
     ),
   ),
+);
+
+it.effect("offers a new sign-in only in the profile where it is added", () =>
+  Effect.gen(function* () {
+    const { work, personal, settingsPath } = yield* makeProfiles("fresh");
+    const { get } = yield* asked;
+    const { offerOnlyToCaller } = yield* ServerSettings.ServerSettingsService;
+    const own = ProviderInstanceId.make("claude_own");
+    const offers = Effect.fnUntraced(function* (id: ProfileId, instanceId: ProviderInstanceId) {
+      const settings = yield* get(id);
+      const project = ProjectId.make("shared");
+      return resolveProjectProviderInstanceEnabled(
+        {
+          ...settings,
+          // A project both share switches it on, which must not get around the profile.
+          projectSettingsOverrides: {
+            [project]: { providerInstances: { [own]: { enabled: true } } },
+          },
+        },
+        project,
+        instanceId,
+      );
+    });
+    const asPersonal = Effect.provideService(OpenProfile, personal);
+    yield* offerOnlyToCaller([own]).pipe(asPersonal);
+    assert.deepEqual([yield* offers(work, own), yield* offers(personal, own)], [false, true]);
+    const codex = ProviderInstanceId.make("codex");
+    assert.deepEqual([yield* offers(work, codex), yield* offers(personal, codex)], [true, true]);
+
+    // Removed and added again in Work, it is Work's.
+    yield* offerOnlyToCaller([own]).pipe(Effect.provideService(OpenProfile, work));
+    assert.deepEqual([yield* offers(work, own), yield* offers(personal, own)], [true, false]);
+    const before = yield* readFile(settingsPath);
+    yield* offerOnlyToCaller([]).pipe(asPersonal);
+    assert.equal(yield* readFile(settingsPath), before);
+  }).pipe(open, Effect.provide(layer())),
 );

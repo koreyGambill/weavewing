@@ -175,6 +175,9 @@ const activeTurnItemStatuses: ReadonlyArray<OrchestrationV2TurnItem["status"]> =
   "waiting",
 ];
 
+const SIGN_IN_NOT_OFFERED_MESSAGE =
+  "This thread's profile doesn't offer this sign-in. Choose another model, or offer the sign-in in the profile's settings.";
+
 export class ProviderSessionOpenError extends Schema.TaggedError<ProviderSessionOpenError>()(
   "ProviderSessionOpenError",
   {
@@ -532,6 +535,31 @@ export const layerWithOptions = (
               Effect.map((settings) => resolvePromptSections(settings.promptSectionEdits)),
               Effect.orElseSucceed(() => SUGGESTED_PROMPT_SECTIONS),
             );
+      /**
+       * Every turn passes `open`, so whatever chose the sign-in, its thread's profile has the last
+       * word. Settings that can't be read refuse, rather than using an account of another profile.
+       */
+      const requireOfferedSignIn = Effect.fn("ProviderSessionManagerV2.requireOfferedSignIn")(
+        function* (input: {
+          readonly threadId: ThreadId;
+          readonly providerSessionId: ProviderSessionId;
+          readonly modelSelection: ModelSelection;
+        }) {
+          if (Option.isNone(serverSettings)) return;
+          const { instanceId } = input.modelSelection;
+          const refuse = (cause: unknown) =>
+            new ProviderSessionOpenError({
+              instanceId,
+              providerSessionId: input.providerSessionId,
+              cause,
+            });
+          const { withheldProviderInstances } = yield* serverSettings.value
+            .settingsOfThread(input.threadId)
+            .pipe(Effect.mapError(refuse));
+          if (withheldProviderInstances.includes(instanceId))
+            return yield* refuse(SIGN_IN_NOT_OFFERED_MESSAGE);
+        },
+      );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -3577,6 +3605,7 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              yield* requireOfferedSignIn(input);
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(

@@ -128,6 +128,7 @@ const SERVER_SETTING_HOMES = {
   mcpServers: "computer",
   disabledSkills: "profile",
   appSettingsStart: "profile",
+  withheldProviderInstances: "profile",
   wingTools: "computer",
 } as const satisfies Record<keyof ServerSettings, "profile" | "computer" | "retired">;
 
