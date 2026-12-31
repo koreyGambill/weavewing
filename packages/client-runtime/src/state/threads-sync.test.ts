@@ -2817,6 +2817,23 @@ describe("EnvironmentThreads", () => {
       }),
     );
 
+    it.effect("takes every answer off the connection, which also brings the configuration", () =>
+      Effect.gen(function* () {
+        const { confirm, harness, title, settled } = yield* opening(BASE_PROJECTION);
+        const missed = Array.from({ length: 40 }, (_, index) =>
+          titleUpdated(`Title ${index + 1}`, CACHED_SNAPSHOT_SEQUENCE + index + 1),
+        );
+        for (const event of missed)
+          yield* Queue.offer(harness.inputs, event).pipe(Effect.andThen(settled));
+        expect(yield* Queue.size(harness.inputs)).toBe(0);
+        expect(yield* title).toBe("Cached thread");
+
+        yield* confirm;
+        yield* settled;
+        expect(yield* title).toBe("Title 40");
+      }),
+    );
+
     it.effect("does not ask for a thread it holds no copy of", () =>
       Effect.gen(function* () {
         const { confirm, harness, settled } = yield* opening();
