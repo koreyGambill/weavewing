@@ -166,7 +166,7 @@ export function useThreadActionMenu(input: {
         canSettleDelegates:
           readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
         canChangeFolder: true,
-        canEditLabels: true,
+        labelsOf: threadRef,
       });
       const clicked = await showThreadMenu(items, position);
       if (clicked === null) return;
