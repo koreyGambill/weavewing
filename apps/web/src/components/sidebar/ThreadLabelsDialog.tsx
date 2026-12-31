@@ -1,23 +1,16 @@
-import { AuthOrchestrationOperateScope, ThreadTag, type ScopedThreadRef } from "@weave/contracts";
+import { ThreadTag, type ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import {
-  agentThreadLabels,
-  canAddThreadLabel,
-  sidebarThreadLabels,
-} from "@weave/client-runtime/state/sidebar-grouping";
+import { canAddThreadLabel } from "@weave/client-runtime/state/sidebar-grouping";
 import { BotIcon, CheckIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { useThreadShell, useThreadShells } from "../../state/entities";
-import { useEnvironmentScope } from "../../state/session";
-import { threadEnvironment } from "../../state/threads";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadLabelDot } from "./threadLabelAccent";
+import { useThreadLabels } from "./useThreadLabels";
 
 const isLabel = Schema.is(ThreadTag);
 
@@ -25,30 +18,18 @@ export function ThreadLabelsDialog(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onClose: () => void;
 }) {
-  const { threadRef } = props;
-  const thread = useThreadShell(threadRef);
-  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
-  const setTag = useOrchestrationCommand(threadEnvironment.setTag);
+  const { thread, canEdit: canOperate, labels, setLabel } = useThreadLabels(props.threadRef);
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const tag = value.trim();
-  const attached = thread?.tags ?? [];
-  const threads = useThreadShells();
-  const byAgents = thread ? agentThreadLabels(thread, threads) : [];
-  const available = [...new Set([...attached, ...sidebarThreadLabels(threads)])].sort((a, b) =>
-    a.localeCompare(b),
-  );
-  const canEdit = canOperate && thread !== null && !saving;
+  const canEdit = canOperate && !saving;
   // Adding a label an agent put here makes it the user's own.
-  const canAdd = canEdit && isLabel(tag) && canAddThreadLabel(thread, tag);
+  const canAdd = canEdit && thread !== null && isLabel(tag) && canAddThreadLabel(thread, tag);
   const changeLabel = async (label: string, tagged: boolean) => {
     if (!canEdit) return;
     setSaving(true);
-    const result = await setTag({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, tag: label, tagged },
-    }).finally(() => setSaving(false));
+    const result = await setLabel(label, tagged).finally(() => setSaving(false));
     if (result._tag === "Success" && tagged) {
       setValue((current) => (current.trim() === label ? "" : current));
     }
@@ -81,11 +62,9 @@ export function ThreadLabelsDialog(props: {
               Add
             </Button>
           </form>
-          {available.length > 0 ? (
+          {labels.length > 0 ? (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Available labels">
-              {available.map((label) => {
-                const active = attached.includes(label);
-                const applied = byAgents.find((entry) => entry.label === label);
+              {labels.map(({ label, isAttached: active, agent: applied }) => {
                 return (
                   <Tooltip key={label}>
                     <TooltipTrigger

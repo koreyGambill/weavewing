@@ -147,7 +147,8 @@ import { ComposerSurface } from "./ComposerSurface";
 import { openComposerRowControl } from "./composerRowItems";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
-import { useOfflineOutbox } from "../../state/offlineOutbox";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { canSendOrQueueAtom, useOfflineOutbox } from "../../state/offlineOutbox";
 import { offlineOutboxBannerItem } from "./ComposerOfflineOutbox";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
@@ -1448,7 +1449,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const collapsedComposerPrimaryActionLabel = showResumeAction
     ? "Resume thread"
     : environmentUnavailable !== null && canQueueOffline
-      ? "Queue until reconnected"
+      ? "Queue until connected"
       : "Send message";
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
@@ -2530,7 +2531,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submitAfterDictation(() => submitComposerRef.current(dispatchMode, submissionIntent));
       return false;
     }
-    if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    if (submissionBlocked || !appAtomRegistry.get(canSendOrQueueAtom(environmentId))) {
       event?.preventDefault();
       return false;
     }
@@ -4018,7 +4019,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <button
                     type="button"
                     data-chat-composer-transition-actions="true"
-                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground"
                     disabled={collapsedComposerPrimaryActionDisabled}
                     aria-label={collapsedComposerPrimaryActionLabel}
                     onPointerDown={(event) => event.preventDefault()}

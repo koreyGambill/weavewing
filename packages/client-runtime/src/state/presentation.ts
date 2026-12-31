@@ -85,7 +85,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
       const connection: EnvironmentConnectionPresentation =
         entry.unsupportedReason !== undefined
           ? { phase: "unsupported", error: entry.unsupportedReason, traceId: null }
-          : state === AVAILABLE_CONNECTION_STATE && entry.enabled
+          : (state === AVAILABLE_CONNECTION_STATE || entry.starting === true) && entry.enabled
             ? { phase: "connecting", error: null, traceId: null }
             : presentConnectionState(state);
       const next = {

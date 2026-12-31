@@ -255,7 +255,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
-  const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
+  // A machine that still starts has not said what it grants; `sendDisabledReason` holds a refusal.
+  const isSendDisabled =
+    (!canOperateThread && !(isEnvironmentUnavailable && canQueueOffline)) ||
+    sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
@@ -378,20 +381,27 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             : null));
   const submitTooltip =
     submitStatus ??
-    (queuesOffline ? "Queue until reconnected" : null) ??
+    (queuesOffline ? "Queue until connected" : null) ??
     (isRunning && !isEditingQueuedMessage && canSteer
       ? `Click to ${followUpBehavior}, ${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}-click${alternateShortcutLabel ? ` or ${alternateShortcutLabel}` : ""} to ${alternateAction}`
       : canSendLater && !showResume && !isEditingQueuedMessage
         ? `${submitLabel}, Shift-click to send later`
         : submitLabel);
 
+  const sendOff =
+    isSendBusy ||
+    isSendDisabled ||
+    (isEnvironmentUnavailable && !queuesOffline) ||
+    (!hasSendableContent && !showResume);
+  // A faded picture still looks like a button to press, so one that is off is plain gray.
+  const buttonArtVariant = sendOff ? null : stageBackdropVariant;
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
       className={cn(
         "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-        stageBackdropVariant
-          ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+        buttonArtVariant
+          ? "bg-transparent text-white shadow-black/24 hover:brightness-110"
           : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
       )}
       {...pointerFocusProps}
@@ -403,17 +413,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}
-      disabled={
-        isSendBusy ||
-        isSendDisabled ||
-        (isEnvironmentUnavailable && !queuesOffline) ||
-        (!hasSendableContent && !showResume)
-      }
-      aria-label={submitStatus ?? (queuesOffline ? "Queue until reconnected" : submitLabel)}
+      disabled={sendOff}
+      aria-label={submitStatus ?? (queuesOffline ? "Queue until connected" : submitLabel)}
     >
-      {stageBackdropVariant ? (
+      {buttonArtVariant ? (
         <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
-          <StageBackdropButtonArt variant={stageBackdropVariant} />
+          <StageBackdropButtonArt variant={buttonArtVariant} />
         </span>
       ) : null}
       {isSendBusy ? (

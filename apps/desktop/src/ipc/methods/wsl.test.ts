@@ -35,6 +35,7 @@ function layerWslBackend(input: { readonly onReconcile?: Effect.Effect<void> } =
       reconcile: input.onReconcile ?? Effect.void,
       retry: Effect.die("unexpected WSL backend retry"),
       lastPreflightError: Effect.succeedNone,
+      announced: Effect.succeedNone,
     }),
   );
 }

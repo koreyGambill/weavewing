@@ -31,6 +31,7 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  PlusIcon,
   RefreshCwIcon,
   RepeatIcon,
   SettingsIcon,
@@ -41,6 +42,7 @@ import {
   Trash2Icon,
   UndoIcon,
 } from "lucide-react";
+import type { ScopedThreadRef } from "@weave/contracts";
 import { Fragment, type KeyboardEvent, type MouseEvent, useEffect, useRef } from "react";
 import { create } from "zustand";
 
@@ -48,6 +50,8 @@ import { takeContextMenu } from "../contextMenuFallback";
 import { shortcutLabelForCommand } from "../keybindings";
 import { isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { ThreadLabelDot } from "./sidebar/threadLabelAccent";
+import { useThreadLabels } from "./sidebar/useThreadLabels";
 import type { ThreadMenuItem } from "./threadActionMenu.logic";
 import {
   Menu,
@@ -63,6 +67,7 @@ import {
   MenuSubPopup,
   MenuSubTrigger,
 } from "./ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 const ICONS: Readonly<Record<string, LucideIcon>> = {
   "alarm-clock": AlarmClockIcon,
@@ -288,14 +293,19 @@ function SymbolItem({ item, choose }: { item: ThreadMenuItem; choose: Choose }) 
     label: item.label,
     disabled: item.disabled,
   };
-  if (item.children)
+  const { children, labelsOf } = item;
+  if (children || labelsOf)
     return (
       <MenuSub>
         <MenuSubTrigger variant="icon" openOnHover={false} {...naming}>
           <ItemIcon name={item.icon} className={SYMBOL_STRENGTH} />
         </MenuSubTrigger>
-        <MenuSubPopup side="bottom" sideOffset={4}>
-          <Lines items={item.children} choose={choose} />
+        <MenuSubPopup side="bottom" sideOffset={4} className={labelsOf ? "w-60" : undefined}>
+          {labelsOf ? (
+            <ThreadLabelItems threadRef={labelsOf} onNew={(event) => choose(item, event)} />
+          ) : (
+            <Lines items={children ?? []} choose={choose} />
+          )}
         </MenuSubPopup>
       </MenuSub>
     );
@@ -309,6 +319,51 @@ function SymbolItem({ item, choose }: { item: ThreadMenuItem; choose: Choose }) 
   );
   // Apart from the others and red, because it is one careless click away.
   return item.destructive ? <div className="border-s ps-2">{button}</div> : button;
+}
+
+/** Each click sets or removes a label, and the menu stays open for the next one. */
+function ThreadLabelItems({
+  threadRef,
+  onNew,
+}: {
+  threadRef: ScopedThreadRef;
+  onNew: (event: MouseEvent) => void;
+}) {
+  const { labels, canEdit, setLabel } = useThreadLabels(threadRef);
+  return (
+    <>
+      <MenuItem disabled={!canEdit} onClick={onNew}>
+        <PlusIcon aria-hidden />
+        <MenuItemLabel>New label…</MenuItemLabel>
+      </MenuItem>
+      {labels.length > 0 ? <MenuSeparator /> : null}
+      {labels.map(({ label, isAttached, agent }) => (
+        <MenuCheckboxItem
+          key={label}
+          checked={isAttached}
+          closeOnClick={false}
+          disabled={!canEdit}
+          aria-description={agent && `Added by ${agent.by}`}
+          onCheckedChange={(checked) => void setLabel(label, checked)}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <ThreadLabelDot label={label} />
+            <MenuItemLabel title={label.length > 24 ? label : undefined}>{label}</MenuItemLabel>
+            {agent ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={<span aria-hidden data-agent-label={label} className="ms-auto" />}
+                >
+                  <BotIcon className="text-muted-foreground" />
+                </TooltipTrigger>
+                <TooltipPopup>Set by {agent.by}</TooltipPopup>
+              </Tooltip>
+            ) : null}
+          </span>
+        </MenuCheckboxItem>
+      ))}
+    </>
+  );
 }
 
 const HIDE_CLICK = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl+click";

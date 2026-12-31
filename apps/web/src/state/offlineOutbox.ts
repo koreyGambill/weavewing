@@ -3,19 +3,26 @@ import {
   OFFLINE_SWITCH_REVIEW_MESSAGE,
   offlineSendNeedsSwitchReview,
 } from "../components/chat/providerSwitchConsent";
+import { composerDraftContentChanged } from "../components/chat/composerSend.logic";
 import { readThreadShell } from "./entities";
 import { environmentServerConfigsAtom } from "./server";
 import { createOfflineOutbox, type OfflineSubmission } from "@weave/client-runtime/state/threads";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "@weave/client-runtime/rpc";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
-import type { CommandId, EnvironmentId } from "@weave/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type CommandId,
+  type EnvironmentId,
+} from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { environmentCatalog } from "../connection/catalog";
+import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentSession } from "./session";
+import { environmentPresentations } from "./presentation";
+import { environmentSession, sessionHasScope } from "./session";
 import { environmentShell } from "./shell";
 import { threadEnvironment } from "./threads";
 import { markAnswersSent } from "../components/questions/sentAnswers";
@@ -34,6 +41,26 @@ const drafts = new Map<
     snapshot: ReturnType<ReturnType<typeof useComposerDraftStore.getState>["getComposerDraft"]>;
   }
 >();
+
+/**
+ * Whether a thread takes a message now or once its machine is connected. The grants of a local
+ * machine that has not answered yet are unknown; the server checks them when the waiting message
+ * goes out. Once it has answered, only what it granted counts.
+ */
+export const canSendOrQueueAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (sessionHasScope(session, AuthOrchestrationOperateScope)) return true;
+    const { generation } = get(environmentShell.stateValueAtom(environmentId));
+    if (session._tag !== "Initial" || generation > 0) return false;
+    const environment = get(environmentPresentations.presentationsAtom).get(environmentId);
+    return (
+      environment !== undefined &&
+      environment.connection.phase !== "connected" &&
+      isDesktopLocalConnectionTarget(environment.entry.target)
+    );
+  }).pipe(Atom.withLabel(`web-can-send-or-queue:${environmentId}`)),
+);
 
 export function enqueueOfflineSubmission(
   submission: OfflineSubmission,
@@ -92,13 +119,15 @@ const send = async (submission: OfflineSubmission) => {
 };
 
 /**
- * A delivered submission takes its prompt and carry choice from a draft left as it was queued; a
- * draft edited while waiting is the user's next message, so it stays.
+ * A delivered submission takes its prompt and carry choice from a draft whose content is as it was
+ * queued; a draft edited while waiting is the user's next message, so it stays.
  */
 export function settleSentDraft(submission: OfflineSubmission) {
   const draft = drafts.get(submission.input.commandId);
   const store = useComposerDraftStore.getState();
-  if (draft && store.getComposerDraft(draft.target) === draft.snapshot) {
+  const current = draft && store.getComposerDraft(draft.target);
+  // Another model or access chosen meanwhile is for the next message; the text was still sent.
+  if (draft && !composerDraftContentChanged(draft.snapshot, current ?? null)) {
     if (draft.snapshot)
       markAnswersSent(
         scopeThreadRef(submission.environmentId, submission.input.threadId),
@@ -106,7 +135,11 @@ export function settleSentDraft(submission: OfflineSubmission) {
         draft.snapshot,
       );
     store.clearComposerContent(draft.target, { retainTrackedAnswer: true });
-    if (submission.input.contextCarry !== undefined) store.setContextCarry(draft.target, null);
+    if (
+      submission.input.contextCarry !== undefined &&
+      current?.contextCarry === draft.snapshot?.contextCarry
+    )
+      store.setContextCarry(draft.target, null);
   }
   const sentContext = submission.input.message.context;
   if (

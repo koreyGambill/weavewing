@@ -17,6 +17,7 @@ import {
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
+  StartingConnectionRegistration,
   sshTargetKey,
   Wakeups,
 } from "@weave/client-runtime/connection";
@@ -523,6 +524,20 @@ const loadSecondaryConnectionRegistration = Effect.fn(
   };
 });
 
+/** Shows what this device saved of a backend from an earlier start, until its server answers. */
+function startingConnectionRegistration(
+  entry: DesktopEnvironmentBootstrap,
+): StartingConnectionRegistration | null {
+  if (entry.expectedEnvironmentId === undefined) return null;
+  return new StartingConnectionRegistration({
+    target: new BearerConnectionTarget({
+      environmentId: entry.expectedEnvironmentId,
+      label: entry.label,
+      connectionId: desktopLocalConnectionId(entry.id),
+    }),
+  });
+}
+
 const SECONDARY_BEARER_REFRESH_SKEW_MS = 5_000;
 
 function secondaryBearerExpiresAtEpochMs(
@@ -804,6 +819,9 @@ const layerPlatformConnectionSource = Layer.effect(
           ) {
             next.set(bootstrap.id, cached);
             registrations.push(cached.registration);
+          } else if (cached === undefined && !nextRejected.has(bootstrap.id)) {
+            const starting = startingConnectionRegistration(bootstrap);
+            if (starting !== null) registrations.push(starting);
           }
         }
         yield* Ref.set(rejectedRef, nextRejected);
@@ -813,10 +831,29 @@ const layerPlatformConnectionSource = Layer.effect(
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    // A starting backend can hold its first answer back for seconds, and nothing waits for it.
+    const announceStarting = Effect.gen(function* () {
+      const topologyRead = readDesktopSecondaryBootstrapsResult();
+      if (topologyRead._tag === "Failure") return [];
+      const cached = yield* Ref.get(cacheRef);
+      const refused = yield* Ref.get(rejectedRef);
+      const starting = topologyRead.bootstraps.flatMap((bootstrap) => {
+        if (cached.has(bootstrap.id) || refused.has(bootstrap.id)) return [];
+        return startingConnectionRegistration(bootstrap) ?? [];
+      });
+      if (starting.length === 0) return [];
+      return [...[...cached.values()].map(({ registration }) => registration), ...starting];
+    });
+
     return PlatformConnectionSource.PlatformConnectionSource.of({
       // Polls reuse registrations until bearer renewal; failed refreshes retain them until expiry.
       registrations: desktopLocalRefreshes(() => window.desktopBridge).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
+        Stream.flatMap(() =>
+          Stream.concat(
+            Stream.filter(Stream.fromEffect(announceStarting), ({ length }) => length > 0),
+            Stream.fromEffect(buildPlatformRegistrations),
+          ),
+        ),
       ),
     });
   }),

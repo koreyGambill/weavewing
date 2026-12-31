@@ -32,7 +32,6 @@ import {
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import {
   sectionSidebarThreadLabels,
-  agentThreadLabels,
   sidebarThreadLabels,
 } from "@weave/client-runtime/state/sidebar-grouping";
 import { ThreadLabelDot, useKeepThreadLabelColors } from "./sidebar/threadLabelAccent";
@@ -347,6 +346,7 @@ import { Button } from "./ui/button";
 import { leaveSavedSidebarFilter, NO_SIDEBAR_FILTERS } from "../hooks/useSavedSidebarViews";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
+import { SavedListNote } from "./sidebar/SavedListNote";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchProject";
@@ -1656,7 +1656,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     deleteThread,
   } = useThreadActions();
   const settleFinishedDelegates = useSettleFinishedDelegates();
-  const setThreadTag = useOrchestrationCommand(threadEnvironment.setTag);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -5095,12 +5094,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const mainArcId = listLayout.homes.get(threadKey);
         const mainArcs = mainArcId === undefined ? [] : mainArcChoices(threadKey);
         const environmentName = environmentLabelById.get(thread.environmentId) ?? "this server";
-        const agentLabels = readEnvironmentScope(
-          threadRef.environmentId,
-          AuthOrchestrationOperateScope,
-        )
-          ? agentThreadLabels(thread, threads)
-          : [];
         const filters: ThreadFilterValue[] = filterKinds.flatMap(
           ({ id: kind, values, needsChoice, readValues }) => {
             const ids = readValues()(thread);
@@ -5157,7 +5150,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             branch: thread.branch ?? null,
             canOpenInWorkmap: canOpenThreadInWorkmap(thread),
             filters,
-            canEditLabels: true,
+            labelsOf: threadRef,
             isPinned,
             isSettled,
             autoSettleEnabled: thread.autoSettleDisabledAt == null,
@@ -5183,19 +5176,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             snoozePresets,
           },
           {
-            ...(agentLabels.length > 0
-              ? {
-                  agentLabels: {
-                    id: "agent-labels" as const,
-                    label: "Remove an agent's label",
-                    icon: "tag",
-                    children: agentLabels.map(({ label, by }) => ({
-                      id: `agent-label:${label}` as const,
-                      label: `${label}, added by ${by}`,
-                    })),
-                  },
-                }
-              : {}),
             ...(groupItems.length > 0 ? { groups: groupItems } : {}),
             ...(environmentSilences.has(thread.environmentId)
               ? {
@@ -5219,14 +5199,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         if (choice === "remove-environment") {
           await requestRemoveEnvironment(thread.environmentId, environmentName);
-          return;
-        }
-        const agentLabel = agentLabels.find(({ label }) => `agent-label:${label}` === choice);
-        if (agentLabel) {
-          await setThreadTag({
-            environmentId: threadRef.environmentId,
-            input: { threadId: threadRef.threadId, tag: agentLabel.label, tagged: false },
-          });
           return;
         }
         const mainArc = mainArcs.find(({ id }) => `main-arc:${id}` === choice);
@@ -6548,6 +6520,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           />
         </SidebarGroup>
       </SidebarContent>
+      <SavedListNote rows={threadByKey} />
     </>
   );
   return (
