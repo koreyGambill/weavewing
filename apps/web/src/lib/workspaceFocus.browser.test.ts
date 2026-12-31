@@ -373,6 +373,23 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(browser));
   });
 
+  it.each([
+    ["the tile", "a page that comes back", "<p data-waiting-page>Example</p>"],
+    ["the address", "a new page", "<p>Choose an area</p>"],
+  ])("moves to %s when %s replaces the content of the tile in use", async (to, _what, before) => {
+    using fixture = setup();
+    const tile = (id: string, content: string) =>
+      fixture.append(
+        `<section data-tile-content="${id}" data-tile-hover-id="g2" tabindex="-1">${content}</section>`,
+      );
+    const old = tile("browser:old", before);
+    old.focus();
+    old.remove();
+    const page = tile("browser:new", '<input data-workspace-focus-default aria-label="Address" />');
+    const target = to === "the tile" ? page : page.querySelector("input");
+    await vi.waitFor(() => expect(document.activeElement).toBe(target));
+  });
+
   it("moves into a tab that covers the chat its opening control was in", async () => {
     using fixture = setup();
     const chat = fixture.append(

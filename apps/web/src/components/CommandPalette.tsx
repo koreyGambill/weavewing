@@ -1,5 +1,5 @@
 import { usePickableThreadShells } from "../profiles/pickableThreads";
-import { otherHitsGroup, useOpenedHits } from "../profiles/otherHits";
+import { otherHitsGroup, useOpenedHits, useOtherHits } from "../profiles/otherHits";
 import { livesElsewhere, profileElsewhere, useProfiles } from "../profiles/profiles";
 import { groupsIn } from "../profiles/profiles.logic";
 import { useOnlyProfileOn } from "../profiles/otherComputers";
@@ -1060,6 +1060,7 @@ function OpenCommandPaletteDialog(props: {
     others: otherProfiles,
     now: searchNow,
     isSearchPending: isThreadSearchPending,
+    awaitsHome,
     retrySearchItem,
   } = useCommandPaletteThreadItems({ activeThread: activeThread ?? null, threadSearchQuery });
   const { open: openProfile, profiles } = useProfiles();
@@ -2906,32 +2907,46 @@ function OpenCommandPaletteDialog(props: {
   const hasThreadHits = filteredGroups.some(
     ({ value }) => value === "threads-search" || value === "threads-messages",
   );
-  const otherHitsGroups =
+  const otherHits =
     currentView !== null ||
     !isLinkedSearch ||
     deferredQuery.trim().length === 0 ||
     deferredQuery.startsWith(">")
       ? []
-      : otherProfiles.flatMap(({ profile, threadItems, threadMessageItems }) =>
-          otherHitsGroup({
-            profile,
-            hits: filterCommandPaletteGroups({
-              activeGroups: [],
-              query: deferredQuery,
-              isInSubmenu: false,
-              projectSearchItems: [],
-              threadSearchItems: isLinkedThreadSearch
-                ? linkedItems.filter(
-                    ({ threadRef }) => threadRef && profileElsewhere(threadRef)?.id === profile.id,
-                  )
-                : threadItems,
-              threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
-              now: searchNow,
-            }).flatMap(({ items }) => items),
-            opened: openedHits,
-            nothingIn: hasThreadHits ? null : openProfile,
-          }),
-        );
+      : otherProfiles.map(({ profile, threadItems, threadMessageItems }) => ({
+          profile,
+          hits: filterCommandPaletteGroups({
+            activeGroups: [],
+            query: deferredQuery,
+            isInSubmenu: false,
+            projectSearchItems: [],
+            threadSearchItems: isLinkedThreadSearch
+              ? linkedItems.filter(
+                  ({ threadRef }) => threadRef && profileElsewhere(threadRef)?.id === profile.id,
+                )
+              : threadItems,
+            threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
+            now: searchNow,
+          }).flatMap(({ items }) => items),
+        }));
+  // A pull request's threads came with it, so nothing is left to look for.
+  const awaitsHits = isThreadSearchPending && !isLinkedThreadSearch;
+  const shownHits = useOtherHits(
+    deferredQuery,
+    { isPending: awaitsHits, awaitsHome },
+    Object.fromEntries(
+      otherHits.map(({ profile, hits }) => [profile.id, hits.map(({ value }) => value)]),
+    ),
+  );
+  const otherHitsGroups = otherHits.flatMap(({ profile, hits }) =>
+    otherHitsGroup({
+      profile,
+      shown: shownHits(profile),
+      hits,
+      opened: openedHits,
+      nothingIn: hasThreadHits || awaitsHits ? null : openProfile,
+    }),
+  );
 
   const handleAddProjectForEnvironment = async (input: {
     readonly environmentId: EnvironmentId;

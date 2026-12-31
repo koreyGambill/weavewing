@@ -19,6 +19,7 @@ import {
   selectActiveRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
+  outlivedItsServer,
   type RightPanelSurface,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -62,7 +63,12 @@ export function useRightPanelSurfaceClose(input: {
       return;
     }
     // Without preview access, server state remains until an authorized close or restart.
-    if (canOperatePreview && surface.kind === "preview" && surface.resourceId) {
+    if (
+      canOperatePreview &&
+      surface.kind === "preview" &&
+      surface.resourceId &&
+      !outlivedItsServer(surface, previewState.serverEpoch)
+    ) {
       void closePreviewSession({
         closePreview,
         snapshot: previewState.sessions[surface.resourceId] ?? null,

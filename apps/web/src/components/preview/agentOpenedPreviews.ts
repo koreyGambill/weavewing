@@ -13,6 +13,7 @@ import type {
 } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 
+import { pageToReturn } from "../../browser/returningPage";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   browserMiniPlayerSource,
@@ -77,6 +78,16 @@ export function followPreviewSessions(threadRef: ScopedThreadRef, state: ThreadP
         .filter((session) => session.runtime === "server" && session.reveal === false)
         .map((session) => session.tabId),
     ),
+    state.serverEpoch === null
+      ? undefined
+      : {
+          serverEpoch: state.serverEpoch,
+          pageOf: (tabId, before) => {
+            const session = state.sessions[tabId];
+            return session ? pageToReturn(session, state.serverEpoch!, before) : before;
+          },
+          standsInFor: (tabId) => state.sessions[tabId]?.restores,
+        },
   );
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;

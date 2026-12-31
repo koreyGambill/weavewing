@@ -623,6 +623,17 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly forceNewNativeThread?: boolean;
 }
 
+/** A subagent that an earlier provider session started, as the app stored it. */
+export interface ProviderAdapterV2EarlierSubagent {
+  readonly subagent: OrchestrationV2Subagent;
+  readonly childThread: OrchestrationV2AppThread;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  /** Where its row stands among the items of the thread that started it. */
+  readonly turnItemOrdinal: number;
+  /** The number of its last turn, or 0. The next one must come after it. */
+  readonly lastProviderTurnOrdinal: number;
+}
+
 export interface ProviderAdapterV2TurnInput {
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
@@ -653,6 +664,13 @@ export interface ProviderAdapterV2TurnInput {
   }) => Effect.Effect<void>;
   /** Run once the provider shows it read the prompt, by an adapter that `acknowledgesPrompts`. */
   readonly onPromptAcknowledged?: Effect.Effect<void>;
+  /**
+   * Finds a native subagent by the provider's thread ID, only among those started below this
+   * thread on its provider instance. Undefined when none or more than one matches.
+   */
+  readonly findEarlierSubagent?: (
+    nativeThreadId: string,
+  ) => Effect.Effect<ProviderAdapterV2EarlierSubagent | undefined>;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

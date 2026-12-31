@@ -148,6 +148,7 @@ import {
   contextRewindTurnModelText,
   isContextRewindContinuation,
 } from "../contextRewind.ts";
+import { approvalAction } from "../approvalAction.ts";
 import { codexHandoffWindow } from "../../provider/CodexHandoffWindow.ts";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import {
@@ -282,6 +283,7 @@ const CodexBackgroundTerminalsListResponse = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
       processId: Schema.String,
+      itemId: Schema.optional(Schema.String),
     }),
   ),
   nextCursor: Schema.NullOr(Schema.String),
@@ -2671,7 +2673,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const lastInteractionModeByThread = new Map<string, ProviderInteractionMode>();
         /**
          * Which native thread first started or addressed each subagent. It also covers one from
-         * before a restart, which has no other record here.
+         * before a restart that the stored ones do not name.
          */
         const leadOfSubagent = new Map<string, string>();
         const rememberLeads = (payload: {
@@ -2698,7 +2700,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
          */
         const commandsPastTurn = new Map<
           string,
-          { readonly nativeThreadId: string; readonly processId: string }
+          Pick<TrackedRunningCommandItem, "id" | "processId"> & { readonly nativeThreadId: string }
         >();
         const rememberRunningCommands = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
@@ -2706,10 +2708,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ) {
           const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
           const running = (yield* Ref.get(runningCommandItemsByTurn)).get(context.nativeTurnId);
-          for (const { processId } of running?.values() ?? []) {
-            if (processId === undefined || nativeThreadId == null) continue;
-            const key = `${nativeThreadId}:${processId}`;
-            if (ended?.has(key) !== true) commandsPastTurn.set(key, { nativeThreadId, processId });
+          if (nativeThreadId == null) return;
+          for (const { id, processId } of running?.values() ?? []) {
+            const key = `${nativeThreadId}:${processId ?? `item:${id}`}`;
+            if (ended?.has(key) !== true)
+              commandsPastTurn.set(key, {
+                nativeThreadId,
+                id,
+                ...(processId === undefined ? {} : { processId }),
+              });
           }
         });
         const worksForThread = (nativeThreadId: string, leadThreadId: string) => {
@@ -3358,10 +3365,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
         });
 
-        const backgroundTerminalRuns = Effect.fn("CodexAdapterV2.backgroundTerminalRuns")(
-          function* (nativeThreadId: string, processId?: string) {
+        const listBackgroundTerminals = Effect.fn("CodexAdapterV2.listBackgroundTerminals")(
+          function* (nativeThreadId: string) {
+            const terminals: Array<CodexBackgroundTerminalsListPage["data"][number]> = [];
             let cursor: string | null = null;
-            while (true) {
+            do {
               const response: unknown = yield* client.raw.request(
                 "thread/backgroundTerminals/list",
                 {
@@ -3371,17 +3379,72 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
               const page: CodexBackgroundTerminalsListPage =
                 yield* decodeCodexBackgroundTerminalsListResponse(response);
-              if (
-                page.data.some(
-                  (terminal) => processId === undefined || terminal.processId === processId,
-                )
-              )
-                return true;
-              if (page.nextCursor === null) return false;
+              terminals.push(...page.data);
               cursor = page.nextCursor;
-            }
+            } while (cursor !== null);
+            return terminals;
           },
         );
+
+        /** Without a process ID, a listed process that names no item could be the command too. */
+        const backgroundTerminalRuns = (
+          nativeThreadId: string,
+          command?: Pick<TrackedRunningCommandItem, "id" | "processId">,
+        ) =>
+          listBackgroundTerminals(nativeThreadId).pipe(
+            Effect.map((terminals) =>
+              terminals.some(({ processId, itemId }) => {
+                if (command === undefined) return true;
+                if (command.processId !== undefined) return processId === command.processId;
+                return itemId === undefined || itemId === command.id;
+              }),
+            ),
+          );
+
+        const listForStop = (nativeThreadId: string) =>
+          listBackgroundTerminals(nativeThreadId).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.catchTags({
+              CodexAppServerProcessExitedError: () => Effect.succeed([]),
+              CodexAppServerInputStreamEndedError: () => Effect.succeed([]),
+              CodexAppServerRequestError: (error) =>
+                isCodexThreadNotFoundError(error) ? Effect.succeed([]) : Effect.fail(error),
+            }),
+          );
+
+        /**
+         * Codex names no process for a command that waited for approval, not even once it runs, so
+         * Stop looks it up by the command's item.
+         */
+        const findUnnamedProcesses = Effect.fn("CodexAdapterV2.findUnnamedProcesses")(function* (
+          nativeTurnId: string,
+          nativeThreadId: string,
+        ) {
+          const unnamed = [
+            ...((yield* Ref.get(runningCommandItemsByTurn)).get(nativeTurnId)?.values() ?? []),
+          ].filter((item) => item.processId === undefined);
+          if (unnamed.length === 0) return;
+          const terminals = yield* listForStop(nativeThreadId);
+          let unsure = false;
+          for (const item of unnamed) {
+            const terminal = terminals.find(({ itemId }) => itemId === item.id);
+            if (terminal === undefined) {
+              unsure ||= terminals.some(({ itemId }) => itemId === undefined);
+              continue;
+            }
+            yield* Ref.update(runningCommandItemsByTurn, (current) => {
+              const items = current.get(nativeTurnId);
+              const running = items?.get(item.id);
+              if (items === undefined || running === undefined) return current;
+              return new Map(current).set(
+                nativeTurnId,
+                new Map(items).set(item.id, { ...running, processId: terminal.processId }),
+              );
+            });
+          }
+          if (unsure)
+            return yield* toProtocolError("Codex lists a running process without its command.");
+        });
 
         const terminateBackgroundTerminal = Effect.fn("CodexAdapterV2.terminateBackgroundTerminal")(
           function* (nativeThreadId: string, processId: string) {
@@ -3403,7 +3466,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             const result = yield* decodeCodexBackgroundTerminalTerminateResponse(response);
             if (result.terminated) return;
-            if (yield* backgroundTerminalRuns(nativeThreadId, processId)) {
+            const terminals = yield* listBackgroundTerminals(nativeThreadId);
+            if (terminals.some((terminal) => terminal.processId === processId)) {
               return yield* toProtocolError(
                 `Codex background terminal ${processId} remained active after termination.`,
               );
@@ -3411,6 +3475,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
           Effect.timeout("10 seconds"),
         );
+
+        /** Tries again to end what a failed turn or an unconfirmed Stop left running. */
+        const endCommandsPastTurn = Effect.fn("CodexAdapterV2.endCommandsPastTurn")(function* (
+          leadThreadId: string,
+        ) {
+          const left = [...commandsPastTurn].filter(([, { nativeThreadId }]) =>
+            worksForThread(nativeThreadId, leadThreadId),
+          );
+          const ends = yield* Effect.forEach(
+            left,
+            ([key, command]) =>
+              Effect.gen(function* () {
+                const terminals = yield* listForStop(command.nativeThreadId);
+                const process = terminals.find(({ processId, itemId }) =>
+                  command.processId === undefined
+                    ? itemId === command.id
+                    : processId === command.processId,
+                );
+                if (process !== undefined)
+                  yield* terminateBackgroundTerminal(command.nativeThreadId, process.processId);
+                else if (
+                  command.processId === undefined &&
+                  terminals.some(({ itemId }) => itemId === undefined)
+                )
+                  return;
+                commandsPastTurn.delete(key);
+              }).pipe(Effect.result),
+            { concurrency: "unbounded" },
+          );
+          const failed = ends.find((end) => end._tag === "Failure");
+          if (failed !== undefined) return yield* failed.failure;
+        });
 
         /**
          * Yielded exec cells can start MCP / dynamic tools that never receive
@@ -3538,7 +3634,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const task = {
               ...prior,
               status,
-              ...(input.reopen
+              // Another thread of the tree can give it work; its row stays where it was started.
+              ...(input.reopen && prior.threadId === input.subagent.parentContext.projectionThreadId
                 ? {
                     runId: input.subagent.parentContext.projectionRunId,
                     parentNodeId: input.subagent.parentContext.itemParentNodeId,
@@ -3830,6 +3927,97 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
         });
 
+        const takePendingSubagentTurns = (nativeThreadId: string) =>
+          Ref.modify(pendingSubagentTurns, (current) => {
+            const updated = new Map(current);
+            updated.delete(nativeThreadId);
+            return [current.get(nativeThreadId) ?? [], updated];
+          });
+
+        const activeRootTurns = Effect.map(Ref.get(activeTurns), (turns) =>
+          [...turns.values()].filter((context) => context.subagent === null),
+        );
+
+        /**
+         * Takes a subagent of an earlier session up again under its stored IDs. Only a thread with a
+         * running turn can claim one, not one that another thread addressed first, and nothing is
+         * taken up when that leaves a doubt.
+         */
+        const restoreSubagentThread =
+          /* Provider events include streaming deltas; avoid a span for each update. */
+          Effect.fnUntraced(function* (nativeThreadId: string) {
+            if ((yield* Ref.get(subagentThreads)).has(nativeThreadId)) return;
+            const roots = (yield* activeRootTurns).filter(({ providerThread }) => {
+              const lead = providerThread.nativeThreadRef?.nativeId;
+              return (
+                !leadOfSubagent.has(nativeThreadId) ||
+                (lead != null && worksForThread(nativeThreadId, lead))
+              );
+            });
+            const found = (yield* Effect.forEach(roots, (root) =>
+              (root.input.findEarlierSubagent?.(nativeThreadId) ?? Effect.undefined).pipe(
+                Effect.map((earlier) => (earlier === undefined ? [] : [{ root, earlier }])),
+              ),
+            )).flat();
+            const [match] = found;
+            const nativeItemId = match?.earlier.subagent.nativeTaskRef?.nativeId;
+            if (match === undefined || found.length > 1 || nativeItemId == null) return;
+            const { root, earlier } = match;
+            const subagent: CodexSubagentThreadContext = {
+              parentContext:
+                [...(yield* Ref.get(activeTurns)).values()].find(
+                  (context) => context.projectionThreadId === earlier.subagent.threadId,
+                ) ?? root,
+              providerThread: {
+                ...earlier.providerThread,
+                providerSessionId: root.providerThread.providerSessionId,
+              },
+              childThread: earlier.childThread,
+              subagentNodeId: earlier.subagent.id,
+              childRootNodeId: idAllocator.derive.nodeFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId: `${nativeItemId}:thread-root`,
+              }),
+              childThreadId: earlier.childThread.id,
+              nativeTurnIds: new Set(),
+              startedAt: earlier.subagent.startedAt ?? earlier.subagent.updatedAt,
+              turnItemId: idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId,
+              }),
+              turnItemOrdinal: earlier.turnItemOrdinal,
+              task: earlier.subagent,
+            };
+            const registered = yield* Ref.modify(subagentThreads, (current) =>
+              current.has(nativeThreadId)
+                ? [false, current]
+                : [true, new Map(current).set(nativeThreadId, subagent)],
+            );
+            if (!registered) return;
+            const lead = subagent.parentContext.providerThread.nativeThreadRef?.nativeId;
+            if (lead != null && !leadOfSubagent.has(nativeThreadId))
+              leadOfSubagent.set(nativeThreadId, lead);
+            yield* Ref.update(nextProviderTurnOrdinals, (current) =>
+              new Map(current).set(
+                String(subagent.providerThread.id),
+                earlier.lastProviderTurnOrdinal,
+              ),
+            );
+            // The run learns from this event that the child thread's work is its own.
+            yield* emitProviderEvent({
+              type: "app_thread.created",
+              driver: CODEX_PROVIDER,
+              appThread: subagent.childThread,
+              createOnly: true,
+            });
+            const running = unknownThreadTurns.get(nativeThreadId);
+            // It can have started a command before this, which nothing here tracks.
+            if (running != null) unknownThreadTurns.set(nativeThreadId, null);
+            for (const turn of yield* takePendingSubagentTurns(nativeThreadId))
+              if (turn.nativeTurnId === running)
+                yield* emitSubagentProviderTurnStarted(subagent, turn);
+          });
+
         const registerSubagentThread =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (input: {
@@ -3967,11 +4155,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             } satisfies CodexSubagentThreadContext;
 
             unknownThreadTurns.delete(input.nativeThreadId);
-            yield* Ref.update(subagentThreads, (current) => {
-              const updated = new Map(current);
-              updated.set(input.nativeThreadId, subagent);
-              return updated;
-            });
+            yield* Ref.update(subagentThreads, (current) =>
+              new Map(current).set(input.nativeThreadId, subagent),
+            );
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
@@ -4062,13 +4248,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               status: "running",
             });
 
-            const pendingTurns = yield* Ref.modify(pendingSubagentTurns, (current) => {
-              const pending = current.get(input.nativeThreadId) ?? [];
-              const updated = new Map(current);
-              updated.delete(input.nativeThreadId);
-              return [pending, updated];
-            });
-            for (const pendingTurn of pendingTurns) {
+            for (const pendingTurn of yield* takePendingSubagentTurns(input.nativeThreadId)) {
               yield* emitSubagentProviderTurnStarted(subagent, pendingTurn);
             }
             if (task.model === null) {
@@ -4172,6 +4352,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
 
+            if (input.item.kind === "interacted")
+              yield* restoreSubagentThread(input.item.agentThreadId);
             const subagent = (yield* Ref.get(subagentThreads)).get(input.item.agentThreadId);
             if (subagent === undefined) {
               return;
@@ -5767,6 +5949,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
               return;
             }
+            yield* restoreSubagentThread(payload.threadId);
             if (!(yield* Ref.get(subagentThreads)).has(payload.threadId))
               unknownThreadTurns.set(payload.threadId, payload.turn.id);
             yield* rememberSubagentTurnStarted({
@@ -6683,16 +6866,110 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           return resolved === "accept" && waiting.repeat === true ? "acceptForSession" : resolved;
         });
 
+        /** Agent text on one short line between quotes, so nothing in it reads as Weavewing's words. */
+        const quotedCommand = (text: string | null | undefined) => {
+          const action = approvalAction(text ?? null)?.action.replace(/[“”]/gu, '"');
+          return action === undefined ? undefined : `“${action}”`;
+        };
+        const emitWarning = Effect.fnUntraced(function* (
+          context: ActiveCodexTurnContext,
+          warning: {
+            readonly nativeItemId: string;
+            readonly title: string;
+            readonly message: string;
+            readonly sessionScoped?: true;
+          },
+        ) {
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            ...(warning.sessionScoped === undefined ? {} : { sessionScoped: true }),
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId: warning.nativeItemId,
+              }),
+              threadId: context.projectionThreadId,
+              runId: context.projectionRunId,
+              nodeId: context.providerNodeId,
+              providerThreadId: context.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: codexNativeItemRef(warning.nativeItemId),
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, warning.nativeItemId),
+              type: "system_notice",
+              level: "warning",
+              status: "completed",
+              title: warning.title,
+              message: warning.message,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+        /** Says in the lead's thread that Stop could not make sure that a command ended. */
+        const showUnendedCommand = Effect.fnUntraced(function* (
+          stopped: ActiveCodexTurnContext,
+          item: TrackedRunningCommandItem,
+        ) {
+          let context = stopped;
+          while (context.subagent !== null) context = context.subagent.parentContext;
+          yield* emitWarning(context, {
+            nativeItemId: `unended-command:${item.id}`,
+            title: "Codex command may still be running",
+            // The run no longer listens once Codex has ended its turn.
+            sessionScoped: true,
+            message: `The agent stopped, but Weavewing could not make sure right away that this command ended: ${quotedCommand(item.command) ?? "unknown"}. If it is still running, restart Weavewing.`,
+          });
+        });
+
+        /**
+         * Says in the thread that leads the asking one that a request of an unknown turn was refused.
+         * When several could lead it, or none, only the log has it.
+         */
+        const showRefusedRequest = Effect.fnUntraced(function* (request: {
+          readonly nativeThreadId: string;
+          readonly nativeRequestId: string;
+          readonly asked: string | null | undefined;
+        }) {
+          const leads = (yield* activeRootTurns).filter(({ providerThread }) => {
+            const lead = providerThread.nativeThreadRef?.nativeId;
+            return lead != null && worksForThread(request.nativeThreadId, lead);
+          });
+          const [context] = leads;
+          if (context !== undefined && leads.length === 1) {
+            const asked = quotedCommand(request.asked);
+            const refusal =
+              "Weavewing refused a request from an earlier Codex subagent because it could not tell which one asked. Ask the agent to do this itself or to start a new subagent.";
+            yield* emitWarning(context, {
+              nativeItemId: `refused-request:${request.nativeThreadId}:${request.nativeRequestId}`,
+              title: "Codex request refused",
+              message: asked === undefined ? refusal : `${refusal} It asked for: ${asked}`,
+            });
+          }
+        });
+        let refusedElicitations = 0;
+        const refuseUnknownTurn = (request: Parameters<typeof showRefusedRequest>[0]) =>
+          Effect.andThen(
+            showRefusedRequest(request),
+            toProtocolError(
+              `No active Codex turn context for a request of thread ${request.nativeThreadId}.`,
+            ),
+          );
+
         yield* client.handleServerRequest(
           "item/commandExecution/requestApproval",
           (payload, { replySettled }) =>
             Effect.gen(function* () {
               const context = yield* awaitActiveTurn(payload.turnId);
               if (context === undefined) {
-                return yield* toProtocolError(
-                  `No active Codex turn context for approval turn ${payload.turnId}.`,
-                  payload,
-                );
+                return yield* refuseUnknownTurn({
+                  nativeThreadId: payload.threadId,
+                  nativeRequestId: payload.approvalId ?? payload.itemId,
+                  asked: payload.command,
+                });
               }
               const network = payload.networkApprovalContext != null;
               // Codex also asks here before it types into a program that already runs.
@@ -6735,10 +7012,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.gen(function* () {
               const context = yield* awaitActiveTurn(payload.turnId);
               if (context === undefined) {
-                return yield* toProtocolError(
-                  `No active Codex turn context for file change approval turn ${payload.turnId}.`,
-                  payload,
-                );
+                return yield* refuseUnknownTurn({
+                  nativeThreadId: payload.threadId,
+                  nativeRequestId: payload.itemId,
+                  asked: payload.reason ?? "Change files",
+                });
               }
               const resolved = yield* answerApproval({
                 context,
@@ -6765,10 +7043,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.gen(function* () {
               const context = yield* awaitActiveTurn(payload.turnId);
               if (context === undefined) {
-                return yield* toProtocolError(
-                  `No active Codex turn context for permissions approval turn ${payload.turnId}.`,
-                  payload,
-                );
+                return yield* refuseUnknownTurn({
+                  nativeThreadId: payload.threadId,
+                  nativeRequestId: payload.itemId,
+                  asked: payload.reason ?? "More permissions",
+                });
               }
 
               const requestKind = providerRequestKindFromPermissions(payload.permissions);
@@ -6839,6 +7118,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   "Cancelled an MCP elicitation without an active Codex turn context.",
                   { serverName: payload.serverName },
                 );
+                yield* showRefusedRequest({
+                  nativeThreadId: payload.threadId,
+                  nativeRequestId: `mcp-elicitation:${payload.serverName}:${payload.turnId}:${++refusedElicitations}`,
+                  asked: payload.message,
+                });
                 return {
                   action: "cancel",
                 } satisfies CodexSchema.McpServerElicitationRequestResponse;
@@ -7000,10 +7284,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.gen(function* () {
               const context = yield* awaitActiveTurn(payload.turnId);
               if (context === undefined) {
-                return yield* toProtocolError(
-                  `No active Codex turn context for user input request turn ${payload.turnId}.`,
-                  payload,
-                );
+                return yield* refuseUnknownTurn({
+                  nativeThreadId: payload.threadId,
+                  nativeRequestId: payload.itemId,
+                  asked: payload.questions[0]?.question,
+                });
               }
 
               const approval = codexToolApprovalQuestion(payload.questions);
@@ -7662,15 +7947,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     updatedAt: input.completedAt,
                   },
                 });
+                const { task: ownTask, parentContext } = input.context.subagent;
                 yield* emitProviderEvent({
                   type: "node.updated",
                   driver: CODEX_PROVIDER,
                   node: {
                     id: input.context.subagent.subagentNodeId,
-                    threadId: input.context.subagent.parentContext.projectionThreadId,
-                    runId: input.context.subagent.parentContext.projectionRunId,
-                    parentNodeId: input.context.subagent.parentContext.itemParentNodeId,
-                    rootNodeId: input.context.subagent.parentContext.rootNodeId,
+                    // One that a thread further up gave work stays below the subagent that started it.
+                    ...(ownTask.threadId === parentContext.projectionThreadId
+                      ? {
+                          threadId: parentContext.projectionThreadId,
+                          runId: parentContext.projectionRunId,
+                          parentNodeId: parentContext.itemParentNodeId,
+                          rootNodeId: parentContext.rootNodeId,
+                        }
+                      : {
+                          threadId: ownTask.threadId,
+                          runId: ownTask.runId,
+                          parentNodeId: ownTask.parentNodeId,
+                          rootNodeId: ownTask.parentNodeId ?? ownTask.id,
+                        }),
                     kind: "subagent",
                     status: input.status,
                     countsForRun: false,
@@ -9235,8 +9531,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               )
                 return true;
               // A failed question counts as "still running".
-              const stillRuns = (threadId: string, processId?: string) =>
-                backgroundTerminalRuns(threadId, processId).pipe(
+              const stillRuns = (...asked: Parameters<typeof backgroundTerminalRuns>) =>
+                backgroundTerminalRuns(...asked).pipe(
                   Effect.timeout("5 seconds"),
                   Effect.catch((error) =>
                     Effect.succeed(
@@ -9256,7 +9552,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               for (const [key, command] of commandsPastTurn) {
                 if (!worksForThread(command.nativeThreadId, nativeId)) continue;
-                if (yield* stillRuns(command.nativeThreadId, command.processId)) return true;
+                if (yield* stillRuns(command.nativeThreadId, command)) return true;
                 commandsPastTurn.delete(key);
               }
               return false;
@@ -9680,7 +9976,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               ];
               if (interruptTargetContexts.length === 0) {
-                if (turnInput.requestRuntimeRestart === true) return;
+                if (turnInput.requestRuntimeRestart === true) {
+                  if (nativeThreadId != null) yield* endCommandsPastTurn(nativeThreadId);
+                  return;
+                }
                 return yield* toProtocolError(
                   `Provider turn ${turnInput.providerTurnId} is not active and cannot be interrupted.`,
                 );
@@ -9854,15 +10153,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               });
 
               const attemptedTerminalKeys = new Set<string>();
+              const failedLookups = new Set<string>();
               const collectTrackedTerminals = Effect.fn("CodexAdapterV2.collectTrackedTerminals")(
                 function* (targets: typeof interruptTargets) {
                   const trackedTerminals = new Map<
                     string,
                     { readonly nativeThreadId: string; readonly processId: string }
                   >();
-                  const runningItems = yield* Ref.get(runningCommandItemsByTurn);
                   for (const target of targets) {
                     const nativeThreadId = yield* getNativeThreadId(target.context.providerThread);
+                    const runningItems = yield* Ref.get(runningCommandItemsByTurn);
                     const items = runningItems.get(target.context.nativeTurnId);
                     for (const item of items?.values() ?? []) {
                       if (item.processId !== undefined) {
@@ -9879,6 +10179,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const terminateTrackedTerminals = Effect.fn(
                 "CodexAdapterV2.terminateTrackedTerminals",
               )(function* (targets: typeof interruptTargets) {
+                const lookups = yield* Effect.forEach(
+                  targets,
+                  ({ context }) =>
+                    Effect.flatMap(getNativeThreadId(context.providerThread), (nativeThreadId) =>
+                      findUnnamedProcesses(context.nativeTurnId, nativeThreadId),
+                    ).pipe(
+                      Effect.map(() => {
+                        failedLookups.delete(context.nativeTurnId);
+                        return { success: true as const };
+                      }),
+                      Effect.catch((error) =>
+                        Effect.sync(() => {
+                          failedLookups.add(context.nativeTurnId);
+                          return { success: false as const, error };
+                        }),
+                      ),
+                    ),
+                  { concurrency: "unbounded" },
+                );
                 const trackedTerminals = yield* collectTrackedTerminals(targets);
                 const pendingTerminals = Array.from(trackedTerminals.entries())
                   .filter(([key]) => !containedTerminalKeys.has(key))
@@ -9887,7 +10206,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       Number(attemptedTerminalKeys.has(leftKey)) -
                       Number(attemptedTerminalKeys.has(rightKey)),
                   );
-                return yield* Effect.forEach(
+                const terminations = yield* Effect.forEach(
                   pendingTerminals,
                   ([key, { nativeThreadId, processId }]) =>
                     Effect.gen(function* () {
@@ -9899,6 +10218,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       Effect.catch((error) => Effect.succeed({ success: false as const, error })),
                     ),
                 );
+                return [...lookups, ...terminations];
               });
               const settleInterruptedLineage = Effect.gen(function* () {
                 yield* interruptLateDescendants;
@@ -9907,6 +10227,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const terminationResults = yield* terminateTrackedTerminals(interruptTargets);
                 const failedTermination = terminationResults.find((result) => !result.success);
                 if (failedTermination !== undefined && !failedTermination.success) {
+                  const running = yield* Ref.get(runningCommandItemsByTurn);
+                  for (const { context } of interruptTargets) {
+                    const nativeThreadId = yield* getNativeThreadId(context.providerThread);
+                    for (const item of running.get(context.nativeTurnId)?.values() ?? [])
+                      if (
+                        item.processId === undefined
+                          ? failedLookups.has(context.nativeTurnId)
+                          : !containedTerminalKeys.has(`${nativeThreadId}:${item.processId}`)
+                      )
+                        yield* showUnendedCommand(context, item);
+                  }
                   return yield* failedTermination.error;
                 }
                 yield* turnTerminalizationPermit.withPermits(1)(
@@ -9930,6 +10261,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         true,
                       );
                       yield* terminalizeMcpAppCaptures(context, context.nativeTurnId);
+                      yield* rememberRunningCommands(context, containedTerminalKeys);
                       yield* Ref.update(runningCommandItemsByTurn, (current) => {
                         const updated = new Map(current);
                         updated.delete(context.nativeTurnId);
@@ -10048,6 +10380,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   timeoutMs: CODEX_STOP_CONFIRM_TIMEOUT_MS,
                 });
               }
+              if (turnInput.requestRuntimeRestart === true && nativeThreadId != null)
+                yield* endCommandsPastTurn(nativeThreadId);
             },
             (effect, requestedInput) =>
               Effect.acquireUseRelease(

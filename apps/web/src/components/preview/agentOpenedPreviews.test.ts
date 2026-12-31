@@ -17,7 +17,11 @@ import {
   reconcilePreviewServerSessions,
   resetPreviewStateForTests,
 } from "../../previewStateStore";
-import { selectThreadTileLayout, useRightPanelStore } from "../../rightPanelStore";
+import {
+  migratePersistedRightPanelState,
+  selectThreadTileLayout,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { getTileGroups } from "../../threadTileLayout";
 import {
   applyDeviceSnapshot,
@@ -319,6 +323,79 @@ describe("followPreviewSessions", () => {
     followPreviewSessions(ref, previewState([]));
     expect(browserTabs()).toEqual([]);
     expect(miniPlayerSource()).toBeUndefined();
+  });
+
+  const inRun = (serverEpoch: string, ...tabIds: string[]) => ({
+    ...previewState(tabIds.map((tabId) => snapshot(tabId))),
+    serverEpoch,
+  });
+  const storedAndLoaded = () =>
+    migratePersistedRightPanelState(
+      JSON.parse(JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey })),
+    );
+
+  it("keeps a tab whose server restarted, and drops one that was closed", () => {
+    setup();
+    followPreviewSessions(ref, inRun("run-1", "tab_a_run-1", "tab_b_run-1"));
+    followPreviewSessions(ref, inRun("run-1", "tab_b_run-1"));
+    expect(browserTabs()).toEqual(["browser:tab_b_run-1"]);
+
+    useRightPanelStore.setState(storedAndLoaded());
+    followPreviewSessions(ref, inRun("run-2"));
+    expect(browserTabs()).toEqual(["browser:tab_b_run-1"]);
+    // A page another client opens in the new run does not push it out.
+    followPreviewSessions(ref, inRun("run-2", "tab_c_run-2"));
+    expect(browserTabs()).toEqual(["browser:tab_b_run-1", "browser:tab_c_run-2"]);
+  });
+
+  it("leaves a waiting tab in its tile", () => {
+    setup();
+    const panels = useRightPanelStore.getState();
+    panels.openFile(ref, "notes.md");
+    followPreviewSessions(ref, inRun("run-1", "tab_a_run-1"));
+    const layout = () => selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref);
+    const before = layout();
+    expect(JSON.stringify(before)).toContain("browser:tab_a_run-1");
+    followPreviewSessions(ref, inRun("run-2"));
+    expect(layout()).toEqual(before);
+  });
+
+  it("puts the page that comes back in the waiting tab's place, in every window", () => {
+    setup();
+    useRightPanelStore.getState().openFile(ref, "notes.md");
+    followPreviewSessions(ref, inRun("run-1", "tab_a_run-1", "tab_b_run-1"));
+    followPreviewSessions(ref, inRun("run-2"));
+    const before = useRightPanelStore.getState().byThreadKey[threadKey]!;
+    const state = inRun("run-2", "tab_new_run-2");
+    state.sessions["tab_new_run-2"] = {
+      ...state.sessions["tab_new_run-2"]!,
+      restores: "tab_a_run-1",
+    };
+    followPreviewSessions(ref, state);
+    const after = useRightPanelStore.getState().byThreadKey[threadKey]!;
+    expect(after.surfaces.map(({ id }) => id)).toEqual(
+      before.surfaces.map(({ id }) =>
+        id === "browser:tab_a_run-1" ? "browser:tab_new_run-2" : id,
+      ),
+    );
+    expect(JSON.stringify(after.tileLayout)).toBe(
+      JSON.stringify(before.tileLayout)?.replaceAll("browser:tab_a_run-1", "browser:tab_new_run-2"),
+    );
+  });
+
+  it("drops only the saved page it cannot read", () => {
+    setup();
+    useRightPanelStore.getState().openFile(ref, "notes.md");
+    followPreviewSessions(ref, inRun("run-1", "tab_a_run-1", "tab_b_run-1"));
+    const loaded = storedAndLoaded();
+    const [tab] = loaded.byThreadKey[threadKey]!.surfaces.filter(
+      ({ id }) => id === "browser:tab_a_run-1",
+    );
+    Object.assign(tab!, { page: { url: 7 } });
+    useRightPanelStore.setState(migratePersistedRightPanelState(loaded));
+    followPreviewSessions(ref, inRun("run-2"));
+    expect(browserTabs()).toEqual(["browser:tab_b_run-1"]);
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]!.surfaces).toHaveLength(2);
   });
 });
 

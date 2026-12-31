@@ -346,6 +346,7 @@ export function useCommandPaletteThreadItems(input: {
     others,
     now,
     isSearchPending: messageSearch.isPending,
+    awaitsHome: messageSearch.awaitsHome,
     retrySearchItem: messageSearch.failed ? buildRetrySearchItem(messageSearch.retry) : null,
   };
 }

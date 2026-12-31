@@ -79,9 +79,11 @@ interface PreviewSessionState {
 interface ManagerState {
   readonly sessions: ReadonlyMap<string, PreviewSessionState>;
   readonly revision: number;
+  /** The page opened in place of a tab from an earlier run, by thread and that tab's id. */
+  readonly restored: ReadonlyMap<string, string>;
 }
 
-const initialState: ManagerState = { sessions: new Map(), revision: 0 };
+const initialState: ManagerState = { sessions: new Map(), revision: 0, restored: new Map() };
 
 type PreviewEventDraft = PreviewEvent extends infer Event
   ? Event extends { readonly revision: number }
@@ -174,10 +176,10 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             }
             const sessions = new Map(state.sessions);
             sessions.set(compositeKey(threadId, tabId), next);
-            return [{ kind: "ok", result } as ModifyResult, { sessions, revision }] as readonly [
-              ModifyResult,
-              ManagerState,
-            ];
+            return [
+              { kind: "ok", result } as ModifyResult,
+              { ...state, sessions, revision },
+            ] as readonly [ModifyResult, ManagerState];
           }),
         ),
       );
@@ -192,7 +194,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     function* (input) {
       const runtime = input.runtime;
       // Persisted client surfaces must not bind to a different tab after a server restart.
-      const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
+      const tabId = `${newPreviewTabId()}_${serverEpoch}`;
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
@@ -211,10 +213,21 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           ? { automationOwner: input.automationOwner }
           : {}),
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
+        ...(input.restores === undefined ? {} : { restores: input.restores }),
         updatedAt,
       };
-      yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
+      return yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
         Effect.gen(function* () {
+          const { restores } = input;
+          const standIn =
+            restores === undefined
+              ? undefined
+              : state.restored.get(compositeKey(input.threadId, restores));
+          const existing =
+            standIn === undefined
+              ? undefined
+              : state.sessions.get(compositeKey(input.threadId, standIn));
+          if (existing) return [existing.snapshot, state] as const;
           const revision = state.revision + 1;
           const sessions = new Map(state.sessions);
           sessions.set(compositeKey(input.threadId, tabId), {
@@ -232,10 +245,13 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             revision,
             snapshot,
           });
-          return [snapshot, { sessions, revision }] as const;
+          const restored =
+            restores === undefined
+              ? state.restored
+              : new Map(state.restored).set(compositeKey(input.threadId, restores), tabId);
+          return [snapshot, { sessions, revision, restored }] as const;
         }),
       );
-      return snapshot;
     },
   );
 
@@ -443,7 +459,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           Effect.forEach(eventsToEmit, (event) => PubSub.publish(eventsPubSub, event), {
             discard: true,
           }),
-          [undefined, { sessions, revision }] as const,
+          [undefined, { ...state, sessions, revision }] as const,
         );
       });
     },
