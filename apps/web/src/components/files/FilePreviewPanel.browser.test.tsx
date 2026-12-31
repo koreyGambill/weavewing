@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId, type ProjectReadFileResult } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, useState, type ReactNode } from "react";
+import { cloneElement, StrictMode, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   canWrite: true,
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   mintUrl: vi.fn<() => Promise<string | null>>(),
+  openInBrowser: vi.fn(async (_input: unknown) => ({ _tag: "Success" })),
 }));
 
 vi.mock(import("@weave/client-runtime/state/runtime"), async (original) => ({
@@ -98,6 +99,18 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   useAssetUrlState: () => state.assetUrl,
 }));
 // The Word engine compiles a large WebAssembly bundle; these tests only need the URL it loads.
+vi.mock(import("~/state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironmentHttpBaseUrl: () => "http://localhost:3773",
+}));
+vi.mock(import("~/browser/previewRuntime"), async (original) => ({
+  ...(await original()),
+  usePreviewAvailable: () => true,
+}));
+vi.mock(import("~/browser/openFileInPreview"), async (original) => ({
+  ...(await original()),
+  openFileInPreview: state.openInBrowser as never,
+}));
 vi.mock(import("./OfficeFilePreview"), () => ({
   OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
 }));
@@ -1098,6 +1111,27 @@ async function probeFrame(frame: HTMLIFrameElement, message: object = {}) {
 }
 
 describe("HTML file previews", () => {
+  it.each([
+    ["the drop-down", null, true],
+    ["a new thread without a message", "draft-1", true],
+    ["a thread", threadRef, false],
+  ] as const)("opens a page of %s in the browser", async (_where, target, draft) => {
+    using _settings = setup();
+    state.openInBrowser.mockClear();
+    const preview = htmlPreview("mutation-1", htmlPageUrl(), "revision-1", false, "out/mock.html");
+    await using screen = await render(
+      cloneElement(preview, { composerDraftTarget: target as never }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open file in preview browser" }));
+    expect(state.openInBrowser).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        filePath: "/workspace/out/mock.html",
+        workspaceRoot: "/workspace",
+        draft,
+      }),
+    );
+  });
+
   it.each([
     ["outside the project", "/home/reader/mock.html"],
     ["inside the project", "reports/mock.html"],
