@@ -47,6 +47,8 @@ export const ProfilesUpdateInput = Schema.Union([
   Schema.TaggedStruct("create", {
     first: Schema.optionalKey(ProfileLook),
     profile: ProfileLook,
+    /** `fresh` is Weavewing's defaults, also for what agents may do. `copy` is the first profile's. */
+    settings: Schema.Literals(["fresh", "copy"]),
   }),
   Schema.TaggedStruct("edit", {
     id: ProfileId,

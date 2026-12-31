@@ -1,0 +1,175 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ManagedPolicyDocument,
+  PROFILE_SERVER_SETTING_KEYS,
+  ProfileId,
+  ProviderInstanceId,
+  type ServerSettings as ServerSettingsValue,
+  type ServerSettingsPatch,
+} from "@weave/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Struct from "effect/Struct";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
+import * as Profiles from "./Profiles.ts";
+import * as ProfileSettings from "./ProfileSettings.ts";
+
+const layer = (policy?: ManagedPolicyDocument) =>
+  Profiles.layer.pipe(
+    Layer.provideMerge(ProfileSettings.layer),
+    Layer.provide(
+      Layer.succeed(ThreadNotes.ThreadNotes, {
+        hasPage: () => Effect.succeed(false),
+      } as unknown as ThreadNotes.ThreadNotes["Service"]),
+    ),
+    Layer.provideMerge(ServerSettings.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+    Layer.provideMerge(ManagedPolicy.layerTest(policy)),
+    Layer.provideMerge(Layer.fresh(Sqlite.layerMemory)),
+    Layer.provideMerge(
+      Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "profile-settings-" })),
+    ),
+    Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+  );
+const open = Effect.provideService(Profiles.MayCreate, true);
+
+/** Stricter than the defaults, with lists and choices of its own. */
+const WORK: ServerSettingsPatch = {
+  defaultRuntimeMode: "approval-required",
+  enableAgentBrowserAccess: false,
+  outsideWorkspaceEditGrants: [{ kind: "workspace", path: "/shared" }],
+  idleCompaction: "beforeCacheExpires",
+  favorites: [{ provider: ProviderInstanceId.make("codex"), model: "gpt-5" }],
+  defaultTheme: "forest",
+  branchNamePrefix: "work/",
+  keepAwakeWhileAgentsWork: true,
+};
+
+const makeProfiles = Effect.fnUntraced(function* (settings: "fresh" | "copy") {
+  const computer = yield* ServerSettings.ServerSettingsService;
+  yield* computer.updateSettings(WORK);
+  const [work, personal] = yield* (yield* Profiles.Profiles).update({
+    _tag: "create",
+    first: { name: "Work", symbol: "briefcase", color: "indigo" },
+    profile: { name: "Personal", symbol: "home", color: "emerald" },
+    settings,
+  });
+  const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
+  const path = yield* Path.Path;
+  const file = path.join(stateDir, "profile-settings", `${personal!.id}.json`);
+  return { work: work!.id, personal: personal!.id, file, settingsPath };
+});
+const readFile = (file: string) =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file));
+const own = (settings: ServerSettingsValue) => Struct.pick(settings, PROFILE_SERVER_SETTING_KEYS);
+
+it.effect("starts fresh with the defaults, and changes only its own file", () =>
+  Effect.gen(function* () {
+    const { work, personal, settingsPath } = yield* makeProfiles("fresh");
+    const { get, update } = yield* ProfileSettings.ProfileSettings;
+    const before = yield* readFile(settingsPath);
+    const fresh = yield* get(personal);
+    assert.deepEqual(own(fresh), {
+      ...own(DEFAULT_SERVER_SETTINGS),
+      idleCompaction: "off",
+      // Null would ask an app for the lists it kept for the first profile.
+      favorites: [],
+      providerModelPreferences: {},
+    });
+    assert.isFalse(fresh.compactIdleThreads);
+    assert.isTrue(fresh.keepAwakeWhileAgentsWork);
+
+    yield* update(personal, { defaultRuntimeMode: "auto-accept-edits", defaultTheme: "night" });
+    const changed = yield* get(personal);
+    assert.equal(changed.defaultRuntimeMode, "auto-accept-edits");
+    assert.equal(changed.defaultTheme, "night");
+    assert.equal(yield* readFile(settingsPath), before);
+    const first = yield* get(work);
+    assert.equal(first.defaultRuntimeMode, "approval-required");
+    assert.equal(first.defaultTheme, "forest");
+
+    // One that is the computer's goes to both, also when it comes with the profile's own.
+    yield* update(personal, { keepAwakeWhileAgentsWork: false, branchNamePrefix: "me/" });
+    assert.isFalse((yield* get(work)).keepAwakeWhileAgentsWork);
+    assert.isFalse((yield* get(personal)).keepAwakeWhileAgentsWork);
+    assert.equal((yield* get(work)).branchNamePrefix, "work/");
+    assert.equal((yield* get(personal)).branchNamePrefix, "me/");
+  }).pipe(open, Effect.provide(layer())),
+);
+
+it.effect("copies the first profile's settings once, but no folder outside the projects", () =>
+  Effect.gen(function* () {
+    const { work, personal } = yield* makeProfiles("copy");
+    const { get, update } = yield* ProfileSettings.ProfileSettings;
+    assert.deepEqual(own(yield* get(personal)), {
+      ...own(yield* get(work)),
+      outsideWorkspaceEditGrants: [],
+    });
+    yield* update(work, { defaultRuntimeMode: "full-access", branchNamePrefix: "new/" });
+    const copy = yield* get(personal);
+    assert.equal(copy.defaultRuntimeMode, "approval-required");
+    assert.equal(copy.branchNamePrefix, "work/");
+  }).pipe(open, Effect.provide(layer())),
+);
+
+it.effect("never takes defaults or another profile's settings for a file it cannot read", () =>
+  Effect.gen(function* () {
+    const { work, personal, file } = yield* makeProfiles("copy");
+    const fs = yield* FileSystem.FileSystem;
+    const running = yield* ProfileSettings.ProfileSettings;
+    yield* fs.writeFileString(file, '{ "defaultRuntimeMode": ');
+
+    // What was read before stays, and a change does not replace the file.
+    assert.equal((yield* running.get(personal)).defaultRuntimeMode, "approval-required");
+    const refused = yield* Effect.flip(running.update(personal, { defaultTheme: "night" }));
+    assert.equal(refused.settingsPath, file);
+    assert.equal(yield* readFile(file), '{ "defaultRuntimeMode": ');
+
+    const afterRestart = Effect.gen(function* () {
+      const { get } = yield* ProfileSettings.ProfileSettings;
+      assert.equal((yield* get(work)).defaultRuntimeMode, "approval-required");
+      return yield* Effect.flip(get(personal));
+    }).pipe(Effect.provide(Layer.fresh(ProfileSettings.layer)));
+    assert.include((yield* afterRestart).message, file);
+    yield* fs.writeFileString(file, '{ "defaultRuntimeMode": "whatever" }');
+    assert.include((yield* afterRestart).message, file);
+    yield* fs.remove(file);
+    assert.include((yield* afterRestart).message, file);
+    const unknown = yield* Effect.flip(running.get(ProfileId.make("gone")));
+    assert.equal(unknown.operation, "find-profile");
+  }).pipe(open, Effect.provide(layer())),
+);
+
+it.effect("holds every profile to the administrator's policy, without storing it", () =>
+  Effect.gen(function* () {
+    const { personal, file } = yield* makeProfiles("fresh");
+    const { get, update } = yield* ProfileSettings.ProfileSettings;
+    const settings = yield* get(personal);
+    assert.equal(settings.defaultRuntimeMode, "auto-accept-edits");
+    assert.isFalse(settings.enableAgentDeviceAccess);
+    const refused = yield* Effect.flip(update(personal, { enableAgentDeviceAccess: true }));
+    assert.equal(refused.operation, "write-managed-setting");
+    yield* update(personal, { defaultTheme: "night" });
+    assert.notInclude(yield* readFile(file), "auto-accept-edits");
+  }).pipe(
+    open,
+    Effect.provide(
+      layer({
+        schemaVersion: 1,
+        organization: "Example",
+        settings: { enableAgentDeviceAccess: { value: false, locked: true } },
+        limits: { maxRuntimeMode: "auto-accept-edits" },
+      }),
+    ),
+  ),
+);

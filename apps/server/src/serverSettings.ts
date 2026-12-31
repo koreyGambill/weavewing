@@ -68,6 +68,7 @@ import {
 } from "@weave/shared/projectSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import type { ManagedSettings } from "./policy/managedSettings.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import {
   readSecretFieldValues,
@@ -132,7 +133,7 @@ const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSetti
   };
 };
 
-const normalizeServerSettings = (
+export const normalizeServerSettings = (
   settings: ServerSettings,
 ): Effect.Effect<ServerSettings, ServerSettingsError> =>
   encodeServerSettings(settings).pipe(
@@ -813,6 +814,20 @@ const foldRetiredSettingKeys = (stored: unknown): unknown => {
     : rest;
 };
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
+
+/** Reads a settings file, the computer's or a further profile's. */
+export function decodeSettingsFile(
+  raw: string,
+  managed: ManagedSettings,
+): Exit.Exit<{ readonly settings: ServerSettings; readonly stored: unknown }, Schema.SchemaError> {
+  const parsed = decodeSettingsFileJsonExit(raw);
+  if (Exit.isFailure(parsed)) return Exit.failCause(parsed.cause);
+  const stored = parsed.value;
+  return Exit.map(
+    decodePersistedServerSettingsExit(managed.withDefaults(foldRetiredSettingKeys(stored))),
+    (settings) => ({ settings, stored }),
+  );
+}
 const LegacyProviderSettingsJson = fromLenientJson(
   Schema.Struct({
     providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
@@ -976,6 +991,26 @@ function stripDefaultServerSettings(current: unknown, defaults: unknown): unknow
 
   return Object.is(current, defaults) ? undefined : current;
 }
+
+/**
+ * What a settings file holds: only what differs from the defaults. `stored` is the file before this
+ * write, asked for only where a policy sets defaults.
+ */
+export const encodeSettingsFile = Effect.fnUntraced(function* <E, R>(
+  settings: ServerSettings,
+  managed: ManagedSettings,
+  stored: Effect.Effect<unknown, E, R>,
+) {
+  const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
+  const json = yield* encodeServerSettingsJson(
+    managed.keepStored === undefined
+      ? stripped
+      : managed.keepStored(stripped, settings, yield* stored, (key) =>
+          ATOMIC_SETTINGS_KEYS.has(key),
+        ),
+  );
+  return `${json}\n`;
+});
 
 const decodeProjectScriptsJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(ProjectScript)),
@@ -1163,18 +1198,9 @@ const make = Effect.gen(function* () {
 
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
-      const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-      const sparseSettingsJson = yield* encodeServerSettingsJson(
-        managed.keepStored === undefined
-          ? stripped
-          : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
-              ATOMIC_SETTINGS_KEYS.has(key),
-            ),
-      );
-
       return yield* writeFileStringAtomically({
         filePath: settingsPath,
-        contents: `${sparseSettingsJson}\n`,
+        contents: yield* encodeSettingsFile(settings, managed, readStoredSettings),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, pathService),
@@ -1235,12 +1261,7 @@ const make = Effect.gen(function* () {
     const settingsFileExists = yield* readConfigExists;
     if (settingsFileExists) {
       const raw = yield* readRawConfig;
-      const parsed = decodeSettingsFileJsonExit(raw);
-      const decoded = Exit.isFailure(parsed)
-        ? parsed
-        : decodePersistedServerSettingsExit(
-            managed.withDefaults(foldRetiredSettingKeys(parsed.value)),
-          );
+      const decoded = decodeSettingsFile(raw, managed);
       const legacySettings = decodeLegacyProviderSettingsJsonExit(raw);
       if (legacySettings._tag === "Success") {
         legacyProviders = legacySettings.value.providers;
@@ -1267,7 +1288,7 @@ const make = Effect.gen(function* () {
           });
         }
       } else {
-        settings = decoded.value;
+        settings = decoded.value.settings;
       }
     }
     // Worktree cleanup starts on only where nothing was ever used. Without a settings file, saved

@@ -2561,6 +2561,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "prepare-directory",
   "write-managed-setting",
   "use-disallowed-provider",
+  "find-profile",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
 

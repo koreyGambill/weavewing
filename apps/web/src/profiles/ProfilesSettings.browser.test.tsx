@@ -151,6 +151,7 @@ it("creates the second profile, names the first, and opens the new one", async (
         _tag: "create",
         first: { name: "Office", symbol: "briefcase", color: "indigo" },
         profile: { name: "Personal", symbol: "music", color: "violet" },
+        settings: "fresh",
       },
     ]);
   const ready = page.getByRole("dialog", { name: "Personal is ready" });

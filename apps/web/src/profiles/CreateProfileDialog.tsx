@@ -62,6 +62,7 @@ export function CreateProfileDialog(props: {
       _tag: "create",
       ...(isSecond ? { first } : {}),
       profile,
+      settings: "fresh",
     });
     const added = list?.at(-1);
     if (list === null || added === undefined) return;
