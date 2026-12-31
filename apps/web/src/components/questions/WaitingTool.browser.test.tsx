@@ -884,6 +884,48 @@ it.each([
   expect(openRow()).toBeFalsy();
 });
 
+it("gives letters typed on its tabs to the message box or the open question's note", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  const typed: string[] = [];
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <ChatStandIn typed={typed} />
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+    </RegistryContext.Provider>,
+    { router: "/env-1/thread-a" },
+  );
+  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+  const type = async (words: string, from: number) => {
+    typed.length = 0;
+    await pressKeys(words, from);
+    await vi.waitFor(() => expect(typed.join("")).toBe(words));
+  };
+  await tab(/^Tasks/).click();
+  await expect.element(tab(/^Tasks/)).toHaveFocus();
+  await type("hello", 0);
+  await type("just", 5000);
+  await tab(/^Answers/).click();
+  await type("hello", 10_000);
+
+  // The tabs keep their own keys.
+  typed.length = 0;
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(tab(/^Tasks/)).toHaveFocus();
+  await expect.element(tab(/^Tasks/)).toHaveAttribute("aria-selected", "false");
+  await userEvent.keyboard(" ");
+  await expect.element(tab(/^Tasks/)).toHaveAttribute("aria-selected", "true");
+  expect(typed).toEqual([]);
+
+  await tab(/^Questions/).click();
+  await screen.getByRole("button", { name: /^Q1 / }).click();
+  await tab(/^Questions/).click();
+  await pressKeys("hello", 20_000);
+  await expect.element(screen.getByRole("textbox", { name: "Note for Q1" })).toHaveValue("hello");
+  expect(typed).toEqual([]);
+  await closeSaved(here, "Q1");
+});
+
 it("puts a word begun with J into the question that J opens from a closed list", async () => {
   setup();
   closedRows.set(["G1", "Q3", "Q4"]);
