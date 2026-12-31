@@ -1,5 +1,12 @@
 import type { ChannelBanner, ChannelDispatchInput } from "@weave/contracts";
-import { savedUnreadDot } from "@weave/shared/channelMute";
+import {
+  isNotifyChoiceLocked,
+  notifyChoice,
+  popUpsLeaveOutOrdinary,
+  savedNotifySettings,
+  withNotifyChoice,
+  type NotifyChoice,
+} from "@weave/shared/channelNotify";
 import { ChevronDownIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
@@ -7,6 +14,7 @@ import type { ChannelEntry } from "../../state/channels";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Radio, RadioGroup } from "../ui/radio-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
@@ -17,12 +25,15 @@ import { ConfirmDelete } from "./ChannelDialogs";
 import { ChannelSubscriptions } from "./ChannelSubscriptions";
 import { useChannelListener } from "./useChannelListener";
 
-const unreadDots = [
-  { value: "bell-and-list", label: "Bell and list" },
-  { value: "list-only", label: "List only" },
-  { value: "muted", label: "Muted" },
+const ABOUT = [
+  { value: "all", label: "All messages", help: "Every new message counts at the Channels button." },
+  {
+    value: "me",
+    label: "Only what is for me",
+    help: "Answers to you, failures and warnings count. Other messages show in the list.",
+  },
 ] as const;
-const notifications = [
+const ALERT_POP_UPS = [
   { value: "never", label: "Never" },
   { value: "every-post", label: "Every message" },
   { value: "failures-and-warnings", label: "Failures and warnings" },
@@ -186,6 +197,12 @@ export function ChannelSettingsForm({
   const [deleting, setDeleting] = useState(false);
   const listener = useChannelListener(environmentId, channel);
   const alerts = channel.kind === "alerts";
+  const choice = notifyChoice(settings);
+  const locked = isNotifyChoiceLocked(channel);
+  // The mute may have changed since the form opened, also in the form itself.
+  const { unreadDot } = channel.settings;
+  const choose = (part: Partial<NotifyChoice>) =>
+    setSettings(withNotifyChoice({ ...settings, unreadDot }, { ...choice, ...part }));
   return (
     <form
       className="flex min-h-0 flex-1 flex-col text-sm"
@@ -213,15 +230,11 @@ export function ChannelSettingsForm({
           setSaving(false);
           return;
         }
-        const { guidance: draft, ...attention } = settings;
+        const saved = savedNotifySettings(opened, settings, channel.settings);
+        const { guidance: draft, ...attention } = saved.settings;
         const trimmed = draft?.trim();
         const next = {
           ...attention,
-          unreadDot: savedUnreadDot(
-            opened.unreadDot,
-            settings.unreadDot,
-            channel.settings.unreadDot,
-          ),
           historyDays: Number(historyDays),
           mustAcknowledge: channel.kind === "alerts" || settings.mustAcknowledge,
           ...(trimmed ? { guidance: trimmed } : {}),
@@ -233,8 +246,8 @@ export function ChannelSettingsForm({
           (await mutate({
             type: "channel.set-settings",
             channelId: channel.id,
+            ...saved,
             settings: next,
-            keepUnreadDot: settings.unreadDot === opened.unreadDot,
           })) &&
           (await listener.save())
         ) {
@@ -274,25 +287,66 @@ export function ChannelSettingsForm({
             </MenuPopup>
           </Menu>
         </SettingLine>
-        <SettingLine label="Notify me" help="Pop-ups for new messages.">
-          <SettingSelect
-            label="Notify me"
-            value={settings.notify}
-            items={notifications}
-            disabled={saving}
-            onChange={(notify) => setSettings({ ...settings, notify })}
-          />
-        </SettingLine>
-        {settings.unreadDot === "muted" ? null : (
-          <SettingLine label="Unread messages show" help="Where new messages count.">
+        {alerts ? (
+          <SettingLine label="Desktop notifications" help="Pop-ups for new alerts.">
             <SettingSelect
-              label="Unread messages show"
-              value={settings.unreadDot}
-              items={unreadDots}
+              label="Desktop notifications"
+              value={settings.notify}
+              items={ALERT_POP_UPS}
               disabled={saving}
-              onChange={(unreadDot) => setSettings({ ...settings, unreadDot })}
+              onChange={(notify) => setSettings({ ...settings, notify })}
             />
           </SettingLine>
+        ) : (
+          <>
+            <div className="border-t py-2.5">
+              <div id={`${guidanceHelpId}-counts`} className="pb-1.5">
+                What counts as new
+                {locked ? (
+                  <div className="text-xs text-muted-foreground">
+                    This computer needs an update to change this while the channel is muted.
+                  </div>
+                ) : null}
+              </div>
+              <RadioGroup
+                aria-labelledby={`${guidanceHelpId}-counts`}
+                density="compact"
+                value={choice.about}
+                disabled={saving || locked}
+                onValueChange={(about) => choose({ about })}
+              >
+                {ABOUT.map(({ value, label, help }) => (
+                  <label
+                    key={value}
+                    className="-mx-2.5 flex items-start gap-2.5 rounded-lg p-2.5 has-data-checked:bg-accent"
+                  >
+                    <span className="flex pt-0.5">
+                      <Radio value={value} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block">{label}</span>
+                      <span className="block text-xs text-muted-foreground">{help}</span>
+                    </span>
+                  </label>
+                ))}
+              </RadioGroup>
+            </div>
+            <SettingLine
+              label="Desktop notifications"
+              help={
+                popUpsLeaveOutOrdinary(settings)
+                  ? "For answers to you, failures and warnings, as set before. Turn it off and on for all messages."
+                  : "For whatever counts above."
+              }
+            >
+              <Switch
+                aria-label="Desktop notifications"
+                checked={choice.popUps}
+                disabled={saving || locked}
+                onCheckedChange={(popUps) => choose({ popUps })}
+              />
+            </SettingLine>
+          </>
         )}
         <SettingLine label="Mix into “All”" help="On this device.">
           <Switch
@@ -305,21 +359,31 @@ export function ChannelSettingsForm({
             }
           />
         </SettingLine>
-        {(
-          [
-            ["mustAcknowledge", "Must acknowledge", "Each message waits until you confirm it."],
-            ["raiseBell", "Raise the bell", "Messages that wait count on the button at the side."],
-          ] as const
-        ).map(([key, label, help]) => (
-          <SettingLine key={key} label={label} help={help}>
+        <SettingLine
+          label="Must acknowledge"
+          help={
+            alerts
+              ? "Each alert waits until you confirm it."
+              : "Each message waits until you confirm it, and always counts at the Channels button."
+          }
+        >
+          <Switch
+            aria-label="Must acknowledge"
+            checked={alerts || settings.mustAcknowledge}
+            disabled={saving || alerts}
+            onCheckedChange={(mustAcknowledge) => setSettings({ ...settings, mustAcknowledge })}
+          />
+        </SettingLine>
+        {alerts ? (
+          <SettingLine label="Raise the bell" help="Alerts that wait count at the Channels button.">
             <Switch
-              aria-label={label}
-              checked={key === "mustAcknowledge" && alerts ? true : settings[key]}
-              disabled={saving || (key === "mustAcknowledge" && alerts)}
-              onCheckedChange={(checked) => setSettings({ ...settings, [key]: checked })}
+              aria-label="Raise the bell"
+              checked={settings.raiseBell}
+              disabled={saving}
+              onCheckedChange={(raiseBell) => setSettings({ ...settings, raiseBell })}
             />
           </SettingLine>
-        ))}
+        ) : null}
         {settings.banner ? (
           <BannerSettings
             banner={settings.banner}

@@ -31,6 +31,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   ProviderDriverKind,
+  ProfileId,
   ProviderInstanceId,
   ProviderSetupError,
   RunAttemptId,
@@ -59,6 +60,7 @@ import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, renderChannelGuidance } from "../provider/ChannelGuidance.ts";
 import { unconfirmedThreadNote } from "../peer/unconfirmedRecords.ts";
+import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -278,6 +280,7 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed(projection);
           },
+          getMoveCount: Effect.succeed(0),
           getTurnStartContext: () => {
             projectionReadCount += 1;
             return Effect.succeed({
@@ -577,6 +580,10 @@ function makeLocalCommandHarness(input: {
   readonly recordDriver?: string;
   /** The owner's notes for the channels, newest first. */
   readonly channelGuidance?: ReadonlyArray<{ readonly slug: string; readonly guidance: string }>;
+  /** How often something has moved, read whenever the server asks. */
+  readonly moveCount?: () => number;
+  /** There is a second profile, and this is where a thread belongs. */
+  readonly homeOf?: (threadId: ThreadId) => ProfileId | undefined;
   /** What the conversation's last guidance delivery covered. */
   readonly guidanceBefore?: { readonly covered: number | null; readonly digest: string | null };
   /** The adapter carries channel guidance itself. */
@@ -1677,7 +1684,8 @@ function makeLocalCommandHarness(input: {
         input.channelGuidance === undefined
           ? Layer.empty
           : Layer.mock(NotificationService)({
-              channelGuidance: () => Effect.succeed(input.channelGuidance ?? []),
+              // A getter in the input may answer differently later.
+              channelGuidance: () => Effect.sync(() => input.channelGuidance ?? []),
             }),
         input.scratch !== true
           ? Layer.empty
@@ -1741,6 +1749,15 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadRecords,
+          getMoveCount: Effect.sync(() => input.moveCount?.() ?? 0),
+          hasProfiles: Effect.sync(() => input.homeOf !== undefined),
+          getTurnItem: ({ itemId }) =>
+            Effect.sync(() => projection.turnItems.find((item) => item.id === itemId) ?? null),
+          getThreadHome: (id) =>
+            Effect.sync(() => {
+              const homeProfileId = input.homeOf?.(id);
+              return { id, ...(homeProfileId === undefined ? {} : { homeProfileId }) };
+            }),
           getTurnStartContext,
           getScheduledMessageIds: () => Effect.succeed(new Set(input.scheduledHistory)),
           getNonUserPromptMessageIds,
@@ -6656,6 +6673,118 @@ effectIt.effect("starts again under a runtime mode the thread changed to during 
           : [],
       ),
     ).toEqual(["approval-required"]);
+  }),
+);
+
+effectIt.effect.each([
+  { case: "once", moves: 1, starts: 1 },
+  { case: "without end", moves: Infinity, starts: 0 },
+])("hands over no prompt from before a move that comes after the run is running: $case", (input) =>
+  Effect.gen(function* () {
+    let running = false;
+    let moves = 0;
+    const harness = makeLocalCommandHarness({
+      text: "Continue the release.",
+      recordDriver: "opencode",
+      get channelGuidance() {
+        return moves === 0
+          ? [{ slug: "private", guidance: "Zephyrquartz" }]
+          : [{ slug: "builds", guidance: "Post finished regression reports." }];
+      },
+      // Sizing the prompt and reading documents leave time for a move here.
+      moveCount: () => (running && moves < input.moves ? ++moves : moves),
+    });
+    const write = harness.writeIfRunCurrent.getMockImplementation()!;
+    harness.writeIfRunCurrent.mockImplementation((given) =>
+      Effect.tap(write(given), () => Effect.sync(() => void (running = true))),
+    );
+    yield* Effect.exit(harness.start);
+    expect(harness.startTurn).toHaveBeenCalledTimes(input.starts);
+    const sent = harness.startTurn.mock.calls.map(([turn]) => turn.message.text).join();
+    expect(sent).not.toContain("Zephyrquartz");
+    if (input.starts > 0) expect(sent).toContain("regression reports");
+  }),
+);
+
+effectIt.effect.each(["queued", "running"] as const)(
+  "leaves out an excerpt whose chat moved to another profile while the message was %s",
+  (when) =>
+    Effect.gen(function* () {
+      let moves = when === "queued" ? 1 : 0;
+      const excerpt = (threadId: string, text: string) =>
+        JSON.stringify({ threadId, title: threadId, role: "assistant", text });
+      const harness = makeLocalCommandHarness({
+        text: "My own prompt",
+        threadRecord: "Keep release notes short.",
+        sideChatRefresh: [
+          excerpt("chat-here", "Stays readable"),
+          excerpt("chat-moving", "Zephyrquartz"),
+        ].join("\n"),
+        moveCount: () => moves,
+        homeOf: (id) =>
+          moves > 0 && id === "chat-moving" ? ProfileId.make("personal") : undefined,
+      });
+      const write = harness.writeIfRunCurrent.getMockImplementation()!;
+      harness.writeIfRunCurrent.mockImplementation((given) =>
+        Effect.tap(write(given), () => Effect.sync(() => void (moves = 1))),
+      );
+      yield* harness.start;
+      const text = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      expect(text).toContain("Stays readable");
+      expect(text).not.toContain("Zephyrquartz");
+    }),
+);
+
+effectIt.effect.each([false, true])(
+  "hands a side chat nothing its parent did once that moves just before the prompt leaves: %s",
+  (leaves) =>
+    Effect.gen(function* () {
+      let moves = 0;
+      const harness: ReturnType<typeof makeLocalCommandHarness> = makeLocalCommandHarness({
+        text: "What is the main thread doing?",
+        sideChat: { contextRun: "current" },
+        moveCount: () => moves,
+        homeOf: (id) =>
+          moves > 0 && id !== harness.projection().thread.id
+            ? ProfileId.make("personal")
+            : undefined,
+      });
+      const write = harness.writeIfRunCurrent.getMockImplementation()!;
+      harness.writeIfRunCurrent.mockImplementation((given) =>
+        Effect.tap(write(given), () => Effect.sync(() => void (moves = leaves ? 1 : 0))),
+      );
+      let failure: unknown;
+      const run = harness.startRootRun.getMockImplementation()!;
+      harness.startRootRun.mockImplementation((given) =>
+        run(given).pipe(
+          Effect.tapCause((cause) => Effect.sync(() => void (failure = Cause.squash(cause)))),
+        ),
+      );
+      yield* Effect.exit(harness.start);
+      const sent = harness.startTurn.mock.calls.map(([turn]) => turn.message.text).join();
+      if (leaves) {
+        expect(sent).not.toContain("SIDE_CHAT_CONTEXT");
+        expect(harness.projection().contextHandoffs[0]).toMatchObject({
+          status: "failed",
+          summaryText: "",
+        });
+        // The user is told to send it again, which goes out without these words.
+        expect(makeProviderFailure({ cause: failure }).message).toContain("Send it again.");
+      } else expect(sent).toContain("SIDE_CHAT_CONTEXT");
+    }),
+);
+
+effectIt.effect("makes the prompt again when a thread changed its profile during startup", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "Continue", failReadsAfterRunning: true });
+    const write = harness.writeIfRunCurrent.getMockImplementation()!;
+    harness.writeIfRunCurrent.mockImplementationOnce(() =>
+      Effect.succeed({ committed: false, threadsMoved: true as const, storedEvents: [] }),
+    );
+    harness.writeIfRunCurrent.mockImplementation(write);
+    yield* Effect.exit(harness.start);
+    expect(harness.writeIfRunCurrent.mock.calls.map(([input]) => input.begunAt)).toEqual([0, 0]);
+    expect(harness.resolveRuntimePolicy).toHaveBeenCalledTimes(2);
   }),
 );
 

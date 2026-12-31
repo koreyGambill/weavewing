@@ -53,6 +53,7 @@ import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import { layerRequestsAreTheUsers } from "../src/profiles/requests.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
@@ -260,7 +261,11 @@ const layerRoutes = Layer.mergeAll(
     Layer.provide(layerHandlers),
     Layer.provide(RpcSerialization.layerJson),
   ),
-).pipe(Layer.provide(ServerHttp.layerHttpCompression), Layer.provide(NodeHttpPlatform.layer));
+).pipe(
+  Layer.provide(layerRequestsAreTheUsers),
+  Layer.provide(ServerHttp.layerHttpCompression),
+  Layer.provide(NodeHttpPlatform.layer),
+);
 
 function difference(
   after: { wireBytes: number; decodedBytes: number; messages: number },

@@ -35,7 +35,7 @@ const overrideTarget = (threadId: ThreadId | undefined) =>
   );
 
 export const layer = McpToolAccess.toLayer(ThreadRecordToolkit, {
-  thread_record_read: McpToolAccess.readsAsCaller((input) =>
+  thread_record_read: McpToolAccess.readsAsCallerOfOthers((input) =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;
       const record = yield* ThreadRecord.ThreadRecord;
@@ -114,7 +114,7 @@ export const layer = McpToolAccess.toLayer(ThreadRecordToolkit, {
           .pipe(Effect.catchTags({ ThreadRecordError: (error) => Effect.fail(failure(error)) }));
       }),
   ),
-  thread_record_preview: McpToolAccess.readsAsCaller(() =>
+  thread_record_preview: McpToolAccess.readsAsCallerOfOthers(() =>
     Effect.gen(function* () {
       const threadId = yield* callerThreadId;
       const record = yield* ThreadRecord.ThreadRecord;

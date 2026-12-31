@@ -118,6 +118,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 
 const layerPlatformTest = Layer.merge(
@@ -8557,8 +8558,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           dispatchMode: { type: "start_immediately" as const },
           restartContinuationOfRunId: original.id,
         };
-        yield* orchestrator.dispatch(command);
-        yield* orchestrator.dispatch(command);
+        yield* orchestrator.dispatch(unattributed(command));
+        yield* orchestrator.dispatch(unattributed(command));
         const admitted = yield* orchestrator.getThreadProjection(threadId);
         assert.lengthOf(admitted.runs, 3);
         assert.equal(admitted.runs[2]?.restartContinuationOfRunId, original.id);
@@ -8572,11 +8573,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ),
           ["Weavewing restarted and resumed this turn", "Continue where you left off."],
         );
-        yield* orchestrator.dispatch({
-          ...command,
-          commandId: CommandId.make("restart-stale-race"),
-          messageId: MessageId.make("restart-stale-race"),
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            ...command,
+            commandId: CommandId.make("restart-stale-race"),
+            messageId: MessageId.make("restart-stale-race"),
+          }),
+        );
         const raced = yield* orchestrator.getThreadProjection(threadId);
         assert.lengthOf(raced.runs, 3);
         assert.isFalse(raced.messages.some((message) => message.id === "restart-stale-race"));
@@ -8665,20 +8668,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ],
           effects: [],
         });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          createdBy: "agent",
-          creationSource: "server",
-          commandId: CommandId.make(`restart-${status}-${kind}-continuation`),
-          threadId,
-          messageId: MessageId.make(`restart-${status}-${kind}-continuation`),
-          text: "Note: the Weave server restarted.",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-          restartContinuationOfRunId: original.id,
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: "agent",
+            creationSource: "server",
+            commandId: CommandId.make(`restart-${status}-${kind}-continuation`),
+            threadId,
+            messageId: MessageId.make(`restart-${status}-${kind}-continuation`),
+            text: "Note: the Weave server restarted.",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            restartContinuationOfRunId: original.id,
+          }),
+        );
         const projection = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, status);
         assert.deepEqual(
@@ -9396,29 +9401,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          createdBy: automatic ? "agent" : "user",
-          creationSource: automatic ? "server" : "web",
-          ...(automatic
-            ? {
-                notification: {
-                  source: { kind: "monitor" as const },
-                  outcome: "updated" as const,
-                  summary: "Monitor updated",
-                  detail: "Build is green",
-                },
-              }
-            : {}),
-          commandId: CommandId.make(`runtime-layer-serialized-queue-first-${automatic}`),
-          threadId,
-          messageId: MessageId.make(`runtime-layer-serialized-queue-first-${automatic}`),
-          text: "First queued",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: automatic ? "agent" : "user",
+            creationSource: automatic ? "server" : "web",
+            ...(automatic
+              ? {
+                  notification: {
+                    source: { kind: "monitor" as const },
+                    outcome: "updated" as const,
+                    summary: "Monitor updated",
+                    detail: "Build is green",
+                  },
+                }
+              : {}),
+            commandId: CommandId.make(`runtime-layer-serialized-queue-first-${automatic}`),
+            threadId,
+            messageId: MessageId.make(`runtime-layer-serialized-queue-first-${automatic}`),
+            text: "First queued",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+          }),
+        );
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           origin: { kind: "user" as const },
@@ -9739,38 +9746,40 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           modelSelection,
           dispatchMode: { type: "start_immediately" },
         });
-        const dispatchFollowUp = orchestrator.dispatch({
-          type: "message.dispatch",
-          origin:
-            news === undefined
-              ? { kind: "user" as const }
-              : { kind: "system" as const, event: news.event },
-          createdBy: origin === "user" ? "user" : "agent",
-          creationSource: news !== undefined ? "server" : origin === "user" ? "web" : "mcp",
-          ...(news !== undefined
-            ? {
-                notification: {
-                  source: news.source,
-                  outcome: "updated" as const,
-                  summary: "Something happened",
-                },
-              }
-            : origin === "user"
-              ? {}
-              : { senderThreadId: ThreadId.make("sending-agent") }),
-          commandId: CommandId.make(`${threadId}-follow-up`),
-          threadId,
-          messageId: followUpMessageId,
-          text: "Follow-up work",
-          attachments: [],
-          modelSelection,
-          dispatchMode: {
-            type:
-              delivery === "after-completion" && news === undefined
-                ? "start_immediately"
-                : "queue_after_active",
-          },
-        });
+        const dispatchFollowUp = orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin:
+              news === undefined
+                ? { kind: "user" as const }
+                : { kind: "system" as const, event: news.event },
+            createdBy: origin === "user" ? "user" : "agent",
+            creationSource: news !== undefined ? "server" : origin === "user" ? "web" : "mcp",
+            ...(news !== undefined
+              ? {
+                  notification: {
+                    source: news.source,
+                    outcome: "updated" as const,
+                    summary: "Something happened",
+                  },
+                }
+              : origin === "user"
+                ? {}
+                : { senderThreadId: ThreadId.make("sending-agent") }),
+            commandId: CommandId.make(`${threadId}-follow-up`),
+            threadId,
+            messageId: followUpMessageId,
+            text: "Follow-up work",
+            attachments: [],
+            modelSelection,
+            dispatchMode: {
+              type:
+                delivery === "after-completion" && news === undefined
+                  ? "start_immediately"
+                  : "queue_after_active",
+            },
+          }),
+        );
         const held = delivery === "held-resume" || delivery === "resume-before-stop-ends";
         const drainsOnEnd = delivery === "queued" || delivery === "resume-before-stop-ends";
         if (delivery === "queued" || held) yield* dispatchFollowUp;
@@ -10097,19 +10106,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         worktreePath: process.cwd(),
       });
       const send = (key: string, createdBy: "user" | "agent", start: boolean) =>
-        orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          createdBy,
-          creationSource: createdBy === "user" ? "web" : "server",
-          commandId: CommandId.make(`${threadId}:message:${key}`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:message:${key}`),
-          text: key,
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
-        });
+        orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy,
+            creationSource: createdBy === "user" ? "web" : "server",
+            commandId: CommandId.make(`${threadId}:message:${key}`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:${key}`),
+            text: key,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
+          }),
+        );
       const runFor = (key: string) =>
         Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) => {
           const run = runs.find(
@@ -10673,27 +10684,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           worktreePath: process.cwd(),
         });
         for (const type of ["start_immediately", "queue_after_active"] as const) {
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: { kind: "user" as const },
-            commandId: CommandId.make(`${threadId}:${type}`),
-            messageId: MessageId.make(`${threadId}:${type}`),
-            threadId,
-            text: type,
-            attachments: [],
-            createdBy: "agent",
-            creationSource,
-            dispatchMode: { type },
-            ...(type === "queue_after_active"
-              ? {
-                  notification: {
-                    source: { kind: "monitor" as const },
-                    outcome: "updated" as const,
-                    summary: "PR update",
-                  },
-                }
-              : {}),
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin: { kind: "user" as const },
+              commandId: CommandId.make(`${threadId}:${type}`),
+              messageId: MessageId.make(`${threadId}:${type}`),
+              threadId,
+              text: type,
+              attachments: [],
+              createdBy: "agent",
+              creationSource,
+              dispatchMode: { type },
+              ...(type === "queue_after_active"
+                ? {
+                    notification: {
+                      source: { kind: "monitor" as const },
+                      outcome: "updated" as const,
+                      summary: "PR update",
+                    },
+                  }
+                : {}),
+            }),
+          );
         }
         const before = yield* orchestrator.getThreadProjection(threadId);
         const [active, queued] = before.runs;
@@ -10821,19 +10834,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
           ],
         });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId: CommandId.make(`${threadId}:completion`),
-          threadId,
-          messageId: completionMessageId,
-          text: "Delegated task finished",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-          delegatedCompletion: { parentRunId: active.id, generation: 1, taskIds: [taskId] },
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId: CommandId.make(`${threadId}:completion`),
+            threadId,
+            messageId: completionMessageId,
+            text: "Delegated task finished",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            delegatedCompletion: { parentRunId: active.id, generation: 1, taskIds: [taskId] },
+          }),
+        );
         yield* orchestrator.dispatch({
           type: "thread.model-selection.set",
           commandId: CommandId.make(`${threadId}:select-newer`),
@@ -11522,22 +11537,24 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         for (const key of ["active", ...waiting]) {
           const isReport = key === "report";
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: isReport ? { kind: "system", event: "goal update" } : { kind: "user" },
-            createdBy: isReport ? "agent" : key === "check" ? "system" : "user",
-            creationSource: isReport || key === "check" ? "server" : "web",
-            ...(key.startsWith("automation")
-              ? { scheduledTaskId: ScheduledTaskId.make(`${threadId}:${key}`) }
-              : {}),
-            commandId: CommandId.make(`${threadId}:message:${key}`),
-            threadId,
-            messageId: messageId(key),
-            text: key,
-            attachments: [],
-            modelSelection,
-            dispatchMode: { type: key === "active" ? "start_immediately" : "queue_after_active" },
-          });
+          yield* orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin: isReport ? { kind: "system", event: "goal update" } : { kind: "user" },
+              createdBy: isReport ? "agent" : key === "check" ? "system" : "user",
+              creationSource: isReport || key === "check" ? "server" : "web",
+              ...(key.startsWith("automation")
+                ? { scheduledTaskId: ScheduledTaskId.make(`${threadId}:${key}`) }
+                : {}),
+              commandId: CommandId.make(`${threadId}:message:${key}`),
+              threadId,
+              messageId: messageId(key),
+              text: key,
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: key === "active" ? "start_immediately" : "queue_after_active" },
+            }),
+          );
         }
         const delivered: Array<ReadonlyArray<string>> = [];
         for (let turn = 0; turn <= turns.length; turn++) {
@@ -11663,19 +11680,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           worktreePath: process.cwd(),
         });
         const dispatch = (key: string, start: boolean) =>
-          orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: { kind: "user" as const },
-            createdBy: "agent",
-            creationSource: "server",
-            commandId: CommandId.make(`${threadId}:message:${key}`),
-            threadId,
-            messageId: messageId(key),
-            text: key,
-            attachments: [],
-            modelSelection,
-            dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
-          });
+          orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin: { kind: "user" as const },
+              createdBy: "agent",
+              creationSource: "server",
+              commandId: CommandId.make(`${threadId}:message:${key}`),
+              threadId,
+              messageId: messageId(key),
+              text: key,
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
+            }),
+          );
         const runFor = (key: string) =>
           Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) => {
             const run = runs.find((candidate) => candidate.userMessageId === messageId(key));
@@ -11960,20 +11979,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             },
           ],
         });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          createdBy: "agent",
-          creationSource: "server",
-          commandId: CommandId.make(`${threadId}:message:continuation`),
-          threadId,
-          messageId: messageId("continuation"),
-          text: "Continue where you left off.",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "start_immediately" },
-          restartContinuationOfRunId: cut.id,
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            createdBy: "agent",
+            creationSource: "server",
+            commandId: CommandId.make(`${threadId}:message:continuation`),
+            threadId,
+            messageId: messageId("continuation"),
+            text: "Continue where you left off.",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "start_immediately" },
+            restartContinuationOfRunId: cut.id,
+          }),
+        );
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           origin: { kind: "user" as const },
@@ -12415,19 +12436,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           worktreePath: process.cwd(),
         });
         const send = (index: number, text: string, source: "web" | "provider" | "server" = "web") =>
-          orchestrator.dispatch({
-            type: "message.dispatch",
-            origin: { kind: "user" as const },
-            createdBy: source === "web" ? "user" : "agent",
-            creationSource: source,
-            commandId: CommandId.make(`${threadId}:message:${index}`),
-            threadId,
-            messageId: MessageId.make(`${threadId}:message:${index}`),
-            text,
-            attachments: [],
-            modelSelection,
-            dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
-          });
+          orchestrator.dispatch(
+            unattributed({
+              type: "message.dispatch",
+              origin: { kind: "user" as const },
+              createdBy: source === "web" ? "user" : "agent",
+              creationSource: source,
+              commandId: CommandId.make(`${threadId}:message:${index}`),
+              threadId,
+              messageId: MessageId.make(`${threadId}:message:${index}`),
+              text,
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
+            }),
+          );
         yield* send(0, "Active");
         yield* send(1, "Queued before the restart");
         yield* recovery.reconcile("startup");
@@ -12816,36 +12839,38 @@ it.layer(layerTest)("snooze queued runs", (it) => {
             ],
           });
         }
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId: CommandId.make(`queued:${threadId}`),
-          threadId,
-          messageId: MessageId.make(`queued:${threadId}`),
-          text: "Queued work",
-          attachments: [],
-          modelSelection,
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: kind === "user" || kind === "limited-user" ? "user" : "agent",
-          creationSource: kind === "user" || kind === "limited-user" ? "web" : "server",
-          ...(kind === "notification"
-            ? {
-                notification: {
-                  source: { kind: "background_task" as const },
-                  outcome: "updated" as const,
-                  summary: "Background activity updated",
-                },
-              }
-            : kind === "delegated-completion"
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId: CommandId.make(`queued:${threadId}`),
+            threadId,
+            messageId: MessageId.make(`queued:${threadId}`),
+            text: "Queued work",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: kind === "user" || kind === "limited-user" ? "user" : "agent",
+            creationSource: kind === "user" || kind === "limited-user" ? "web" : "server",
+            ...(kind === "notification"
               ? {
-                  delegatedCompletion: {
-                    parentRunId: activeRun.id,
-                    generation: 1,
-                    taskIds: [NodeId.make("snooze-queued-task")],
+                  notification: {
+                    source: { kind: "background_task" as const },
+                    outcome: "updated" as const,
+                    summary: "Background activity updated",
                   },
                 }
-              : {}),
-        });
+              : kind === "delegated-completion"
+                ? {
+                    delegatedCompletion: {
+                      parentRunId: activeRun.id,
+                      generation: 1,
+                      taskIds: [NodeId.make("snooze-queued-task")],
+                    },
+                  }
+                : {}),
+          }),
+        );
         if (kind === "limited-user") {
           yield* eventSink.write({
             events: [
@@ -13714,7 +13739,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             (thread) => thread.id === threadId,
           )!;
           yield* orchestrator.dispatch(
-            limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
+            unattributed(limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!),
           );
           const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
             (thread) => thread.id === threadId,
@@ -13757,7 +13782,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         );
         if (scheduledResume !== null) {
           yield* TestClock.adjust("1 minute");
-          yield* orchestrator.dispatch(scheduledResume);
+          yield* orchestrator.dispatch(unattributed(scheduledResume));
         }
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
       }),
@@ -14158,19 +14183,21 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil);
       }
       assert.isNull(limitRecoveryCommand(armedShell, true, DateTime.toEpochMillis(now)));
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make(`recovery:early:${scenario}`),
-        messageId: MessageId.make(`recovery:early:${scenario}`),
-        threadId,
-        usageLimitContinuationOfRunId: run.id,
-        text: "Continue where you left off.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "server",
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make(`recovery:early:${scenario}`),
+          messageId: MessageId.make(`recovery:early:${scenario}`),
+          threadId,
+          usageLimitContinuationOfRunId: run.id,
+          text: "Continue where you left off.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        }),
+      );
       assert.lengthOf(
         (yield* orchestrator.getThreadProjection(threadId)).runs,
         scenario === "queued-resume" ? 2 : 1,
@@ -14191,7 +14218,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           snoozedUntil: wakeAt,
         });
-        yield* orchestrator.dispatch(resume!);
+        yield* orchestrator.dispatch(unattributed(resume!));
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
         yield* TestClock.adjust("1 minute");
         const current = (yield* orchestrator.getShellSnapshot()).threads.find(
@@ -14204,8 +14231,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         );
         assert.isNotNull(freshResume);
         assert.notEqual(freshResume!.commandId, resume!.commandId);
-        yield* orchestrator.dispatch(freshResume!);
-        yield* orchestrator.dispatch(freshResume!);
+        yield* orchestrator.dispatch(unattributed(freshResume!));
+        yield* orchestrator.dispatch(unattributed(freshResume!));
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
       }
       if (scenario === "expired-snooze") {
@@ -14273,14 +14300,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         });
       }
       if (scenario === "rearm") {
-        yield* orchestrator.dispatch(resume!);
+        yield* orchestrator.dispatch(unattributed(resume!));
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make(`recovery:rearm:${scenario}`),
           threadId,
           limitRecovery: { runId: run.id, resetAt, autoResume: true },
         });
-        yield* orchestrator.dispatch(resume!);
+        yield* orchestrator.dispatch(unattributed(resume!));
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
         const rearmedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
@@ -14292,14 +14319,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         );
         assert.isNotNull(freshResume);
         assert.notEqual(freshResume!.commandId, resume!.commandId);
-        yield* orchestrator.dispatch(freshResume!);
-        yield* orchestrator.dispatch(freshResume!);
+        yield* orchestrator.dispatch(unattributed(freshResume!));
+        yield* orchestrator.dispatch(unattributed(freshResume!));
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
       }
       const before = yield* orchestrator.getThreadProjection(threadId);
       if (resume !== null) {
-        yield* orchestrator.dispatch(resume);
-        yield* orchestrator.dispatch(resume);
+        yield* orchestrator.dispatch(unattributed(resume));
+        yield* orchestrator.dispatch(unattributed(resume));
       }
       const after = yield* orchestrator.getThreadProjection(threadId);
       if (
@@ -14385,8 +14412,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           );
         }
         if (retry !== null) {
-          yield* orchestrator.dispatch(retry);
-          yield* orchestrator.dispatch(retry);
+          yield* orchestrator.dispatch(unattributed(retry));
+          yield* orchestrator.dispatch(unattributed(retry));
         }
         const resumed = yield* orchestrator.getThreadProjection(threadId);
         const visible = createOrchestrationV2TurnItemVisibility({
@@ -14456,7 +14483,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.isDefined(rearmed);
         const freshResume = limitRecoveryCommand(rearmed, true, DateTime.toEpochMillis(sweep.now));
         assert.isNotNull(freshResume);
-        yield* orchestrator.dispatch(freshResume!);
+        yield* orchestrator.dispatch(unattributed(freshResume!));
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
       }
       if (scenario === "queued-resume") {

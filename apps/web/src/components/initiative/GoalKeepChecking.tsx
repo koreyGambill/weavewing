@@ -1,3 +1,4 @@
+import { TimeOfDay } from "../ExactTime";
 import {
   AuthOrchestrationOperateScope,
   brokenFinding,
@@ -57,8 +58,6 @@ function recentDay(day: string) {
   if (ago === 1) return "yesterday";
   return ago > 1 && ago < 7 ? at.toLocaleDateString(undefined, { weekday: "long" }) : dayLabel(day);
 }
-const timeLabel = (at: string) =>
-  new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 function dayInMonths(months: number) {
   const day = new Date();
   day.setMonth(day.getMonth() + months);
@@ -313,7 +312,13 @@ function Line({ watch, isDone }: { watch: Watch; isDone: boolean }) {
       <Said icon={<ClockIcon aria-hidden />}>
         <span className="text-muted-foreground">
           One look raised a doubt. Another agent checks it
-          {watch.pending ? ` at ${timeLabel(watch.pending.dueAt)}` : ""}.
+          {watch.pending && (
+            <>
+              {" at "}
+              <TimeOfDay at={watch.pending.dueAt} />
+            </>
+          )}
+          .
         </span>
       </Said>
     );

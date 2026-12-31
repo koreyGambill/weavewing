@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
+  ProfileId,
   ProjectId,
   ThreadId,
   type OrchestrationV2OlderSettledThreadsPage,
@@ -204,6 +205,35 @@ it("counts older threads the client does not hold, once", () => {
       ],
     }),
   ).toBe(18);
+});
+
+it("counts for a profile only what that profile lists", () => {
+  const personal = ProfileId.make("personal");
+  const split = (): OlderSettled => ({
+    ...older,
+    counts: new Map([[project, 9]]),
+    countsByHome: [
+      { projectId: project, count: 4 },
+      { projectId: project, shownInProfileIds: [personal], count: 2 },
+      { projectId: project, homeProfileId: personal, count: 3 },
+    ],
+  });
+  const count = (
+    olderSettled: () => OlderSettled,
+    profile?: { readonly id: ProfileId; readonly first: boolean },
+  ) =>
+    unloadedOlderSettledCount({
+      olderSettled,
+      scopes: [{ environmentId, projectIds: null, profile }],
+      threads: [],
+    });
+  const first = { id: ProfileId.make("work"), first: true };
+  expect(count(split)).toBe(9);
+  expect(count(split, first)).toBe(6);
+  expect(count(split, { id: personal, first: false })).toBe(5);
+  // A server sends no split while all of them are the first profile's.
+  expect(count(() => older, first)).toBe(3);
+  expect(count(() => older, { id: personal, first: false })).toBe(0);
 });
 
 describe("wantedOlderSettledPages", () => {

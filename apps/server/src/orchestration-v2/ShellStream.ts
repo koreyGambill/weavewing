@@ -1,13 +1,11 @@
 import type {
   ApplicationStoredEvent,
   OrchestrationProjectShell,
-  OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledThreads,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadShellSnapshot,
   OrchestrationV2ShellStreamItem,
-  ProjectId,
   ThreadId,
 } from "@weave/contracts";
 import {
@@ -41,6 +39,7 @@ import {
   type RecentChange,
   type RecentChanges,
 } from "../persistence/recentChanges.ts";
+import { type OlderSettledCounts, sumOlderSettled } from "./olderSettledCounts.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
 import { isCursorKnown, isGapComplete } from "./resumeCursor.ts";
@@ -201,7 +200,13 @@ function buildActiveShellSnapshot(input: {
 
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt"
+  | "id"
+  | "projectId"
+  | "lineage"
+  | "settledOverride"
+  | "settledAt"
+  | "homeProfileId"
+  | "shownInProfileIds"
 > & { readonly hasRemoteTasks?: boolean };
 
 /**
@@ -215,7 +220,7 @@ interface ShellTrimFacts {
   readonly remoteTaskParentIds: ReadonlySet<string>;
   /** Undefined when no thread is settled, so none is older. */
   readonly olderSettledBeforeMs: number | undefined;
-  readonly olderSettledCounts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
+  readonly olderSettledCounts: OlderSettledCounts;
 }
 
 const NEWEST_SETTLED_KEPT = 25;
@@ -241,20 +246,18 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   settledTimes.sort((left, right) => right - left);
   // With fewer than 25, the oldest one is the cut, so nothing is older.
   const olderSettledBeforeMs = settledTimes[NEWEST_SETTLED_KEPT - 1] ?? settledTimes.at(-1);
-  const counts = new Map<ProjectId, number>();
-  if (olderSettledBeforeMs !== undefined) {
-    for (const row of rows) {
-      if (isOlderSettledThreadShell(row, olderSettledBeforeMs)) {
-        counts.set(row.projectId, (counts.get(row.projectId) ?? 0) + 1);
-      }
-    }
-  }
   return {
     subagentParentIds,
     subagentThreadIds,
     remoteTaskParentIds,
     olderSettledBeforeMs,
-    olderSettledCounts: Array.from(counts, ([projectId, count]) => ({ projectId, count })),
+    olderSettledCounts: sumOlderSettled(
+      olderSettledBeforeMs === undefined
+        ? []
+        : rows
+            .filter((row) => isOlderSettledThreadShell(row, olderSettledBeforeMs))
+            .map((row) => ({ ...row, count: 1 })),
+    ),
   };
 }
 
@@ -315,7 +318,7 @@ function omitOlderSettledShellsWith(
     olderSettled: {
       before: DateTime.formatIso(DateTime.makeUnsafe(beforeMs)),
       asOfSequence: input.snapshotSequence,
-      counts: facts.olderSettledCounts,
+      ...facts.olderSettledCounts,
     },
   };
 }
@@ -511,10 +514,7 @@ export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettl
   function* <E1, E2, E3, E4>(input: {
     readonly sql: SqlClient.SqlClient;
     readonly listThreads: Effect.Effect<
-      {
-        readonly threadIds: ReadonlyArray<ThreadId>;
-        readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
-      },
+      OlderSettledCounts & { readonly threadIds: ReadonlyArray<ThreadId> },
       E1
     >;
     readonly readThreads: (
@@ -536,11 +536,12 @@ export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettl
       )
       .pipe(NodeSqliteClient.readOnly);
     const threads = read.decodeThreads === null ? [] : (yield* read.decodeThreads).threads;
-    const order = new Map(read.listed.threadIds.map((threadId, index) => [threadId, index]));
+    const { threadIds, ...counts } = read.listed;
+    const order = new Map(threadIds.map((threadId, index) => [threadId, index]));
     return {
       snapshotSequence: read.snapshotSequence,
       threads: threads.toSorted((left, right) => order.get(left.id)! - order.get(right.id)!),
-      counts: read.listed.counts,
+      ...counts,
     };
   },
 );

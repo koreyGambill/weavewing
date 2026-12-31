@@ -11,6 +11,7 @@ import {
   DEFAULT_PR_LIST_CONTROLS,
   EMPTY_PULL_REQUEST_STATS_CACHE,
   filterPullRequestList,
+  mergeFacetNames,
   mergePullRequestListEntries,
   mergeEnvironmentPullRequestPages,
   nextPullRequestListInput,
@@ -520,4 +521,8 @@ describe("cached PR diff stats", () => {
     expect([...pushed.cache.stats.values()]).toEqual([stat(2, 7)]);
     expect(pushed.refresh).toEqual([query]);
   });
+});
+
+it("keeps the filter's names in alphabetical order whatever their case", () => {
+  expect(mergeFacetNames(["anna", "Zoe"], ["Bert", "anna"])).toEqual(["anna", "Bert", "Zoe"]);
 });

@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { makeStoreReads } from "../../profiles/homes.ts";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { userStopTime } from "../userStopTime.ts";
 import { goalLane, type LaneRun } from "./goalLane.ts";
@@ -202,7 +203,7 @@ export const layer = Layer.effect(
       `.pipe(NodeSqliteClient.readOnly);
     });
 
-    return GoalLanes.of({
+    const store = GoalLanes.of({
       read: Effect.gen(function* () {
         const [groups, links, members, results] = yield* Effect.all([
           readGroups,
@@ -314,5 +315,7 @@ export const layer = Layer.effect(
         Effect.withSpan("GoalLanes.read"),
       ),
     });
+    const failed = (cause: unknown) => new GroupError({ reason: "storage", cause });
+    return makeStoreReads(sql, failed).declareStore(store, { forServer: ["read"] });
   }),
 );

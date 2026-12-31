@@ -384,6 +384,10 @@ export function pullRequestListFacets(entries: readonly PullRequestListEntry[]) 
   };
 }
 
+/** The names of `known` and `found` once each, in alphabetical order whatever their case. */
+export const mergeFacetNames = (known: readonly string[], found: readonly string[]) =>
+  [...new Set([...known, ...found])].sort((a, b) => a.localeCompare(b));
+
 /** Each label's dot color by lowercased name; the first usable color a name carries wins. */
 export function pullRequestLabelColors(
   labels: readonly { readonly name: string; readonly color: string | null }[],

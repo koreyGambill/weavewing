@@ -10,6 +10,7 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import { ThreadWorkspace } from "./ThreadWorkspace.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 /**
  * Brings snoozed questions back on their own. A timed snooze wakes on the scheduler's tick; the
@@ -53,6 +54,7 @@ export const layer = Layer.effectDiscard(
           ),
         ),
         Effect.asVoid,
+        actingFor({ threadId }),
       );
 
     yield* forkParked(
@@ -62,6 +64,7 @@ export const layer = Layer.effectDiscard(
           Effect.catch((cause) =>
             Effect.logWarning("Could not read a thread's snoozed questions.", { threadId, cause }),
           ),
+          actingFor({ threadId }),
         ),
       ),
     );
@@ -85,6 +88,7 @@ export const layer = Layer.effectDiscard(
                   cause,
                 }),
               ),
+              actingFor({ threadId: event.threadId }),
             )
           : Effect.void,
       ),
@@ -97,7 +101,9 @@ export const layer = Layer.effectDiscard(
       const state = yield* Ref.get(timed);
       let current: ReadonlyMap<ThreadId, number>;
       if (!state.ready) {
-        const stored = yield* workspaces.timedSnoozeWakes;
+        const stored = yield* workspaces.timedSnoozeWakes.pipe(
+          actingFor(theServer("reads when each thread's snoozed questions are due")),
+        );
         current = yield* Ref.modify(timed, (latest) => {
           if (latest.ready) return [latest.entries, latest] as const;
           const entries = new Map(stored.map(({ threadId, atMs }) => [threadId, atMs] as const));

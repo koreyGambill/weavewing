@@ -245,7 +245,9 @@ import {
   STOPPED_TO_SEND_REASON,
   runForSourcePoint,
 } from "../orchestration-v2/Orchestrator.ts";
+import { CurrentReading } from "../profiles/moves.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -4891,6 +4893,7 @@ const make = Effect.gen(function* () {
                   return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
                 }),
                 Effect.mapError(listFailure),
+                actingFor(theServer("builds rows for a list that holds only the caller's profile")),
               );
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
@@ -4994,7 +4997,12 @@ const make = Effect.gen(function* () {
           .goalStanding(goal)
           .pipe(Effect.mapError(threadManagementFailure));
         const lanes = Option.isSome(goalLanes)
-          ? yield* goalLanes.value.read.pipe(Effect.mapError(threadManagementFailure))
+          ? yield* goalLanes.value.read.pipe(
+              Effect.mapError(threadManagementFailure),
+              actingFor(
+                theServer("reads every goal's standing to show that of one the caller sees"),
+              ),
+            )
           : undefined;
         const stoppedAt = lanes?.goals.find(({ goalId }) => goalId === goal.id)?.stoppedAt;
         const planned = yield* service
@@ -6071,6 +6079,10 @@ const make = Effect.gen(function* () {
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
+      // Waiting again because of a move would double the wait, so the answer counts from here.
+      const reading = yield* CurrentReading;
+      if (reading !== undefined && (yield* reading.fromHere.pipe(Effect.orElseSucceed(() => true))))
+        yield* loadScopedThread(scope, input.threadId, []);
       const status =
         result.run === null
           ? "idle"

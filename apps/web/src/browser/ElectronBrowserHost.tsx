@@ -12,6 +12,7 @@ import { type ComponentProps, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
+import { isPageClosing, useDropdownCloses } from "~/dropdownCloses";
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
@@ -36,6 +37,7 @@ import { previewRuntimeTabId } from "./previewRuntimeTabId";
 function hostedBrowserSessions(
   previewByThreadKey: Record<string, ThreadPreviewState>,
   primaryEnvironmentId: EnvironmentId | null,
+  closingPages: Parameters<typeof isPageClosing>[0],
 ) {
   const activeSessions = Object.entries(previewByThreadKey).flatMap(([threadKey, previewState]) => {
     const threadRef = parseScopedThreadKey(threadKey);
@@ -43,8 +45,9 @@ function hostedBrowserSessions(
       ? Object.values(previewState.sessions)
           .filter(
             (snapshot) =>
-              snapshot.runtime !== "server" ||
-              rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot),
+              !isPageClosing(closingPages, threadRef, previewState.serverEpoch, snapshot.tabId) &&
+              (snapshot.runtime !== "server" ||
+                rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot)),
           )
           .map((snapshot) => ({
             threadRef,
@@ -98,6 +101,7 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
   const source = hostedBrowserSessions(
     readActivePreviewSessions(),
     appAtomRegistry.get(primaryEnvironmentIdAtom),
+    useDropdownCloses.getState().pages,
   ).find((session) => session.runtimeTabId === tabId);
   if (!source) return;
   void openUrlInPreview({
@@ -130,7 +134,8 @@ export function ElectronBrowserHost() {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
-  const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
+  const closingPages = useDropdownCloses((state) => state.pages);
+  const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId, closingPages);
 
   if (!isElectron) return null;
   return (

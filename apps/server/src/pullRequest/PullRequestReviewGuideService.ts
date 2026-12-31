@@ -150,6 +150,12 @@ const make = Effect.gen(function* () {
       Effect.map(Option.getOrNull),
     );
 
+  /** Said only once there is a second profile, since before that nobody has heard of any. */
+  const readers = guides.hasProfiles.pipe(
+    Effect.orElseSucceed(() => false),
+    Effect.map((shared) => (shared ? { readByEveryProfile: true as const } : {})),
+  );
+
   const get: PullRequestReviewGuideService["Service"]["get"] = Effect.fn(
     "PullRequestReviewGuideService.get",
   )(function* (input) {
@@ -162,6 +168,7 @@ const make = Effect.gen(function* () {
       guide: usableGuide(guide, detail),
       run: current.get(keyString(key)) ?? null,
       currentHeadSha: detail.headSha ?? null,
+      ...(yield* readers),
     };
   });
 
@@ -555,6 +562,7 @@ const make = Effect.gen(function* () {
         currentHeadSha,
         confirmHistoricalHeadSha: currentHeadSha,
         started: false,
+        ...(yield* readers),
       };
     }
     const running: PullRequestReviewGuideRun = {
@@ -583,7 +591,9 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    if (claimed !== running) return { guide: stored, run: claimed, currentHeadSha, started: false };
+    const shared = yield* readers;
+    if (claimed !== running)
+      return { guide: stored, run: claimed, currentHeadSha, started: false, ...shared };
 
     const owns = Ref.get(runs).pipe(Effect.map((current) => current.get(runKey) === running));
     const finish = (next: PullRequestReviewGuideRun | null) =>
@@ -627,7 +637,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.forkIn(serviceScope),
     );
-    return { guide: stored, run: running, currentHeadSha, started: true };
+    return { guide: stored, run: running, currentHeadSha, started: true, ...shared };
   });
 
   const generateDiff: PullRequestReviewGuideService["Service"]["generateDiff"] = Effect.fn(

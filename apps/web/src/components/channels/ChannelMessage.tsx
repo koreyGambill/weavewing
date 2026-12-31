@@ -4,14 +4,17 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import {
+  channelPostMark,
+  markSource,
   ThreadId,
   type ChannelDispatchInput,
   type ChannelPost,
   type ChannelReply,
   type EnvironmentId,
+  type MessageFollowUpUpdateInput,
   type ScopedThreadRef,
 } from "@weave/contracts";
-import { bodySaysTitle } from "@weave/shared/channelFlow";
+import { bodySaysTitle, isOwnMessage } from "@weave/shared/channelFlow";
 import { addressesFeedName } from "@weave/shared/feedAddress";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import { isChannelPostSnoozed } from "@weave/shared/feedPostState";
@@ -19,7 +22,11 @@ import {
   ArrowUpRightIcon,
   BookmarkIcon,
   CheckIcon,
+  CircleCheckIcon,
   EllipsisIcon,
+  FlagIcon,
+  MailIcon,
+  MailOpenIcon,
   ReplyIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -29,6 +36,7 @@ import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { messageRevealNavigation } from "../../lib/assistantCitationNavigation";
 import { cn } from "../../lib/utils";
+import { messageFollowUpsUpdate, useMessageFollowUpUpdate } from "../../state/messageFollowUps";
 import ChatMarkdown from "../ChatMarkdown";
 import { openInitiative } from "../initiative/openInitiative";
 import { formatSideToolTime } from "../SideToolFrame";
@@ -48,6 +56,7 @@ import {
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { channelMarkdownPreview } from "./channelMarkdownPreview";
+import { openChannelPost } from "./channelNavigation";
 import type { channelSender } from "./channelSender";
 import { ChannelPostPage } from "./ChannelPostPage";
 import { ConfirmDelete } from "./ChannelDialogs";
@@ -92,9 +101,11 @@ export type ChannelMessageProps = {
   age: string;
   unread: boolean;
   mustAcknowledge: boolean;
+  /** Its server keeps for single posts whether they are read, and takes to-dos. */
+  single: boolean;
   /** Who took the message on, or why it woke nobody. */
   note: string | null;
-  reminderThreadTitle: string | null;
+  reminderTitle: string | null;
   /** Shown to read only, as on a card of Catch up. */
   quiet: boolean;
   canWrite: boolean;
@@ -104,12 +115,25 @@ export type ChannelMessageProps = {
   openChannel: (key: string) => void;
 };
 
+/** How far the buttons stand out above a message in a narrow panel. */
+const TOOLS_ABOVE_PX = 36;
+
 // Takes channel fields rather than the entry, which each channel list update replaces.
 export const ChannelMessage = memo(function ChannelMessage(props: ChannelMessageProps) {
   const { environmentId, post, reply, continued, unread, canWrite, utc } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   // The buttons cost more to draw than the message, so they wait until someone reaches for it.
   const [reached, setReached] = useState(false);
+  // At the top edge of the list there is no room for them above the message.
+  const [atTop, setAtTop] = useState(false);
+  const reach = (row: HTMLElement) => {
+    setReached(true);
+    const list = row.closest("[data-feed-scroller]");
+    setAtTop(
+      list !== null &&
+        row.getBoundingClientRect().top - list.getBoundingClientRect().top < TOOLS_ABOVE_PX,
+    );
+  };
   const feedThread = useContext(FeedThreadContext);
   // A post reaches pull requests only through its own environment's access.
   const links = useFeedLink(feedThread?.environmentId === environmentId ? feedThread : null);
@@ -123,8 +147,8 @@ export const ChannelMessage = memo(function ChannelMessage(props: ChannelMessage
       aria-label={reply ? `Answer to ${post.title}` : post.title}
       // Lets a tap or the arrow keys bring the buttons up without a pointer.
       tabIndex={props.quiet ? undefined : 0}
-      onPointerEnter={() => setReached(true)}
-      onFocus={() => setReached(true)}
+      onPointerEnter={(event) => reach(event.currentTarget)}
+      onFocus={(event) => reach(event.currentTarget)}
       className={cn(
         "group/message relative grid min-w-0 grid-cols-[2.125rem_minmax(0,1fr)] gap-x-2.5 pe-3 ps-4 outline-none hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         continued ? "py-0.5" : "pt-1.5 pb-0.5",
@@ -180,11 +204,14 @@ export const ChannelMessage = memo(function ChannelMessage(props: ChannelMessage
         <div
           data-thread-find-ignore
           className={cn(
-            "absolute end-3 -top-3.5 z-10 flex rounded-lg border bg-popover p-0.5 shadow-md transition-opacity duration-100",
+            "absolute end-3 z-10 flex rounded-lg border bg-popover p-0.5 shadow-md transition-opacity duration-100",
             "pointer-events-none opacity-0 group-hover/message:pointer-events-auto group-hover/message:opacity-100",
             "has-focus-visible:pointer-events-auto has-focus-visible:opacity-100 group-focus-visible/message:pointer-events-auto group-focus-visible/message:opacity-100",
             "pointer-coarse:group-focus-within/message:pointer-events-auto pointer-coarse:group-focus-within/message:opacity-100",
             menuOpen && "pointer-events-auto opacity-100",
+            // In a narrow panel the name and the time reach under them.
+            atTop ? "top-7" : "bottom-[calc(100%-0.25rem)]",
+            "@min-[420px]/side-tool:-top-3.5 @min-[420px]/side-tool:bottom-auto",
           )}
         >
           <MessageTools {...props} onMenu={setMenuOpen} onOpenLink={links.follow} />
@@ -273,7 +300,7 @@ function MessageHeading({
 function PostContent({
   environmentId,
   post,
-  reminderThreadTitle,
+  reminderTitle,
   utc,
   onOpenLink,
 }: ChannelMessageProps & {
@@ -335,11 +362,11 @@ function PostContent({
           )}
         </div>
       ) : null}
-      {post.reminder && thread && reminderThreadTitle !== null ? (
+      {post.reminder && reminderTitle !== null ? (
         <SavedMessageLink
           environmentId={environmentId}
-          threadId={ThreadId.make(thread)}
-          threadTitle={reminderThreadTitle}
+          threadId={thread}
+          title={reminderTitle}
           reminder={post.reminder}
         />
       ) : null}
@@ -461,7 +488,12 @@ function PostMarks({
         post={post}
         onEnd={canWrite ? () => act("end-incident") : undefined}
       />
-      {needsAck || snoozed || occurrences > 1 || post.flagged || post.alert?.dismissedAt ? (
+      {needsAck ||
+      snoozed ||
+      occurrences > 1 ||
+      post.flagged ||
+      post.mark ||
+      post.alert?.dismissedAt ? (
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground [&_svg]:size-3.5">
           {needsAck ? (
             <span className="inline-flex items-center gap-1 text-warning-foreground">
@@ -478,6 +510,17 @@ function PostMarks({
             <span className="inline-flex items-center gap-1">
               <BookmarkIcon aria-hidden />
               Saved
+            </span>
+          ) : null}
+          {post.mark === "todo" ? (
+            <span className="inline-flex items-center gap-1">
+              <FlagIcon aria-hidden />
+              To do
+            </span>
+          ) : post.mark === "done" ? (
+            <span className="inline-flex items-center gap-1">
+              <CircleCheckIcon aria-hidden />
+              Done
             </span>
           ) : null}
           {snoozed ? (
@@ -535,6 +578,9 @@ function ToolButton({
   );
 }
 
+/** Left to the menu in a narrow panel, which has them at every width. */
+const WIDE_ONLY = "hidden @min-[420px]/side-tool:contents";
+
 function MessageTools({
   environmentId,
   post,
@@ -543,6 +589,7 @@ function MessageTools({
   senderId,
   senderThread,
   unread,
+  single,
   canWrite,
   mutate,
   answer,
@@ -573,7 +620,18 @@ function MessageTools({
       postId: post.id,
       action: value,
     });
-  // The server keeps one position per channel and one per post's answers, never a single message.
+  const markSeen = (seen: boolean) =>
+    void mutate(environmentId, {
+      type: "channel.mark-post",
+      channelId: post.channelId,
+      postId: post.id,
+      seen,
+    });
+  const update = useMessageFollowUpUpdate();
+  const canMark = useAtomValue(messageFollowUpsUpdate.permissionAtom(environmentId));
+  const mark = (change: Pick<MessageFollowUpUpdateInput, "action" | "todo">) =>
+    void update(environmentId, { ...channelPostMark(post.channelId, post.id), ...change });
+  // Answers have one position under their post, and so has the channel on older servers.
   const markRead = () =>
     void mutate(
       environmentId,
@@ -595,26 +653,60 @@ function MessageTools({
     post.goalCheck?.threadId ??
     null;
   const link = reply ? null : parseFeedDestination(post.link);
+  const canAnswer = canWrite && !post.alert;
+  const canSetReading =
+    single && reply === null
+      ? !isOwnMessage(post) && !isChannelPostSnoozed(post, now)
+      : unread && (reply !== null || !post.alert);
+  const reading =
+    !canWrite || !canSetReading
+      ? null
+      : !single || reply !== null
+        ? { label: "Mark as read up to here", Icon: CheckIcon, act: markRead }
+        : unread
+          ? { label: "Mark as read", Icon: MailOpenIcon, act: () => markSeen(true) }
+          : { label: "Mark as unread", Icon: MailIcon, act: () => markSeen(false) };
   return (
     <>
-      {unread && canWrite && (reply !== null || !post.alert) ? (
-        <ToolButton label="Mark as read up to here" onClick={markRead}>
-          <CheckIcon aria-hidden />
-        </ToolButton>
+      {reading ? (
+        <span className={WIDE_ONLY}>
+          <ToolButton label={reading.label} onClick={reading.act}>
+            <reading.Icon aria-hidden />
+          </ToolButton>
+        </span>
       ) : null}
       {changeable ? (
         <ToolButton
           label={post.flagged ? "Remove from saved" : "Save"}
           on={post.flagged}
-          onClick={() => void action({ type: post.flagged ? "unflag" : "flag" })}
+          onClick={() => {
+            if (!single || !canMark) void action({ type: post.flagged ? "unflag" : "flag" });
+            else mark(post.flagged ? { action: "unflag" } : { action: "flag", todo: false });
+          }}
         >
           <BookmarkIcon aria-hidden />
         </ToolButton>
       ) : null}
-      {canWrite && !post.alert ? (
-        <ToolButton label="Answer" onClick={() => answer(channelKey, post)}>
-          <ReplyIcon aria-hidden />
+      {!changeable || !single || !canMark ? null : post.mark === "todo" ? (
+        <ToolButton label="Done" on onClick={() => mark({ action: "done" })}>
+          <CircleCheckIcon aria-hidden />
         </ToolButton>
+      ) : (
+        <ToolButton
+          label={post.mark === "done" ? "To do again" : "To do"}
+          onClick={() =>
+            mark(post.mark === "done" ? { action: "reopen" } : { action: "flag", todo: true })
+          }
+        >
+          <FlagIcon aria-hidden />
+        </ToolButton>
+      )}
+      {canAnswer ? (
+        <span className={WIDE_ONLY}>
+          <ToolButton label="Answer" onClick={() => answer(channelKey, post)}>
+            <ReplyIcon aria-hidden />
+          </ToolButton>
+        </span>
       ) : null}
       <Menu
         onOpenChange={(open) => {
@@ -635,6 +727,8 @@ function MessageTools({
           <EllipsisIcon aria-hidden />
         </MenuTrigger>
         <MenuPopup align="end">
+          {reading ? <MenuItem onClick={reading.act}>{reading.label}</MenuItem> : null}
+          {canAnswer ? <MenuItem onClick={() => answer(channelKey, post)}>Answer</MenuItem> : null}
           {thread ? (
             <MenuItem
               onClick={() => openThread(scopeThreadRef(environmentId, ThreadId.make(thread)))}
@@ -644,6 +738,9 @@ function MessageTools({
           ) : null}
           {link ? (
             <MenuItem onClick={(event) => onOpenLink(link, event)}>Open link</MenuItem>
+          ) : null}
+          {changeable && single && canMark && (post.mark === "todo" || post.mark === "done") ? (
+            <MenuItem onClick={() => mark({ action: "unflag" })}>Remove from to do</MenuItem>
           ) : null}
           <MenuItem
             onClick={() =>
@@ -710,28 +807,37 @@ function MessageTools({
   );
 }
 
-/** The message a due reminder is about: its thread and how it starts. Opens the thread there. */
+/** The message a due reminder is about: where it is and how it starts. Opens it there. */
 function SavedMessageLink({
   environmentId,
   threadId,
-  threadTitle,
+  title,
   reminder: { messageId, excerpt },
 }: {
   environmentId: EnvironmentId;
-  threadId: ThreadId;
-  threadTitle: string;
+  threadId: string | null;
+  title: string;
   reminder: NonNullable<ChannelPost["reminder"]>;
 }) {
   const navigate = useNavigate();
+  const source = markSource(messageId);
+  if (source.kind !== "channel-post" && threadId === null) return null;
   return (
     <button
       type="button"
-      aria-label={`Open message in ${threadTitle}${excerpt ? `: ${excerpt}` : ""}`}
+      aria-label={`Open message in ${title}${excerpt ? `: ${excerpt}` : ""}`}
       className="group/saved my-1 block w-full min-w-0 cursor-pointer rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-      onClick={() => void navigate(messageRevealNavigation(environmentId, threadId, messageId))}
+      onClick={() => {
+        if (source.kind === "channel-post")
+          openChannelPost(environmentId, source.channelId, source.postId);
+        else
+          void navigate(
+            messageRevealNavigation(environmentId, ThreadId.make(threadId!), messageId),
+          );
+      }}
     >
       <span className="block truncate text-xs text-muted-foreground group-hover/saved:underline">
-        {threadTitle}
+        {title}
       </span>
       {excerpt ? <span className="line-clamp-2 group-hover/saved:underline">{excerpt}</span> : null}
     </button>

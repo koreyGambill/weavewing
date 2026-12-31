@@ -47,6 +47,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 import * as InstructionFootprints from "../threadInsights/InstructionFootprints.ts";
 import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
 import {
@@ -106,6 +107,14 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
     );
   });
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
+const WORK_BEYOND_STOP_MESSAGE =
+  "The agent's earlier subagents or commands are still running with their previous permissions. Wait for them to finish, or restart Weavewing, then try again.";
+const PLAN_BESIDE_WORK_MESSAGE =
+  "Plan mode cannot start yet, because the agent's background agents or commands would go on without it. Wait for them to finish, or stop them, then try again.";
+const RELOAD_FAILED_MESSAGE =
+  "The agent's session could not be reloaded with the new access level, so this message was not sent to it. Try again, or restart Weavewing if that keeps failing.";
+const PREVIOUS_ACCESS_LEVEL_MESSAGE =
+  "The agent's session still runs at its previous access level, and reopening it now would end its background work, its open requests or its conversation. Wait for that work to finish, or stop it, and try again.";
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
@@ -1703,6 +1712,7 @@ export const layerWithOptions = (
               }),
             ),
           ),
+          actingFor(theServer("a provider process ends for every thread that shares it")),
         );
 
       /**
@@ -2275,7 +2285,12 @@ export const layerWithOptions = (
           if (subagentReportOnItsWay(task)) return "awaiting_delivery";
           return delivery === "delivered" || delivery === "acknowledged" ? "ready" : undefined;
         },
-        (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
+        // Whichever thread's timer or event asks, each child is read for itself.
+        (effect, threadId) =>
+          effect.pipe(
+            Effect.orElseSucceed(() => undefined),
+            actingFor({ threadId }),
+          ),
       );
 
       // The projection includes native children owned by other app threads;
@@ -2452,7 +2467,9 @@ export const layerWithOptions = (
           if (outcome === "unloaded" && input.archiveOnly !== true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
             const projection = yield* Effect.option(
-              projectionStore.getThreadRecords(input.threadId, ["providerThreads"]),
+              projectionStore
+                .getThreadRecords(input.threadId, ["providerThreads"])
+                .pipe(actingFor({ threadId: input.threadId })),
             );
             if (entry?.supportsMultipleProviderThreads === true && Option.isSome(projection)) {
               yield* unloadUnattachedProviderThreads({
@@ -2476,6 +2493,72 @@ export const layerWithOptions = (
           }
         },
       );
+
+      /**
+       * Reloads this thread alone when its idle subagents or a stopped turn's commands would keep a
+       * wider access level. Fails instead of starting a stricter turn beside running work.
+       */
+      const endWiderAccess = Effect.fn("ProviderSessionManager.endWiderAccess")(function* (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly threadId: ThreadId;
+        readonly providerThread: OrchestrationV2ProviderThread;
+        readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+      }) {
+        const key = sessionKey(input.providerSessionId);
+        const entry = (yield* Ref.get(sessions)).get(key);
+        if (entry === undefined) return;
+        const { runtime } = entry;
+        const held = runtime.holdsWiderAccess?.(input.providerThread, input.runtimePolicy);
+        if (held === undefined || held === false) return;
+        const refuse = (detail: string, cause: unknown) =>
+          new ProviderAdapter.ProviderAdapterThreadInUseError({
+            driver: runtime.driver,
+            providerThreadId: input.providerThread.id,
+            detail,
+            cause,
+          });
+        yield* threadAttachment.withLock(
+          threadAttachmentKey(input),
+          Effect.gen(function* () {
+            const latest = (yield* Ref.get(sessions)).get(key);
+            const workMessage =
+              held === "while_working" ? PLAN_BESIDE_WORK_MESSAGE : PREVIOUS_ACCESS_LEVEL_MESSAGE;
+            if (latest?.runtime !== runtime || hasBusyTurn(latest, input.providerThread.id))
+              return yield* refuse(workMessage, "The thread is busy.");
+            const hasPendingWork = yield* (
+              runtime.hasPendingBackgroundWorkForThread?.(input.providerThread, {
+                includeSubagents: true,
+              }) ?? Effect.succeed(false)
+            ).pipe(Effect.catchCause(() => Effect.succeed(true)));
+            if (hasPendingWork) {
+              const beyondStop = yield* (
+                runtime.hasWorkBeyondStop?.(input.providerThread) ?? Effect.succeed(false)
+              ).pipe(Effect.catchCause(() => Effect.succeed(true)));
+              return yield* refuse(
+                beyondStop ? WORK_BEYOND_STOP_MESSAGE : workMessage,
+                "Background work is running.",
+              );
+            }
+            if (held === "while_working") return;
+            const { unloadThread } = runtime;
+            if (unloadThread === undefined)
+              return yield* refuse(RELOAD_FAILED_MESSAGE, "The provider cannot unload a thread.");
+            yield* Ref.update(sessions, (current) => {
+              const existing = current.get(key);
+              if (existing?.runtime !== runtime) return current;
+              const loadedProviderThreadKeyByThread = new Map(
+                existing.loadedProviderThreadKeyByThread,
+              );
+              loadedProviderThreadKeyByThread.delete(input.threadId);
+              return new Map(current).set(key, { ...existing, loadedProviderThreadKeyByThread });
+            });
+            yield* unloadThread({ providerThread: input.providerThread, archive: true }).pipe(
+              Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
+              Effect.mapError((cause) => refuse(RELOAD_FAILED_MESSAGE, cause)),
+            );
+          }),
+        );
+      });
 
       /** A shared runtime reloads only this idle thread so the others keep their processes. */
       const refreshSharedThreadLaunchSettings = Effect.fn(
@@ -2830,6 +2913,16 @@ export const layerWithOptions = (
                 }),
               ),
               Effect.andThen(
+                input.runtimePolicy === undefined
+                  ? Effect.void
+                  : endWiderAccess({
+                      providerSessionId,
+                      threadId,
+                      providerThread: input.providerThread,
+                      runtimePolicy: input.runtimePolicy,
+                    }),
+              ),
+              Effect.andThen(
                 refreshSharedThreadLaunchSettings({
                   providerSessionId,
                   threadId,
@@ -3106,10 +3199,12 @@ export const layerWithOptions = (
               sessionKey(entry.runtime.providerSessionId),
             );
             if (current?.runtime !== entry.runtime) return;
-            const { providerThread } = yield* projectionStore.getProviderControlContext(
-              item.threadId,
-              { providerThreadId: item.providerThreadId, providerTurnId: item.providerTurnId },
-            );
+            const { providerThread } = yield* projectionStore
+              .getProviderControlContext(item.threadId, {
+                providerThreadId: item.providerThreadId,
+                providerTurnId: item.providerTurnId,
+              })
+              .pipe(actingFor({ threadId: item.threadId }));
             if (providerThread === undefined || runningRetries.get(item.providerTurnId) !== item)
               return;
             stalledRetries.set(item.providerTurnId, item);
@@ -3366,6 +3461,9 @@ export const layerWithOptions = (
                                 cause,
                               }),
                           ),
+                          // The process serves threads of several profiles, not only the one that
+                          // opened it.
+                          actingFor({ threadId }),
                         );
                     }).pipe(entry.requestEventPermit.withPermits(1));
                     yield* releaseLiveOutput;
@@ -3506,8 +3604,7 @@ export const layerWithOptions = (
                 return yield* new ProviderSessionOpenError({
                   instanceId: input.modelSelection.instanceId,
                   providerSessionId: input.providerSessionId,
-                  cause:
-                    "The agent's session still runs at its previous access level, and reopening it now would end its background work, its open requests or its conversation. Wait for that work to finish, or stop it, and try again.",
+                  cause: PREVIOUS_ACCESS_LEVEL_MESSAGE,
                 });
               }
               if (existing !== undefined) {

@@ -18,20 +18,20 @@ import { cli } from "../binCli.ts";
 import { buildTriageLaunchPrompt } from "../triage/triagePrompt.ts";
 
 const FAILING_AGENT_POSIX = `#!/bin/sh
-echo "Error: There is not enough space on the disk. (os error 112)" >&2
+echo "This fake agent fails on purpose." >&2
 exit 1
 `;
-const FAILING_AGENT_WINDOWS = `@echo Error: There is not enough space on the disk. (os error 112) 1>&2
+const FAILING_AGENT_WINDOWS = `@echo This fake agent fails on purpose. 1>&2
 @exit /b 1
 `;
 
 const FAILING_CLAUDE_POSIX = `#!/bin/sh
 if [ -n "$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" ]; then exit 2; fi
-echo "Error: There is not enough space on the disk. (os error 112)" >&2
+echo "This fake agent fails on purpose." >&2
 exit 1
 `;
 const FAILING_CLAUDE_WINDOWS = `@if defined CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC exit /b 2
-@echo Error: There is not enough space on the disk. (os error 112) 1>&2
+@echo This fake agent fails on purpose. 1>&2
 @exit /b 1
 `;
 

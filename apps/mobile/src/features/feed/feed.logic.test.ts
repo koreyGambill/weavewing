@@ -83,7 +83,7 @@ it("keeps urgent and important counts distinct and excludes muted or quiet chann
       { ...base, settings: { ...base.settings, raiseBell: false } },
       { ...base, settings: { ...base.settings, mustAcknowledge: false } },
     ]),
-  ).toEqual({ urgent: 2, important: 16, unread: 60 });
+  ).toEqual({ urgent: 2, important: 39, unread: 60 });
 });
 
 it("counts new answers to the user, but not as something to acknowledge", () => {
@@ -109,12 +109,13 @@ it("counts new answers to the user, but not as something to acknowledge", () => 
   const muted = { ...channel, settings: { ...settings, unreadDot: "muted" as const } };
   const strict = { ...channel, settings: { ...settings, mustAcknowledge: true } };
   expect(feedAttention([channel])).toEqual({ urgent: 0, important: 0, unread: 2 });
-  // As on the desktop, "Bell and list" is enough for posts to show at the button.
   const shown = { ...channel, settings: { ...settings, unreadDot: "bell-and-list" as const } };
   expect(feedAttention([shown])).toEqual({ urgent: 0, important: 0, unread: 5 });
-  // "Raise the bell" is about what must be acknowledged.
-  const raises = { ...channel, settings: { ...settings, raiseBell: true } };
-  expect(feedAttention([raises])).toEqual({ urgent: 0, important: 0, unread: 2 });
+  expect(feedAttention([{ ...channel, newIssueCount: 1 }])).toEqual({
+    urgent: 0,
+    important: 0,
+    unread: 3,
+  });
   expect(feedAttention([muted])).toEqual({ urgent: 0, important: 0, unread: 0 });
   expect(channelNeed(channel)).toMatchObject({ section: "unread", count: 5, acknowledges: false });
   expect(channelNeed(muted)).toMatchObject({ section: "quiet", count: 0 });
@@ -124,6 +125,31 @@ it("counts new answers to the user, but not as something to acknowledge", () => 
     count: 4,
     acknowledges: true,
   });
+});
+
+it("counts a post marked as unread by hand at the button and in the list, as the web does", () => {
+  const channel = {
+    id: channelId,
+    kind: "feed",
+    settings: { unreadDot: "bell-and-list", notify: "never", mustAcknowledge: false },
+    unreadCount: 0,
+    newPostCount: 1,
+    unacknowledgedCount: 0,
+  } as Channel;
+  expect(feedAttention([channel]).unread).toBe(1);
+  expect(channelNeed(channel)).toMatchObject({ section: "unread", count: 1 });
+});
+
+it("counts what must be acknowledged also when it may not pop up", () => {
+  const channel = {
+    id: channelId,
+    kind: "feed",
+    settings: { unreadDot: "list-only", notify: "never", raiseBell: false, mustAcknowledge: true },
+    unreadCount: 0,
+    unacknowledgedCount: 1,
+    unacknowledgedAttentionCount: 0,
+  } as Channel;
+  expect(feedAttention([channel]).important).toBe(1);
 });
 
 it("moves snoozed and dismissed alerts out of the active timeline", () => {

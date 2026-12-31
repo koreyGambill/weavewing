@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { ThreadId, type ChannelPost, type EnvironmentId } from "@weave/contracts";
+import { markSource, ThreadId, type ChannelPost, type EnvironmentId } from "@weave/contracts";
 import { continuesFlow, type FlowMessage } from "@weave/shared/channelFlow";
 import type { ReactNode } from "react";
 
@@ -171,7 +171,14 @@ export function MessageList({
           unread={isUnread(message)}
           mustAcknowledge={channel.settings.mustAcknowledge}
           note={note}
-          reminderThreadTitle={post.reminder ? titleOf(post.alert?.threadId, "its thread") : null}
+          reminderTitle={
+            !post.reminder
+              ? null
+              : markSource(post.reminder.messageId).kind === "channel-post"
+                ? "Channels"
+                : titleOf(post.alert?.threadId, "its thread")
+          }
+          single={channel.seenPosts !== undefined}
           quiet={quiet}
           canWrite={access.get(environmentId)?.write === true}
           utc={utc}

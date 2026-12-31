@@ -101,6 +101,11 @@ export function PullRequestGuideTab({
   const runState = data?.run ?? null;
   const currentHeadSha = data?.currentHeadSha ?? null;
   const stale = guide !== null && currentHeadSha !== null && currentHeadSha !== guide.headSha;
+  const readers = data?.readByEveryProfile ? (
+    <p className="text-xs text-muted-foreground">
+      Guides belong to the pull request. You and your agents can read them in every profile.
+    </p>
+  ) : null;
   const failure =
     runState?._tag === "Failed" && runState.headSha === currentHeadSha ? runState.detail : null;
   const writeButton = (label: string, size: "sm" | "xs") =>
@@ -137,6 +142,7 @@ export function PullRequestGuideTab({
               : FAILURE_HINT}
         </p>
         {writeButton(failure === null ? "Write guide" : "Try again", "sm")}
+        {readers}
         {failure === null || running ? null : <FailureDetails detail={failure} />}
       </div>
     );
@@ -168,7 +174,12 @@ export function PullRequestGuideTab({
         environmentId={environmentId}
         reference={reference}
         guide={guide}
-        banner={banner}
+        banner={
+          <>
+            {banner}
+            {readers}
+          </>
+        }
         active={active}
         commenting={commenting}
         commentThreadRef={commentThreadRef}

@@ -110,5 +110,7 @@ export const PullRequestReviewGuideResult = Schema.Struct({
   run: Schema.NullOr(PullRequestReviewGuideRun),
   currentHeadSha: Schema.NullOr(TrimmedNonEmptyString),
   confirmHistoricalHeadSha: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Set once there is a second profile: a guide belongs to its pull request, not to a profile. */
+  readByEveryProfile: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PullRequestReviewGuideResult = typeof PullRequestReviewGuideResult.Type;

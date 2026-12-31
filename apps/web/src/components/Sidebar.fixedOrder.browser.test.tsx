@@ -511,7 +511,7 @@ it("makes an agent's label the user's when they add it, and removes it at one cl
   });
   await using _sidebar = await mountSidebar(stack, threads);
   await page.getByRole("button", { name: /^Thread alpha/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Edit labels…" }).click();
+  await page.getByRole("menuitem", { name: "Labels…" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit labels" });
   const name = dialog.getByRole("textbox", { name: "New label" });
   const add = dialog.getByRole("button", { name: "Add", exact: true });
@@ -532,6 +532,26 @@ it("makes an agent's label the user's when they add it, and removes it at one cl
       ["api", false],
     ]),
   );
+});
+
+it("filters the list by a value of the thread from its menu, and hides it with Ctrl", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => localStorage.removeItem("weave:sidebar:hidden-filter"));
+  const { threads } = await setup(stack, { group: "none", order: "fixed", tags: [["web"]] });
+  await using _sidebar = await mountSidebar(stack, threads);
+  const all = shownOrder(threads);
+  const tagged = threads[0]!.title;
+  const chooseLabel = async (name: RegExp, held: { modifiers?: ["ControlOrMeta"] } = {}) => {
+    await page.getByRole("button", { name: new RegExp(`^${tagged}`) }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Filter by" }).click();
+    await page.getByRole("menuitem", { name }).click(held);
+  };
+  await chooseLabel(/^Label, web$/);
+  await vi.waitFor(() => expect(shownOrder(threads)).toEqual([tagged]));
+  await chooseLabel(/^Label, web, shown only$/);
+  await vi.waitFor(() => expect(shownOrder(threads)).toEqual(all));
+  await chooseLabel(/^Label, web$/, { modifiers: ["ControlOrMeta"] });
+  await vi.waitFor(() => expect(shownOrder(threads)).toEqual(all.filter((it) => it !== tagged)));
 });
 
 it("reorders Ungrouped under Fixed order without the grant group edits need", async () => {

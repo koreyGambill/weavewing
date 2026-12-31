@@ -786,17 +786,7 @@ it.live("channel post, list and read use the authenticated local MCP connection"
     ]).pipe(Effect.provideService(HostProcess.Environment, { WEAVE_THREAD_ID: "thread:agent" }));
     assert.strictEqual(identities.at(-1), "local-cli:thread:thread:agent");
     yield* run(["list", "-o", "plain", "--base-dir", baseDir]);
-    yield* run([
-      "read",
-      "Reports",
-      "--limit",
-      "1",
-      "--flagged",
-      "--output",
-      "pretty",
-      "--base-dir",
-      baseDir,
-    ]);
+    yield* run(["read", "Reports", "--limit", "1", "--output", "pretty", "--base-dir", baseDir]);
     const [created, slug, report] = yield* TestConsole.logLines;
     assert.include(created, '"title":"Inventory"');
     assert.strictEqual(slug, "reports");
@@ -841,7 +831,7 @@ it.live("channel post, list and read use the authenticated local MCP connection"
     ]);
     assert.strictEqual((yield* TestConsole.logLines).at(-1), '{"kind":"next","before":8}');
     yield* run(["list", "-o", "json", "--base-dir", baseDir]);
-    assert.notInclude(String((yield* TestConsole.logLines).at(-1)), "unacknowledgedCount");
+    assert.notMatch(String((yield* TestConsole.logLines).at(-1)), /unacknowledgedCount|unread/);
     const errorsBefore = (yield* TestConsole.errorLines).length;
     const largeBody = yield* run([
       "post",
@@ -861,6 +851,7 @@ it.live("channel post, list and read use the authenticated local MCP connection"
       ["post", "Reports", "--title", "Bad", "--body", "inline", "--body-file", bodyFile],
       ["post", "Reports", "--title", "Bad", "--guidance", "Injected"],
       ["list", "-o", "invalid"],
+      ["read", "Reports", "--flagged"],
     ]) {
       yield* run([...args, "--base-dir", baseDir]).pipe(Effect.flip);
     }
@@ -872,7 +863,7 @@ it.live("channel post, list and read use the authenticated local MCP connection"
       { name: "weave_channel_read", arguments: {} },
       {
         name: "weave_channel_read",
-        arguments: { name: "Reports", limit: 1, unacknowledged: false, flagged: true },
+        arguments: { name: "Reports", limit: 1, unacknowledged: false },
       },
       {
         name: "weave_channel_post",
@@ -894,7 +885,6 @@ it.live("channel post, list and read use the authenticated local MCP connection"
           before: 10,
           postId: 1,
           unacknowledged: false,
-          flagged: false,
         },
       },
       { name: "weave_channel_read", arguments: {} },

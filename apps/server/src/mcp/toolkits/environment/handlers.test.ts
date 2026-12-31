@@ -85,6 +85,7 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
       }),
       Layer.mock(Project.ProjectService)({
         getById: () => Effect.succeedSome({} as never),
+        requireOnlyHere: () => Effect.void,
       }),
       Layer.mock(ThreadWorkspace)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),
@@ -231,6 +232,7 @@ it.effect.each([
       }),
       Layer.mock(Project.ProjectService)({
         getById: () => Effect.succeedSome({} as never),
+        requireOnlyHere: () => Effect.void,
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(Settings.ServerSettingsService)({

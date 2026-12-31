@@ -615,6 +615,7 @@ it("keeps edits while the settings show another channel, and saves each to its o
       channelId: second.id,
       settings: { ...second.settings, historyDays: 30 },
       keepUnreadDot: true,
+      keepNotify: true,
     }),
   );
   expect(mounted.dispatched.map(({ type }) => type)).not.toContain("channel.rename");
@@ -1804,6 +1805,7 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
       channelId: feed.id,
       settings: expect.objectContaining({ subscriptions: [{ event: "goal-finished" }] }),
       keepUnreadDot: true,
+      keepNotify: true,
     }),
   );
 });

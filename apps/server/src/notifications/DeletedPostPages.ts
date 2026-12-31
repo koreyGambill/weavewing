@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as NotificationService from "./NotificationService.ts";
@@ -36,6 +37,7 @@ export const layer = Layer.effectDiscard(
     );
     yield* notifications.subscribeChannels().pipe(
       Stream.runForEach(removeListed),
+      actingFor(theServer("removes the files of deleted posts, whoever wrote them")),
       Effect.catch((cause) =>
         Effect.logWarning("Stopped removing the pages of deleted feed posts", { cause }),
       ),

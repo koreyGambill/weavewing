@@ -8,6 +8,7 @@ import {
   MessageId,
   NonNegativeInt,
   PositiveInt,
+  ProfileId,
   ProjectId,
   RunId,
   ThreadId,
@@ -510,6 +511,8 @@ export const Group = Schema.Struct({
   name: GroupName,
   parentId: Schema.NullOr(GroupId),
   homeProject: ScopedProjectRef,
+  /** Only at the top level: whatever is inside belongs to the same profile. Absent means the first. */
+  homeProfileId: Schema.optionalKey(ProfileId),
   kind: GroupKind,
   order: NonNegativeInt,
   /** Only on goals, while one is set. */
@@ -989,6 +992,8 @@ export const GroupCommand = Schema.Union([
     ...GroupTarget,
     /** A goal defaults to its initiative's home project. */
     homeProjectId: Schema.optionalKey(ProjectId),
+    /** The profile open in the client, for a new arc or folder at the top level. */
+    homeProfileId: Schema.optionalKey(ProfileId),
     name: GroupName,
     parentId: Schema.optionalKey(Schema.NullOr(GroupId)),
     kind: Schema.optionalKey(GroupKind),

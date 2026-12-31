@@ -23,6 +23,7 @@ import {
   type OrchestrationV2ForkHistoryPolicy,
   type OrchestrationV2MergeBackScope,
   type PlanId,
+  type ProfileId,
   type ProjectId,
   type ProjectIconOverride,
   type ProjectScript,
@@ -175,6 +176,8 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
 interface StartThreadBootstrap {
   readonly createThread?: {
     readonly projectId: ProjectId;
+    /** The profile open in the client. Absent means the first one. */
+    readonly homeProfileId?: ProfileId;
     readonly groupSource?: GroupThreadSource;
     readonly title: string;
     readonly modelSelection: ModelSelection;
@@ -929,6 +932,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       threadId: input.threadId,
       ...(bootstrap === undefined ? { reuseExistingThread: true } : {}),
       projectId: thread.projectId,
+      ...(bootstrap?.homeProfileId === undefined ? {} : { homeProfileId: bootstrap.homeProfileId }),
       ...(bootstrap?.groupSource === undefined ? {} : { groupSource: bootstrap.groupSource }),
       title: input.titleSeed ?? thread.title,
       generateTitle: input.titleSeed !== undefined,

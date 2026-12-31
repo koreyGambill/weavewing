@@ -1,3 +1,5 @@
+import { unreadPostCount } from "@weave/shared/feedPostState";
+
 import type { ChannelEntry } from "../../state/channels";
 
 export const ALERTS_VIEW = "alerts";
@@ -28,7 +30,7 @@ function channelRow(entries: readonly ChannelEntry[], machine: string | null): C
   let urgent = 0;
   for (const { channel } of entries) {
     if (channel.settings.unreadDot !== "muted")
-      unread += channel.unreadCount + (channel.unreadAnswers?.count ?? 0);
+      unread += unreadPostCount(channel) + (channel.unreadAnswers?.count ?? 0);
     urgent += channel.unacknowledgedAlerts?.urgent ?? 0;
     waiting +=
       (channel.unacknowledgedAlerts?.urgent ?? 0) + (channel.unacknowledgedAlerts?.important ?? 0);

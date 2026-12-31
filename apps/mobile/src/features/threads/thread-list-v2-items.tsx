@@ -4,6 +4,7 @@ import { handleThreadLabelAction } from "./threadLabelActions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadGlyph } from "./ThreadGlyph";
 import * as Dialog from "../../components/ui/Dialog";
+import { useMarkThreadUnread } from "./useMarkThreadUnread";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
   THREAD_LIST_V2_MONO_FONT as MONO_FONT,
@@ -841,7 +842,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const setTag = useAtomCommand(threadEnvironment.setTag);
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
-  const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const markThreadUnread = useMarkThreadUnread();
   const setSidebarGroup = useAtomCommand(threadEnvironment.setSidebarGroup);
   const handleAcknowledgeWoke = useCallback(() => {
     if (props.wokeAt === null) return;
@@ -1223,10 +1224,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "mark-unread") {
-        void markThreadUnread({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id },
-        });
+        void markThreadUnread({ environmentId: thread.environmentId, threadId: thread.id });
       }
       if (nativeEvent.event === "copy-thread") {
         const target = threadChipCopyTarget(

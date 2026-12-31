@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type {
   PendingThreadRequests,
@@ -779,6 +780,34 @@ describe("InlineSideChat", () => {
     await view.click(toggle);
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     expect(view.text()).not.toContain("Why memoize here?");
+  });
+
+  it("says when a side chat could not be stopped", async () => {
+    const run = { id: "run-active", threadId: "side-1", ordinal: 1, status: "running" };
+    harness.threadStateById.set("side-1", {
+      status: "ready",
+      data: Option.some({
+        ...makeProjection("side-1", []),
+        runs: [{ ...run, modelSelection: { instanceId: "codex", model: "gpt-5" } }],
+      } as never),
+      error: Option.none(),
+      history: { hasMoreHistory: false, loading: false, error: null },
+    });
+    using view = renderHarness([makeShell("side-1", { title: "Explain caching", working: true })]);
+    await view.click(view.byAriaLabelIncludes("Toggle side chat Explain caching"));
+    const stop = () => view.click(view.byAriaLabel("Stop side chat Explain caching"));
+    await stop();
+    expect(harness.interruptTurn).toHaveBeenCalledOnce();
+    expect(harness.dialogAlert).not.toHaveBeenCalled();
+    harness.interruptTurn.mockResolvedValue({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("The connection was lost.")),
+    } as never);
+    await stop();
+    expect(harness.dialogAlert).toHaveBeenCalledWith(
+      "Could not stop the side chat",
+      "The connection was lost.",
+    );
   });
 
   it("replaces a raw history failure with plain-language retry that reloads the page", async () => {

@@ -50,10 +50,19 @@ belong to no thread, so the Library searches every thread. Library of a thread, 
 they ask which one, among the threads of the session's computer. An area opens once in a tab;
 choosing it again leads to it.
 
+Files starts in the folder you last chose on that computer. Click the folder's name to choose
+another, or type a path, such as `~/notes` or `C:\Work` on a Windows computer.
+
 In Files, a file that belongs to no project opens read-only and says so. Select its **Read-only** badge,
 then **Allow editing…**, to edit that one file; the badge also turns editing off again. The
 [rules for files outside the workspace](composer.md#files-outside-the-workspace) apply, and this computer
 needs at least one project.
+
+Browser needs the desktop app. It keeps its own sign-ins, apart from the browser in your threads, and
+agents can neither see nor use its page.
+
+Devices shows a simulator or emulator. Closing its tile lets go of the device and leaves it running;
+to stop it, choose **Power off device** in its menu first.
 
 The tiles stay as you left them when you hide the drop-down or reload the app. Once a tile shows an
 area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of
@@ -63,7 +72,8 @@ Notes is one page for the computer the session runs on, the same from every sess
 computer, so you can use it to carry text between two of them. It saves as you type, and a change made
 elsewhere shows within about two seconds. The page is `Notes.md` in the notes directory, and a file you
 already have there shows as it is. The gear on the page sets that directory, for the notes of threads too.
-Weavewing sends the page to no agent.
+Weavewing sends the page to no agent. An agent that may run commands on that computer can still read the
+files in the notes directory, like any other file there.
 
 If the page changes elsewhere while you have unsaved text, Weavewing keeps yours. One button then copies
 your text and loads the saved page, so you can paste it where it belongs. While the computer is disconnected, an open page stays readable, and text it had not saved yet is

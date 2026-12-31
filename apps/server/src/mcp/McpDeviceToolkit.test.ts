@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DeviceHostUnavailableError,
   DeviceId,
+  DROPDOWN_TERMINAL_THREAD_ID,
   EnvironmentId,
   ProviderInstanceId,
   ThreadId,
@@ -662,6 +663,49 @@ describe("device targeting across hosts", () => {
       }),
     ),
   );
+
+  it.effect("an agent can neither see, look at nor close a device open in the drop-down", () => {
+    const dropdown = {
+      ...session("local", device.id, "ios"),
+      threadId: ThreadId.make(DROPDOWN_TERMINAL_THREAD_ID),
+    };
+    const asked: Array<ThreadId> = [];
+    return run(
+      [],
+      ({ call }) =>
+        Effect.gen(function* () {
+          const listed = yield* call("device_list", {});
+          expect(listed.structuredContent).toMatchObject({ open: [] });
+          for (const name of ["device_screenshot", "device_close"]) {
+            const answer = yield* call(name, {
+              deviceId: device.id,
+              threadId: DROPDOWN_TERMINAL_THREAD_ID,
+            }).pipe(Effect.match({ onFailure: (error) => error.message, onSuccess: text }));
+            expect(answer).toContain('Unknown argument "threadId"');
+          }
+          expect((yield* call("device_screenshot", { deviceId: device.id })).isError).toBe(true);
+          expect((yield* call("device_screenshot", {})).isError).toBe(true);
+          yield* call("device_close", { deviceId: device.id });
+          expect(asked.length).toBeGreaterThan(0);
+          expect(new Set(asked)).toEqual(new Set([threadId]));
+        }),
+      {
+        list: Effect.succeed({ ...multiHostState, sessions: [dropdown] }),
+        state: Effect.succeed({ ...multiHostState, sessions: [dropdown] }),
+        sessionsForThread: (id) => {
+          asked.push(id);
+          return Effect.succeed(id === dropdown.threadId ? [dropdown] : []);
+        },
+        locateSession: (input) => {
+          asked.push(input.threadId);
+          return Effect.succeed(
+            input.threadId === dropdown.threadId ? Option.some(dropdown) : Option.none(),
+          );
+        },
+        close: (input) => Effect.sync(() => void asked.push(input.threadId)),
+      },
+    );
+  });
 
   it.effect("refuses to close an id open on two hosts instead of closing both", () =>
     run(

@@ -17,6 +17,7 @@ import * as KeyedLock from "@weave/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 type DelegatedCompletion = NonNullable<
   ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
@@ -243,6 +244,8 @@ export const layer = Layer.effectDiscard(
               dispatchMode: { type: "queue_after_active" },
               createdBy: "agent",
               creationSource: "server",
+              // It names the thread's own tasks.
+              wordsOf: { by: "delegated completion", threadId: request.threadId },
               delegatedCompletion: {
                 parentRunId: request.delegatedCompletion.parentRunId,
                 generation: delivery.generation,
@@ -320,6 +323,7 @@ export const layer = Layer.effectDiscard(
             createdBy: "agent",
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
+            wordsOf: { by: "background continuation", threadId: request.threadId },
           })
           .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
@@ -389,12 +393,16 @@ export const layer = Layer.effectDiscard(
               }
             }),
           ),
+          actingFor({ threadId: request.threadId }),
           // The task of a helper waits for a wake owed to it, but no longer than for this attempt: a
           // wake that cannot be sent, or is held in the queue, must not keep the lead waiting.
           Effect.andThen(
             request.delegatedCompletion === undefined
               ? Effect.void
               : threads.recoverDelegatedTask(request.threadId, { wakeOffered: true }).pipe(
+                  actingFor(
+                    theServer("a report is written only where helper and lead share a profile"),
+                  ),
                   Effect.catchCause((cause) =>
                     Effect.logWarning("orchestration-v2.provider-continuation.settle-failed", {
                       threadId: request.threadId,

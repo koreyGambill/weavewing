@@ -6,7 +6,9 @@ import {
   type KnownTerminalSession,
 } from "@weave/client-runtime/state/terminal";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
+  type DeviceServiceState,
   DROPDOWN_TERMINAL_THREAD_ID,
   EnvironmentId,
   isDropdownTerminalThreadId,
@@ -24,9 +26,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { installFakeEnvironment } from "../../test/fakeEnvironment";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { act, render } from "../../test/render";
+import { useDropdownCloses } from "../dropdownCloses";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownFilesStore } from "../dropdownFilesStore";
-import { useDropdownTerminalStore } from "../dropdownTerminalStore";
+import { activeDropdownWorkspace, useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { projectEnvironment } from "../state/projects";
@@ -36,12 +39,16 @@ import {
   selectThreadTileLayout,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { deviceEnvironment } from "../state/device";
+import { environmentSession } from "../state/session";
+import { environmentShell } from "../state/shell";
 import type { EnvironmentPresentation } from "../state/environments";
 import type { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { registerWorkspaceFocusCommands } from "./AppSidebarLayout";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { DropdownTerminalButton, DropdownTerminalHost } from "./DropdownTerminal";
 // Files loads it on demand, which takes longer than one test may on a cold start.
+import "./device/DevicePanel";
 import "./files/FilePreviewPanel";
 import {
   confirmProjectFileQueryData,
@@ -220,6 +227,7 @@ function setup() {
   const readOnly = EnvironmentId.make("read-only");
   fixture.knownSessions = null;
   fixture.sent = [];
+  fixture.folder = "/srv/data";
   fixture.answer = null;
   fixture.threads = [];
   fixture.notesOffered = false;
@@ -738,6 +746,38 @@ it("asks before closing a session tab and keeps it when canceled", async () => {
     .toHaveAttribute("aria-pressed", "true");
 });
 
+it("closes a tab's browser and files with the tab", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  await using _screen = await renderOpenTerminal();
+  const terminal = dropdownTerminal();
+  const buildTab = await addBuildToolsTab();
+  const [session] = useDropdownTerminalStore.getState().tabs;
+  const ref = dropdownTerminalRef(local, activeDropdownWorkspace(session!).id);
+  useDropdownCloses.setState({ pages: [], devices: [] });
+  // Behind another tab, so neither tile has to draw here.
+  await terminal.getByRole("button", { name: "Tab 1", exact: true }).click();
+  await act(() => {
+    useRightPanelStore.getState().openBrowser(ref, "page-1");
+    useRightPanelStore.getState().openFile(ref, "notes.md");
+  });
+  await userEvent.hover(buildTab);
+  await terminal.getByRole("button", { name: "Close tab Build tools", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Confirm close tab Build tools" })
+    .getByRole("button", { name: "Close tab", exact: true })
+    .click();
+  await expect.element(buildTab).not.toBeInTheDocument();
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces,
+  ).toEqual([]);
+  // This computer is not connected, so its server closes the page later.
+  expect(useDropdownCloses.getState().pages).toEqual([
+    { ...ref, tabId: "page-1", serverEpoch: null },
+  ]);
+  useDropdownCloses.setState({ pages: [], devices: [] });
+});
+
 it("asks before closing a session and keeps it when canceled", async () => {
   using _environment = installFakeEnvironment([]);
   setup();
@@ -1222,6 +1262,22 @@ it("shows Files in a folder of the session's computer, and starts the next one t
   await expect
     .element(dropdownTerminal().getByRole("button", { name: /^Folder: data/ }))
     .toBeVisible();
+
+  // Windows computers name folders by drive or by server.
+  for (const [windowsFolder, name] of [
+    ["C:\\Work", "Work"],
+    ["\\\\server\\share", "share"],
+  ] as const) {
+    fixture.folder = windowsFolder;
+    await dropdownTerminal()
+      .getByRole("button", { name: /^Folder: / })
+      .click();
+    await path.fill(windowsFolder);
+    await page.getByRole("option", { name: `Open ${windowsFolder}` }).click();
+    await expect
+      .element(dropdownTerminal().getByRole("button", { name: new RegExp(`^Folder: ${name}`) }))
+      .toBeVisible();
+  }
 });
 
 /** Files on a computer whose server knows only `/code/shop`, with the server's rules for saving. */
@@ -1560,6 +1616,121 @@ it("opens an area from the Areas menu beside the tile in use, or where it is dro
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
 });
 
+const phones: DeviceServiceState = {
+  hosts: [
+    {
+      id: "local",
+      kind: "local",
+      label: "This Mac",
+      platforms: [{ platform: "ios", available: true }],
+      hubInstalled: true,
+      agentDeviceInstalled: true,
+    },
+  ],
+  hostStatus: "ready",
+  hostStatuses: { local: { status: "ready" } },
+  devices: [
+    {
+      hostId: "local",
+      id: "phone",
+      name: "Phone",
+      platform: "ios",
+      version: "iOS 19",
+      booted: true,
+      physical: false,
+    },
+  ],
+  sessions: [],
+  onboardingCompleted: true,
+  agentAccessEnabled: true,
+  hubBasePath: "/api/device-hub",
+  revision: 1,
+};
+
+it("opens a device in a tile, and lets go of it with the tile without powering it off", async () => {
+  using _environment = installFakeEnvironment([]);
+  const { local } = setup();
+  const ref = dropdownTerminalRef(local);
+  using _devices = vi
+    .spyOn(deviceEnvironment, "state")
+    .mockReturnValue(Atom.make(AsyncResult.success(phones)).pipe(Atom.keepAlive) as never);
+  using _shell = vi
+    .spyOn(environmentShell, "stateValueAtom")
+    .mockReturnValue(Atom.make({ status: "live" }).pipe(Atom.keepAlive) as never);
+  using _session = vi
+    .spyOn(environmentSession, "sessionStateAtom")
+    .mockReturnValue(
+      Atom.make(
+        AsyncResult.success({ authenticated: true, scopes: [AuthOrchestrationOperateScope] }),
+      ).pipe(Atom.keepAlive) as never,
+    );
+  const session = { threadId: ref.threadId, hostId: "local", deviceId: "phone", openedAt: "now" };
+  const closed: unknown[] = [];
+  using _list = vi
+    .spyOn(deviceEnvironment.list, "run")
+    .mockImplementation((async () => AsyncResult.success({ sessions: [session] })) as never);
+  using _close = vi.spyOn(deviceEnvironment.close, "run").mockImplementation((async (
+    _registry: unknown,
+    input: unknown,
+  ) => {
+    closed.push(input);
+    return AsyncResult.success(undefined);
+  }) as never);
+  const isOpening = (input: unknown) => JSON.stringify(input).includes('"platform":"ios"');
+  const opened = { _tag: "Success", value: session };
+  const request = {
+    environmentId: local,
+    input: { threadId: ref.threadId, hostId: "local", deviceId: "phone" },
+  };
+  const surfaces = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces;
+  fixture.answer = (input) => (isOpening(input) ? Promise.resolve(opened) : undefined);
+  await using _terminal = await renderOpenTerminal();
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+
+  await chooseArea("v");
+  const openPhone = dropdownTerminal().getByRole("button", { name: "Open Phone" });
+  await openPhone.click();
+  await vi.waitFor(() =>
+    expect(surfaces()).toContainEqual(
+      expect.objectContaining({
+        kind: "device",
+        target: expect.objectContaining({ deviceId: "phone" }),
+      }),
+    ),
+  );
+  expect(fixture.sent).toContainEqual({
+    ...request,
+    input: { ...request.input, platform: "ios" },
+  });
+  // Choosing Devices again leads to the open one, by keys that still reach the drop-down.
+  await chooseArea("v");
+  expect(surfaces().filter(({ kind }) => kind === "device")).toHaveLength(1);
+  expect(closed).toEqual([]);
+
+  const closeTile = async () => {
+    await userEvent.hover(areaTile("device")!);
+    await dropdownTerminal().getByRole("button", { name: "Close tile" }).last().click();
+    await vi.waitFor(() => expect(surfaces().some(({ kind }) => kind === "device")).toBe(false));
+  };
+  await closeTile();
+  await vi.waitFor(() => expect(closed).toEqual([request]));
+
+  // One that starts only after its tile has closed is let go too, and brings no tile back.
+  let start = (_result: unknown) => {};
+  const started = new Promise<unknown>((resolve) => (start = resolve));
+  fixture.answer = (input) => (isOpening(input) ? started : undefined);
+  await page.elementLocator(areaTile("terminal:term-1")!).click({ position: { x: 40, y: 40 } });
+  await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+  await chooseArea("v");
+  await openPhone.click();
+  await closeTile();
+  expect(closed).toEqual([request]);
+  await act(async () => start(opened));
+  await vi.waitFor(() => expect(closed).toEqual([request, request]));
+  expect(surfaces().some(({ kind }) => kind === "device")).toBe(false);
+});
+
 it("drops the Library from the Areas menu without the side panel's search", async () => {
   const { innerWidth, innerHeight } = window;
   await using stack = new AsyncDisposableStack();
@@ -1602,6 +1773,10 @@ it("says what a computer does not offer, and keeps such a tile in its place", as
   await using _terminal = await renderOpenTerminal();
   await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
   await chooseArea("p");
+  // Only the desktop app shows a browser.
+  await expect
+    .element(dropdownTerminal().getByRole("button", { name: "Browser" }))
+    .toHaveAttribute("aria-disabled", "true");
   // This connection may not read it, so its letter does nothing.
   const throughput = dropdownTerminal().getByRole("button", { name: "Throughput" });
   await expect.element(throughput).toHaveAttribute("aria-disabled", "true");

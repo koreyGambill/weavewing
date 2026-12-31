@@ -359,6 +359,7 @@ export const layerThreadWorkspaceProvided = ThreadWorkspace.layer.pipe(
       layerOrchestratorProvided,
       layerThreadManagementProvided,
       layerTicketTrackerProvided,
+      ProjectionStore.layer,
       // Checks the initiatives and goals questions are tagged with.
       QuestionTargets.layer,
     ),

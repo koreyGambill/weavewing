@@ -52,6 +52,7 @@ import * as XwingOperations from "../xwing/XwingOperations.ts";
 import * as DevelopmentEnvironmentHolds from "./DevelopmentEnvironmentHolds.ts";
 import { holdKey } from "./DevelopmentEnvironmentHolds.ts";
 import { sanitizeBranchFragment, WORKTREE_BRANCH_PREFIX } from "@weave/shared/git";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 export { DevelopmentEnvironmentLifecycleError };
 
@@ -373,6 +374,7 @@ const make = Effect.gen(function* () {
     return thread.archivedAt === null && thread.settledAt === null ? ("unsettled" as const) : null;
   });
 
+  const countsUsers = theServer("an environment is removed only when no thread uses it");
   const assess = Effect.fn("DevelopmentEnvironmentLifecycle.assess")(function* (
     operation: DevelopmentEnvironmentLifecycleOperation,
     id: XwingEnvironmentId,
@@ -383,10 +385,16 @@ const make = Effect.gen(function* () {
     const owner = yield* holds.owner;
     const usage = yield* projections
       .listDevelopmentEnvironmentUsage({ xwingEnvironmentId: id })
-      .pipe(Effect.catch((cause) => Effect.flip(unreadable(operation, id)(cause))));
+      .pipe(
+        actingFor(countsUsers),
+        Effect.catch((cause) => Effect.flip(unreadable(operation, id)(cause))),
+      );
     const working = yield* projections
       .getThreadWorktreePaths({ includeArchived: true, includeProjectRoots: true })
-      .pipe(Effect.catch((cause) => Effect.flip(unreadable(operation, id)(cause))));
+      .pipe(
+        actingFor(countsUsers),
+        Effect.catch((cause) => Effect.flip(unreadable(operation, id)(cause))),
+      );
     const usageByThread = new Map<ThreadId, (typeof usage)[number]>();
     for (const row of usage) {
       const seen = usageByThread.get(row.threadId);

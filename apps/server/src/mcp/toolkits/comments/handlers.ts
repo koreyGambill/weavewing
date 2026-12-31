@@ -30,7 +30,7 @@ export const layerCheck = McpToolAccess.toLayer(CommentCheckToolkit, {
 });
 
 export const layerRead = McpToolAccess.toLayer(CommentReadToolkit, {
-  comment_read: McpToolAccess.actsAsCaller(({ ids, open }) =>
+  comment_read: McpToolAccess.readsAsCallerOfOthers(({ ids, open }) =>
     Effect.gen(function* () {
       const caller = yield* McpInvocationContext.McpInvocationContext;
       const scope = yield* McpInvocationContext.requireThreadScope(caller, "Comments");

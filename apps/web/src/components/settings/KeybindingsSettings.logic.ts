@@ -513,12 +513,14 @@ export function commandLabel(command: KeybindingCommand): string {
   const usagePeriod = WINDOW_OPTIONS.find((option) => option.command === command);
   if (usagePeriod) return `Usage: Period: ${usagePeriod.label}`;
   if (command === "view.reopenClosed") return "Reopen Closed Tab";
+  if (command === "profile.next") return "Next Profile";
   if (command === "waiting.show") return "Open Collaboration";
   if (command === "waiting.next") return "Next Thread That Needs You";
   if (command === "question.answer") return "Question: Answer";
   if (command === "preview.focusUrl") return "Preview: Focus URL";
   if (command === "preview.find") return "Preview: Find on Page";
   const raw = String(command);
+  if (raw.startsWith("profile.open.")) return `Profile ${raw.slice("profile.open.".length)}`;
   if (raw.startsWith("script.") && raw.endsWith(".run")) {
     return `Run Script: ${titleCaseCommandSegment(raw.slice("script.".length, -".run".length))}`;
   }

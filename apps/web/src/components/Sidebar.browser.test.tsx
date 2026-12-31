@@ -42,6 +42,7 @@ import {
 import { useLongSilences } from "../state/silentEnvironments";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { ThreadMenuHost } from "./ThreadMenu";
 import { useUiStateStore } from "../uiStateStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -741,11 +742,11 @@ describe("sidebar computer filter", () => {
     const deskRow = screen.getByText("Desk thread").first().element().closest("[data-sidebar-row]");
     expect(laptopRow).toHaveAttribute("aria-label", expect.stringContaining("On this computer"));
     expect(deskRow).toHaveAttribute("aria-label", expect.stringContaining("On another computer"));
-    const arrow = (name: string) => screen.getByRole("img", { name, exact: true });
+    const arrow = (name: string) => screen.getByRole("button", { name, exact: true });
     await expect.element(arrow("On this computer")).toBeVisible();
-    await expect.element(arrow("On another computer · Remote WSL")).toBeVisible();
+    await expect.element(arrow("On another computer")).toBeVisible();
     expect(arrow("On this computer").element().getBoundingClientRect().left).toBe(
-      arrow("On another computer · Remote WSL").element().getBoundingClientRect().left,
+      arrow("On another computer").element().getBoundingClientRect().left,
     );
 
     const search = screen.getByRole("combobox", { name: "Search threads" });
@@ -793,6 +794,7 @@ describe("sidebar computer filter", () => {
     await using screen = await render(
       <>
         {sidebar()}
+        <ThreadMenuHost />
         <ConfirmDialogHost />
       </>,
     );
@@ -806,7 +808,7 @@ describe("sidebar computer filter", () => {
     );
 
     await userEvent.click(row("Laptop thread"), { button: "right" });
-    await expect.element(page.getByText("Archive thread")).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: "Archive" })).toBeVisible();
     await expect.element(page.getByText(/from this device/)).not.toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
 

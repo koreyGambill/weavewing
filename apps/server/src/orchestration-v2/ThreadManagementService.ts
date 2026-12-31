@@ -110,13 +110,21 @@ import {
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  attribution,
+  outsideSource,
+  type Attributed,
+  type ClientCommand,
+  type DispatchedCommand,
+  type OutsideSource,
+} from "../profiles/wordsOf.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
 export interface ThreadManagementProvenance {
   readonly createdBy: OrchestrationV2Actor;
-  readonly creationSource: OrchestrationV2CreationSource;
+  readonly creationSource: OutsideSource;
 }
 
 /** Only the server's own review path passes on a review answer, so a client's claim to is dropped. */
@@ -133,7 +141,7 @@ const messageAuthor = (origin: TurnOrigin, provenance: ThreadManagementProvenanc
 export const clientMessageAuthor = (
   origin: TurnOrigin,
   creationSource: OrchestrationV2CreationSource,
-) => messageAuthor(origin, { createdBy: "user", creationSource });
+) => messageAuthor(origin, { createdBy: "user", creationSource: outsideSource(creationSource) });
 
 /**
  * A client's command as the server accepts it. `personal` is false for a session a program holds,
@@ -142,7 +150,7 @@ export const clientMessageAuthor = (
 export const asClientCommand = (command: OrchestrationV2Command, personal: boolean) => {
   const admitted = withCreationProvenance(command, {
     createdBy: "user",
-    creationSource: "creationSource" in command ? command.creationSource : "web",
+    creationSource: outsideSource("creationSource" in command ? command.creationSource : "web"),
   });
   return admitted.type === "runtime-request.respond" && !personal
     ? { ...admitted, byUser: false }
@@ -152,7 +160,7 @@ export const asClientCommand = (command: OrchestrationV2Command, personal: boole
 export function withCreationProvenance(
   command: OrchestrationV2Command,
   provenance: ThreadManagementProvenance,
-): OrchestrationV2Command {
+): ClientCommand {
   switch (command.type) {
     case "thread.create": {
       // Origins, workspace ownership and a folded-in first message come only from the server.
@@ -252,7 +260,9 @@ export type ThreadManagementTerminalRunStatus = Extract<
   "completed" | "failed" | "cancelled" | "interrupted" | "rolled_back"
 >;
 
-export interface ThreadManagementSendInput {
+export type ThreadManagementSendInput = Attributed<SendInput>;
+
+interface SendInput {
   readonly origin: import("@weave/contracts").TurnOrigin;
   readonly projectId: ProjectId;
   readonly commandId: CommandId;
@@ -554,7 +564,7 @@ export interface ThreadManagementServiceShape {
     threadId: ThreadId,
   ) => Effect.Effect<boolean, LegacyV1ThreadImporter.LegacyV1ThreadImportError>;
   readonly dispatch: (
-    command: OrchestrationV2ServerCommand,
+    command: DispatchedCommand,
   ) => Effect.Effect<
     Orchestrator.OrchestratorV2DispatchResult,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -1232,7 +1242,7 @@ const make = Effect.gen(function* () {
       dispatchMode,
       ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
       createdBy: input.createdBy,
-      creationSource: input.creationSource,
+      ...attribution(input),
     });
     const projection = yield* getProjectThreadRecords(input, ["runs", "messages", "turnItems"], {
       messageIds: [input.messageId],
@@ -2316,6 +2326,7 @@ const make = Effect.gen(function* () {
         dispatchMode: { type: "start_immediately" },
         createdBy: input.createdBy,
         creationSource: "server",
+        wordsOf: { by: "context rewind summary", threadId: input.threadId },
       }).pipe(
         Effect.mapError((cause) =>
           fail("refused", "The agent could not start writing the summary.", cause),
@@ -2409,6 +2420,7 @@ const make = Effect.gen(function* () {
                   input.reason === undefined
                     ? "Stopped with its parent."
                     : `Stopped with its parent: ${input.reason}`,
+                wordsOf: { by: "linked result", threadId: input.threadId },
               }
             : {
                 type: "delegated_task.remote.stop",
