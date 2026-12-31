@@ -137,6 +137,8 @@ type ServerAuthGateState =
       /** Null when the server held off the session probe, so its pairing methods are unknown. */
       auth: AuthSessionState["auth"] | null;
       errorMessage?: string;
+      /** The server said no. Without it the sign-in only failed, as while a server restarts. */
+      refused?: true;
     };
 
 let bootstrapPromise: Promise<ServerAuthGateState> | null = null;
@@ -348,6 +350,10 @@ async function probeSessionBeforePairing(): Promise<
   }
 }
 
+const isRefusal = (error: unknown): boolean =>
+  isPairingCredentialRejected(error) ||
+  (isPrimaryEnvironmentRequestError(error) && (error.status === 401 || error.status === 403));
+
 async function bootstrapServerAuth(): Promise<ServerAuthGateState> {
   const currentSession = await probeSessionBeforePairing();
   if (currentSession.authenticated) {
@@ -359,6 +365,7 @@ async function bootstrapServerAuth(): Promise<ServerAuthGateState> {
     return {
       status: "requires-auth",
       auth: currentSession.auth,
+      ...(currentSession.auth === null ? {} : { refused: true }),
     };
   }
 
@@ -371,6 +378,7 @@ async function bootstrapServerAuth(): Promise<ServerAuthGateState> {
       status: "requires-auth",
       auth: currentSession.auth,
       errorMessage: error instanceof Error ? error.message : "Authentication failed.",
+      ...(isRefusal(error) ? { refused: true } : {}),
     };
   }
 }

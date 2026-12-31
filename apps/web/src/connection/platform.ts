@@ -51,6 +51,7 @@ import {
 } from "../environments/primary/confirmedSignIns";
 import {
   earlyMachine,
+  knownEarlyMachine,
   mayOpenConnections,
   mayShowEarly,
   type EarlyMachine,
@@ -745,6 +746,11 @@ const layerPlatformConnectionSource = Layer.effect(
             const cacheEntry = { signature, registration: built.value };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
             registrations.push(built.value);
+          } else {
+            // A server too slow to describe itself has refused nothing, so its saved list stays.
+            const early = knownEarlyMachine();
+            if (early !== null && hasConfirmedSignIn(early.environmentId))
+              registrations.push(earlyRegistration(early));
           }
         }
       }
@@ -808,7 +814,15 @@ const layerPlatformConnectionSource = Layer.effect(
               isRejectedBootstrapCredentialError(error)
                 ? // Start backoff at rejection; this poll can outlast the first delay.
                   Effect.sync(() => {
-                    if (bootstrap.expectedEnvironmentId !== undefined)
+                    // The registration that is kept below still works.
+                    const works =
+                      cached !== undefined &&
+                      canRetainCachedPlatformRegistrationAfterRefreshFailure(
+                        cached,
+                        endpointSignature,
+                        nowEpochMs,
+                      );
+                    if (!works && bootstrap.expectedEnvironmentId !== undefined)
                       forgetConfirmedSignIn(bootstrap.expectedEnvironmentId);
                   }).pipe(
                     Effect.andThen(Clock.currentTimeMillis),

@@ -14,6 +14,7 @@ import {
   earlyMachine,
   endEarlyStart,
   mayShowEarly,
+  openConnections,
 } from "../environments/primary/earlyStart";
 import { ensureClientSettingsHydrated, getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -63,7 +64,8 @@ async function savedListReady(): Promise<void> {
 let running: Promise<SignIn> | null = null;
 let askAgain = () => {};
 
-const outcomeOf = (signIn: SignIn) => (signIn.status === "authenticated" ? "confirmed" : "refused");
+const outcomeOf = (signIn: SignIn) =>
+  signIn.status === "authenticated" ? "confirmed" : signIn.refused ? "refused" : "unanswered";
 
 /** Lets the gate have its routes asked again when a sign-in ends behind a drawn list. */
 export function startSignInGate(invalidate: () => void): void {
@@ -71,6 +73,13 @@ export function startSignInGate(invalidate: () => void): void {
 }
 
 export async function resolveAuthGate(location: URL): Promise<AuthGate> {
+  const gate = await resolveGate(location);
+  // Also when a second try succeeds after a refusal, or on the pairing page.
+  if (gate.status === "authenticated") openConnections();
+  return gate;
+}
+
+async function resolveGate(location: URL): Promise<AuthGate> {
   if (location.pathname.replace(/\/+$/, "") === "/pair")
     return resolveInitialServerAuthGateState(location);
   const before = running;

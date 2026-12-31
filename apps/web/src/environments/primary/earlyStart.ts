@@ -70,6 +70,12 @@ export const earlyMachine = (): Promise<EarlyMachine | null> => current().machin
  */
 export const mayOpenConnections = (): Promise<void> => current().mayConnect;
 
+/** For a sign-in that is confirmed, also one after an earlier refusal. */
+export const openConnections = (): void => current().open();
+
+/** The machine of an early start, once it is known. */
+export const knownEarlyMachine = (): EarlyMachine | null => current().found;
+
 /** False once the sign-in has ended: a list is only ever early one time. */
 export const mayShowEarly = (): boolean => !current().over;
 

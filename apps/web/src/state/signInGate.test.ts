@@ -32,7 +32,9 @@ import { environmentThreadShells } from "./threads";
 let home = EnvironmentId.make("environment-home");
 let homes = 0;
 const start = new URL("http://localhost/");
-const refusal = { status: "requires-auth", auth: null } as const;
+const refusal = { status: "requires-auth", auth: null, refused: true } as const;
+/** The sign-in broke off, as when the server restarts in the middle. */
+const failure = { status: "requires-auth", auth: null } as const;
 
 /** What this device saved, and what a sign-in will answer. */
 function setUp(options: {
@@ -176,6 +178,32 @@ it("takes the list away even when something fails on the way", async () => {
   expect(report).toHaveBeenCalledOnce();
 });
 
+it("opens the connections when a second sign-in succeeds after a refusal", async () => {
+  const { answer, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  answer(refusal);
+  await askedAgain;
+  await resolveAuthGate(start);
+  expect(connected).not.toHaveBeenCalled();
+  signIn.mockResolvedValue({ status: "authenticated" });
+  expect(await resolveAuthGate(new URL("http://localhost/pair"))).toEqual({
+    status: "authenticated",
+  });
+  await mayOpenConnections();
+  expect(connected).toHaveBeenCalledOnce();
+});
+
+it("takes the list away and keeps the note when the sign-in only failed", async () => {
+  const { answer, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  answer(failure);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toBe(failure);
+  expect(hasConfirmedSignIn(home)).toBe(true);
+  // As in every other start, they come back by themselves.
+  expect(connected).toHaveBeenCalledOnce();
+});
+
 it("keeps the note when no server answers, and reports that as before", async () => {
   const { fail, connected, askedAgain } = setUp({});
   await resolveAuthGate(start);
@@ -210,8 +238,10 @@ it("never shows a saved list on the pairing page", async () => {
   expect(await gate).toBe(refusal);
 });
 
-it("notes which machines of the app confirmed the sign-in, and forgets one that refuses", () => {
+/** Machines of the app and one other, with what each server and connection says. */
+function setUpMachines() {
   setUp({ home: null });
+  forgetConfirmedSignIn(home);
   const wsl = EnvironmentId.make(`${home}-wsl`);
   const starting = EnvironmentId.make(`${home}-starting`);
   const remote = EnvironmentId.make(`${home}-remote`);
@@ -221,14 +251,10 @@ it("notes which machines of the app confirmed the sign-in, and forgets one that 
   ): { target: BearerConnectionTarget; starting?: true } => ({
     target: new BearerConnectionTarget({ environmentId, label: "Machine", connectionId }),
   });
-  const session = (scopes: ReadonlyArray<string>) =>
-    AsyncResult.success({ authenticated: true, scopes, permissions: scopes });
-  const answers = new Map([
-    [home, Atom.make(session(["orchestration:read"]))],
-    [wsl, Atom.make(session(["orchestration:read"]))],
-    [starting, Atom.make(session(["orchestration:read"]))],
-    [remote, Atom.make(session(["orchestration:read"]))],
-  ]);
+  type Session = AsyncResult.AsyncResult<object, unknown>;
+  const sessions = new Map(
+    [home, wsl, starting, remote].map((id) => [id, Atom.make<Session>(AsyncResult.initial(true))]),
+  );
   vi.spyOn(environmentCatalog, "catalogValueAtom", "get").mockReturnValue(
     Atom.make({
       isReady: true,
@@ -240,27 +266,87 @@ it("notes which machines of the app confirmed the sign-in, and forgets one that 
       ]),
     }) as never,
   );
-  const presentations = Atom.make(new Map<EnvironmentId, { connection: { phase: string } }>());
-  vi.spyOn(environmentPresentations, "presentationsAtom", "get").mockReturnValue(
-    presentations as never,
-  );
+  const phases = Atom.make(new Map<EnvironmentId, { connection: { phase: string } }>());
+  vi.spyOn(environmentPresentations, "presentationsAtom", "get").mockReturnValue(phases as never);
   vi.spyOn(environmentSession, "sessionStateAtom").mockImplementation(
-    (id) => answers.get(id) as never,
+    (id) => sessions.get(id) as never,
   );
-  forgetConfirmedSignIn(home);
   appAtomRegistry.refresh(localSignInsAtom);
-  const stop = startConfirmedSignInNotes();
+  return {
+    wsl,
+    starting,
+    remote,
+    says: (id: EnvironmentId, session: Session) => appAtomRegistry.set(sessions.get(id)!, session),
+    phase: (id: EnvironmentId, phase: string) =>
+      appAtomRegistry.set(phases, new Map([[id, { connection: { phase } }]])),
+    stop: startConfirmedSignInNotes(),
+  };
+}
+
+const grants = (...scopes: ReadonlyArray<string>) =>
+  AsyncResult.success({ authenticated: true, scopes, permissions: scopes });
+const reads = grants("orchestration:read");
+const isHidden = (id: EnvironmentId) => appAtomRegistry.get(isRefusedAtom(id));
+
+it("notes which machines of the app confirmed the sign-in", () => {
+  const { wsl, starting, remote, says, stop } = setUpMachines();
+  for (const id of [home, wsl, starting, remote]) says(id, reads);
   expect([home, wsl, starting, remote].map(hasConfirmedSignIn)).toEqual([true, true, false, false]);
-  expect(appAtomRegistry.get(isRefusedAtom(wsl))).toBe(false);
-  appAtomRegistry.set(answers.get(wsl)!, session([]));
-  expect([home, wsl].map(hasConfirmedSignIn)).toEqual([true, false]);
-  expect(appAtomRegistry.get(isRefusedAtom(wsl))).toBe(true);
-  // An answer from before the refusal, while a new attempt runs, brings nothing back.
-  appAtomRegistry.set(answers.get(wsl)!, session(["orchestration:read"]));
-  expect(appAtomRegistry.get(isRefusedAtom(wsl))).toBe(true);
+  stop();
+});
+
+it("hides a machine that refuses before it has confirmed, until it does", () => {
+  const { wsl, says, phase, stop } = setUpMachines();
+  rememberConfirmedSignIn(wsl);
+  says(wsl, grants());
+  expect(isHidden(wsl)).toBe(true);
   expect(hasConfirmedSignIn(wsl)).toBe(false);
-  appAtomRegistry.set(presentations, new Map([[wsl, { connection: { phase: "connected" } }]]));
-  expect(appAtomRegistry.get(isRefusedAtom(wsl))).toBe(false);
+  // An answer without a connection, while a new attempt runs, brings nothing back.
+  says(wsl, reads);
+  expect(isHidden(wsl)).toBe(true);
+  phase(wsl, "connected");
+  expect(isHidden(wsl)).toBe(false);
+  expect(hasConfirmedSignIn(wsl)).toBe(true);
+  stop();
+});
+
+it.each([
+  ["before the first answer", false],
+  ["after the access was confirmed", true],
+] as const)(
+  "never hides a machine that restarts, updates or is out of reach, %s",
+  (_, confirmed) => {
+    const { wsl, says, phase, stop } = setUpMachines();
+    rememberConfirmedSignIn(wsl);
+    if (confirmed) says(wsl, reads);
+    for (const [state, session] of [
+      ["reconnecting", null],
+      ["offline", null],
+      ["error", null],
+      ["connecting", AsyncResult.fail(new TypeError("Failed to fetch"))],
+      ["connecting", AsyncResult.fail({ _tag: "EnvironmentInternalError" })],
+      ["available", AsyncResult.fail({ _tag: "EnvironmentTooManyAttemptsError" })],
+      ["connected", AsyncResult.initial(true)],
+    ] as const) {
+      phase(wsl, state);
+      if (session !== null) says(wsl, session);
+      expect(isHidden(wsl)).toBe(false);
+      expect(hasConfirmedSignIn(wsl)).toBe(true);
+    }
+    stop();
+  },
+);
+
+it("keeps the threads when an access that was fine runs out, as after a long sleep", () => {
+  const { wsl, says, phase, stop } = setUpMachines();
+  says(wsl, reads);
+  phase(wsl, "session-expired");
+  // Only the next start waits for the sign-in again.
+  expect(isHidden(wsl)).toBe(false);
+  expect(hasConfirmedSignIn(wsl)).toBe(false);
+  // The app has renewed it by itself.
+  phase(wsl, "connected");
+  expect(isHidden(wsl)).toBe(false);
   expect(hasConfirmedSignIn(wsl)).toBe(true);
   stop();
 });

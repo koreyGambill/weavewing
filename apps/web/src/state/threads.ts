@@ -58,7 +58,7 @@ export function mountThreadDetail({ environmentId, threadId }: ScopedThreadRef):
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
-/** The rows of a machine, or none once a machine of the desktop app has refused this device. */
+/** The rows of a machine, or none when its server refused the saved ones. */
 const shownSnapshotAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) =>
     get(isRefusedAtom(environmentId)) ? null : get(threadEnvironment.snapshotAtom(environmentId)),

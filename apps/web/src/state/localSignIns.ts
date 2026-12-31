@@ -9,12 +9,17 @@ import { isEnvironmentOnThisComputer } from "../connection/desktopLocal";
 import { environmentPresentations } from "./presentation";
 import { environmentSession, sessionHasScope } from "./session";
 
-type SignInAnswers = ReadonlyMap<EnvironmentId, "confirmed" | "refused">;
+/**
+ * `refused`: this page has only the saved copy, and no server ever confirmed it. `ended`: the server
+ * had confirmed the access before, and the app may renew it by itself, as after a long sleep.
+ */
+type SignInAnswers = ReadonlyMap<EnvironmentId, "confirmed" | "refused" | "ended">;
 const NO_ANSWERS: SignInAnswers = new Map();
 
 /**
- * What the servers of the desktop app's own machines last said of this device's access. A refusal
- * holds, also while a new attempt runs, until the server confirms the access again.
+ * What the servers of the desktop app's own machines last said of this device's access. A server
+ * that is restarting or cannot be reached says nothing. A refusal holds, also while a new attempt
+ * runs, until the server confirms the access.
  */
 export const localSignInsAtom = Atom.make((get): SignInAnswers => {
   const before = Option.getOrElse(get.self<SignInAnswers>(), () => NO_ANSWERS);
@@ -25,14 +30,15 @@ export const localSignInsAtom = Atom.make((get): SignInAnswers => {
     if (entry.starting === true || !isEnvironmentOnThisComputer(entry.target, true)) continue;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const phase = presentations.get(environmentId)?.connection.phase;
+    const last = before.get(environmentId);
     if (
       sessionDeniesScope(session, AuthOrchestrationReadScope) ||
       (phase !== undefined && connectionNeedsPairing(phase))
     )
-      next.set(environmentId, "refused");
+      next.set(environmentId, last === "confirmed" || last === "ended" ? "ended" : "refused");
     else if (
       sessionHasScope(session, AuthOrchestrationReadScope) &&
-      (before.get(environmentId) !== "refused" || phase === "connected")
+      (last === undefined || last === "confirmed" || phase === "connected")
     )
       next.set(environmentId, "confirmed");
   }
@@ -41,7 +47,7 @@ export const localSignInsAtom = Atom.make((get): SignInAnswers => {
   return isSame ? before : next;
 }).pipe(Atom.withLabel("web-local-sign-ins"));
 
-/** Whether a machine of the desktop app has refused this device, so nothing of it may show. */
+/** Whether a machine of the desktop app refused a list that it had not confirmed in this page. */
 export const isRefusedAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => get(localSignInsAtom).get(environmentId) === "refused").pipe(
     Atom.withLabel(`web-local-sign-in-refused:${environmentId}`),

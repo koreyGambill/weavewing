@@ -9,6 +9,8 @@ import { page } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentProjects } from "~/state/projects";
 import { startConfirmedSignInNotes, startSignInGate } from "~/state/signInGate";
 import {
   dispatchedCommands,
@@ -68,10 +70,16 @@ export async function losesListsToRefusedConnections(
   await expect.element(own).toBeVisible();
   await expect.element(far).toBeVisible();
 
+  const projects = () => appAtomRegistry.get(environmentProjects.projectsAtom);
+  expect(new Set(projects().map(({ environmentId }) => environmentId))).toEqual(
+    new Set([HOST, WSL]),
+  );
+
   answer("confirmed");
   await expect.element(own).not.toBeInTheDocument();
   await expect.element(far).not.toBeInTheDocument();
   await vi.waitFor(() => expect(localStorage.getItem(NOTES_KEY)).toBeNull());
+  expect(projects()).toEqual([]);
   expect(dispatchedCommands()).toEqual([]);
   // Who am I, which machine is this, and the sign-in that WSL refused. No thread was asked for.
   expect(new Set(requests.map((path) => path.replace("http://wsl.test", "wsl ")))).toEqual(
@@ -89,6 +97,8 @@ export async function startBeforeSignIn(
   stack: AsyncDisposableStack,
   /** Answers for another machine than the page's own. */
   elsewhere?: (url: URL) => Response,
+  /** Answers for the page's own machine once the sign-in is confirmed; null leaves it to the server. */
+  own?: (pathname: string) => Response | null,
 ) {
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
@@ -112,6 +122,8 @@ export async function startBeforeSignIn(
     }
     if (!/^\/(api|oauth|\.well-known)\//.test(pathname)) return serve(input, init);
     requests.push(pathname);
+    const instead = pathname.startsWith("/api/auth/") ? null : own?.(pathname);
+    if (instead != null) return instead;
     if (!pathname.startsWith("/api/auth/") || (await answered) === "confirmed")
       return serve(input, init);
     return pathname === "/api/auth/session"
