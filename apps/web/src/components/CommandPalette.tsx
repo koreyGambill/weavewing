@@ -1,3 +1,6 @@
+import { otherHitsGroup, useOpenedHits } from "../profiles/otherHits";
+import { useProfiles } from "../profiles/profiles";
+import { groupsIn } from "../profiles/profiles.logic";
 import { useOnlyProfileOn } from "../profiles/otherComputers";
 import { profilePaletteItems } from "../profiles/paletteItems";
 import { confirmCloseArc } from "./initiative/closeArc";
@@ -1049,10 +1052,13 @@ function OpenCommandPaletteDialog(props: {
   const {
     threadItems: allThreadItems,
     threadMessageItems,
+    others: otherProfiles,
     now: searchNow,
     isSearchPending: isThreadSearchPending,
     retrySearchItem,
   } = useCommandPaletteThreadItems({ activeThread: activeThread ?? null, threadSearchQuery });
+  const { open: openProfile, profiles } = useProfiles();
+  const openedHits = useOpenedHits(deferredQuery);
   // Recent means used recently: written in or opened, whichever is later. The
   // open thread would always lead that list, so it is left out.
   const activeThreadValue = activeThread
@@ -1428,7 +1434,8 @@ function OpenCommandPaletteDialog(props: {
 
   const initiativesEnabled = useClientSettings((settings) => settings.initiativesEnabled);
   const writableGroupEnvironments = useAtomValue(writableGroupEnvironmentsAtom);
-  const groupProjections = useAtomValue(groupProjectionsAtom);
+  const everyGroupProjection = useAtomValue(groupProjectionsAtom);
+  const groupProjections = groupsIn(everyGroupProjection, openProfile, profiles);
   const dispatchGroup = useGroupMutation();
   const setInitiativeStatus = async (
     environmentId: EnvironmentId,
@@ -2888,6 +2895,33 @@ function OpenCommandPaletteDialog(props: {
     now: searchNow,
   });
 
+  const hasThreadHits = filteredGroups.some(
+    ({ value }) => value === "threads-search" || value === "threads-messages",
+  );
+  const otherHitsGroups =
+    currentView !== null ||
+    !isLinkedSearch ||
+    isLinkedThreadSearch ||
+    deferredQuery.trim().length === 0 ||
+    deferredQuery.startsWith(">")
+      ? []
+      : otherProfiles.flatMap(({ profile, threadItems, threadMessageItems }) =>
+          otherHitsGroup({
+            profile,
+            hits: filterCommandPaletteGroups({
+              activeGroups: [],
+              query: deferredQuery,
+              isInSubmenu: false,
+              projectSearchItems: [],
+              threadSearchItems: threadItems,
+              threadMessageItems,
+              now: searchNow,
+            }).flatMap(({ items }) => items),
+            opened: openedHits,
+            nothingIn: hasThreadHits ? null : openProfile,
+          }),
+        );
+
   const handleAddProjectForEnvironment = async (input: {
     readonly environmentId: EnvironmentId;
     readonly rawCwd: string;
@@ -3488,8 +3522,12 @@ function OpenCommandPaletteDialog(props: {
 
   let displayedGroups: CommandPaletteView["groups"] =
     retrySearchItem !== null && currentView === null && !isLinkedThreadSearch
-      ? [...filteredGroups, { value: "thread-search-retry", label: "", items: [retrySearchItem] }]
-      : filteredGroups;
+      ? [
+          ...filteredGroups,
+          ...otherHitsGroups,
+          { value: "thread-search-retry", label: "", items: [retrySearchItem] },
+        ]
+      : [...filteredGroups, ...otherHitsGroups];
   if (newProjectFlow !== null) {
     displayedGroups = [
       ...(newProjectMachineGroup ? [newProjectMachineGroup] : []),

@@ -36,6 +36,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { useProfiles } from "../profiles/profiles";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { useFilesystemReadAccess } from "./filesystem";
 import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
@@ -122,6 +124,12 @@ export function useThreadSearch(
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
   const debouncedQuery = useDebouncedValue(normalizedQuery, THREAD_SEARCH_DEBOUNCE_MS);
+  const { open } = useProfiles();
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const profileScope: ThreadSearchScope =
+    open === null || primaryEnvironmentId === null
+      ? scope
+      : { ...scope, profile: { environmentId: primaryEnvironmentId, id: open.id } };
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(environmentIds)));
   // Messages need a word of three or more letters; older settled titles match from two.
   const canSearch =
@@ -130,7 +138,7 @@ export function useThreadSearch(
       (anyOlderSettled && normalizedQuery.length >= 2));
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKeyOf = (searchQuery: string) =>
-    makeThreadSearchKey(environmentIds, searchQuery, scope);
+    makeThreadSearchKey(environmentIds, searchQuery, profileScope);
   const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
   const result = useAtomValue(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),

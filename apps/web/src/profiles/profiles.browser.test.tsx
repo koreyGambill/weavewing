@@ -5,6 +5,7 @@ import {
   type GroupProjection,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2GetOlderSettledThreadsInput,
+  type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadLaunchInput,
   type Profile,
@@ -512,6 +513,76 @@ it("shows the open profile's Notes page in the drop-down", async () => {
   await expect.element(notes).toHaveValue("page of the first");
   await row.getByRole("button", { name: "Personal" }).click();
   await expect.element(notes).toHaveValue("page of personal");
+});
+
+it("keeps the hits of another profile closed in the search, until they are opened", async () => {
+  await using stack = new AsyncDisposableStack();
+  const asked: Array<ProfileId | undefined> = [];
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.searchThreads,
+      ({ profileId }: OrchestrationV2SearchThreadsInput) => {
+        asked.push(profileId);
+        return Effect.succeed({ matches: [] });
+      },
+    ),
+  );
+  const { at } = await mount(stack);
+  await act(() => openCommandPalette({ query: "train" }));
+  const search = page.getByRole("dialog");
+  const line = search.getByRole("option", { name: "1 in Personal" });
+  const trip = search.getByText("Plan the train trip");
+  await expect.element(line).toBeVisible();
+  await expect.element(search.getByText("Nothing in Work")).toBeVisible();
+  expect(trip.query()).toBeNull();
+  await expect.poll(() => asked).toContain(PROFILES[0]!.id);
+  // The line is the first row, so Enter opens it in place, and the arrows go on into it.
+  await userEvent.keyboard("{Enter}");
+  await expect.element(trip).toBeVisible();
+  // Typing on closes it again.
+  await userEvent.keyboard(" t");
+  await expect.element(line).toBeVisible();
+  await expect.poll(() => trip.query()).toBeNull();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(trip).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
+  await dialog.getByRole("button", { name: "Switch to Personal" }).click();
+  await expect.poll(at).toBe("trip");
+});
+
+it("keeps the hits of another profile closed in the thread list's search", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, at } = await mount(stack);
+  await expect.poll(listed).toEqual(IN_WORK);
+  const field = page.getByRole("combobox", { name: "Search threads" });
+  await field.fill("the");
+  const results = page.getByRole("listbox", { name: "Thread search results" });
+  const line = results.getByRole("option", { name: "1 in Personal" });
+  await expect.element(line).toBeVisible();
+  await expect.element(results.getByText("Shorten the checkout")).toBeVisible();
+  const trip = results.getByText("Plan the train trip");
+  expect(trip.query()).toBeNull();
+  await userEvent.click(field);
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await expect.element(trip).toBeVisible();
+  await field.fill("train");
+  await expect.element(results.getByText("Nothing in Work")).toBeVisible();
+  expect(trip.query()).toBeNull();
+  await line.click();
+  await trip.click();
+  const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
+  await dialog.getByRole("button", { name: "Switch to Personal" }).click();
+  await expect.poll(at).toBe("trip");
+});
+
+it("marks no hits in the search while there is one profile", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mount(stack, { profiles: [] });
+  await act(() => openCommandPalette({ query: "train" }));
+  const search = page.getByRole("dialog");
+  await expect.element(search.getByText("Plan the train trip")).toBeVisible();
+  expect(search.getByText(/ in /).query()).toBeNull();
 });
 
 it("switches from the palette", async () => {

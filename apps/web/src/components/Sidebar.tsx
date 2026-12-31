@@ -1,5 +1,7 @@
+import { isListedThreadLineage, type Profile } from "@weave/contracts";
+import { OTHER_HITS, OtherHitsRow, useOpenedHits } from "../profiles/otherHits";
 import { useProfiles } from "../profiles/profiles";
-import { onlyProfileOn, scopeIn, threadsIn } from "../profiles/profiles.logic";
+import { homeOf, isShownIn, onlyProfileOn, scopeIn, threadsIn } from "../profiles/profiles.logic";
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -1557,6 +1559,10 @@ function checkThreadOperations(
 const SIDEBAR_DRAG_DISTANCE = 6;
 
 const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
+
+type SidebarSearchEntry =
+  | { readonly thread: EnvironmentThreadShell }
+  | { readonly profile: Profile; readonly count: number };
 
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
@@ -3344,11 +3350,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // already shown keep their places while slower environments answer.
+  const otherSearchableThreads =
+    openProfile === null || !isSearchingThreads
+      ? []
+      : everyThread.filter(
+          (thread) =>
+            !isShownIn(thread, openProfile, profiles) &&
+            thread.archivedAt === null &&
+            isListedThreadLineage(thread.lineage) &&
+            (environmentScope === null || environmentScope.has(thread.environmentId)) &&
+            (scopedProjectKeys === null ||
+              scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+        );
   const threadByMatchKey =
     threadSearch.matches.length === 0
       ? null
       : new Map(
-          searchableThreads.map((thread) => [
+          [...searchableThreads, ...otherSearchableThreads].map((thread) => [
             threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
             thread,
           ]),
@@ -3382,9 +3400,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
     searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
+  const openedHits = useOpenedHits(threadSearchQuery);
+  const otherSearchResults = profiles.flatMap((profile) => {
+    const { titleMatches, contentMatches } = searchSidebarThreads(
+      otherSearchableThreads.filter((thread) => homeOf(thread, profiles)?.id === profile.id),
+      threadSearchQuery,
+      new Set(messageOrder.keys),
+    );
+    const count = titleMatches.length + contentMatches.length;
+    return count > 0 ? [{ profile, titleMatches, contentMatches, count }] : [];
+  });
+  /** What the arrow keys go through: threads, and for each other profile its line. */
+  const searchEntries: ReadonlyArray<SidebarSearchEntry> = [
+    ...threadSearchResults.map((thread) => ({ thread })),
+    ...otherSearchResults.flatMap(({ profile, titleMatches, contentMatches, count }) => [
+      { profile, count },
+      ...(openedHits.isOpen(profile)
+        ? [...titleMatches, ...contentMatches].map((thread) => ({ thread }))
+        : []),
+    ]),
+  ];
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
-    threadContentResults.flatMap((thread) => {
+    [
+      ...threadContentResults,
+      ...otherSearchResults.flatMap(({ contentMatches }) => contentMatches),
+    ].flatMap((thread) => {
       const key = threadSearchMatchKey({
         environmentId: thread.environmentId,
         threadId: thread.id,
@@ -3393,8 +3434,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return match ? [[key, match] as const] : [];
     }),
   );
-  const threadSearchResultKeys = threadSearchResults.map((thread) =>
-    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+  const threadSearchResultKeys = searchEntries.map((entry) =>
+    "thread" in entry
+      ? scopedThreadKey(scopeThreadRef(entry.thread.environmentId, entry.thread.id))
+      : `${OTHER_HITS}${entry.profile.id}`,
   );
 
   // The highlight follows its thread, so rows that arrive late do not move
@@ -3410,7 +3453,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ] ?? null,
     );
   const moveSearchHighlight = (step: 1 | -1) => {
-    const count = threadSearchResults.length;
+    const count = searchEntries.length;
     setActiveSearchResultIndex((activeSearchResultIndex + step + count) % count);
   };
 
@@ -3513,7 +3556,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       clearThreadSearch();
       return;
     }
-    if (threadSearchResults.length === 0) return;
+    if (searchEntries.length === 0) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       moveSearchHighlight(1);
@@ -3526,8 +3569,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      const result = threadSearchResults[activeSearchResultIndex];
-      if (result) selectThreadSearchResult(result);
+      const entry = searchEntries[activeSearchResultIndex];
+      if (entry === undefined) return;
+      if ("thread" in entry) selectThreadSearchResult(entry.thread);
+      else openedHits.toggle(entry.profile);
     }
   };
 
@@ -5578,7 +5623,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               }}
               onSearchKeyDown={handleThreadSearchKeyDown}
               isSearching={isSearchingThreads}
-              searchResultCount={threadSearchResults.length}
+              searchResultCount={searchEntries.length}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
@@ -5663,7 +5708,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             className="h-0 shrink-0 transition-[height] duration-200 ease-out motion-reduce:transition-none"
           />
           {isSearchingThreads ? (
-            threadSearchResults.length > 0 ? (
+            searchEntries.length > 0 ? (
               <TooltipProvider
                 key="sidebar-thread-search-tooltips-150"
                 delay={150}
@@ -5685,7 +5730,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     aria-label="Thread search results"
                     className="flex flex-col gap-px"
                   >
-                    {threadSearchResults.map((thread, index) => {
+                    {threadSearchResults.length === 0 && openProfile ? (
+                      <li
+                        role="presentation"
+                        className="px-2 py-3 text-center text-xs text-sidebar-muted-foreground"
+                      >
+                        Nothing in {openProfile.name}
+                      </li>
+                    ) : null}
+                    {searchEntries.map((entry, index) => {
+                      if (!("thread" in entry)) {
+                        return (
+                          <OtherHitsRow
+                            key={`${OTHER_HITS}${entry.profile.id}`}
+                            id={threadSearchResultId(index)}
+                            profile={entry.profile}
+                            count={entry.count}
+                            isOpen={openedHits.isOpen(entry.profile)}
+                            isHighlighted={activeSearchResultIndex === index}
+                            onHighlight={() => setActiveSearchResultIndex(index)}
+                            onToggle={() => openedHits.toggle(entry.profile)}
+                          />
+                        );
+                      }
+                      const { thread } = entry;
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );

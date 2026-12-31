@@ -1,3 +1,5 @@
+import { useProfiles } from "../profiles/profiles";
+import { homeOf, isShownIn } from "../profiles/profiles.logic";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { findForMessageMatch } from "@weave/client-runtime/state/thread-find";
 import { openThreadFindOnQuery } from "./chat/threadFindStore";
@@ -13,7 +15,7 @@ import {
   pickedQuery,
   rankMessageMatches,
 } from "@weave/shared/paletteSearch";
-import type { EnvironmentId, ThreadId } from "@weave/contracts";
+import type { EnvironmentId, Profile, ThreadId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { RotateCwIcon } from "lucide-react";
@@ -189,7 +191,17 @@ function useThreadItems(
     runThread,
   });
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
-  return { threadItems, itemByValue };
+  const { profiles, open } = useProfiles();
+  /** Another profile's threads, which the open one does not list. */
+  const elsewhere = new Map<string, Profile>(
+    open === null
+      ? []
+      : threads.flatMap((thread) => {
+          const home = isShownIn(thread, open, profiles) ? undefined : homeOf(thread, profiles);
+          return home ? [[`thread:${thread.environmentId}:${thread.id}`, home] as const] : [];
+        }),
+  );
+  return { threadItems, itemByValue, elsewhere };
 }
 
 /** A row, so the arrow keys and Enter reach it: Tab switches tabs in the search dialog. */
@@ -204,6 +216,9 @@ function buildRetrySearchItem(retry: () => void): CommandPaletteActionItem {
     run: async () => retry(),
   };
 }
+
+/** The open profile, or the only one. */
+const HERE = "";
 
 /** Matches thread titles locally and retrieves matching messages from connected environments. */
 export function useCommandPaletteThreadItems(input: {
@@ -253,7 +268,7 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const { threadItems, itemByValue } = useThreadItems(
+  const { threadItems, itemByValue, elsewhere } = useThreadItems(
     activeThread?.environmentId,
     activeThread?.id,
     runThread,
@@ -296,22 +311,39 @@ export function useCommandPaletteThreadItems(input: {
   });
 
   // Rows already shown keep their places when a slower environment answers.
-  const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-  const order = nextShownOrder(
-    shownOrder,
-    messageSearch.query,
-    rankedMessageItems.map((item) => item.value),
-    input.messageLimit ?? PALETTE_MESSAGE_LIMIT,
-  );
-  if (order !== shownOrder) setShownOrder(order);
+  // Each profile has places of its own, so none takes another's.
+  const [shownOrders, setShownOrders] = useState<Readonly<Record<string, ShownOrder>>>({});
   const messageItemByValue = new Map(rankedMessageItems.map((item) => [item.value, item]));
-  const threadMessageItems = order.keys
-    .slice(0, order.shown)
-    .flatMap((value) => messageItemByValue.get(value) ?? []);
+  const orders: Record<string, ShownOrder> = {};
+  const itemsOf = (profileId: string) => {
+    const isMine = ({ value }: { readonly value: string }) =>
+      (elsewhere.get(value)?.id ?? HERE) === profileId;
+    const order = nextShownOrder(
+      shownOrders[profileId] ?? null,
+      messageSearch.query,
+      rankedMessageItems.filter(isMine).map((item) => item.value),
+      input.messageLimit ?? PALETTE_MESSAGE_LIMIT,
+    );
+    orders[profileId] = order;
+    return {
+      threadItems: threadItems.filter(isMine),
+      threadMessageItems: order.keys
+        .slice(0, order.shown)
+        .flatMap((value) => messageItemByValue.get(value) ?? []),
+    };
+  };
+  const here = itemsOf(HERE);
+  const others = [...new Set(elsewhere.values())].map((profile) => ({
+    profile,
+    ...itemsOf(profile.id),
+  }));
+  if (Object.entries(orders).some(([id, order]) => order !== shownOrders[id]))
+    setShownOrders(orders);
 
   return {
-    threadItems,
-    threadMessageItems,
+    ...here,
+    /** The other profiles' threads, which are never mixed in; see `otherHitsGroup`. */
+    others,
     now,
     isSearchPending: messageSearch.isPending,
     retrySearchItem: messageSearch.failed ? buildRetrySearchItem(messageSearch.retry) : null,
