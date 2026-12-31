@@ -291,7 +291,8 @@ export const ChatHeader = memo(function ChatHeader({
             renamingTitle !== null && "flex-1",
           )}
         >
-          {activeProject ? (
+          {/* The folder all new threads share needs no badge and no name. */}
+          {activeProject && !activeProject.isScratch ? (
             <>
               <WorkspaceBreadcrumbItem className="shrink @max-[36rem]/thread-header:shrink-0">
                 <Tooltip>

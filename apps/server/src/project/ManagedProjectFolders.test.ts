@@ -716,6 +716,24 @@ it.effect("caches scratch root validation until the configured directory changes
   ),
 );
 
+it.effect("moves from the stand-in to the configured folder once that is made", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const fs = yield* FileSystem.FileSystem;
+      const code = `${baseDir}/code`;
+      yield* settings.updateSettings({ scratchStartDirectory: code });
+      assert.equal(Option.getOrThrow(yield* folders.scratchRoot), `${baseDir}/scratch`);
+      yield* fs.makeDirectory(code);
+      assert.equal(Option.getOrThrow(yield* folders.scratchRoot), code);
+      // Deleted again, it is made anew when a thread starts, not swapped for the stand-in.
+      yield* fs.remove(code, { recursive: true });
+      assert.equal(Option.getOrThrow(yield* folders.scratchRoot), code);
+    }),
+  ),
+);
+
 it.effect.each(["home", "xwing", "data-parent"] as const)(
   "refuses unsafe scratch start folder: %s",
   (kind) =>
