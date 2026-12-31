@@ -21,7 +21,7 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 import { runningClock } from "../../test/runningClock";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
@@ -57,9 +57,13 @@ async function press(thread: FakeThread) {
   return top;
 }
 
+/** Holds back the second after which the list closes up, until the test lets it pass. */
+const heldSecond = () => fakeTimers();
+
 async function openList(
   stack: AsyncDisposableStack,
   isClaude = (index: number) => index % 2 === 0,
+  order: "fixed" | "recency" = "fixed",
 ) {
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
@@ -70,7 +74,7 @@ async function openList(
     sidebarList: {
       ...DEFAULT_SIDEBAR_LIST,
       group: "none",
-      order: "fixed",
+      order,
       changes: { compact: { provider: true }, detailed: {} },
     },
   });
@@ -114,13 +118,14 @@ it("filters by a pressed symbol, and takes the filter off at the same spot", asy
   await using stack = new AsyncDisposableStack();
   const { mount, of, shown } = await openList(stack);
   await using app = await mount();
+  using _clock = heldSecond();
   const path = app.router.state.location.pathname;
   const all = shown();
   // The last row on screen has the most rows above it that go away.
   const pressed = of("claudeAgent").toSorted((a, b) => topOf(b) - topOf(a))[0]!;
 
   const top = await press(pressed);
-  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  await expect.poll(shown).toEqual(of("claudeAgent"));
   expect(topOf(pressed)).toBe(top);
   expect(symbolOf(pressed).ariaPressed).toBe("true");
   await expect
@@ -128,7 +133,7 @@ it("filters by a pressed symbol, and takes the filter off at the same spot", asy
     .toBeVisible();
 
   expect(await press(pressed)).toBe(top);
-  await vi.waitFor(() => expect(shown()).toEqual(all));
+  await expect.poll(shown).toEqual(all);
   expect(topOf(pressed)).toBe(top);
   expect(app.router.state.location.pathname).toBe(path);
 });
@@ -138,13 +143,14 @@ it("holds a row that the line of filters pushes down, though the list is too sho
   // The one row that goes away is below, so nothing makes up for the line.
   const { mount, of, shown } = await openList(stack, (index) => index !== 5);
   await using _app = await mount();
+  using _clock = heldSecond();
   const byPlace = shown().toSorted((a, b) => topOf(a) - topOf(b));
   const pressed = byPlace[2]!;
   const top = await press(pressed);
-  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  await expect.poll(shown).toEqual(of("claudeAgent"));
   expect(topOf(pressed)).toBe(top);
   await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
-  await vi.waitFor(() => expect(topOf(pressed)).toBeGreaterThan(top));
+  await expect.poll(() => topOf(pressed)).toBeGreaterThan(top);
 });
 
 it("keeps the first row in view where the line of filters takes its place", async () => {
@@ -162,11 +168,48 @@ it("gives back the space above the pressed row once the pointer leaves the list"
   await using stack = new AsyncDisposableStack();
   const { mount, of, shown } = await openList(stack);
   await using _app = await mount();
+  using _clock = heldSecond();
   const pressed = of("claudeAgent").toSorted((a, b) => topOf(b) - topOf(a))[0]!;
   const top = await press(pressed);
-  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  await expect.poll(shown).toEqual(of("claudeAgent"));
   await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
-  await vi.waitFor(() => expect(topOf(pressed)).toBeLessThan(top));
+  await expect.poll(() => topOf(pressed)).toBeLessThan(top);
+});
+
+it("closes up a second after the press, though the pointer stays in the list", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  using _clock = heldSecond();
+  const pressed = of("claudeAgent").toSorted((a, b) => topOf(b) - topOf(a))[0]!;
+  const top = await press(pressed);
+  await expect.poll(shown).toEqual(of("claudeAgent"));
+  await userEvent.hover(symbolOf(pressed), { position: { x: 3, y: 3 } });
+  vi.advanceTimersByTime(900);
+  expect(topOf(pressed)).toBe(top);
+
+  vi.advanceTimersByTime(100);
+
+  await expect.poll(() => topOf(pressed)).toBeLessThan(top);
+  const list = rowOf(pressed)!.closest("ul")!;
+  await expect.poll(() => list.previousElementSibling!.getBoundingClientRect().height).toBe(0);
+});
+
+it("lists the threads in their own order at once when a filter goes", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack, undefined, "recency");
+  await using _app = await mount();
+  using _clock = heldSecond();
+  const inPlace = () => shown().toSorted((a, b) => topOf(a) - topOf(b));
+  const all = inPlace();
+  const pressed = of("claudeAgent")[0]!;
+  await press(pressed);
+  await expect.poll(shown).toEqual(of("claudeAgent"));
+  // Coming back, the pointer finds only the filtered rows to keep in their places.
+  await userEvent.hover(page.getByTestId("composer-editor"));
+  await press(pressed);
+  await expect.poll(shown).toHaveLength(all.length);
+  expect(inPlace()).toEqual(all);
 });
 
 it("adds no Tab stop to a row, and leaves the focus where it is", async () => {

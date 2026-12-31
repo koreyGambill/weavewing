@@ -1,3 +1,7 @@
+/** Long enough to take back a mistaken press at the same spot. */
+const SPACE_REST_MS = 1_000;
+const CLOSING = { duration: 200, easing: "ease-out" };
+
 const rowsOf = (list: HTMLElement, key: string) =>
   [...list.querySelectorAll<HTMLElement>("[data-thread-item]")].filter(
     (row) => row.dataset.threadItem === key,
@@ -6,33 +10,82 @@ const rowsOf = (list: HTMLElement, key: string) =>
 /**
  * Keeps a row where it is on screen while the list changes around it, so the same spot can be
  * pressed again. Where too few rows are left above it, or below it to scroll by, empty space
- * stands in until the pointer leaves the list.
+ * stands in for a second, or until the pointer leaves the list. It waits for a press, a drag, a
+ * scroll or an open menu to end.
  */
 export function createSidebarRowPlace() {
   let space: HTMLElement | null = null;
   let room: HTMLElement | null = null;
   let held: { readonly key: string; readonly top: number; readonly byPointer: boolean } | null =
     null;
-  /** Measuring needs the height at once; giving the space back takes the element's transition. */
-  const setSpace = (node: HTMLElement, height: string, at: "once" | "smoothly") => {
-    node.style.transition = at === "once" ? "none" : "";
-    node.style.height = height;
+  let placed: HTMLElement | null = null;
+  let closing: Animation | undefined;
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  let onRest: (() => void) | undefined;
+  const inUse = new Set<"press" | "drag">();
+  const setSpaces = (above: string, below: string) => {
+    if (space) space.style.height = above;
+    if (room) room.style.height = below;
   };
-  /** Gives the space back once the pointer leaves the list. */
-  const releaseOnLeave = (node: HTMLElement) => {
+  const isGiven = (node: HTMLElement | null) => !!node && parseFloat(node.style.height) > 0;
+  const waitForRest = () => {
+    clearTimeout(rest);
+    rest =
+      isGiven(space) || isGiven(room) ? setTimeout(() => close(onRest), SPACE_REST_MS) : undefined;
+  };
+  const close = (before?: () => void) => {
+    if (!isGiven(space) && !isGiven(room)) return;
+    if (inUse.size > 0 || document.querySelector('[role="menu"][data-open]')) {
+      waitForRest();
+      return;
+    }
+    clearTimeout(rest);
+    rest = undefined;
+    before?.();
+    const top = () => placed?.getBoundingClientRect().top ?? 0;
+    const from = top();
+    setSpaces("", "");
+    const moved = from - top();
+    if (moved === 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // The list slides as a whole. Shrinking the space below would show only in its last pixels.
+    closing = placed?.animate(
+      [{ transform: `translateY(${moved}px)` }, { transform: "translateY(0px)" }],
+      CLOSING,
+    );
+  };
+  const watchUse = (node: HTMLElement) => {
     const viewport = node.closest("[data-slot=scroll-area-viewport]");
-    const release = () => {
-      if (node.style.height !== "") setSpace(node, "0px", "smoothly");
+    const watch = new AbortController();
+    const { signal } = watch;
+    const uses = [
+      ["press", ["pointerdown"], ["pointerup", "pointercancel"]],
+      ["drag", ["dragstart"], ["dragend"]],
+    ] as const;
+    for (const [use, starts, ends] of uses) {
+      for (const type of starts)
+        window.addEventListener(type, () => inUse.add(use), { capture: true, signal });
+      for (const type of ends)
+        window.addEventListener(type, () => inUse.delete(use), { capture: true, signal });
+    }
+    viewport?.addEventListener("pointerleave", () => close(), { signal });
+    viewport?.addEventListener("scroll", () => rest !== undefined && waitForRest(), {
+      passive: true,
+      signal,
+    });
+    return () => {
+      watch.abort();
+      clearTimeout(rest);
+      rest = undefined;
+      closing?.cancel();
+      inUse.clear();
     };
-    viewport?.addEventListener("pointerleave", release);
-    return () => viewport?.removeEventListener("pointerleave", release);
   };
   return {
     /** The space above the rows. */
     attachSpace: (node: HTMLElement | null) => {
       if (!node) return;
       space = node;
-      const stop = releaseOnLeave(node);
+      const stop = watchUse(node);
       return () => {
         stop();
         space = null;
@@ -42,9 +95,7 @@ export function createSidebarRowPlace() {
     attachRoom: (node: HTMLElement | null) => {
       if (!node) return;
       room = node;
-      const stop = releaseOnLeave(node);
       return () => {
-        stop();
         room = null;
       };
     },
@@ -60,16 +111,22 @@ export function createSidebarRowPlace() {
               byPointer: !from.matches(":focus-visible"),
             }
           : null;
+      // The change can take a moment to draw, and nothing may move until it has.
+      if (held) clearTimeout(rest);
       return held !== null;
     },
-    /** After the change, before paint. False where no row was held or it is no longer listed. */
-    place: (list: HTMLElement | null) => {
+    /**
+     * After the change, before paint. False where no row was held or it is no longer listed.
+     * `beforeRest` runs when the space is given back under a pointer that is still in the list.
+     */
+    place: (list: HTMLElement | null, beforeRest?: () => void) => {
       const target = held;
       held = null;
       const viewport = list?.closest("[data-slot=scroll-area-viewport]");
       if (!target || !list || !viewport) return false;
-      if (space) setSpace(space, "", "once");
-      if (room) setSpace(room, "", "once");
+      closing?.cancel();
+      placed = list;
+      setSpaces("", "");
       // The line of filters can take the place of the first row, which must not go under it.
       const top = Math.max(target.top, viewport.getBoundingClientRect().top);
       const offBy = (row: HTMLElement) => row.getBoundingClientRect().top - top;
@@ -81,15 +138,17 @@ export function createSidebarRowPlace() {
       viewport.scrollTop += offBy(row);
       const missing = -offBy(row);
       if (!target.byPointer) return true;
-      if (space && missing > 0) setSpace(space, `${missing}px`, "once");
+      if (space && missing > 0) space.style.height = `${missing}px`;
       if (room && missing < 0) {
         // A short list is stretched over the view, so only what goes past that lets it scroll.
         const ample = viewport.clientHeight - missing;
-        setSpace(room, `${ample}px`, "once");
+        room.style.height = `${ample}px`;
         const over = viewport.scrollHeight - viewport.clientHeight - (viewport.scrollTop - missing);
-        setSpace(room, `${ample - over}px`, "once");
+        room.style.height = `${ample - over}px`;
         viewport.scrollTop -= missing;
       }
+      onRest = beforeRest;
+      waitForRest();
       return true;
     },
   };

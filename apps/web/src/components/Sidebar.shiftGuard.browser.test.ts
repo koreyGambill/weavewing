@@ -174,6 +174,19 @@ describe("sidebar shift guard", () => {
     ).toBe(true);
   });
 
+  it("drops presses for a moment after the whole list moved", async () => {
+    await using screen = await render(null);
+    using list = mountList(screen.container, ["A", "B"]);
+    using clock = stoppedClock();
+
+    list.guard.movedAll();
+    await userEvent.click(list.button("B"));
+    expect(list.pressed).toEqual([]);
+    clock.advance(500);
+    await userEvent.click(list.button("B"));
+    expect(list.pressed).toEqual(["B"]);
+  });
+
   it("ends a dropped press the browser cancels", async () => {
     await using screen = await render(null);
     using list = mountList(screen.container, ["A", "B", "C"]);
