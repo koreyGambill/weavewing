@@ -113,7 +113,7 @@ const MOST_TEST_FILES_AT_ONCE = 4;
 export const testWorkersArg: ArgSpec = {
   name: "workers",
   type: "string",
-  description: `Test files to run at once, 1 to ${MOST_TEST_FILES_AT_ONCE} (default ${MOST_TEST_FILES_AT_ONCE}); lower it on a crowded computer`,
+  description: `Test files to run at once, 1 to ${MOST_TEST_FILES_AT_ONCE} (default 2 in a gate that is no landing, else ${MOST_TEST_FILES_AT_ONCE}); lower it on a crowded computer`,
 };
 
 /**
