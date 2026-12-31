@@ -80,11 +80,17 @@ The app gets the settings of every profile and shows those of the one open in it
 
 App settings live on each device. The first profile keeps them in the one file that was always there, together with the device's; a further profile has an entry of its own (`ownClientSettings.ts`), and `useSettings.ts` joins the two. The server only says how a profile was created (`appSettingsStart`). A device copies the first profile's settings, theme included, when it first sees one made with "copy".
 
-What else a profile keeps apart on a device, such as its theme, filters and stashed prompts, is stored under the name `profileKeyOf` gives. `index.html` picks the theme the same way before the app loads, so both have to change together. Browser history is kept by project and the home of the thread, not by the open profile, because a page can load while another profile is open.
+Work that belongs to a profile has to say so. Launching a thread and every method of `TextGeneration` require `homeProfileId`, so a caller that forgets it doesn't compile. `undefined` there means the first profile. The app fixes the profile when the user acts (`askedIn.ts`), so a request that waits for a connection still belongs to the profile it was started in. A request outside the socket that carries private words, such as a dictation, names its profile itself and is refused when it doesn't and there are several.
+
+What else a profile keeps apart on a device, such as its theme, filters and stashed prompts, is stored under the name `profileKeyOf` gives. The name comes from the profile's id, never from its place in the list. Two windows can change the same entry, so `ownClientSettings.ts` reads, changes and writes it under one browser lock. `index.html` picks the theme the same way before the app loads, so both have to change together. Browser history is kept by project and the home of the thread, not by the open profile, because a page can load while another profile is open.
 
 ### Sign-ins
 
 A sign-in stays on the computer, and each profile lists those it doesn't offer (`withheldProviderInstances`). `resolveProjectProviderInstanceEnabled` asks that list first, so a project both profiles share can't switch one on again. It needs the settings of the thread's profile, and passing the computer's doesn't compile. Whatever chose the model, `ProviderSessionManager.open` refuses before every turn, also when the profile's settings can't be read.
+
+`signInRefusal` is the one question "may this profile use this account". Everything that picks an account for background work asks it: titles, summaries, commit texts, reviews, comment answers and goal checks. When the chosen account isn't offered, the work doesn't happen. It never moves to another account by itself.
+
+The user picks the accounts while creating a profile. The list is stored in the same step as the profile, so it never exists with more accounts than were picked, and a failure leaves no profile.
 
 A new sign-in is offered only in the profile it is added in: `offerOnlyToCaller` first puts it on the list of every other profile, so nothing shows it if adding fails halfway. This is no lock. An agent that may run commands can still read a sign-in's files.
 

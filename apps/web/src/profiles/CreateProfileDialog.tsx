@@ -3,6 +3,7 @@ import {
   type Profile,
   PROFILE_NAME_MAX_LENGTH,
   type ProfileLook,
+  type ProviderInstanceId,
   type ServerSettings,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -24,6 +25,7 @@ import { Radio, RadioGroup } from "../components/ui/radio-group";
 import { useEnvironmentSettings } from "../hooks/useSettings";
 import { channelDispatch, channelsAtom } from "../state/channels";
 import { useAtomCommand } from "../state/use-atom-command";
+import { AccountChoice, useAccounts } from "./AccountChoice";
 import { LookPicker } from "./LookPicker";
 import { freeLook, useProfilesUpdate } from "./profileCommands";
 import { ProfileTile } from "./profileLook";
@@ -61,6 +63,12 @@ export function CreateProfileDialog(props: {
     isSecond ? PERSONAL : { name: "", ...freeLook(profiles) },
   );
   const [settings, setSettings] = useState<"fresh" | "copy">("fresh");
+  /** The user's own marks; null while they are those the choice above brings. */
+  const [marked, setMarked] = useState<ReadonlyArray<ProviderInstanceId> | null>(null);
+  const { accounts, withheldByFirst } = useAccounts(environmentId);
+  const withheld = marked ?? (settings === "copy" ? withheldByFirst : []);
+  const hasAccount =
+    accounts.length < 2 || accounts.some(({ instanceId }) => !withheld.includes(instanceId));
   const [shares, setShares] = useState(false);
   const [made, setMade] = useState<Profile | null>(null);
   const { update, problem, isPending } = useProfilesUpdate(environmentId);
@@ -87,7 +95,7 @@ export function CreateProfileDialog(props: {
     },
   ] as const;
   const name = profile.name.trim();
-  const isReady = name !== "" && (!isSecond || first.name.trim() !== "");
+  const isReady = name !== "" && (!isSecond || first.name.trim() !== "") && hasAccount;
 
   const create = async () => {
     const list = await update({
@@ -95,6 +103,7 @@ export function CreateProfileDialog(props: {
       ...(isSecond ? { first } : {}),
       profile,
       settings,
+      ...(accounts.length < 2 ? {} : { withheldProviderInstances: withheld }),
     });
     const added = list?.at(-1);
     if (list === null || added === undefined) return;
@@ -143,7 +152,6 @@ export function CreateProfileDialog(props: {
                   "Projects and their files",
                   "Calendar and terminals",
                   "The browser and its sign-ins",
-                  "Agents' sign-ins, unless you switch one off for a profile",
                   ...(shares && progress ? [`The channel ${progress.name}`] : []),
                 ]}
               />
@@ -197,7 +205,10 @@ export function CreateProfileDialog(props: {
                   aria-labelledby={settingsId}
                   density="compact"
                   value={settings}
-                  onValueChange={setSettings}
+                  onValueChange={(next) => {
+                    setSettings(next);
+                    setMarked(null);
+                  }}
                 >
                   {starts.map(({ value, label, help }) => (
                     <div key={value} className="flex gap-2.5 py-1.5">
@@ -226,6 +237,9 @@ export function CreateProfileDialog(props: {
                   ))}
                 </RadioGroup>
               </div>
+              {accounts.length < 2 ? null : (
+                <AccountChoice accounts={accounts} withheld={withheld} onChange={setMarked} />
+              )}
               {progress && canShare ? (
                 <div className="flex gap-2.5">
                   <Checkbox

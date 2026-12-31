@@ -108,11 +108,14 @@ function runBootScript(options: {
 
 it("starts each window with the theme of its own profile", () => {
   const open = (id: string) => ({
-    "weave:open-profile:v1": JSON.stringify({ open: id, last: {} }),
+    "weave:open-profile:v1": JSON.stringify({
+      open: id,
+      further: id === "work" ? null : id,
+      last: {},
+    }),
   });
   const storage = {
     [THEME_STORAGE_KEY]: "dark",
-    "weave:client-settings:profile:personal:v1": "{}",
     [`${THEME_STORAGE_KEY}@personal`]: "light",
     ...open("personal"),
   };
@@ -122,8 +125,11 @@ it("starts each window with the theme of its own profile", () => {
   expect(isDark(open("personal"))).toBe(false);
   // A new window takes the profile used last.
   expect(isDark({})).toBe(false);
-  // One this device has given no settings yet still looks like the first.
-  expect(isDark(open("garden"))).toBe(true);
+  // Damaged, the window's own entry counts as none, in the app as well.
+  for (const broken of ["{", "null", '{"open":"work"}', '{"open":"x","further":7,"last":{}}'])
+    expect(isDark({ "weave:open-profile:v1": broken })).toBe(false);
+  // One without a theme of its own never takes the first one's.
+  expect(isDark(open("garden"))).toBe(false);
 });
 
 function runtimeResolvedAppearance(

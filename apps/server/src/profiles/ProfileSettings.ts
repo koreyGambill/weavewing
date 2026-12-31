@@ -112,6 +112,7 @@ export interface ProfileSettings {
   readonly createProfileSettings: (
     id: ProfileId,
     from: Extract<ProfilesUpdateInput, { readonly _tag: "create" }>["settings"],
+    withheld?: ReadonlyArray<ProviderInstanceId>,
   ) => Effect.Effect<void, ServerSettingsError>;
   /** Sends open apps the settings of every profile, once a new one is stored. */
   readonly announceProfileSettings: Effect.Effect<void>;
@@ -354,20 +355,18 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
     const shared =
       Object.keys(parts.computer).length === 0
         ? current
-        : yield* computer
-            .updateSettings(parts.computer)
-            .pipe(
-              Effect.onError(() =>
-                changesOwn
-                  ? write(id, own, stored).pipe(
-                      Effect.ignore({
-                        log: "Error",
-                        message: "Could not take back a profile's part.",
-                      }),
-                    )
-                  : Effect.void,
-              ),
-            );
+        : yield* computer.updateSettings(parts.computer).pipe(
+            Effect.onError(() =>
+              changesOwn
+                ? write(id, own, stored).pipe(
+                    Effect.ignore({
+                      log: "Error",
+                      message: "Could not take back a profile's part.",
+                    }),
+                  )
+                : Effect.void,
+            ),
+          );
     if (changesOwn) yield* computer.changed;
     return effective(shared, vetted.settings);
   }, oneAtATime.withPermit);
@@ -427,7 +426,8 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
   });
 
   const create: ProfileSettings["createProfileSettings"] = Effect.fn("ProfileSettings.create")(
-    function* (id, from) {
+    function* (id, from, withheld) {
+      const chosen = withheld === undefined ? {} : { withheldProviderInstances: withheld };
       const hasFile = yield* fs
         .exists(settingsPath)
         .pipe(Effect.mapError(failed(settingsPath, "check-exists")));
@@ -435,7 +435,12 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
         const { own, stored } = yield* read(settingsPath);
         // Folders outside the projects open access, so each profile's user allows them anew.
         const { outsideWorkspaceEditGrants: _, ...rest } = stored as Record<string, unknown>;
-        const copied = { ...own, outsideWorkspaceEditGrants: [], appSettingsStart: from };
+        const copied = {
+          ...own,
+          outsideWorkspaceEditGrants: [],
+          appSettingsStart: from,
+          ...chosen,
+        };
         return yield* write(id, copied, rest);
       }
       // Null asks the apps for lists they kept from before servers had them: the first profile's.
@@ -447,6 +452,7 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
           favorites: defaults.favorites ?? [],
           providerModelPreferences: defaults.providerModelPreferences ?? {},
           appSettingsStart: from,
+          ...chosen,
         }),
         undefined,
       );

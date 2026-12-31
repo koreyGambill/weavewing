@@ -1,5 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { ProfileId, type ProfilesUpdateInput } from "@weave/contracts";
+import {
+  ProfileId,
+  type ProfilesUpdateInput,
+  ProviderInstanceId,
+  ServerSettingsError,
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -15,6 +20,8 @@ const personal = { name: "Personal", symbol: "home", color: "emerald" } as const
 
 /** The ids asked about. The first one has a page already, as after a deleted profile. */
 const askedFor: Array<ProfileId> = [];
+/** Fails to store settings that leave out this account, as a full disk would. */
+const unstorable = ProviderInstanceId.make("unstorable");
 const layer = Profiles.layer.pipe(
   Layer.provideMerge(
     Layer.sync(ThreadNotes.ThreadNotes, () => {
@@ -27,7 +34,12 @@ const layer = Profiles.layer.pipe(
   Layer.provide(
     Layer.mock(ServerSettingsService, {
       hasProfileSettings: () => Effect.succeed(false),
-      createProfileSettings: () => Effect.void,
+      createProfileSettings: (_id, _from, withheld) =>
+        withheld?.includes(unstorable)
+          ? Effect.fail(
+              new ServerSettingsError({ settingsPath: "", operation: "write-file", cause: "full" }),
+            )
+          : Effect.void,
       announceProfileSettings: Effect.void,
     }),
   ),
@@ -56,6 +68,25 @@ it.effect("makes no profile while that is shut", () =>
       [],
     );
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("leaves no half profile when its settings can't be stored", () =>
+  Effect.gen(function* () {
+    const { subscribe } = yield* Profiles.Profiles;
+    const failed = yield* refusal({
+      _tag: "create",
+      first: work,
+      settings: "fresh",
+      profile: personal,
+      withheldProviderInstances: [unstorable],
+    });
+    assert.equal(failed, "ProfilesError");
+    // Not even the first one's name.
+    assert.deepEqual(
+      yield* Stream.runHead(subscribe()).pipe(Effect.flatMap(Effect.fromOption)),
+      [],
+    );
+  }).pipe(open, Effect.provide(layer)),
 );
 
 it.effect("makes, changes and orders profiles, and tells every window", () =>

@@ -188,6 +188,35 @@ it.effect("holds every profile to the administrator's policy, without storing it
   ),
 );
 
+it.effect("stores the accounts chosen for a profile together with it", () =>
+  Effect.gen(function* () {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const codex = ProviderInstanceId.make("codex");
+    yield* makeProfiles("fresh");
+    const { get, update } = yield* asked;
+    const profiles = yield* Profiles.Profiles;
+    const [work] = yield* profiles
+      .subscribe()
+      .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
+    yield* update(work!.id, { withheldProviderInstances: [claude] });
+    const made = Effect.fnUntraced(function* (
+      name: string,
+      settings: "fresh" | "copy",
+      chosen: { readonly withheldProviderInstances?: ReadonlyArray<ProviderInstanceId> },
+    ) {
+      const profile = { name, symbol: "book", color: "rose" } as const;
+      const list = yield* profiles.update({ _tag: "create", settings, profile, ...chosen });
+      return (yield* get(list.at(-1)!.id)).withheldProviderInstances;
+    });
+    assert.deepEqual(yield* made("A", "fresh", { withheldProviderInstances: [codex] }), [codex]);
+    assert.deepEqual(yield* made("B", "copy", { withheldProviderInstances: [codex] }), [codex]);
+    assert.deepEqual(yield* made("C", "copy", { withheldProviderInstances: [] }), []);
+    // As an app asks that shows no choice.
+    assert.deepEqual(yield* made("D", "copy", {}), [claude]);
+    assert.deepEqual((yield* get(work!.id)).withheldProviderInstances, [claude]);
+  }).pipe(open, Effect.provide(layer())),
+);
+
 it.effect("offers a new sign-in only in the profile where it is added", () =>
   Effect.gen(function* () {
     const { work, personal, settingsPath } = yield* makeProfiles("fresh");

@@ -2481,7 +2481,7 @@ export const layerWsRpc = (
                 new OrchestrationV2ThreadLaunchError({
                   commandId: input.commandId,
                   projectId: input.projectId,
-                  message: "The profile this thread was written in is no longer there.",
+                  message: "Could not tell which profile this thread belongs to.",
                   cause,
                 }),
             ),

@@ -128,7 +128,7 @@ const make = Effect.gen(function* () {
           SELECT max(sort_order) AS place FROM profiles`.pipe(Effect.mapError(failed));
         const id = yield* insert(profile, last!.place + 1);
         return yield* settings
-          .createProfileSettings(id, input.settings)
+          .createProfileSettings(id, input.settings, input.withheldProviderInstances)
           .pipe(Effect.mapError(failed));
       }
       case "edit": {

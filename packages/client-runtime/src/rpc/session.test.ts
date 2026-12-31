@@ -13,6 +13,7 @@ import {
 } from "@weave/contracts";
 import { splitSocketFrame } from "@weave/shared/socketFrameParts";
 import { describe, expect, it } from "@effect/vitest";
+import { AskedIn } from "./askedIn.ts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -360,6 +361,16 @@ describe("RpcSessionFactory", () => {
       expect(yield* probe(2)).toEqual([[OPEN_PROFILE_HEADER, "personal"]]);
       open = ProfileId.make("work");
       expect(yield* probe(3)).toEqual([[OPEN_PROFILE_HEADER, "work"]]);
+      // A command that waited while the user switched still counts for where they were.
+      yield* session.probe.pipe(
+        Effect.provideService(AskedIn, {
+          environmentId: PREPARED.environmentId,
+          id: ProfileId.make("personal"),
+        }),
+        Effect.forkChild,
+      );
+      const { headers } = yield* awaitRequest(socket, 4);
+      expect(headers).toContainEqual([OPEN_PROFILE_HEADER, "personal"]);
     }),
   );
 

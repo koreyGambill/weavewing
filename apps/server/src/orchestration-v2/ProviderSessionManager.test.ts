@@ -2235,7 +2235,7 @@ it.effect("ProviderSessionManagerV2 opens no session with a sign-in the profile 
     );
     const refused = yield* Effect.flip(Effect.asVoid(open));
     assert.equal(refused._tag, "ProviderSessionOpenError");
-    assert.match(String("cause" in refused && refused.cause), /doesn't offer this sign-in/);
+    assert.match(String("cause" in refused && refused.cause), /doesn't offer this account/);
     // Offered again, the same thread runs.
     yield* settings.updateSettings({ withheldProviderInstances: [] });
     yield* open;

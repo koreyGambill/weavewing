@@ -48,6 +48,7 @@ import {
   type FakeThread,
   installFakeEnvironment,
   CODEX_PROVIDER,
+  dispatchedCommands,
   setFakeProviders,
   setFakeServerSettings,
   shellOf,
@@ -398,7 +399,7 @@ it("starts each thread with the permissions of the profile it goes to", async ()
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => launches.length).toBe(2);
-  expect(launches[1]!.homeProfileId ?? "work").toBe("work");
+  expect(launches[1]!.homeProfileId).toBe("work");
   expect(launches[1]).toMatchObject({ runtimeMode: "approval-required" });
 });
 
@@ -439,6 +440,14 @@ it("says so when a thread's profile no longer offers its sign-in, and what takes
   expect(shown()).toContain("Your next message goes to Codex at home.");
   await withhold("codex", "codex_own");
   await expect.poll(shown).toContain("Choose another model to go on");
+  // Send goes where the sentence said, though the window shows Work, which offers the other one.
+  await withhold("codex");
+  await expect.poll(shown).toContain("Your next message goes to Codex at home.");
+  await userEvent.click(composer);
+  await userEvent.keyboard("Repeat the frame{Enter}");
+  const sent = () => dispatchedCommands().find((command) => command.type === "message.dispatch");
+  await expect.poll(sent).toBeDefined();
+  expect(sent()).toMatchObject({ modelSelection: { instanceId: "codex_own" } });
 });
 
 it("keeps a draft in the profile it was started in", async () => {
@@ -560,8 +569,7 @@ async function chooseInPalette(option: string) {
 }
 
 it.each([
-  // The first profile is never named, so an older server understands it too.
-  { open: PROFILES[0]!, thread: "checkout", home: {} },
+  { open: PROFILES[0]!, thread: "checkout", home: { homeProfileId: PROFILES[0]!.id } },
   { open: PROFILES[1]!, thread: "trip", home: { homeProfileId: personal } },
 ])("puts a new arc into the open profile: $open.name", async ({ open, thread, home }) => {
   await using stack = new AsyncDisposableStack();
@@ -571,10 +579,10 @@ it.each([
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect.poll(() => created.mock.calls.length).toBe(1);
   const { name, homeProfileId } = created.mock.lastCall![0][0];
-  expect({ name, homeProfileId }).toEqual({ name: "Cookbook", homeProfileId: undefined, ...home });
+  expect({ name, homeProfileId }).toEqual({ name: "Cookbook", ...home });
   expect(homeForNew(ENVIRONMENT_ID)).toEqual(home);
-  // A draft of Work is Work's, also when it is sent while Personal is open.
-  expect(homeOn(ENVIRONMENT_ID, undefined)).toEqual({});
+  // A draft of Work is Work's, also when it is sent while Personal is open, so it says so.
+  expect(homeOn(ENVIRONMENT_ID, undefined)).toEqual({ homeProfileId: PROFILES[0]!.id });
   // Another computer knows none of this one's profiles.
   expect(homeForNew(EnvironmentId.make("other-computer"))).toEqual({});
 });

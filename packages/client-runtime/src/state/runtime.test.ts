@@ -1,3 +1,4 @@
+import { AskedIn, openProfileAtom } from "../rpc/askedIn.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeV8 from "node:v8";
 import * as NodeVM from "node:vm";
@@ -5,6 +6,7 @@ import { vi } from "vite-plus/test";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   EnvironmentId,
+  ProfileId,
   type FilesystemBrowseEntry,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ArchivedShellSnapshot,
@@ -1586,6 +1588,32 @@ describe("runtime command runner", () => {
       yield* released.await;
       registry.dispose();
     });
+  });
+
+  it("runs a command that had to wait for the profile in which the user asked", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const registry = AtomRegistry.make();
+    const open = (id: string) =>
+      registry.set(openProfileAtom, { environmentId, id: ProfileId.make(id) });
+    let finishFirst = () => {};
+    const waiting = new Promise<void>((resolve) => (finishFirst = resolve));
+    const asked: unknown[] = [];
+    const save = createRuntimeCommand(Atom.runtime(Layer.empty), {
+      label: "test.save",
+      concurrency: { mode: "serial", key: () => "settings" },
+      execute: (isFirst: boolean) =>
+        Effect.gen(function* () {
+          if (isFirst) yield* Effect.promise(() => waiting);
+          asked.push((yield* AskedIn)?.id);
+        }),
+    });
+    open("personal");
+    const saves = [save.run(registry, true), save.run(registry, false)];
+    open("work");
+    finishFirst();
+    await Promise.all(saves);
+    expect(asked).toEqual(["personal", "personal"]);
+    registry.dispose();
   });
 
   it("serializes commands that share a scheduler and lane", async () => {

@@ -1,6 +1,6 @@
 import { EnvironmentId, ProfileId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import {
   __resetClientSettingsPersistenceForTests,
@@ -155,4 +155,49 @@ it("stashes prompts for the open profile, and finishes one whose images were sti
   expect(stash().entries).toMatchObject([
     { prompt: "Fix the seats", droppedImageNames: ["big.png"], pendingImageCount: 0 },
   ]);
+});
+
+it("keeps Personal apart while the browser's storage is full, and starts it again later", async () => {
+  using _ = await asWork();
+  setTheme("dark");
+  const kept = file();
+  {
+    using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    using logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await startClientSettingsOf(personal, "copy");
+    open("personal");
+    // Shown, though nothing was kept, and said so.
+    expect(getClientSettings().fontSizeCode).toBe(17);
+    expect(logged).toHaveBeenCalled();
+    expect(getThemeSnapshot().theme).toBe("system");
+    usePromptStashStore.setState({ entries: [] });
+  }
+  setTheme("light");
+  open("work");
+  expect([getThemeSnapshot().theme, file()]).toEqual(["dark", kept]);
+  await reload();
+  await startClientSettingsOf(personal, "copy");
+  open("personal");
+  expect(getClientSettings().fontSizeCode).toBe(17);
+});
+
+it("keeps what another tab changed in the same profile", async () => {
+  using _ = await asWork();
+  await startClientSettingsOf(personal, "fresh");
+  open("personal");
+  expect(getClientSettings().wordWrap).toBe(DEFAULT_CLIENT_SETTINGS.wordWrap);
+  // The other tab has saved, and this one hasn't heard of it yet.
+  const key = "weave:client-settings:profile:personal:v1";
+  localStorage.setItem(
+    key,
+    JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), wordWrap: false }),
+  );
+  await updateClientSettings({ fontSizeCode: 15 });
+  expect(getClientSettings()).toMatchObject({ fontSizeCode: 15, wordWrap: false });
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+    fontSizeCode: 15,
+    wordWrap: false,
+  });
 });

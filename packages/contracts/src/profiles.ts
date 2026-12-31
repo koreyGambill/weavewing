@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ProfileId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 
 /** One of the user's profiles, such as Work and Personal. */
 export const Profile = Schema.Struct({
@@ -55,6 +56,8 @@ export const ProfilesUpdateInput = Schema.Union([
     profile: ProfileLook,
     /** `fresh` is Weavewing's defaults, also for what agents may do. `copy` is the first profile's. */
     settings: Schema.Literals(["fresh", "copy"]),
+    /** The accounts it leaves out, saved with the profile. Without it, none, or those a copy brings. */
+    withheldProviderInstances: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   }),
   Schema.TaggedStruct("edit", {
     id: ProfileId,

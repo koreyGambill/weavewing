@@ -39,15 +39,13 @@ const makeSettings = Effect.gen(function* () {
   });
   yield* settings.createProfileSettings(personal, "fresh");
   return settings;
-}).pipe(
-  Effect.provide(
-    Layer.mergeAll(
-      ServerConfig.layerTest(process.cwd(), { prefix: "settings-of-home-" }),
-      ManagedPolicy.layerTest(),
-      NodeCrypto.layer,
-    ),
-  ),
-);
+});
+/** With a folder of its own for the profiles' files, kept for the whole test. */
+const services = Layer.mergeAll(
+  ServerConfig.layerTest(process.cwd(), { prefix: "settings-of-home-" }),
+  ManagedPolicy.layerTest(),
+  NodeCrypto.layer,
+).pipe(Layer.provideMerge(layer));
 /** A request from a window, as the connection reads it. */
 const from = (window: ProfileId | undefined) =>
   Effect.provideService(
@@ -95,7 +93,7 @@ it.effect("runs every thread with the settings of the profile it lives in", () =
     const byThread = yield* settings.settingsByThread;
     assert.equal(byThread(ThreadId.make("undefined:undefined"))?.defaultRuntimeMode, modeIn(work));
     assert.equal(byThread(ThreadId.make(`${personal}:${work}`))?.defaultRuntimeMode, "full-access");
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect("starts what names no thread in the window's profile, with that profile's settings", () =>
@@ -111,7 +109,7 @@ it.effect("starts what names no thread in the window's profile, with that profil
     assert.deepEqual(yield* asked(work), [undefined, "approval-required"]);
     // The phone and older apps never say it: home and settings are the first profile's together.
     assert.deepEqual(yield* asked(undefined), [undefined, "approval-required"]);
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect("refuses a profile or thread that does not exist instead of taking the first's", () =>
@@ -131,7 +129,7 @@ it.effect("refuses a profile or thread that does not exist instead of taking the
     yield* Effect.flip(start("lost", { homeProfileId: gone }));
     const store = yield* ProjectionStoreV2;
     yield* Effect.flip(store.getThread(ThreadId.make("lost")));
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect("asks the thread's profile about an account, and says why it refuses", () =>
@@ -147,7 +145,7 @@ it.effect("asks the thread's profile about an account, and says why it refuses",
       yield* settings.signInRefusal({ homeProfileId: ProfileId.make("gone") }, codex),
       "unreadable",
     );
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect("sends private words only with a named profile, and refuses a name it can't read", () =>
@@ -166,7 +164,7 @@ it.effect("sends private words only with a named profile, and refuses a name it 
       ),
     );
     assert.equal((yield* Effect.flip(broken)).operation, "find-profile");
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.effect("saves a change with a part for the computer as a whole, or not at all", () =>
@@ -182,7 +180,7 @@ it.effect("saves a change with a part for the computer as a whole, or not at all
     assert.isTrue(
       (yield* settings.settingsOfHome({ homeProfileId: personal })).enableAgentDeviceAccess,
     );
-  }).pipe(Effect.provide(layer)),
+  }).pipe(Effect.provide(services)),
 );
 
 it.live("creates a profile while another window saves settings, without a standstill", () =>
@@ -207,5 +205,5 @@ it.live("creates a profile while another window saves settings, without a stands
       .pipe(Effect.forkScoped({ startImmediately: true }));
     yield* Deferred.succeed(saveWaits, undefined);
     yield* Effect.all([Fiber.join(creating), Fiber.join(saving)]).pipe(Effect.timeout("5 seconds"));
-  }).pipe(Effect.scoped, Effect.provide(layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 );

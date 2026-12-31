@@ -60,6 +60,7 @@ import {
   GroupId,
   ORCHESTRATION_V2_WS_METHODS,
   MessageId,
+  ProfileId,
   ProjectId,
   ThreadId,
   TurnItemId,
@@ -3414,6 +3415,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       ran: true,
       nativeId: "owned-session",
     });
+    const personal = ProfileId.make("personal");
     const launches: ThreadLaunchService.ThreadLaunchInput[] = [];
     const repaired: Array<ThreadId> = [];
     const deleted: Array<string> = [];
@@ -3448,8 +3450,15 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const dependencies = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       Layer.fresh(layerConfigSources),
+      Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.map(ServerSettings.ServerSettingsService, (settings) => ({
+          ...settings,
+          homeOfCaller: Effect.succeed(personal),
+        })),
+      ).pipe(Layer.provide(ServerSettings.layerTest())),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
@@ -3586,6 +3595,16 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     assert.deepEqual(
       launches.map((input) => input.groupSource),
       [groupSource],
+    );
+    // A session is imported into the profile of whoever imports it, like any thread they start.
+    yield* client[WS_METHODS.serverImportAcpRegistrySession]({
+      instanceId: acpInstanceId,
+      projectId: acpProjectId,
+      sessionId: "new",
+    }).pipe(Effect.exit);
+    assert.deepEqual(
+      launches.map(({ homeProfileId }) => homeProfileId),
+      [personal, personal],
     );
   }).pipe(
     Effect.provide(
