@@ -106,6 +106,15 @@ export class ProjectLiveServerRequestError extends Schema.TaggedError<ProjectLiv
   }
 }
 
+export class ProjectRemovalRefusedError extends Schema.TaggedError<ProjectRemovalRefusedError>()(
+  "ProjectRemovalRefusedError",
+  { operation: Schema.Literal("removeProject"), cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Only a project without threads can be removed here. If this one still has threads, archived ones included, delete it in the app.";
+  }
+}
+
 export class ProjectTitleEmptyError extends Schema.TaggedError<ProjectTitleEmptyError>()(
   "ProjectTitleEmptyError",
   {
@@ -531,19 +540,19 @@ const projectAddCommand = Command.make("add", {
   ),
 );
 
+const isNotEmpty = Schema.is(ProjectService.ProjectNotEmptyError);
+const isDeclaredResponse = Schema.is(ProjectLiveServerDeclaredResponseError);
+/** A running server says only that the request was invalid, and the project was just looked up. */
+const isRefusedRemoval = (cause: Error) =>
+  isNotEmpty(cause) || (isDeclaredResponse(cause) && cause.code === "invalid_request");
+
 const projectRemoveCommand = Command.make("remove", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
     Argument.withDescription("Project id or workspace root to remove."),
   ),
-  force: Flag.Boolean("force").pipe(
-    Flag.withDescription(
-      "Remove the project and all of its threads. Their messages stay in the database.",
-    ),
-    Flag.withDefault(false),
-  ),
 }).pipe(
-  Command.withDescription("Remove a project."),
+  Command.withDescription("Remove a project without threads. Delete one with threads in the app."),
   Command.withHandler((flags) =>
     runProjectMutation(
       flags,
@@ -560,12 +569,18 @@ const projectRemoveCommand = Command.make("remove", {
           snapshot,
           identifier: flags.project,
         });
+        // An agent can open a terminal of its own, so no question here would show that a person asks.
         yield* dispatch({
           type: "project.delete",
           commandId: CommandId.make(yield* projectCommandUuid),
           projectId: project.id,
-          force: flags.force,
-        });
+        }).pipe(
+          Effect.mapError((cause) =>
+            isRefusedRemoval(cause)
+              ? new ProjectRemovalRefusedError({ operation: "removeProject", cause })
+              : cause,
+          ),
+        );
         return `Removed project ${project.id} (${project.title}).`;
       }),
     ),

@@ -102,11 +102,11 @@ const ProjectUpdateTool = Tool.make("weave_project_update", {
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("weave_project_delete", {
   ...shared,
-  description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
+  description:
+    "Delete one project without threads. Archived ones count; only the user can delete those, in the app. Folder on disk stays.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
-    force: Schema.optionalKey(Schema.Boolean),
   }),
   dependencies: [
     ...shared.dependencies,
