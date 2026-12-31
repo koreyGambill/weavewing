@@ -437,6 +437,28 @@ it("keeps the agent a draft began with when another one turns ready", async () =
   expect(screen.current.selectedModel?.instanceId).toBe("claudeAgent");
 });
 
+it("names the missing sign-in when the machine offers no model", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: ["codex", "claudeAgent"].map((driver) => ({
+      instanceId: driver,
+      driver,
+      enabled: true,
+      installed: true,
+      status: "error",
+      auth: { status: "unauthenticated" },
+      models: [],
+      slashCommands: [],
+      skills: [],
+    })),
+  });
+  await screen.render(true);
+  act(() => screen.current.setProject(screen.projects[0]!));
+  expect(screen.current.selectedModel).toBeNull();
+  expect(screen.current.agentSetup).toBe("Sign in to Codex or Claude");
+});
+
 it("takes a triage draft's session along when its machine changes", async () => {
   using screen = setup();
   await renderTriageDraft(screen);

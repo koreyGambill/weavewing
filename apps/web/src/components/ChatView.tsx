@@ -1034,13 +1034,17 @@ export default function ChatView(props: ChatViewProps) {
     : undefined;
   const isServerThread = serverThread !== null;
   // The server opens the first thread before it knows which agent is ready.
-  const unchosenAgent =
+  const unchosenAgentProviders =
     serverThread !== null && threadAgentIsUnchosen(serverThread)
+      ? (providersByEnvironment.get(serverThread.environmentId) ?? [])
+      : [];
+  const unchosenAgent =
+    serverThread !== null && unchosenAgentProviders.length > 0
       ? (resolveProjectDefaultProviderModelSelection(
-          providersByEnvironment.get(serverThread.environmentId) ?? [],
+          unchosenAgentProviders,
           settings,
           serverThread.projectId,
-        ) ?? serverThread.modelSelection)
+        ) ?? NO_PROVIDER_MODEL_SELECTION)
       : null;
   const activeThread =
     serverThread === null

@@ -135,6 +135,10 @@ Until you choose a model, a new thread starts with the first agent that is signe
 ready: Codex, then Claude, then any other. Once you have begun to write, the draft keeps
 the agent it shows, even when another one becomes ready.
 
+If no agent is ready, the message box says what is missing. Select **Sign in** or
+**Set up an agent** there to open the Welcome page for that computer. On the phone, do this in
+Weavewing on the web or desktop.
+
 Leaving reasoning level or service tier unset uses the provider's own configuration.
 On mobile, tap the provider icon beside Send to change the model or reasoning level.
 
