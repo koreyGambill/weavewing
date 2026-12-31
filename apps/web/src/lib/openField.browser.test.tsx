@@ -511,3 +511,22 @@ it.each(SEARCHES.flatMap((search) => WORDS.map((word) => ({ ...search, ...word }
     expect(opened).toEqual(["src/train.ts"]);
   },
 );
+
+it.each([
+  { list: "just opening", isOpen: false },
+  { list: "already open", isOpen: true },
+])("runs the command that a fast arrow reached, with the palette $list", async ({ isOpen }) => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  if (isOpen) {
+    await press([chord("p", MOD)]);
+    await expect.element(page.getByRole("option").first()).toBeVisible();
+  }
+  const down: Key = { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 };
+  await press([...(isOpen ? [] : [chord("p", MOD)]), ...[..."usage"].map(letter), down, ENTER]);
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).not.toBe(`/${ENVIRONMENT_ID}/keys`),
+  );
+  // The first row opens Usage, the second a setting with that word.
+  expect(app.router.state.location.pathname).toMatch(/^\/settings\//);
+});
