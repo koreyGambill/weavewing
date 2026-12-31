@@ -569,6 +569,8 @@ export function WaitingTool({
         return;
       }
       showRow({ key: next });
+      // These rows have no note, so the word is for the message box.
+      if (tab === "flags" || tab === "answers") return holdLetterForMessage(event.nativeEvent);
       holdKey({
         text: event.key,
         pressedAt,

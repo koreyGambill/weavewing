@@ -5,17 +5,27 @@ export const WORD_MS = 500;
 export const continuesWord = (letter: string) =>
   letter !== letter.toUpperCase() && letter !== "j" && letter !== "k";
 
-let held: Pick<KeyboardEvent, "key" | "target" | "timeStamp"> | null = null;
+let held: {
+  readonly key: string;
+  readonly timeStamp: number;
+  /** The panel it was pressed in. The key can have moved the focus to another control there. */
+  readonly panel: Element | null;
+} | null = null;
 
-/** Keeps a panel key that did nothing, in case it began a word for the message box. */
+/** Keeps a panel key that may have begun a word for the message box. */
 export function holdLetterForMessage(event: KeyboardEvent | null) {
-  held = event && { key: event.key, target: event.target, timeStamp: event.timeStamp };
+  held = event && {
+    key: event.key,
+    timeStamp: event.timeStamp,
+    panel: event.target instanceof Element ? event.target.closest("[data-takes-typing]") : null,
+  };
 }
 
 /** What the message box is to take for a pressed letter: also the one held just before it. */
 export const messageTextFor = (event: KeyboardEvent) =>
   held !== null &&
-  held.target === event.target &&
+  event.target instanceof Node &&
+  held.panel?.contains(event.target) === true &&
   event.timeStamp - held.timeStamp <= WORD_MS &&
   continuesWord(event.key)
     ? held.key + event.key

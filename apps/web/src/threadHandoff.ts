@@ -22,6 +22,23 @@ export const threadHandoffStore = createStore<ThreadHandoff>(() => ({
 
 export const isThreadOpening = () => threadHandoffStore.getState().opening;
 
+let readAddressKey: (() => string | null) | null = null;
+
+/** Lets the main view say which thread the address names, until it unmounts. */
+export function followAddress(read: () => string | null) {
+  readAddressKey = read;
+  return () => {
+    if (readAddressKey === read) readAddressKey = null;
+  };
+}
+
+/**
+ * Whether the conversation that is drawn is the one the address names. A click changes the address
+ * at once, a moment before the page starts `opening`, and what is typed then is not for the last one.
+ */
+export const isNamedThreadDrawn = () =>
+  readAddressKey === null || readAddressKey() === threadHandoffStore.getState().presentedKey;
+
 /**
  * Asks, when an event arrives, whether the surrounding conversation is being replaced. Its window
  * listeners, shortcuts and menu actions must then do nothing: the page names another thread.
