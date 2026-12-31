@@ -5508,7 +5508,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
 
   const startDefaultPlace = () =>
-    void readScratchProjectActions(appAtomRegistry, handleNewThread).startDefaultPlace();
+    void readScratchProjectActions(appAtomRegistry, handleNewThread, router).startDefaultPlace();
 
   const currentProjectContext = {
     activeDraftThread: newThreadContext.activeDraftThread,

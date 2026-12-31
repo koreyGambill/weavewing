@@ -64,7 +64,8 @@ export function StartPage() {
     }
     startedAttemptRef.current = attempt;
     void startDraft().then((opened) => {
-      if (!opened) setStartState((state) => ({ ...state, failed: true }));
+      // No draft opens for a user who left, and that is no failure.
+      if (!opened && isStillOnIndex()) setStartState((state) => ({ ...state, failed: true }));
     });
   }, [attempt, hasStartTarget]);
 
