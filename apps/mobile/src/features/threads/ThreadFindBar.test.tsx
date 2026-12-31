@@ -11,9 +11,13 @@ const harness = vi.hoisted(() => ({
   scrollTo: (_id: string) => {},
   landed: () => {},
   search: (_input: unknown): unknown => null,
-  answers: new Map<string, unknown>(),
+  answers: new Map<string, { value: unknown }>(),
   /** Set while the server is still counting. */
   counting: false,
+  /** What a server that answers before its counts sends meanwhile, and what it has been asked. */
+  early: null as ((input: unknown) => unknown) | null,
+  asked: [] as string[],
+  earlyAnswers: new Map<string, unknown>(),
   bumps: 0,
 }));
 
@@ -49,16 +53,43 @@ vi.mock("../../components/ui/SearchField", () => ({
   ),
 }));
 vi.mock("../../state/orchestration", () => ({
-  orchestrationEnvironment: { threadFind: ({ input }: { input: unknown }) => input },
+  orchestrationEnvironment: {
+    threadFind: ({ input }: { input: unknown }) => input,
+    threadFindProgressive: ({ input }: { input: object }) => ({ ...input, as: "count" }),
+    threadFindNearest: ({ input }: { input: object }) => ({ ...input, as: "nearest" }),
+  },
+}));
+vi.mock("../../state/entities", () => ({
+  useEnvironmentServerConfig: () => ({ threadFindProgressive: harness.early !== null }),
 }));
 vi.mock("../../state/queries", () => ({ useDebouncedValue: (value: unknown) => value }));
 vi.mock("../../state/query", () => ({
-  useEnvironmentQuery: (input: unknown) => {
+  useEnvironmentQuery: (input: (Request & { as?: string }) | null) => {
+    if (input?.as !== undefined) {
+      const asked = `${input.as} ${input.start?.entryId ?? "end"}`;
+      if (!harness.asked.includes(asked)) harness.asked.push(asked);
+    }
     const key = JSON.stringify(input);
+    // What has been counted stays so while the server counts from another place.
+    const counting = input?.as === "count" && harness.counting && !harness.answers.has(key);
+    if (input?.as === "nearest" || counting) {
+      if (!harness.earlyAnswers.has(key)) harness.earlyAnswers.set(key, harness.early!(input));
+      const data = harness.earlyAnswers.get(key);
+      // Asked for the nearest matches alone, the server ends with them.
+      const successResult = input.as === "nearest" ? { value: data } : null;
+      return { data, successResult, error: null, refresh: () => {} };
+    }
     if (input !== null && !harness.answers.has(key))
       harness.answers.set(key, { value: harness.search(input) });
-    const answer = harness.counting ? null : (harness.answers.get(key) ?? null);
-    return { successResult: answer, error: null, refresh: () => harness.answers.clear() };
+    const answer =
+      harness.counting && input?.as === undefined ? null : (harness.answers.get(key) ?? null);
+    return {
+      data: answer?.value ?? null,
+      successResult: answer,
+      error: null,
+      // Another request keeps the answer it has.
+      refresh: () => harness.answers.delete(key),
+    };
   },
 }));
 vi.mock("./threadMessageJump", () => ({
@@ -242,6 +273,9 @@ afterEach(async () => {
   harness.jumps.length = 0;
   harness.answers.clear();
   harness.counting = false;
+  harness.early = null;
+  harness.asked.length = 0;
+  harness.earlyAnswers.clear();
   harness.bumps = 0;
   atNamedMatch = () => {};
   texts.clear();
@@ -384,6 +418,101 @@ it("takes presses made while the server still counts in their order", async () =
   harness.counting = false;
   await show([...thread]);
   expect(harness.jumps).toEqual(["m22", "m20"]);
+});
+
+/** What the server says of `entries` before it has counted them. */
+const nearestIn =
+  (entries: readonly string[]) =>
+  ({ start, offset = 0 }: Request) => {
+    const from = start === undefined ? thread.length : thread.indexOf(start.entryId);
+    const spot = (entryId: string | undefined) =>
+      entryId === undefined ? null : { entryId, runId: null, occurrence: 0 };
+    return {
+      complete: false,
+      totalMatches: 0,
+      activeIndex: 0,
+      match: null,
+      nearest: {
+        above: spot(entries.findLast((id) => thread.indexOf(id) < from)),
+        // The match the search starts at is neither, unless it starts at the end of the screen.
+        below: spot(entries.find((id) => thread.indexOf(id) >= from + (offset === -1 ? 0 : 1))),
+      },
+    };
+  };
+
+it("goes to the nearest match while the server still counts, and counts the word only once", async () => {
+  const entries = ["m1", "m5", "m20", "m25"];
+  harness.search = matchesIn(entries) as never;
+  harness.early = nearestIn(entries) as never;
+  harness.counting = true;
+  const { container, press, show } = await render(messages, "m10");
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  expect(container.textContent).toContain("Searching…");
+  await press("Match above");
+  await press("Match above");
+  expect(harness.jumps).toEqual(["m5", "m1"]);
+  // Nothing further up is an end, also before the counts.
+  await press("Match above");
+  expect(harness.bumps).toBe(1);
+  expect(harness.jumps).toHaveLength(2);
+  expect(harness.asked).toEqual(["count m13", "nearest m5", "nearest m1"]);
+  // The counts come in for the place the reader has gone on to.
+  harness.counting = false;
+  await show([...thread]);
+  expect(container.textContent).toContain("0 above · 3 below");
+});
+
+it("shows no number from before a new message at the next step", async () => {
+  harness.early = nearestIn([]) as never;
+  harness.search = matchesIn(["m1", "m5", "m20"]) as never;
+  const { container, press, show } = await render(messages, "m10");
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  await press("Match above");
+  expect(container.textContent).toContain("1 above · 1 below");
+  harness.search = matchesIn(["m1", "m5", "m20", "m29"]) as never;
+  await show([...thread]);
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  await show([...thread]);
+  expect(container.textContent).toContain("1 above · 2 below");
+  // The server still counts from the next place.
+  harness.counting = true;
+  await press("Match above");
+  expect(container.textContent).toContain("0 above · 3 below");
+});
+
+it("waits for the counts when a match on screen can come before the nearest one", async () => {
+  const entries = ["m5", "m11", "m12", "m20"];
+  harness.search = matchesIn(entries) as never;
+  harness.early = nearestIn(entries) as never;
+  harness.counting = true;
+  const { container, press, show } = await render(messages, "m10");
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  await press("Match below");
+  expect(harness.jumps).toEqual([]);
+  expect(container.textContent).toContain("Searching…");
+  harness.counting = false;
+  await show([...thread]);
+  // The first of the two on screen, without scrolling.
+  expect(container.textContent).toContain("1 above · 2 below");
+  expect(harness.jumps).toEqual([]);
+});
+
+it("calls nothing an end before the server knows whether the word is there at all", async () => {
+  harness.search = matchesIn([]) as never;
+  harness.early = nearestIn([]) as never;
+  harness.counting = true;
+  const { container, press, show } = await render(messages, "m10");
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  await press("Match above");
+  expect(harness.bumps).toBe(0);
+  harness.counting = false;
+  await show([...thread]);
+  expect(harness.bumps).toBe(0);
+  expect(container.textContent).toContain("No matches");
 });
 
 it("changes the counts with new messages, never the place", async () => {

@@ -96,7 +96,15 @@ function isInNonChatTile(event: Event): boolean {
   return tile !== undefined && tile.querySelector('[data-workspace-area="composer"]') === null;
 }
 
-export function shouldRedirectInputToComposer(event: Event): boolean {
+interface RedirectOptions {
+  /** For the thread that is being opened. What stands around the last one says nothing about it. */
+  readonly opening?: boolean;
+}
+
+export function shouldRedirectInputToComposer(
+  event: Event,
+  { opening = false }: RedirectOptions = {},
+): boolean {
   if (event.defaultPrevented) return false;
   if (dropdownHoldsFocus() || eventPathContainsSelector(event, "[data-dropdown-terminal]"))
     return false;
@@ -106,6 +114,7 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (
+    !opening &&
     eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR) &&
     // A click on a tab of a panel, or on a thread's row, leaves the keyboard there, where a letter
     // does nothing. It is for the thread chosen last, so never for one that is about to go.
@@ -118,16 +127,19 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
   )
     return false;
   if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
-  if (document.querySelector('[data-chat-column-maximized-away="true"]')) return false;
+  if (!opening && document.querySelector('[data-chat-column-maximized-away="true"]')) return false;
   return true;
 }
 
-export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
+export function shouldTypeToFocusComposer(
+  event: KeyboardEvent,
+  options?: RedirectOptions,
+): boolean {
   if (event.isComposing) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   // Space pages the chat, as it does on any page.
   if (event.key.length !== 1 || event.key === " ") return false;
-  if (!shouldRedirectInputToComposer(event)) return false;
+  if (!shouldRedirectInputToComposer(event, options)) return false;
   if (isSurfaceLauncherKey(event)) return false;
   // The question open in the Collaboration panel takes the letters into its note.
   if (eventPathContainsSelector(event, '[data-takes-typing="note"]')) return false;

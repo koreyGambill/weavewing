@@ -10,6 +10,9 @@ See [Keybindings](./keybindings.md) to customize these shortcuts.
 If you return to typing while a terminal is starting, the composer keeps focus when the terminal
 becomes ready. Opening or switching to a terminal explicitly still focuses it.
 
+You can type as soon as you have chosen a thread. While it opens, your letters are kept and then
+appear in its message box. **Enter** sends nothing until the thread is there.
+
 ## Move between workspace areas
 
 On web and desktop, press `F6` or `Shift+F6` to move between the Threads sidebar,
