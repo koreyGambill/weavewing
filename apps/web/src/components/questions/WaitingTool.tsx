@@ -104,6 +104,7 @@ import { CardAge } from "./ThreadCardShell";
 import { DesignGroupCard } from "./DesignGroupCard";
 import { QuotableDetail } from "./QuotableDetail";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
+import { continuesWord, holdLetterForMessage, WORD_MS } from "./heldLetter";
 import {
   placeInOrder,
   questionPanelKeyAction,
@@ -213,9 +214,6 @@ type DetailKeys = (key: string) => (() => void) | null;
 /** A small letter this soon after J or K makes the two a word: too soon to have read what they opened. */
 const WORD_AFTER_MOVE_MS = 350;
 
-/** So long N waits before it snoozes, and a key that only opened a question can become a word. */
-const WORD_MS = 500;
-
 /** A question's own options, never the "Keep open" box beside its note. */
 const OPTIONS = ':is([role="radiogroup"], [role="group"]) :is([role="radio"], [role="checkbox"])';
 
@@ -223,10 +221,6 @@ const OPTIONS = ':is([role="radiogroup"], [role="group"]) :is([role="radio"], [r
 const GAP = "";
 
 const NOTE_FIELD = "[data-waiting-detail] textarea:not(:disabled)";
-
-/** After J or K: no word goes on with a capital, a number or either key again. */
-const continuesWord = (letter: string) =>
-  letter !== letter.toUpperCase() && letter !== "j" && letter !== "k";
 
 const inDetail = (target: EventTarget) =>
   target instanceof Element && target.closest("[data-waiting-detail]") !== null;
@@ -517,9 +511,14 @@ export function WaitingTool({
   // keyboard and take J, K and Enter after it.
   const answersOnOpen =
     !answeredApprovals && tab === "questions" && openKey === null && rows.length > 0;
+  // A letter without a meaning goes to the open question's note, else to the message box.
+  const typesIntoNote =
+    !answeredApprovals && openKey !== null && (tab === "questions" || tab === "tasks");
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    holdLetterForMessage(null);
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (answeredApprovals) {
+      if (/^[jk]$/.test(event.key)) holdLetterForMessage(event.nativeEvent);
       // What waits is not on screen, so none of its keys may act on it.
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -563,15 +562,20 @@ export function WaitingTool({
         placeRef.current,
         key === "j" ? 1 : -1,
       );
-      if (next === null) return;
+      if (next === null) {
+        // Nothing moved, but the letter may have begun a word.
+        if (typesIntoNote) holdKey({ text: event.key, pressedAt, ms: WORD_MS });
+        else holdLetterForMessage(event.nativeEvent);
+        return;
+      }
       showRow({ key: next });
-      if (from)
-        holdKey({
-          text: event.key,
-          pressedAt,
-          ms: WORD_AFTER_MOVE_MS,
-          takeBack: () => showRow(from),
-        });
+      holdKey({
+        text: event.key,
+        pressedAt,
+        ms: WORD_AFTER_MOVE_MS,
+        // With none open before, the word is for the question just opened, as after N.
+        ...(from && { takeBack: () => showRow(from) }),
+      });
       return;
     }
     // On another button of the card, such as Dismiss, a letter is no choice among the options.
@@ -601,9 +605,6 @@ export function WaitingTool({
     if (!wordGoesOn(letter, pressedAt)) settleHeldKey();
     if (typeIntoOpenNote(letter)) event.preventDefault();
   };
-  // A letter without a meaning goes to the open question's note, else to the message box.
-  const typesIntoNote =
-    !answeredApprovals && openKey !== null && (tab === "questions" || tab === "tasks");
 
   const tabs = WAITING_TABS.map((value) => ({
     value,

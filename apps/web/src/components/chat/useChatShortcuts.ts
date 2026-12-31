@@ -13,6 +13,7 @@ import { isLeaderSequenceEvent, registerCommands } from "../../shortcuts/dispatc
 import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/terminalFocus";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
+import { holdLetterForMessage, messageTextFor } from "../questions/heldLetter";
 import { shouldTypeToFocusComposer } from "./composerFocusRedirect";
 import { composerShortcutCommands } from "./composerShortcuts";
 
@@ -103,8 +104,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       if (
         !context.terminalFocus &&
         !context.modelPickerOpen &&
-        input.composerRef.current?.insertTextAtEnd(event.key) === true
+        input.composerRef.current?.insertTextAtEnd(messageTextFor(event)) === true
       ) {
+        holdLetterForMessage(null);
         event.preventDefault();
         event.stopPropagation();
         return;

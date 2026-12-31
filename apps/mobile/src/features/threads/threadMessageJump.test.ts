@@ -27,4 +27,13 @@ describe("threadMessageJump", () => {
     finishThreadMessageJump("thread-a");
     expect(pendingThreadMessageJump("thread-a")).toBeNull();
   });
+
+  it("keeps a second jump when the first one lands after it was asked for", () => {
+    requestThreadMessageJump("thread-a", MessageId.make("message-1"));
+    requestThreadMessageJump("thread-a", MessageId.make("message-2"));
+    finishThreadMessageJump("thread-a", MessageId.make("message-1"));
+    expect(pendingThreadMessageJump("thread-a")).toBe("message-2");
+    finishThreadMessageJump("thread-a", MessageId.make("message-2"));
+    expect(pendingThreadMessageJump("thread-a")).toBeNull();
+  });
 });

@@ -23,7 +23,7 @@ import {
 } from "../lib/checkout.ts";
 import { knownFailuresFile, redOnMain } from "../lib/confirm.ts";
 import { asLanding, LANDING_CORES, landingWorkers } from "../lib/landing.ts";
-import { serverRunMissing } from "../lib/server-run.ts";
+import { passedServerSuite, serverRunMissing } from "../lib/server-run.ts";
 import { receiptsDir, serverReceiptsDir, testedTree } from "../lib/suites.ts";
 
 // Two gates fit beside the daemon's machine reserve on 16 cores. check-changed weighs typecheck
@@ -132,6 +132,7 @@ export const gatePipeline = definePipeline({
         : checkChangedInputs(co.root, base, checksEnv(co));
       const log = await logged(ctx, co, "check-changed", ["vp", "run", "check:changed", ...(ref ? [ref] : [])], {
         ...checkChangedEnv,
+        ...passedServerSuite({ landing, tested: testedTree(co.root), receipts: receiptsDir(), serverReceipts: serverReceiptsDir() }),
         ...testWorkersEnv({ workers: ctx.args.workers || (landing ? landingWorkers(NodeOS.loadavg()[0]!, NodeOS.availableParallelism()) : undefined) }),
         ...(ctx.run.noMemo ? {} : { ...greenTestsEnv(), CHECK_CHANGED_RED_ON_MAIN: JSON.stringify(redOnMain(knownFailuresFile())) }),
       });

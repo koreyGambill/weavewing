@@ -14,8 +14,10 @@ import { contentReader } from "./green-tests.ts";
 export const RED_ON_MAIN = "CHECK_CHANGED_RED_ON_MAIN";
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const WEB_BROWSER_TEST = /^apps\/web\/src\/.*\.browser\.test\.tsx?$/;
-// What sets up every browser test. The lockfile also pins Chromium, through Playwright's version.
-const SETUP = [
+// What sets up every browser test, and this rule itself. The lockfile also pins Chromium, through
+// Playwright's version. A landing that changes one of these ends every pass, so of scripts/lib it
+// names only the files that the Vite configs import.
+export const SETUP = [
   "apps/web/package.json",
   "apps/web/test",
   "apps/web/tsconfig.json",
@@ -26,7 +28,12 @@ const SETUP = [
   "patches",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  "scripts/lib",
+  "scripts/lib/browser-passes.ts",
+  "scripts/lib/cached-tests.ts",
+  "scripts/lib/green-tests.ts",
+  "scripts/lib/public-config.ts",
+  "scripts/lib/tagged-source-version.ts",
+  "scripts/lib/third-party-licenses.ts",
   "vite-test.config.ts",
   "vite.config.ts",
 ];

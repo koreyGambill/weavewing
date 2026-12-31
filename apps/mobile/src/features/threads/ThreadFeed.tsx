@@ -309,7 +309,8 @@ import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-ope
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import { fileRoutePathSegments, isAbsolutePath } from "../files/filePath";
-import { useThreadFoundEntryId } from "./threadFind";
+import { noteThreadFindScroll, useThreadFound } from "./threadFind";
+import { landOnThreadFindMatch, THREAD_FIND_CLEARANCE } from "./threadFindPosition";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
@@ -3393,7 +3394,6 @@ function DisclosureRow(props: {
   );
 }
 
-const FIND_BAR_CLEARANCE = 80;
 const THREAD_FEED_MAINTAIN_SCROLL_AT_END = {
   animated: false,
   on: { dataChange: true, itemLayout: true, layout: true },
@@ -3942,8 +3942,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the jump unfolds a run hiding the message and stops following the end, so
   // the committed list holds the target row with end maintenance off.
   const { jumpToEntryId } = props;
-  const foundId = useThreadFoundEntryId(feedThreadKey);
-  const foundEntryId = foundId === null ? null : jumpTargetEntryId(props.feed, foundId);
+  const found = useThreadFound(feedThreadKey);
+  const foundEntryId = found === null ? null : jumpTargetEntryId(props.feed, found.match.entryId);
   const jumpReady = !!jumpToEntryId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToEntryId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToEntryId }));
@@ -4012,6 +4012,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       event.nativeEvent.contentOffset.y + (usesNativeAutomaticInsets ? barInset : 0) > 6,
     );
     handleMetricsChange();
+    noteThreadFindScroll(feedThreadKey);
   };
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the list's end state to report it to the parent
   useLayoutEffect(() => {
@@ -4038,21 +4039,31 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const jumpIndex = jumpReady
     ? presentedFeed.findIndex((entry) => entry.id === jumpToEntryId)
     : null;
-  const landJump = useEffectEvent((index: number) => {
+  const landJump = useEffectEvent((index: number, cancelled: AbortSignal) => {
     const list = listRef.current;
     if (!list) return undefined;
-    const positioning =
-      index === -1
-        ? undefined
-        : list.scrollToIndex({
-            index,
-            animated: false,
-            // With a keyboard open a fifth of the way down can lie under the search bar.
-            ...(foundEntryId === null
-              ? { viewPosition: 0.2 }
-              : { viewPosition: 0, viewOffset: FIND_BAR_CLEARANCE }),
-          });
-    return Promise.resolve(positioning).then(() => list);
+    if (index === -1) return Promise.resolve(list);
+    if (found === null || foundEntryId === null)
+      return Promise.resolve(
+        list.scrollToIndex({ index, animated: false, viewPosition: 0.2 }),
+      ).then(() => list);
+    // With a keyboard open a fifth of the way down can lie under the search bar.
+    return landOnThreadFindMatch({
+      list,
+      index,
+      feed: props.feed,
+      query: found.query,
+      match: found.match,
+      room: () =>
+        Math.max(
+          0,
+          list.getState().scrollLength -
+            (usesNativeAutomaticInsets ? anchorTopInset : 0) -
+            THREAD_FIND_CLEARANCE -
+            contentInsetEndAdjustment.get(),
+        ),
+      cancelled,
+    }).then(() => list);
   });
   const finishJump = useEffectEvent((list: LegendListRef) => {
     if (listRef.current === list) props.onJumpedToMessage?.();
@@ -4062,12 +4073,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   useEffect(() => {
     if (jumpIndex === null) return;
     const landing = new AbortController();
-    void landJump(jumpIndex)?.then((list) => {
+    void landJump(jumpIndex, landing.signal)?.then((list) => {
       if (!landing.signal.aborted) finishJump(list);
     });
     return () => landing.abort();
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
-  }, [jumpToEntryId, jumpIndex]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump, as must a match in it that the search names only now.
+  }, [jumpToEntryId, jumpIndex, found]);
 
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);

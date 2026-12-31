@@ -5,6 +5,7 @@ import {
   GroupId,
   MessageId,
   NodeId,
+  ProfileId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -299,7 +300,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       for (const match of ['"needle"', null]) {
         const plan = yield* sql<{
           readonly detail: string;
-        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", projectId: null, excludedThreadIds: "[]" })}`;
+        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", projectId: null, excludedThreadIds: "[]", onlyThreadIds: null })}`;
         assert.isFalse(
           plan.some((row) => row.detail.includes("TEMP B-TREE")),
           plan.map((row) => row.detail).join("\n"),
@@ -1338,6 +1339,80 @@ it.layer(layerTest)("ThreadSearch.searchThreadsWithOlderSettledRows", (it) => {
           latestSequence: Effect.succeed(7),
         })).threads,
       );
+    }),
+  );
+});
+
+it.layer(layerTest)("ThreadSearch for one profile of several", (it) => {
+  it.effect("lets neither side use up the other's limits", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:plover");
+      const [work, personal] = [ProfileId.make("work"), ProfileId.make("personal")];
+      const id = (name: string) => ThreadId.make(`thread:plover-${name}`);
+      const old = at(10);
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(id("mine"), project, { title: "Unrelated" }),
+          message(id("mine"), "plover-mine", "user", "a plover note", { minute: 1 }),
+          thread(id("busy"), project, { title: "Unrelated" }),
+          thread(id("visitor"), project, { title: "Unrelated" }),
+          message(id("visitor"), "plover-visitor", "user", "a plover visit", { minute: 1 }),
+          thread(id("mine-titled"), project, { title: "All about a plover", settledAt: old }),
+          ...Array.from({ length: 20 }, (_, index) =>
+            thread(id(`titled-${index}`), project, { title: "Plover", settledAt: old }),
+          ),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      // Newer hits than one read holds, all in the other profile's thread.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        SELECT 'plover-busy-' || i, ${id("busy")}, 'assistant', 0, ${DateTime.formatIso(at(5))},
+          ${DateTime.formatIso(at(5))}, json_object('text', 'plover again')
+        FROM n
+      `;
+      const found = (profileId?: ProfileId) =>
+        Effect.map(
+          search.search({ query: "plover", ...(profileId === undefined ? {} : { profileId }) }),
+          ({ matches }) => matches.map((match) => match.threadId),
+        );
+      // With one profile the name changes nothing.
+      assert.deepEqual(yield* found(personal), [id("busy")]);
+
+      for (const [place, profile] of [work, personal].entries())
+        yield* sql`INSERT INTO profiles VALUES (${profile}, ${profile}, 'home', 'indigo', ${place},
+          ${place === 0 ? 1 : 0}, '', '')`;
+      const set = (name: string, path: string, value: string) =>
+        sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, ${path}, json(${value}))
+          WHERE thread_id = ${id(name)}`;
+      yield* set("mine", "$.homeProfileId", '"personal"');
+      yield* set("mine-titled", "$.homeProfileId", '"personal"');
+      yield* set("visitor", "$.shownInProfileIds", '["personal"]');
+      assert.sameMembers(yield* found(personal), [id("mine"), id("visitor"), id("busy")]);
+      assert.sameMembers(yield* found(work), [id("busy"), id("mine")]);
+      assert.deepEqual(yield* found(), [id("busy")]);
+
+      const older = (profileId?: ProfileId) =>
+        search.searchOlderSettled({
+          query: "plover",
+          before: DateTime.formatIso(at(30)),
+          messageThreadIds: [],
+          ...(profileId === undefined ? {} : { profileId }),
+        });
+      assert.notInclude(yield* older(), id("mine-titled"));
+      for (const profile of [work, personal]) {
+        const ids = yield* older(profile);
+        assert.include(ids, id("mine-titled"));
+        assert.lengthOf(ids, 16);
+      }
     }),
   );
 });

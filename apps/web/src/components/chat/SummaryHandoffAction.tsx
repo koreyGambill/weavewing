@@ -371,7 +371,7 @@ export function SummaryHandoffAction({
                 <div hidden={targetShell !== null}>
                   <ThreadPicker
                     environmentId={environmentId}
-                    excludeThreadId={threadId}
+                    forThreadId={threadId}
                     unavailableReason={(thread) =>
                       thread.lineage.sideChat ? "Side chat" : undefined
                     }

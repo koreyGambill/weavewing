@@ -2,9 +2,12 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  type Group,
+  GroupId,
   type GroupProjection,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2GetOlderSettledThreadsInput,
+  type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadLaunchInput,
   type Profile,
@@ -25,6 +28,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
 import { EnvironmentNotes } from "~/components/notes/EnvironmentNotes";
+import { ThreadPicker } from "~/components/ThreadPicker";
 import { GroupNameDialog } from "~/components/sidebar/GroupNameDialog";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { groupEnvironment } from "~/state/groups";
@@ -87,6 +91,7 @@ async function mount(
     /** False for a server from before profiles. */
     readonly capability?: false;
     readonly olderSettled?: OrchestrationV2ShellSnapshot["olderSettled"];
+    readonly groups?: GroupProjection;
   } = {},
 ) {
   await page.viewport(1440, 900);
@@ -114,7 +119,7 @@ async function mount(
         ...(options.capability === false ? {} : { profiles: options.profiles ?? PROFILES }),
         ...(options.olderSettled ? { olderSettled: options.olderSettled } : {}),
         groups: {
-          snapshot: NO_GROUPS,
+          snapshot: options.groups ?? NO_GROUPS,
           importGroups: () => NO_GROUPS,
           dispatch: ({ commands }) => {
             created(commands);
@@ -512,6 +517,202 @@ it("shows the open profile's Notes page in the drop-down", async () => {
   await expect.element(notes).toHaveValue("page of the first");
   await row.getByRole("button", { name: "Personal" }).click();
   await expect.element(notes).toHaveValue("page of personal");
+});
+
+it("keeps the hits of another profile closed in the search, until they are opened", async () => {
+  await using stack = new AsyncDisposableStack();
+  const asked: Array<ProfileId | undefined> = [];
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.searchThreads,
+      ({ profileId }: OrchestrationV2SearchThreadsInput) => {
+        asked.push(profileId);
+        return Effect.succeed({ matches: [] });
+      },
+    ),
+  );
+  const { at } = await mount(stack);
+  await act(() => openCommandPalette({ query: "train" }));
+  const search = page.getByRole("dialog");
+  const line = search.getByRole("option", { name: "1 in Personal" });
+  const trip = search.getByText("Plan the train trip");
+  await expect.element(line).toBeVisible();
+  await expect.element(search.getByText("Nothing in Work")).toBeVisible();
+  expect(trip.query()).toBeNull();
+  await expect.poll(() => asked).toContain(PROFILES[0]!.id);
+  // The line is the first row, so Enter opens it in place, and the arrows go on into it.
+  await userEvent.keyboard("{Enter}");
+  await expect.element(trip).toBeVisible();
+  // Typing on closes it again.
+  await userEvent.keyboard(" t");
+  await expect.element(line).toBeVisible();
+  await expect.poll(() => trip.query()).toBeNull();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(trip).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
+  await dialog.getByRole("button", { name: "Switch to Personal" }).click();
+  await expect.poll(at).toBe("trip");
+});
+
+it("keeps the hits of another profile closed in the thread list's search", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, at } = await mount(stack);
+  await expect.poll(listed).toEqual(IN_WORK);
+  const field = page.getByRole("combobox", { name: "Search threads" });
+  await field.fill("the");
+  const results = page.getByRole("listbox", { name: "Thread search results" });
+  const line = results.getByRole("option", { name: "1 in Personal" });
+  await expect.element(line).toBeVisible();
+  await expect.element(results.getByText("Shorten the checkout")).toBeVisible();
+  const trip = results.getByText("Plan the train trip");
+  expect(trip.query()).toBeNull();
+  await userEvent.click(field);
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await expect.element(trip).toBeVisible();
+  await field.fill("train");
+  await expect.element(results.getByText("Nothing in Work")).toBeVisible();
+  expect(trip.query()).toBeNull();
+  await line.click();
+  await expect.element(trip).toBeVisible();
+  // The field still has the keys.
+  await userEvent.keyboard("{ArrowDown}{Enter}");
+  const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
+  await dialog.getByRole("button", { name: "Switch to Personal" }).click();
+  await expect.poll(at).toBe("trip");
+});
+
+it("offers only the open profile's threads and visitors to pick from", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { row } = await mount(stack);
+  stack.use(
+    await render(
+      <AppAtomRegistryProvider>
+        <section aria-label="Picker">
+          <ThreadPicker environmentId={ENVIRONMENT_ID} onSelect={() => {}} />
+        </section>
+      </AppAtomRegistryProvider>,
+      { router: false },
+    ),
+  );
+  const picker = page.getByRole("region", { name: "Picker" });
+  await expect.element(picker.getByText("Shorten the checkout")).toBeVisible();
+  expect(picker.getByText("Plan the train trip").query()).toBeNull();
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.element(picker.getByText("Plan the train trip")).toBeVisible();
+  await expect.element(picker.getByText("Photo frame repeats")).toBeVisible();
+  expect(picker.getByText("Shorten the checkout").query()).toBeNull();
+});
+
+it("offers a visiting thread the threads of its own home", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { listed, go, at } = await mount(stack, { path: `/${ENVIRONMENT_ID}/frame` });
+  await expect.poll(listed).toEqual(IN_WORK);
+  const menu = page.getByRole("listbox", { name: "Files and folders" });
+  const mention = async () => {
+    await page.getByTestId("composer-editor").click();
+    await userEvent.keyboard("@the");
+  };
+  await mention();
+  await expect.element(menu.getByText("Plan the train trip")).toBeVisible();
+  expect(menu.getByText("Shorten the checkout").query()).toBeNull();
+  // The agent of a thread at home here gets this profile's threads.
+  go("delivery");
+  await expect.poll(at).toBe("delivery");
+  await mention();
+  await expect.element(menu.getByText("Shorten the checkout")).toBeVisible();
+  expect(menu.getByText("Plan the train trip").query()).toBeNull();
+  // The destination of a thread's summary follows the same rule.
+  stack.use(
+    await render(
+      <AppAtomRegistryProvider>
+        <section aria-label="Picker">
+          <ThreadPicker
+            environmentId={ENVIRONMENT_ID}
+            forThreadId={ThreadId.make("frame")}
+            onSelect={() => {}}
+          />
+        </section>
+      </AppAtomRegistryProvider>,
+      { router: false },
+    ),
+  );
+  const picker = page.getByRole("region", { name: "Picker" });
+  await expect.element(picker.getByText("Plan the train trip")).toBeVisible();
+  expect(picker.getByText("Shorten the checkout").query()).toBeNull();
+  expect(picker.getByText("Photo frame repeats").query()).toBeNull();
+});
+
+it("keeps a pull request's threads of another profile closed", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mount(stack);
+  const projectId = ProjectId.make("render");
+  await act(() =>
+    openCommandPalette({
+      query: "#12",
+      linkedThreads: {
+        environmentId: ENVIRONMENT_ID,
+        threads: [
+          {
+            projectId,
+            id: ThreadId.make("delivery"),
+            title: "Show delivery dates",
+            archivedAt: null,
+          },
+          { projectId, id: ThreadId.make("trip"), title: "Plan the train trip", archivedAt: null },
+        ],
+      },
+    }),
+  );
+  const palette = page.getByTestId("command-palette");
+  await expect.element(palette.getByText("Show delivery dates")).toBeVisible();
+  const line = palette.getByRole("option", { name: "1 in Personal" });
+  await expect.element(line).toBeVisible();
+  expect(palette.getByText("Plan the train trip").query()).toBeNull();
+  await line.click();
+  await expect.element(palette.getByText("Plan the train trip")).toBeVisible();
+});
+
+it("marks no hits in the search while there is one profile", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mount(stack, { profiles: [] });
+  await act(() => openCommandPalette({ query: "train" }));
+  const search = page.getByRole("dialog");
+  await expect.element(search.getByText("Plan the train trip")).toBeVisible();
+  expect(search.getByText(/ in /).query()).toBeNull();
+});
+
+it("lists only the open profile's arcs in the palette", async () => {
+  await using stack = new AsyncDisposableStack();
+  const at = "2026-01-01T00:00:00.000Z";
+  const arc = (name: string, order: number): Group => ({
+    id: GroupId.make(`00000000-0000-4000-8000-00000000000${order}`),
+    name,
+    homeProject: { environmentId: ENVIRONMENT_ID, projectId: ProjectId.make("render") },
+    parentId: null,
+    kind: "initiative",
+    notes: "",
+    notesEditedAt: null,
+    order,
+    status: "active",
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: at,
+    updatedAt: at,
+  });
+  await mount(stack, {
+    groups: {
+      sequence: 1,
+      groups: [arc("Faster checkout", 1), { ...arc("Summer trip", 2), homeProfileId: personal }],
+      memberships: [],
+    },
+  });
+  await chooseInPalette("Arcs");
+  const palette = page.getByTestId("command-palette");
+  await expect.element(palette.getByText("Faster checkout")).toBeVisible();
+  expect(palette.getByText("Summer trip").query()).toBeNull();
 });
 
 it("switches from the palette", async () => {

@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   OrchestrationSearchThreadsInput,
+  ProfileId,
   ProjectId,
   type OrchestrationThreadSearchMatch,
   type OrchestrationV2SearchThreadsInput,
@@ -70,6 +71,8 @@ export const ThreadSearchScope = Schema.Struct({
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  /** The open profile, and the one computer that knows it. */
+  profile: Schema.optionalKey(Schema.Struct({ environmentId: EnvironmentId, id: ProfileId })),
   limit: OrchestrationSearchThreadsInput.fields.limit,
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
@@ -148,6 +151,9 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
           const searchAtom = options.getSearchAtom(environmentId, {
             query,
             ...(scope.limit === undefined ? {} : { limit: scope.limit }),
+            ...(scope.profile?.environmentId === environmentId
+              ? { profileId: scope.profile.id }
+              : {}),
             ...(before === null
               ? {}
               : {
