@@ -11,12 +11,14 @@ import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
 import {
+  jumpEnding,
   MAX_HISTORY_SEARCH_PAGES,
   type TimelineHistorySearchControls,
 } from "./useTimelineHistorySearch";
 
 /**
  * Loads earlier history until the row the reader left is there, so the restore can land on it.
+ * With a known message there, one jump gets it however far back it is; without, page by page.
  * Returns true while the restore has to wait. Any navigation gives up waiting.
  */
 export function useRememberedRowHistory(input: {
@@ -47,8 +49,12 @@ export function useRememberedRowHistory(input: {
   const load = useEffectEvent((next: string) => {
     if (requestedRef.current === next) return;
     requestedRef.current = next;
-    const settle = () => setLoaded({ identity, pages: pages + 1 });
-    void history?.onLoadEarlier().then(settle, settle);
+    const settle = (result?: unknown) => {
+      const ended = jumpEnding(result);
+      setLoaded({ identity, pages: ended === null ? pages + 1 : MAX_HISTORY_SEARCH_PAGES });
+      if (ended === "stopped") onAbandoned(identity);
+    };
+    void history?.onLoadEarlier(position?.throughEntryId).then(settle, () => settle());
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests the next history page while the row to restore is not loaded
   useEffect(() => {

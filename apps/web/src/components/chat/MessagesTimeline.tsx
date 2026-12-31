@@ -98,6 +98,7 @@ import {
   type RememberedTimelinePosition,
   rememberTimelinePosition,
   resolveDisclosureRevealScrollDelta,
+  userMessageAtOrBefore,
 } from "./timelineScrollAnchoring";
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import { CommentComposer } from "./comments/CommentComposer";
@@ -1773,6 +1774,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         const measured = {
           ...position,
           rowCreatedAt: rows[index!]?.createdAt ?? undefined,
+          throughEntryId: userMessageAtOrBefore(rows, index!),
           offsetWithinRow: element.getBoundingClientRect().top - row.getBoundingClientRect().top,
           scrollOffset: element.scrollTop,
           atEnd: isAtEnd,
