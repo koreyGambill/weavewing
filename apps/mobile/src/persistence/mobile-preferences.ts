@@ -179,8 +179,6 @@ export interface Preferences {
   readonly threadTitleWrap?: boolean;
   /** Sparse placement overrides for thread row items, by item id. */
   readonly threadRowItems?: Readonly<Record<string, string>>;
-  /** Thread row item ids in the chosen order; unset or empty for the default order. */
-  readonly threadRowItemOrder?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
   /** Servers whose removal has begun; the next start deletes what is left of them. */
   readonly pendingEnvironmentRemovals?: readonly Persistence.PendingEnvironmentRemoval[];
@@ -286,7 +284,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadRowDetailsLine?: boolean;
     threadTitleWrap?: boolean;
     threadRowItems?: Readonly<Record<string, string>>;
-    threadRowItemOrder?: readonly string[];
     threadListFilters?: ThreadListFilters;
     pendingEnvironmentRemovals?: readonly Persistence.PendingEnvironmentRemoval[];
     undeletedAttachmentFiles?: Readonly<Record<string, readonly string[]>>;
@@ -486,11 +483,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     );
   }
 
-  if (Array.isArray(parsed.threadRowItemOrder)) {
-    preferences.threadRowItemOrder = parsed.threadRowItemOrder.filter(
-      (id): id is string => typeof id === "string",
-    );
-  }
   if (Array.isArray(parsed.pendingEnvironmentRemovals)) {
     preferences.pendingEnvironmentRemovals =
       parsed.pendingEnvironmentRemovals.filter(isPendingRemoval);

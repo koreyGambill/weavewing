@@ -15,7 +15,7 @@ export function Sheet(props: SheetProps) {
   return (
     <FormSheet
       isOpen={isOpen && props.open !== false}
-      detents={props.fullHeight ? [0.9] : [0.5, 0.9]}
+      detents={props.fullHeight ? [0.9] : [props.initialHeight ?? 0.5, 0.9]}
       prefersGrabberVisible={false}
       preventNativeDismiss={props.dismissDisabled}
       nativeContainerStyle={containerStyle}

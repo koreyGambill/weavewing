@@ -108,6 +108,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 10%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 15%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(0 0 0 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(60.9% 0.126 221.723);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 12%);
       --color-adaptive-emerald-600-400: oklch(59.6% 0.145 163.225);
       --color-adaptive-emerald-700-300: oklch(50.8% 0.118 165.612);
@@ -267,6 +268,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 25%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 35%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(255 255 255 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(78.9% 0.154 211.53);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 16%);
       --color-adaptive-emerald-600-400: oklch(76.5% 0.177 163.223);
       --color-adaptive-emerald-700-300: oklch(84.5% 0.143 164.978);
@@ -426,6 +428,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 10%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 15%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(0 0 0 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(60.9% 0.126 221.723);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 12%);
       --color-adaptive-emerald-600-400: oklch(59.6% 0.145 163.225);
       --color-adaptive-emerald-700-300: oklch(50.8% 0.118 165.612);
@@ -585,6 +588,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 25%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 35%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(255 255 255 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(78.9% 0.154 211.53);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 16%);
       --color-adaptive-emerald-600-400: oklch(76.5% 0.177 163.223);
       --color-adaptive-emerald-700-300: oklch(84.5% 0.143 164.978);
@@ -744,6 +748,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 10%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 15%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(0 0 0 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(60.9% 0.126 221.723);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 12%);
       --color-adaptive-emerald-600-400: oklch(59.6% 0.145 163.225);
       --color-adaptive-emerald-700-300: oklch(50.8% 0.118 165.612);
@@ -903,6 +908,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 25%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 35%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(255 255 255 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(78.9% 0.154 211.53);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 16%);
       --color-adaptive-emerald-600-400: oklch(76.5% 0.177 163.223);
       --color-adaptive-emerald-700-300: oklch(84.5% 0.143 164.978);
@@ -1062,6 +1068,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 10%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 15%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(0 0 0 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(60.9% 0.126 221.723);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 12%);
       --color-adaptive-emerald-600-400: oklch(59.6% 0.145 163.225);
       --color-adaptive-emerald-700-300: oklch(50.8% 0.118 165.612);
@@ -1221,6 +1228,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 25%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 35%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(255 255 255 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(78.9% 0.154 211.53);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 16%);
       --color-adaptive-emerald-600-400: oklch(76.5% 0.177 163.223);
       --color-adaptive-emerald-700-300: oklch(84.5% 0.143 164.978);
@@ -1380,6 +1388,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 10%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 15%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(0 0 0 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(60.9% 0.126 221.723);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 12%);
       --color-adaptive-emerald-600-400: oklch(59.6% 0.145 163.225);
       --color-adaptive-emerald-700-300: oklch(50.8% 0.118 165.612);
@@ -1539,6 +1548,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 25%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 35%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(255 255 255 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(78.9% 0.154 211.53);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 16%);
       --color-adaptive-emerald-600-400: oklch(76.5% 0.177 163.223);
       --color-adaptive-emerald-700-300: oklch(84.5% 0.143 164.978);
@@ -1698,6 +1708,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 10%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 15%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(0 0 0 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(60.9% 0.126 221.723);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 12%);
       --color-adaptive-emerald-600-400: oklch(59.6% 0.145 163.225);
       --color-adaptive-emerald-700-300: oklch(50.8% 0.118 165.612);
@@ -1857,6 +1868,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 25%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 35%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(255 255 255 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(78.9% 0.154 211.53);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 16%);
       --color-adaptive-emerald-600-400: oklch(76.5% 0.177 163.223);
       --color-adaptive-emerald-700-300: oklch(84.5% 0.143 164.978);
@@ -2016,6 +2028,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 10%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 15%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(0 0 0 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(60.9% 0.126 221.723);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 12%);
       --color-adaptive-emerald-600-400: oklch(59.6% 0.145 163.225);
       --color-adaptive-emerald-700-300: oklch(50.8% 0.118 165.612);
@@ -2175,6 +2188,7 @@
       --color-adaptive-black-a10-a25: rgb(0 0 0 / 25%);
       --color-adaptive-black-a15-a35: rgb(0 0 0 / 35%);
       --color-adaptive-black-a2p5-white-a2p5: rgb(255 255 255 / 2.5%);
+      --color-adaptive-cyan-600-400: oklch(78.9% 0.154 211.53);
       --color-adaptive-emerald-500-a12-a16: oklch(69.6% 0.17 162.48 / 16%);
       --color-adaptive-emerald-600-400: oklch(76.5% 0.177 163.223);
       --color-adaptive-emerald-700-300: oklch(84.5% 0.143 164.978);

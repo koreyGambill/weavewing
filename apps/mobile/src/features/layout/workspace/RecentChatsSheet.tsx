@@ -124,7 +124,9 @@ function RecentChatsSheet(props: {
                   ) ?? null
                 }
                 environmentLabel={
-                  savedConnectionsById[thread.environmentId]?.environmentLabel ?? null
+                  Object.keys(savedConnectionsById).length > 1
+                    ? (savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
+                    : null
                 }
                 environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
                 providers={providersByEnvironmentId.get(thread.environmentId)}
