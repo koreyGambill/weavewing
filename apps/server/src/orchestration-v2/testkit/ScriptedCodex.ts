@@ -1,6 +1,7 @@
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexError from "effect-codex-app-server/errors";
 import type * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -8,7 +9,7 @@ import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 
-const codexTurn = (id: string, status: "inProgress" | "completed" | "interrupted") => ({
+export const codexTurn = (id: string, status: "inProgress" | "completed" | "interrupted") => ({
   id,
   items: [],
   itemsView: "notLoaded",
@@ -59,6 +60,8 @@ const decodeFrame = Schema.decodeEffect(
       id: Schema.optional(Schema.Number),
       method: Schema.optional(Schema.String),
       params: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+      result: Schema.optional(Schema.Unknown),
+      error: Schema.optional(Schema.Unknown),
     }),
   ),
 );
@@ -71,11 +74,13 @@ interface CodexRequest {
 /**
  * An app-server that answers every request at once and starts the turns it is asked for. The
  * test sends the turn's items itself, so it decides when a call or a turn completes. `refuse`
- * names the error a request gets instead of its answer.
+ * names the error a request gets instead of its answer. `turnPrefix` keeps the turn IDs of two
+ * processes apart.
  */
 export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (options: {
   readonly nativeThreadId: string;
   readonly refuse?: (method: string) => string | undefined;
+  readonly turnPrefix?: string;
 }) {
   const { nativeThreadId } = options;
   const codexThread = makeCodexThread(nativeThreadId);
@@ -105,7 +110,7 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
       case "config/read":
         return { config: {}, origins: {} };
       case "turn/start":
-        turnIds.push(`turn-${turnIds.length + 1}`);
+        turnIds.push(`${options.turnPrefix ?? "turn"}-${turnIds.length + 1}`);
         return { turn: codexTurn(turnIds.at(-1)!, "inProgress") };
       case "turn/steer":
         return { turnId: turnIds.at(-1) };
@@ -121,6 +126,16 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
         return {};
     }
   };
+  const questions: Array<
+    Deferred.Deferred<{ readonly result?: unknown; readonly error?: unknown }>
+  > = [];
+  /** Asks the client something, as Codex does for an approval, and gives back how to await its reply. */
+  const ask = Effect.fnUntraced(function* (method: string, params: unknown) {
+    const reply = yield* Deferred.make<{ readonly result?: unknown; readonly error?: unknown }>();
+    questions.push(reply);
+    yield* emit({ id: questions.length - 1, method, params });
+    return Deferred.await(reply);
+  });
   let pending = "";
   const client = yield* CodexClient.make(
     Stdio.make({
@@ -134,7 +149,12 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
             pending = lines.pop() ?? "";
             for (const line of lines.filter((candidate) => candidate.length > 0)) {
               const frame = yield* decodeFrame(line).pipe(Effect.orDie);
-              if (frame.id === undefined || frame.method === undefined) continue;
+              if (frame.id === undefined) continue;
+              if (frame.method === undefined) {
+                const reply = questions[frame.id];
+                if (reply !== undefined) yield* Deferred.succeed(reply, frame);
+                continue;
+              }
               const request = { method: frame.method, params: frame.params ?? {} };
               requests.push(request);
               const refusal = options.refuse?.(request.method);
@@ -151,7 +171,7 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
               }
               if (request.method === "turn/interrupt") {
                 yield* notify("turn/completed", {
-                  threadId: nativeThreadId,
+                  threadId: request.params.threadId,
                   turn: codexTurn(String(request.params.turnId), "interrupted"),
                 });
               }
@@ -172,5 +192,5 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
     });
   const completeTurn = (turnId: string) =>
     notify("turn/completed", { threadId: nativeThreadId, turn: codexTurn(turnId, "completed") });
-  return { client, requests, turnIds, notify, completeItem, completeTurn };
+  return { client, requests, turnIds, notify, ask, completeItem, completeTurn };
 });

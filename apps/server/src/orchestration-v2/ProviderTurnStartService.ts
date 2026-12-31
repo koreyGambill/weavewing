@@ -172,6 +172,7 @@ import {
   pendingRestartCancelledBackgroundWork,
   restartCancelledBackgroundWorkNote,
 } from "./RestartBackgroundNote.ts";
+import { makeFindEarlierSubagent } from "./earlierSubagent.ts";
 
 export const SCRATCH_FOLDER_CONTEXT = {
   key: "scratch-folder",
@@ -3953,6 +3954,12 @@ export const layer: Layer.Layer<
         loadRunInterruptReason: runControls.loadRunInterruptReason,
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
         loadUnsettledWork: runControls.loadUnsettledWork,
+        findEarlierSubagent: makeFindEarlierSubagent({
+          projectionStore,
+          idAllocator,
+          threadId: projection.thread.id,
+          providerThread,
+        }),
         message: providerTurnMessage(message, userText, providerMessage.attachments),
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,

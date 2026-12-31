@@ -141,12 +141,15 @@ next turn.
 
 On Codex, Stop does not reach the following work. The message then suggests a restart of Weavewing instead:
 
-- a subagent from before a restart, and what it started
+- a subagent from before a restart that Weavewing can no longer identify, and what it started
 - a command left over from a failed turn or a failed Stop
 - a subagent's own subagent, once everything above it has finished
 
 Once a stricter permission mode is set, earlier Codex subagents follow it too when they get new work.
 They keep it when you widen the mode again, so an earlier subagent can still ask.
+
+A Codex subagent from before a restart asks for approval like any other when the agent gives it new work. If
+Weavewing can't tell which subagent asks, it refuses, and a line in the thread says what was asked.
 
 Codex gives Plan mode to the main agent only. Its subagents, earlier and new ones, work with the thread's
 permission mode. If you switch Codex to Plan mode while it is answering, that answer goes on as before, and
