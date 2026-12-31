@@ -134,6 +134,13 @@ async function mountPins(
 
 const press = async (name: string) => {
   const button = page.getByRole("button", { name, exact: true });
+  // BW-4932: soon after the window gets the keyboard, the message box takes it, even from a button.
+  // A new return replaces the one still waiting, and is over once the message box has the keyboard.
+  await act(() => {
+    (document.activeElement as HTMLElement).blur();
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await act(() => (button.element() as HTMLElement).focus());
   await userEvent.keyboard("{Enter}");
 };
