@@ -1281,8 +1281,8 @@ async function waitForHistoryListLoaded(viewport: HTMLElement) {
   });
 }
 
-function historyWheelUp(viewport: HTMLElement) {
-  viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -10 }));
+function historyWheelUp(viewport: HTMLElement, deltaY = -10) {
+  viewport.dispatchEvent(new WheelEvent("wheel", { deltaY }));
 }
 
 function setHistoryScrollTop(viewport: HTMLElement, top: number) {
@@ -1577,8 +1577,9 @@ describe("MessagesTimeline messages", () => {
     await screen.rerender(timeline());
     expect(props.listRef.current!.getScrollableNode()).toBe(viewport);
     await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
-    // The reader can interrupt a restore that is still waiting on row measurements.
-    await act(() => historyWheelUp(viewport));
+    // The reader can interrupt a restore that is still waiting on row measurements. Right after the
+    // last wheel event, only a stronger one is a new gesture and not the old one coasting on.
+    await act(() => historyWheelUp(viewport, -60));
     await act(() => {
       setHistoryScrollTop(viewport, 100);
       historyWheelUp(viewport);
