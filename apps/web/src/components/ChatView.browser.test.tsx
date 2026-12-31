@@ -924,6 +924,11 @@ it("without a signed-in agent, a new thread names the sign-in and leads to it", 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("Start here");
   await expect.element(page.getByRole("button", { name: reason })).toBeDisabled();
+  // Text covers the placeholder, so the reason moves below the box, and Enter stresses it.
+  const below = "Sign in to Codex or Claude to send this message.";
+  await expect.element(page.getByRole("status").filter({ hasText: below })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("alert").filter({ hasText: below })).toBeVisible();
 
   await userEvent.click(page.getByRole("button", { name: "Sign in", exact: true }));
   await vi.waitFor(() =>
@@ -932,6 +937,49 @@ it("without a signed-in agent, a new thread names the sign-in and leads to it", 
       hash: `agents:${ENVIRONMENT_ID}`,
     }),
   );
+});
+
+it("a new thread whose chosen agent is off keeps the reason in view", async () => {
+  const draftId = DraftId.make("draft-chosen-agent-off");
+  using _environment = installFakeEnvironment([], {
+    providers: [{ ...CODEX_PROVIDER, enabled: false, status: "disabled" }],
+  });
+  setFakeServerSettings({
+    providerInstances: {
+      [ProviderInstanceId.make("codex")]: {
+        driver: ProviderDriverKind.make("codex"),
+        enabled: false,
+        config: {},
+      },
+    },
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const drafts = useComposerDraftStore.getState();
+  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+    threadId: ThreadId.make("thread-chosen-agent-off"),
+  });
+  drafts.setModelSelection(
+    draftId,
+    { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+    { explicit: true },
+  );
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect
+    .element(page.getByText("Enable a provider in Settings to send a message"))
+    .toBeVisible();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Start here{Enter}");
+  await expect
+    .element(page.getByRole("alert").filter({ hasText: "Enable a provider in Settings to send" }))
+    .toBeVisible();
 });
 
 it("the first thread the server opens names the sign-in instead of an agent nobody chose", async () => {
