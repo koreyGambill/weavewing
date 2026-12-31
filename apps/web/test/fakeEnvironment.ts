@@ -136,7 +136,7 @@ const makeServerConfig = (providers: ReadonlyArray<unknown>): ServerConfig => ({
 });
 let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
 // A server only leaves threads out of the shell when it serves their families.
-const serverConfig = (): ServerConfig =>
+export const serverConfig = (): ServerConfig =>
   threads.some((thread) => thread.olderSettled || thread.idleHelper)
     ? { ...baseServerConfig, shellThreadFamilies: true }
     : baseServerConfig;
@@ -410,7 +410,7 @@ export function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   };
 }
 
-function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
+export function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
   const shell = shellOf(thread);
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = [
     ...(thread.inheritedItems ?? []),

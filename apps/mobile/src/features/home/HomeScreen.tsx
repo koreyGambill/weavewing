@@ -1,4 +1,6 @@
-import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
+import { hasSeveralComputers, isListedChat, threadShelf } from "../threads/threadListV2";
+import type { ThreadListFilterState } from "./useThreadListFilters";
+import { useThreadActionSheet } from "../threads/ThreadActionSheet";
 import {
   findAppBarMenuItem,
   menuActionsFromAppBarItems,
@@ -107,7 +109,6 @@ import {
   buildPresentedProjectByKey,
   findHomeProjectScope,
   type HomeProjectSortOrder,
-  sortHomeProjectScopes,
 } from "./homeThreadList";
 import { useServerConfigs } from "../../state/entities";
 import { createSwipeRowActivation } from "./swipe-row-activation";
@@ -135,8 +136,6 @@ interface HomeScreenProps {
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
-  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-  readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
@@ -160,8 +159,7 @@ interface HomeScreenProps {
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
   ) => Promise<boolean>;
-  readonly selectedLabel: string | null;
-  readonly onLabelChange: (label: string | null) => void;
+  readonly filters: ThreadListFilterState;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
@@ -170,7 +168,7 @@ interface HomeScreenProps {
   readonly onNewThreadInProject: (project: EnvironmentProject) => void;
 }
 
-const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 72;
+const ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT = 60;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -334,7 +332,7 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
 
-  const { projects, selectedEnvironmentId, projectGroupingMode } = props;
+  const { projects, selectedEnvironmentId, projectGroupingMode, filters } = props;
   const serverConfigs = useServerConfigs();
   const projectScopes = useMemo(
     () =>
@@ -377,18 +375,12 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleSettleThread = props.onSettleThread;
   const handleSnoozeThread = props.onSnoozeThread;
   const handleUnsnoozeThread = props.onUnsnoozeThread;
-  const handlePinThread = props.onPinThread;
-  const handleMoveThread = props.onMoveThread;
-  const handleUnpinThread = props.onUnpinThread;
-  const handleSetThreadAutoSettle = props.onSetThreadAutoSettle;
-  const handleRegenerateThreadTitle = props.onRegenerateThreadTitle;
-  const handleRenameThread = props.onRenameThread;
   const handleDeleteThread = props.onDeleteThread;
   const handleUnsettleThread = props.onUnsettleThread;
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}:${props.selectedLabel ?? ""}`;
+  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}:${filters.active.map(({ kind, id }) => `${kind}:${id}`).join()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -411,12 +403,9 @@ export function HomeScreen(props: HomeScreenProps) {
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
     snoozePresetsByEnvironmentId,
-    pinningEnvironmentIds,
-    autoSettleOptOutEnvironmentIds,
     sidebarGroupEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
-    titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
@@ -426,7 +415,7 @@ export function HomeScreen(props: HomeScreenProps) {
     providers: providersByEnvironmentId,
     threads: props.threads,
     sidebarGroupEnvironmentIds,
-    showEmptyGroups: props.selectedEnvironmentId === null && v2ProjectScopeKey === null,
+    showEmptyGroups: filters.active.length === 0,
   });
   const {
     layout: threadListV2Layout,
@@ -435,7 +424,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
   } = useThreadListV2({
     threads: props.threads,
-    labelFilter: props.selectedLabel,
+    passes: filters.passes,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -456,6 +445,15 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
+  const isOpen = (thread: EnvironmentThreadShell) =>
+    isListedChat(thread) &&
+    threadShelf(thread, {
+      now,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      queuedThreadKeys,
+    }) === "open";
+  const listsSeveralComputers = hasSeveralComputers(threadListV2Layout.items);
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
@@ -480,6 +478,34 @@ export function HomeScreen(props: HomeScreenProps) {
     if (swipeEnabled) activateVisibleRows(threadListV2Items);
   }, [activateVisibleRows, swipeEnabled, threadListV2Items]);
 
+  const threadActions = useThreadActionSheet({
+    threads: props.threads,
+    items: threadListV2Items,
+    now,
+    queuedThreadKeys,
+    filters,
+    grouping,
+    projectTitleOf: (thread) =>
+      projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId))?.title,
+    environmentLabelOf: (thread) =>
+      listsSeveralComputers
+        ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
+        : null,
+    onMoveThread: props.onMoveThread,
+    onDeleteThread: props.onDeleteThread,
+    onNewThreadOnBranch: props.onNewThreadOnBranch,
+    onRenameThread: props.onRenameThread,
+    onRegenerateThreadTitle: props.onRegenerateThreadTitle,
+    onSettleThread: props.onSettleThread,
+    onSnoozeThread: props.onSnoozeThread,
+    onUnsnoozeThread: props.onUnsnoozeThread,
+    onUnsettleThread: props.onUnsettleThread,
+    onArchiveThread: props.onArchiveThread,
+    onPinThread: props.onPinThread,
+    onUnpinThread: props.onUnpinThread,
+    onSetThreadAutoSettle: props.onSetThreadAutoSettle,
+    onOpenThreadPullRequests: handleOpenThreadPullRequests,
+  });
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -556,16 +582,11 @@ export function HomeScreen(props: HomeScreenProps) {
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
         fullSwipeWidth={fullSwipeWidth}
-        onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
         hasQueuedMessages={item.hasQueuedMessages}
         animateGlyph={props.visible}
         familyDepth={item.familyDepth}
-        groupNames={
-          sidebarGroupEnvironmentIds.has(thread.environmentId) ? grouping.groupNames : undefined
-        }
-        onRememberGroup={grouping.rememberGroup}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
         wokeAt={item.item.wokeAt}
@@ -577,7 +598,9 @@ export function HomeScreen(props: HomeScreenProps) {
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
-          props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null
+          listsSeveralComputers
+            ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
+            : null
         }
         environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
         searchMatch={
@@ -592,34 +615,18 @@ export function HomeScreen(props: HomeScreenProps) {
         }
         searchQuery={threadSearch.query}
         onSelectThread={selectThread}
+        onOpenActions={threadActions.open}
+        onPickSnoozeTime={threadActions.pickSnoozeTime}
         onOpenThreadPullRequests={handleOpenThreadPullRequests}
         onDeleteThread={handleDeleteThread}
         onArchiveThread={props.onArchiveThread}
-        onRenameThread={handleRenameThread}
-        onRegenerateThreadTitle={handleRegenerateThreadTitle}
-        titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
         settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
         onSettleThread={handleSettleThread}
         snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
         snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
-        pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
-        autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
-        reorderSupported={
-          item.item.pinned
-            ? pinReorderEnvironmentIds.has(thread.environmentId)
-            : grouping.order === "fixed" && activeReorderEnvironmentIds.has(thread.environmentId)
-        }
-        canMoveUp={item.canMoveUp}
-        canMoveDown={item.canMoveDown}
-        moveUpTarget={item.moveUpTarget}
-        moveDownTarget={item.moveDownTarget}
         onSnoozeThread={handleSnoozeThread}
         onUnsnoozeThread={handleUnsnoozeThread}
         onUnsettleThread={handleUnsettleThread}
-        onPinThread={handlePinThread}
-        onUnpinThread={handleUnpinThread}
-        onSetThreadAutoSettle={handleSetThreadAutoSettle}
-        onMoveThread={handleMoveThread}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}
@@ -631,6 +638,7 @@ export function HomeScreen(props: HomeScreenProps) {
 
   // extraData changes invalidate every visible row; put the minute clock on items to limit updates.
   const v2ExtraData = {
+    listsSeveralComputers,
     activeNewTask,
     projectByKey,
     projectTitleByProjectKey: v2ProjectTitleByProjectKey,
@@ -665,6 +673,7 @@ export function HomeScreen(props: HomeScreenProps) {
     <ListFilterMenu
       label="View"
       accessibilityLabel="Chat view"
+      {...(filters.active.length > 0 ? { icon: "eye", iconOnly: true } : {})}
       actions={menuActionsFromAppBarItems(grouping.menu)}
       onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
     />
@@ -739,34 +748,18 @@ export function HomeScreen(props: HomeScreenProps) {
       {listHeader}
       {props.visible ? <MachineWarning /> : null}
       {props.visible ? <WaitingEverywhereEntry /> : null}
-      {Platform.OS === "ios" && workspace ? (
-        <ThreadListFilters
-          gutter={sidebarSurface ? 8 : 0}
-          environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-          }))}
-          selectedEnvironmentId={props.selectedEnvironmentId}
-          selectedProjectKey={props.selectedProjectKey}
-          labels={sidebarThreadLabels(props.threads)}
-          selectedLabel={props.selectedLabel}
-          onLabelChange={props.onLabelChange}
-          onEnvironmentChange={props.onEnvironmentChange}
-          onProjectChange={props.onProjectChange}
-        >
-          {listControls}
-        </ThreadListFilters>
-      ) : (
-        listControlsWithoutFilters
-      )}
+      <ThreadListFilters
+        filters={filters}
+        // Elsewhere the header has the button for it.
+        menu={Platform.OS === "ios" && workspace !== null}
+        threads={props.threads}
+        isOpen={isOpen}
+        onOpenThread={selectThread}
+        visible={props.visible}
+        gutter={sidebarSurface ? 8 : 0}
+      >
+        {listControls}
+      </ThreadListFilters>
       {props.visible ? <FilteredServerNotice environmentId={props.selectedEnvironmentId} /> : null}
     </>
   );
@@ -792,6 +785,12 @@ export function HomeScreen(props: HomeScreenProps) {
         detail={`No threads matching "${props.searchQuery}".`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
+    ) : filters.passes !== null ? (
+      <EmptyState
+        title="No threads match"
+        detail="Remove a filter above to see more."
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
     ) : v2ScopedProjectGroup !== null ? (
       <EmptyState
         title={`No threads in ${v2ScopedProjectGroup.title}`}
@@ -814,7 +813,8 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
+  // A filter that leaves nothing keeps the list, whose header has the chips that remove it.
+  if (Platform.OS === "android" && threadListV2Items.length === 0 && filters.active.length === 0) {
     return (
       <ScreenContent surface="screen">
         <View
@@ -908,6 +908,7 @@ export function HomeScreen(props: HomeScreenProps) {
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
+          {threadActions.sheet}
         </View>
       </ScreenContent>
     </View>

@@ -131,6 +131,9 @@ import { type ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { toastManager } from "../ui/toast";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./ThreadFindBar";
+import { leaveThreadFindMatch } from "./threadFindStore";
+import { TimelineHistoryJump } from "./TimelineHistoryJump";
+import type { ThreadHistoryJump } from "@weave/client-runtime/state/threads";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -253,7 +256,6 @@ function timelineListStateFor(
   readonly identity: string;
   readonly rememberedPosition: RememberedTimelinePosition | undefined;
   readonly workGroupViewState: WorkGroupViewState;
-  readonly keyExtractor: (item: MessagesTimelineRow) => string;
 } {
   const rememberedPosition = readTimelinePosition(positionKey);
   return {
@@ -263,7 +265,6 @@ function timelineListStateFor(
       scrollPositions: new Map(),
       expandedEntries: new Set(),
     },
-    keyExtractor: createKeyExtractor(),
   };
 }
 
@@ -366,6 +367,9 @@ export interface MessagesTimelineHistoryControls {
   readonly historyCursor: string | null;
   readonly loading: boolean;
   readonly error: string | null;
+  /** The entry it loads history for, while it does. */
+  readonly jump?: ThreadHistoryJump | undefined;
+  readonly onStopJump: (throughEntryId: string) => void;
   readonly onLoadEarlier: (throughEntryId?: string) => Promise<unknown>;
 }
 
@@ -647,6 +651,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [listState, setListState] = useState(() => ({
     ...timelineListStateFor(listIdentityKey, positionKey),
     findOpenAtOpening: findOpen,
+    findActiveAtOpening: findExpanded,
   }));
   const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
     () => listState.rememberedPosition?.disclosures?.runs ?? new Set(),
@@ -674,7 +679,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
   const identityChanged = listState.identity !== listIdentityKey;
-  const { rememberedPosition, workGroupViewState, keyExtractor } = identityChanged
+  const { rememberedPosition, workGroupViewState } = identityChanged
     ? timelineListStateFor(listIdentityKey, positionKey)
     : listState;
   if (identityChanged) {
@@ -683,8 +688,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       identity: listIdentityKey,
       rememberedPosition,
       workGroupViewState,
-      keyExtractor,
       findOpenAtOpening: findOpen,
+      findActiveAtOpening: findExpanded,
     });
     setPositionedThreadKey(null);
     setSettlingListIdentity(listIdentityKey);
@@ -1283,7 +1288,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
       });
     return true;
   };
-  const searchHistory = useTimelineHistorySearch({
+  const stopHistoryJump = () => {
+    const entryId = historyControls?.jump?.throughEntryId;
+    if (entryId === undefined) return;
+    if (activeFindMatch?.entryId === entryId) leaveThreadFindMatch(listIdentityKey);
+    historyControls?.onStopJump(entryId);
+  };
+  const historySearch = useTimelineHistorySearch({
     key: routeThreadKey,
     rows,
     history: inFlow ? undefined : historyControls,
@@ -1296,8 +1307,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     search = true,
   ) => {
     const index = request.locate(rows);
-    if (index >= 0) return revealRow(index, request);
-    if (!search || !cannotLoad) return search && searchHistory(request);
+    if (index >= 0) {
+      historySearch.cancel();
+      return revealRow(index, request);
+    }
+    if (!search || !cannotLoad) return search && historySearch.start(request);
     toastManager.add({
       type: "warning",
       title: "This can't be loaded right now",
@@ -1487,7 +1501,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // is not keyed per thread and reports no "new data" event, and the restore
   // must land before paint, after LegendList's own layout effects applied the
   // new data. A citation request that arrives mid-restore takes over.
-  const { findOpenAtOpening } = identityChanged ? { findOpenAtOpening: findOpen } : listState;
+  const { findOpenAtOpening, findActiveAtOpening } = identityChanged
+    ? { findOpenAtOpening: findOpen, findActiveAtOpening: findExpanded }
+    : listState;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- restores LegendList's scroll position for the shown thread before paint, after the list's own layout
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -2371,6 +2387,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
             {commentsEnabled && citationThreadRef ? (
               <CommentComposer threadRef={citationThreadRef} />
             ) : null}
+            {historyControls?.jump ? (
+              <TimelineHistoryJump
+                jump={historyControls.jump}
+                viewportRef={viewportRef}
+                top={findOpen ? THREAD_FIND_BAR_RESERVED_HEIGHT + 12 : 12}
+                onStop={stopHistoryJump}
+              />
+            ) : null}
             {inFlow ? (
               <div data-inline-side-chat-transcript ref={inFlowTranscriptRef}>
                 {listHeader}
@@ -2395,8 +2419,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   renderItem={renderItem}
                   // Close to the average row. A lower guess mounts more rows before the first paint.
                   estimatedItemSize={rememberedPosition?.atEnd === false ? 90 : 190}
+                  // A change later would scroll back to where the list opened, so find's first step
+                  // must not make one.
                   initialScrollAtEnd={
-                    !findActive && citationRequest === null && rememberedPosition?.atEnd !== false
+                    !findActiveAtOpening &&
+                    citationRequest === null &&
+                    rememberedPosition?.atEnd !== false
                   }
                   // Legend needs a data refresh to mount new pins without a scroll event.
                   dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
@@ -2823,13 +2851,8 @@ function placeTimelineAnswers(
   );
 }
 
-/**
- * A new function for each opened thread. LegendList keeps the row heights of a closed list for as
- * long as this function lives, and with them everything the list drew: the whole loaded thread. The
- * React compiler shares an inline function between all lists, so this one is made out here.
- */
-function createKeyExtractor() {
-  return (item: MessagesTimelineRow) => item.id;
+function keyExtractor(item: MessagesTimelineRow) {
+  return item.id;
 }
 
 // LegendList estimates unmeasured rows from their type's average. Long messages of equal length

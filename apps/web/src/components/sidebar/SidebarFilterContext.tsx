@@ -6,7 +6,7 @@ import {
   type SidebarFilterKindId,
   sidebarFilterMode,
   type SidebarFilterMode,
-} from "./sidebarFilters";
+} from "@weave/client-runtime/state/sidebar-filters";
 
 type ToggleSidebarFilter = (
   kind: SidebarFilterKindId,

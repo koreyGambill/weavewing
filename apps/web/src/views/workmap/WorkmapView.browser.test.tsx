@@ -493,7 +493,7 @@ async function activate(control: ReturnType<typeof page.getByRole>) {
 
 async function chooseOpenInWorkmap() {
   // The menu takes the keyboard a frame after it is drawn, and would take it back from the line.
-  await expect.element(page.getByRole("menuitem", { name: "Pin", exact: true })).toHaveFocus();
+  await expect.element(page.getByRole("menuitem", { name: "Labels", exact: true })).toHaveFocus();
   await activate(page.getByRole("menuitem", { name: "Open in Workmap" }));
 }
 

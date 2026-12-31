@@ -1,5 +1,4 @@
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
+import { useThreadListFilters } from "./useThreadListFilters";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
@@ -43,10 +42,8 @@ import { WorkspaceListEmptyDetail } from "../layout/workspace/WorkspaceListEmpty
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { ChatEdgeSwipe } from "../layout/workspace/ChatEdgeSwipe";
 import { useForwardChat } from "../layout/workspace/RecentChatsSheet";
-import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
+import { homeListFilterEnvironments } from "./home-list-filter-menu";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
-import { useEnvironmentAccents } from "../../state/environment-accents";
-import { useThreadLabelColors } from "../../state/thread-label-colors";
 
 export function HomeRouteScreen() {
   const nativePrimaryColumn = use(NativePrimaryColumnContext);
@@ -126,15 +123,8 @@ export function HomeRouteScreen() {
     () => new Set(environments.map((environment) => environment.environmentId)),
     [environments],
   );
-  const {
-    options: listOptions,
-    setSelectedEnvironmentId,
-    setSelectedProjectKey,
-    setSelectedLabel,
-  } = useHomeListOptions(availableEnvironmentIds);
-  const { themeAppearance } = useAppearancePreferences();
-  const environmentAccents = useEnvironmentAccents();
-  const labelColors = useThreadLabelColors();
+  const list = useHomeListOptions(availableEnvironmentIds);
+  const { options: listOptions } = list;
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>
@@ -163,6 +153,14 @@ export function HomeRouteScreen() {
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
+  const filters = useThreadListFilters({
+    threads,
+    environments,
+    projects: projectFilterOptions,
+    scopes: projectScopes,
+    selectedProjectKey,
+    list,
+  });
 
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
@@ -186,26 +184,7 @@ export function HomeRouteScreen() {
             placeholder: "Search",
             accessibilityLabel: "Search threads",
           }}
-          filter={{
-            customized:
-              selectedEnvironmentId !== null ||
-              selectedProjectKey !== null ||
-              listOptions.selectedLabel !== null,
-            items: buildHomeListFilterMenuItems({
-              environments,
-              projects: projectFilterOptions,
-              labels: sidebarThreadLabels(threads),
-              labelColors,
-              selectedLabel: listOptions.selectedLabel,
-              onLabelChange: setSelectedLabel,
-              appearance: themeAppearance,
-              environmentAccents,
-              selectedEnvironmentId,
-              selectedProjectKey,
-              onEnvironmentChange: setSelectedEnvironmentId,
-              onProjectChange: setSelectedProjectKey,
-            }),
-          }}
+          filter={{ customized: filters.active.length > 0, items: filters.menu }}
         />
 
         <ChatEdgeSwipe
@@ -231,11 +210,8 @@ export function HomeRouteScreen() {
             onSetThreadAutoSettle={setThreadAutoSettle}
             onMoveThread={moveThread}
             onRenameThread={renameThread}
-            selectedLabel={listOptions.selectedLabel}
-            onLabelChange={setSelectedLabel}
+            filters={filters}
             onRegenerateThreadTitle={regenerateThreadTitle}
-            onEnvironmentChange={setSelectedEnvironmentId}
-            onProjectChange={setSelectedProjectKey}
             onOpenSettings={() => selectTab("settings")}
             onSearchQueryChange={setSearchQuery}
             onSelectThread={handleSelectThread}

@@ -10,6 +10,10 @@ export type ThreadHistoryLoadEarlierResult =
   | { readonly _tag: "loaded" }
   | { readonly _tag: "noop" }
   | { readonly _tag: "busy" }
+  /** The history does not hold the entry asked for. */
+  | { readonly _tag: "notFound" }
+  /** `stopHistoryJump` ended it; the chat is as before. */
+  | { readonly _tag: "stopped" }
   | { readonly _tag: "error"; readonly message: string };
 
 export type ThreadHistoryHandler = {
@@ -17,6 +21,7 @@ export type ThreadHistoryHandler = {
     throughEntryId?: string,
     workAnchorId?: string,
   ) => Effect.Effect<ThreadHistoryLoadEarlierResult>;
+  readonly stopHistoryJump: (throughEntryId: string) => Effect.Effect<void>;
   readonly reconcilePendingWork: () => Effect.Effect<void>;
 };
 
@@ -41,6 +46,12 @@ export class ThreadHistoryController extends Context.Service<
       throughEntryId?: string,
       workAnchorId?: string,
     ) => Effect.Effect<ThreadHistoryLoadEarlierResult>;
+    /** Stops loading through the entry. Does nothing when that is not what loads. */
+    readonly stopHistoryJump: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      throughEntryId: string,
+    ) => Effect.Effect<void>;
     readonly reconcilePendingWork: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
@@ -94,6 +105,18 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
               }
               return handler.loadEarlier(throughEntryId, workAnchorId);
             }),
+          );
+        },
+      ),
+      stopHistoryJump: Effect.fn("ThreadHistoryController.stopHistoryJump")(
+        function (environmentId, threadId, throughEntryId) {
+          return Ref.get(handlers).pipe(
+            Effect.flatMap(
+              (current) =>
+                current
+                  .get(threadKey({ environmentId, threadId }))
+                  ?.stopHistoryJump(throughEntryId) ?? Effect.void,
+            ),
           );
         },
       ),

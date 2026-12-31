@@ -17,6 +17,10 @@ export interface SheetProps {
   readonly dismissDisabled?: boolean;
   /** False dismisses the sheet with its animation; `onClose` runs once it is gone. */
   readonly open?: boolean;
+  /** Leaves the bar out, for content that shows the title and a way to close by itself. */
+  readonly hideBar?: boolean;
+  /** The part of the screen it opens to, from which it can be pulled up. Half by default. */
+  readonly initialHeight?: number;
   /** Opens at its tallest height only, so scrolling its content never resizes it. */
   readonly fullHeight?: boolean;
 }

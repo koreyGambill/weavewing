@@ -6104,6 +6104,11 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     ),
     nextCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
+    /**
+     * On a page asked for toward an entry: how many user turns lie between the cursor and that
+     * entry. Null when the history before the cursor does not hold it.
+     */
+    throughEntry: Schema.optionalKey(Schema.NullOr(Schema.Struct({ turnsAway: NonNegativeInt }))),
     idTable: IdTableMarker,
   }),
   () => null,

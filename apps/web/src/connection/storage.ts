@@ -899,11 +899,11 @@ export const layer = Layer.effectContext(
                 Effect.mapError((cause) => persistenceError("load-shell", cause)),
                 Effect.map((stored) =>
                   stored.environmentId === environmentId
-                    ? Option.some(
-                        stored.origin === undefined
-                          ? stored.snapshot
-                          : { ...stored.snapshot, origin: stored.origin },
-                      )
+                    ? Option.some({
+                        ...stored.snapshot,
+                        ...(stored.origin === undefined ? {} : { origin: stored.origin }),
+                        ...(stored.savedAt === undefined ? {} : { savedAt: stored.savedAt }),
+                      })
                     : Option.none(),
                 ),
               ),
@@ -920,6 +920,7 @@ export const layer = Layer.effectContext(
             environmentId,
             snapshot,
             ...(origin === undefined ? {} : { origin }),
+            savedAt: yield* Clock.currentTimeMillis,
           }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
           yield* saveGate.save(
             environmentId,

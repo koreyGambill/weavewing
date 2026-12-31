@@ -118,7 +118,10 @@ import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import { resolveMergeBackTargetThreadId } from "@weave/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@weave/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
-import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@weave/client-runtime/state/threads";
+import {
+  EMPTY_ENVIRONMENT_THREAD_STATE,
+  type ThreadHistoryLoadEarlierResult,
+} from "@weave/client-runtime/state/threads";
 import { useProjectPresentation, useProjects } from "../../state/entities";
 import {
   projectThreadContentPresentation,
@@ -160,8 +163,17 @@ import {
 import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
-import type { ThreadHistoryLoadOutcome } from "./threadHistoryPrefetch";
+import type { ThreadHistoryJumpOutcome, ThreadHistoryLoadOutcome } from "./threadHistoryPrefetch";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+
+const HISTORY_OUTCOMES = {
+  loaded: "loaded",
+  noop: "skipped",
+  busy: "busy",
+  error: "failed",
+  notFound: "missing",
+  stopped: "stopped",
+} as const satisfies Record<ThreadHistoryLoadEarlierResult["_tag"], ThreadHistoryJumpOutcome>;
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -479,6 +491,9 @@ function ThreadRouteContent(
     label: "set thread interaction mode",
     reportFailure: false,
   });
+  const stopHistoryJump = useAtomCommand(threadEnvironment.stopHistoryJump, {
+    reportFailure: false,
+  });
   const loadEarlierHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
     label: "load earlier thread history",
     reportFailure: false,
@@ -491,26 +506,31 @@ function ThreadRouteContent(
     if (!history.hasMoreHistory && history.error === null) {
       return undefined;
     }
+    const loadHistory = async (throughEntryId?: string): Promise<ThreadHistoryJumpOutcome> => {
+      const result = await loadEarlierHistory({
+        environmentId: selectedThread.environmentId,
+        input: {
+          threadId: selectedThread.id,
+          ...(throughEntryId === undefined ? {} : { throughEntryId }),
+        },
+      });
+      if (result._tag === "Failure") return "failed";
+      return HISTORY_OUTCOMES[result.value._tag];
+    };
     return {
       hasMoreHistory: history.hasMoreHistory,
       historyCursor: history.historyCursor,
       loading: history.loading,
       error: history.error,
       connected: routeEnvironmentRuntime?.connectionState === "connected",
+      jump: history.jump,
       onLoadEarlier: async (throughEntryId?: string): Promise<ThreadHistoryLoadOutcome> => {
-        const result = await loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          input: {
-            threadId: selectedThread.id,
-            ...(throughEntryId === undefined ? {} : { throughEntryId }),
-          },
-        });
-        if (result._tag === "Failure" || result.value._tag === "error") return "failed";
-        if (result.value._tag === "noop") return "skipped";
-        return result.value._tag;
+        const outcome = await loadHistory(throughEntryId);
+        return outcome === "missing" || outcome === "stopped" ? "skipped" : outcome;
       },
-      onLoadThrough: (throughEntryId: string) => {
-        void loadEarlierHistory({
+      onLoadThrough: loadHistory,
+      onStopLoad: (throughEntryId: string) => {
+        void stopHistoryJump({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id, throughEntryId },
         });

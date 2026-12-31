@@ -17,7 +17,7 @@ export function offlineOutboxBannerItem(entry: OfflineOutboxEntry): ComposerBann
           ? "Sending queued message"
           : entry.attempted
             ? "Delivery unconfirmed; retrying on reconnect"
-            : "Queued locally; sends when reconnected",
+            : "Queued locally; sends when connected",
     description:
       entry.error ??
       "Keep this page open. Reloading keeps the draft but cancels automatic sending.",

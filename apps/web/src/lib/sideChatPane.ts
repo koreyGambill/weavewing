@@ -51,6 +51,18 @@ export function messageBoxPaneKey(target: EventTarget | null): string | null {
   return paneKeyOf((tile ?? activeTileContent())?.querySelector("[data-related-thread-pane]"));
 }
 
+/**
+ * Whether `element` lies in the tile in use: the one that holds `target`, which has the keyboard,
+ * else the active one. Two tiles can show the same chat, which their pane keys do not tell apart.
+ */
+export function isInTileInUse(element: Element | null, target: EventTarget | null): boolean {
+  const own = element?.closest("[data-tile-content]") ?? null;
+  const used =
+    (target instanceof Element ? target.closest("[data-tile-content]") : null) ??
+    activeTileContent();
+  return own === null || used === null || own === used;
+}
+
 /** A lone visible tile is not marked as focused, since there is nothing to tell it apart from. */
 function activeTileContent(): Element | null {
   const visible = [...document.querySelectorAll("[data-tile-content]:not([hidden])")];

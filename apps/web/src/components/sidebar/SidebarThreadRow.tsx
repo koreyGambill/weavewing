@@ -165,7 +165,7 @@ import { ArcRing } from "./SidebarHeadingMarks";
 import { SidebarCutOffSign, SidebarNeedSigns } from "./SidebarNeedSigns";
 import { RowFilterSymbol } from "./RowFilterSymbol";
 import { RowSymbol } from "./RowSymbol";
-import { OTHER_COMPUTERS, THIS_COMPUTER } from "./sidebarFilters";
+import { OTHER_COMPUTERS, THIS_COMPUTER } from "@weave/client-runtime/state/sidebar-filters";
 import { rowPillButtonClass, SidebarRowPill } from "./SidebarRowPill";
 import type { ThreadArc } from "@weave/client-runtime/state/thread-standings";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";

@@ -9,8 +9,8 @@ vi.mock("~/hooks/useSettings", () => ({
   useClientSettings: () => false,
 }));
 vi.mock("../SidebarStageBackdrop", () => ({
-  StageBackdropButtonArt: () => null,
-  useSidebarStageBackdropVariant: () => null,
+  StageBackdropButtonArt: () => <i data-testid="button-art" />,
+  useSidebarStageBackdropVariant: () => "nightly",
 }));
 
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
@@ -193,4 +193,18 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
     .toBeDisabled();
   await screen.rerender(collapsed({ canInterrupt: false }));
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
+});
+
+it("shows the picture of a nightly build only on a send button that can be pressed", async () => {
+  const idle = { ...setup(), isRunning: false, canInterrupt: false, hasSendableContent: true };
+  await using screen = await render(<ComposerPrimaryActions {...idle} />);
+  const art = screen.getByTestId("button-art");
+  await expect.element(art).toBeInTheDocument();
+  await screen.rerender(
+    <ComposerPrimaryActions {...idle} sendDisabledReason="Message already queued locally" />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Message already queued locally" }))
+    .toBeDisabled();
+  await expect.element(art).not.toBeInTheDocument();
 });

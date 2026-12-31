@@ -78,6 +78,11 @@ export type LoadEarlierThreadHistoryInput = {
   readonly workAnchorId?: string;
 };
 
+export type StopHistoryJumpInput = {
+  readonly threadId: ThreadId;
+  readonly throughEntryId: string;
+};
+
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
@@ -114,6 +119,19 @@ export function createThreadEnvironmentAtoms<R, E>(
       input.threadId,
       input.throughEntryId,
       input.workAnchorId,
+    );
+  });
+
+  const stopHistoryJump = Effect.fn("ThreadCommands.stopHistoryJump")(function* (
+    input: StopHistoryJumpInput,
+  ) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const controller = yield* Effect.serviceOption(ThreadHistoryController.ThreadHistoryController);
+    if (Option.isNone(controller)) return;
+    yield* controller.value.stopHistoryJump(
+      supervisor.target.environmentId,
+      input.threadId,
+      input.throughEntryId,
     );
   });
 
@@ -444,6 +462,11 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
+    }),
+    /** Not in line behind `loadEarlierHistory`, which it ends. */
+    stopHistoryJump: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:stop-history-jump",
+      execute: stopHistoryJump,
     }),
     prepareTurnCommand: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:prepare-turn-command",

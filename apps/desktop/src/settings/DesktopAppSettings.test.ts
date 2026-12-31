@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId } from "@weave/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -36,6 +37,7 @@ const DesktopSettingsPatch = Schema.Struct({
   wslMode: Schema.optionalKey(Schema.Literals(["local", "wsl"])),
   wslDistro: Schema.optionalKey(Schema.NullOr(Schema.String)),
   wslBackendPort: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  wslEnvironment: Schema.optionalKey(Schema.Unknown),
   wslOnly: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -236,6 +238,7 @@ describe("DesktopSettings", () => {
           wslBackendEnabled: false,
           wslOnly: false,
           wslBackendPort: null,
+          wslEnvironment: null,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
@@ -390,6 +393,7 @@ describe("DesktopSettings", () => {
           wslBackendEnabled: false,
           wslOnly: false,
           wslBackendPort: null,
+          wslEnvironment: null,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
@@ -420,6 +424,7 @@ describe("DesktopSettings", () => {
           wslBackendEnabled: false,
           wslOnly: false,
           wslBackendPort: null,
+          wslEnvironment: null,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
       }),
@@ -448,6 +453,23 @@ describe("DesktopSettings", () => {
 
         const noop = yield* settings.setWslDistro(null);
         assert.isFalse(noop.changed);
+      }),
+    ),
+  );
+
+  it.effect("keeps the WSL environment's identity across reloads and drops an unreadable one", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const identity = { distro: "Ubuntu", environmentId: EnvironmentId.make("environment-wsl") };
+        assert.isTrue((yield* settings.setWslEnvironment(identity)).changed);
+        assert.isFalse((yield* settings.setWslEnvironment(identity)).changed);
+        assert.deepEqual((yield* settings.load).wslEnvironment, identity);
+
+        yield* writeSettingsPatch({ wslEnvironment: { distro: 7 }, wslDistro: "Ubuntu" });
+        const reloaded = yield* settings.load;
+        assert.equal(reloaded.wslEnvironment, null);
+        assert.equal(reloaded.wslDistro, "Ubuntu");
       }),
     ),
   );

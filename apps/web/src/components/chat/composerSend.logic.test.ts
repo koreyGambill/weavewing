@@ -57,6 +57,12 @@ it("detects draft edits during upload preparation without treating upload metada
   ).toBe(false);
   expect(composerDraftContentChanged(draft, { ...draft, prompt: "after" })).toBe(true);
   expect(composerDraftContentChanged(draft, { ...draft, files: [] })).toBe(true);
+  expect(
+    composerDraftContentChanged(draft, {
+      ...draft,
+      artifactAnswers: [{} as ComposerThreadDraftState["artifactAnswers"][number]],
+    }),
+  ).toBe(true);
   expect(composerDraftContentChanged(draft, { ...draft, threadContexts: [localThread] })).toBe(
     true,
   );
