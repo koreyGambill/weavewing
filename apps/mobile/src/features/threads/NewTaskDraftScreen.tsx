@@ -73,6 +73,7 @@ import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useFullAccessNotice } from "./useFullAccessNotice";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import {
   describeUnavailableModelSelection,
@@ -574,6 +575,13 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
+  const fullAccess = useFullAccessNotice({
+    projectId: selectedProject?.id ?? null,
+    runtimeMode: flow.runtimeMode,
+    provider: flow.selectedProviderStatus,
+    onRuntimeModeChange: flow.setRuntimeMode,
+  });
+
   async function handleStart(): Promise<import("@weave/contracts").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
@@ -663,6 +671,7 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
+    fullAccess.onSent();
     const strandedGoal = goalContextsOutsideEnvironment({
       text: draft.text,
       records: draft.context?.records ?? [],
@@ -967,6 +976,7 @@ export function NewTaskDraftScreen(props: {
 
   const draftControls = (viewportHeight: number) => (
     <View className="pb-1">
+      {fullAccess.notice === null ? null : <View className="px-1 pb-2">{fullAccess.notice}</View>}
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner
