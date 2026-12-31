@@ -78,7 +78,7 @@ it.each(["info", "warning", "error", undefined] as const)(
     const item = {
       ...base("notice", "2026-08-29T00:00:00.000Z", 1),
       type: "system_notice" as const,
-      message: "Extension notice",
+      message: "The whole notice, however long it is. ".repeat(8).trim(),
       ...(level === undefined ? {} : { level }),
     };
     const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
@@ -86,6 +86,9 @@ it.each(["info", "warning", "error", undefined] as const)(
     )[0];
     expect(activity?.icon).toBe(level === "info" ? "zap" : "warning");
     expect(activity?.summary).toBe(item.message);
+    expect(workEntryRowLabel(activity!.workEntry)).toBe(item.message);
+    expect(activity?.getFullDetail()).toBe(item.message);
+    expect(activity?.getCopyText()).toBe(item.message);
   },
 );
 
