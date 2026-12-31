@@ -657,6 +657,14 @@ describe("resolveThreadSwitchTimeline", () => {
     ).toEqual([]);
   });
 
+  it("remembers only the end of a very long timeline", () => {
+    const entries = Array.from({ length: 5_000 }, (_, index) => index);
+    rememberReadyThreadTimeline({ threadKey: "env-1:thread-long", entries });
+    const kept = peekRememberedThreadTimeline<number[]>("env-1:thread-long")!;
+    expect(kept.length).toBeLessThan(1_000);
+    expect(kept.at(-1)).toBe(4_999);
+  });
+
   it("does not remember a timeline that still has handoff blob previews", () => {
     expect(
       timelineHasEphemeralPreviewUrls([
