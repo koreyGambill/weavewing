@@ -7,7 +7,7 @@ import { showThreadMenu, ThreadMenuHost } from "./ThreadMenu";
 import type { ThreadMenuItem } from "./threadActionMenu.logic";
 
 const items: ThreadMenuItem[] = [
-  { id: "pin", label: "Pin", icon: "pin", inRow: true },
+  { id: "settle", label: "Settle", icon: "check", inRow: true },
   {
     id: "snooze",
     label: "Snooze",
@@ -58,7 +58,7 @@ it("opens at the pointer, inside the window, and answers with the symbol pressed
   const { chosen, screen, thread } = await setUp();
   await using _screen = screen;
   await userEvent.click(thread, { button: "right" });
-  await expect.element(item("Pin")).toBeVisible();
+  await expect.element(item("Settle")).toBeVisible();
   const box = page.getByRole("menu").element().getBoundingClientRect();
   expect(box.left).toBeGreaterThanOrEqual(0);
   expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
@@ -89,18 +89,18 @@ it("works with the keyboard alone, along the symbols and down the lines", async 
   await userEvent.keyboard("{Tab}");
   await expect.element(thread).toHaveFocus();
   await userEvent.keyboard("{F10}");
-  await expect.element(item("Pin")).toHaveFocus();
+  await expect.element(item("Settle")).toHaveFocus();
   // Rename is not allowed here, so the arrows pass it.
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(item("Snooze")).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
   await expect.element(item("Delete")).toHaveFocus();
   await userEvent.keyboard("{ArrowRight}");
-  await expect.element(item("Pin")).toHaveFocus();
+  await expect.element(item("Settle")).toHaveFocus();
   await userEvent.keyboard("{ArrowDown}");
   await expect.element(item("Filter by")).toHaveFocus();
   await userEvent.keyboard("{ArrowUp}");
-  await expect.element(item("Pin")).toHaveFocus();
+  await expect.element(item("Settle")).toHaveFocus();
   await userEvent.keyboard("{ArrowUp}");
   await expect.element(item("Archive")).toHaveFocus();
   await userEvent.keyboard("{ArrowDown}{ArrowRight}");
@@ -124,7 +124,7 @@ it.each([
   const { chosen, screen, thread } = await setUp();
   await using _screen = screen;
   await userEvent.click(thread, { button: "right" });
-  await expect.element(item("Pin")).toBeVisible();
+  await expect.element(item("Settle")).toBeVisible();
   await leave();
   await vi.waitFor(() => expect(chosen).toHaveBeenCalledWith(null));
   await expect.element(page.getByRole("menu")).not.toBeInTheDocument();

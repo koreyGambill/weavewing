@@ -124,7 +124,7 @@ async function openMarksFromThreadActions(
   }
   // A keyboard-opened menu starts on its first symbol, a frame after it is drawn. Down leaves the row
   // of symbols for the first line, and from there goes line by line.
-  await expect.element(page.getByRole("menuitem", { name: "Pin", exact: true })).toHaveFocus();
+  await expect.element(page.getByRole("menuitem", { name: "Labels", exact: true })).toHaveFocus();
   const lines = [
     ...marksItem
       .element()
