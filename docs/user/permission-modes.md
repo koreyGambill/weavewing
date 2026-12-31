@@ -10,6 +10,11 @@ Projects can override the environment default. New threads use this setting rath
 mode of the thread you were viewing. The initial default is **Full access**; existing threads
 and modes you choose in a draft keep their permissions.
 
+Before your very first message, a notice by the message box explains Full access. **Ask me first**
+sets that thread and the default for new threads to **Supervised**; **Keep** changes nothing. It
+does not come back after your answer or your first message, and it does not appear when you
+already have threads, chose another default or have a managed policy for permissions.
+
 | Mode                  | Behavior                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------- |
 | **Supervised**        | Requests approval for commands and file changes.                                      |

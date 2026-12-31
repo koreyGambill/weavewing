@@ -104,8 +104,14 @@ export function useFullAccessNotice(input: {
       id: "full-access",
       variant: "info",
       icon: <Icon />,
-      title: FULL_ACCESS_NOTICE.title,
-      description: FULL_ACCESS_NOTICE.body,
+      // A description folds away in a narrow window, and this one is the point.
+      interactiveTitle: true,
+      title: (
+        <span className="block whitespace-normal leading-5">
+          <span>{FULL_ACCESS_NOTICE.title}</span>{" "}
+          <span className="font-normal text-muted-foreground">{FULL_ACCESS_NOTICE.body}</span>
+        </span>
+      ),
       actions: (
         <>
           <Button size="xs" variant="outline" onClick={() => void askFirst()}>
