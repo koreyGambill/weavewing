@@ -39,7 +39,7 @@ async function keepsWhatIsTypedFromTheFirstClick() {
   await using stack = new AsyncDisposableStack();
   const drafts = useComposerDraftStore.getState();
   stack.defer(() => void useComposerDraftStore.setState(drafts, true));
-  const { answer, connect } = await startBeforeSignIn(stack);
+  const { answer, connect, router } = await startBeforeSignIn(stack);
   const saved = page
     .getByRole("navigation", { name: "Threads" })
     .getByRole("button", { name: /^Thread saved/ })
@@ -51,6 +51,13 @@ async function keepsWhatIsTypedFromTheFirstClick() {
     row.dispatchEvent(
       new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, composed: true }),
     );
+  // Left again for the start page, which has no conversation: these letters are gone.
+  await act(async () => {
+    row.click();
+    press("x");
+    await router.navigate({ to: "/" });
+  });
+
   // Within the task of the click: no conversation has been on the page yet.
   await act(() => {
     row.click();
