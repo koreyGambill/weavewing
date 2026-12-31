@@ -1908,6 +1908,66 @@ it("keeps the keyboard when any of its tiles closes", async () => {
   await expectTypingStaysInDropdown(chat.message, "the last tile");
 });
 
+/** Room for two tiles side by side, both in reach of the mouse. */
+async function wideWindow() {
+  const { innerWidth, innerHeight } = window;
+  await page.viewport(1800, 900);
+  return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
+}
+
+it.each(["Close tile", "Minimize tile"])(
+  "goes on in the shell, not on a button of its tile, after %s beside it",
+  async (control) => {
+    await using _size = await wideWindow();
+    using _environment = installFakeEnvironment([]);
+    using _chat = installChatBehind();
+    setup();
+    await using _terminal = await renderOpenTerminal();
+    await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+    await chooseArea("e");
+    await vi.waitFor(() => expect(keyboardIn()).not.toMatch(/^(terminal|chooser)/));
+    const tab = keyboardIn();
+    await userEvent.click(areaTile("terminal")!);
+    await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+    await userEvent.hover(areaTile(tab)!);
+    await dropdownTerminal().getByRole("button", { name: control }).last().click();
+    await vi.waitFor(() => expect(areaTile(tab)?.getClientRects().length ?? 0).toBe(0));
+    await vi.waitFor(() => expect(document.activeElement).toBeInstanceOf(HTMLTextAreaElement));
+    expect(keyboardIn()).toBe("terminal:term-1");
+  },
+);
+
+it.each(["Areas", "the session list"])(
+  "leaves the keyboard where a click beside %s put it",
+  async (menu) => {
+    await using _size = await wideWindow();
+    using _environment = installFakeEnvironment([]);
+    setup();
+    await using _terminal = await renderOpenTerminal();
+    await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+    await chooseArea("e");
+    const search = dropdownTerminal().getByPlaceholder("Search projects or type a path...");
+    await expect.element(search).toBeVisible();
+    await userEvent.click(areaTile("terminal")!);
+    await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+    await (
+      menu === "Areas"
+        ? dropdownTerminal().getByRole("button", { name: "Areas", exact: true })
+        : sessionPicker()
+    ).click();
+    await vi.waitFor(() =>
+      expect(document.activeElement?.closest("[data-dropdown-session-menu]")).not.toBeNull(),
+    );
+    // At its start, which no menu covers.
+    await search.click({ position: { x: 4, y: 8 } });
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-dropdown-session-menu]")).toBeNull(),
+    );
+    await userEvent.keyboard("abc");
+    await expect.element(search).toHaveValue("abc");
+  },
+);
+
 it("keeps the keyboard when a menu or a dialog closes", async () => {
   using _environment = installFakeEnvironment([]);
   using chat = installChatBehind();
