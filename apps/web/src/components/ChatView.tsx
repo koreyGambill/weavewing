@@ -2095,7 +2095,11 @@ export default function ChatView(props: ChatViewProps) {
       rememberCheckoutIsRepo(environmentId, gitStatusCwd, liveIsGitRepo);
     }
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
-  const isGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd) ?? true;
+  // Until the first answer, the folder that all new threads share is taken for a plain one.
+  const isGitRepo =
+    liveIsGitRepo ??
+    recallCheckoutIsRepo(environmentId, gitStatusCwd) ??
+    !(activeProjectIsScratch && activeThreadWorktreePath === null);
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;

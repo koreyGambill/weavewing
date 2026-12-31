@@ -9,6 +9,7 @@ import {
   type StartFolderEnvironment,
   worksInHiddenFolder,
 } from "~/lib/startFolder";
+import { focusMessageBox } from "~/lib/focusMessageBox";
 import { waitForProject } from "~/state/entities";
 import { useDraftPlaceSelection } from "./useDraftPlaceSelection";
 
@@ -51,6 +52,8 @@ export function useSendAfterFolder<Args extends readonly unknown[]>(input: {
         const project = await waitForProject(projectRef);
         // Drawn at once, so the message is sent from the chosen folder.
         flushSync(() => selectLatest(project));
+        // The question took the cursor out of the message box.
+        focusMessageBox();
         await sendLatest(undefined, ...rest);
       },
     });
