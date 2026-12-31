@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { SidebarFilterKindId } from "@weave/client-runtime/state/sidebar-filters";
 import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
 import { arcKey } from "@weave/client-runtime/state/thread-standings";
+import { useState } from "react";
 import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@weave/contracts";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
@@ -98,8 +99,13 @@ export function useThreadListFilters(input: {
     const driver = threadProviderDriver(thread, providersByEnvironmentId);
     if (driver !== undefined) drivers.add(driver);
   }
+  const [changes, setChanges] = useState(0);
+  const change = (patch: Parameters<typeof updateOptions>[0]) => {
+    updateOptions(patch);
+    setChanges((count) => count + 1);
+  };
   const toggle = ({ kind, id }: Pick<ThreadFilterValue, "kind" | "id">) =>
-    updateOptions(toggleThreadFilter(selection, kind, id));
+    change(toggleThreadFilter(selection, kind, id));
 
   const value = (kind: SidebarFilterKindId, id: string, name: string, selected: boolean) => ({
     kind,
@@ -139,7 +145,9 @@ export function useThreadListFilters(input: {
     active,
     menu,
     toggle,
-    clear: () => updateOptions(NO_THREAD_FILTERS),
+    clear: () => change(NO_THREAD_FILTERS),
+    /** How often the user changed them here, so that only their own change is spoken. */
+    changes,
     /** Whether a thread passes the label, provider and arc filters; null while none is on. */
     passes,
     /** Whether a thread passes all of them. */

@@ -604,17 +604,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         />
       </View>
     ) : null;
-  const filterChips =
-    filters.active.length > 0 ? (
-      <ThreadListFilters
-        filters={filters}
-        menu={false}
-        threads={threads}
-        now={now}
-        onOpenThread={handleSelectThread}
-        gutter={8}
-      />
-    ) : null;
+  const filterChips = (
+    <ThreadListFilters
+      filters={filters}
+      menu={false}
+      threads={threads}
+      now={now}
+      onOpenThread={handleSelectThread}
+      visible={props.visible}
+      gutter={8}
+    />
+  );
   const listEmpty = (
     <View>
       <Text

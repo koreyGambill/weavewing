@@ -13,6 +13,7 @@ import { waitingCardsEnvironmentIdsAtom } from "../../state/waiting-scopes";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { summarizeThreadFilter } from "./threadFilters.logic";
+import { useFilterCountAnnouncement } from "./useFilterCountAnnouncement";
 import { THREAD_FILTER_KIND, type ThreadListFilterState } from "./useThreadListFilters";
 
 /**
@@ -25,12 +26,29 @@ export function ThreadListFilters(props: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly now: string;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
+  /** Whether this list is the one on screen, and so may speak. */
+  readonly visible: boolean;
   /** List padding the scroller bleeds through so pills start where row content does. */
   readonly gutter: number;
   readonly children?: ReactNode;
 }) {
   const { active, menu } = props.filters;
   const { themeAppearance } = useAppearancePreferences();
+  const waitingCardsEnvironmentIds = useAtomValue(waitingCardsEnvironmentIdsAtom);
+  const summary = summarizeThreadFilter({
+    threads: props.threads,
+    isShown: props.filters.isShown,
+    now: props.now,
+    waitingCardsEnvironmentIds,
+  });
+  const count =
+    active.length > 0 ? `${summary.shown} of ${summary.total} threads` : `${summary.total} threads`;
+  useFilterCountAnnouncement({
+    changes: props.filters.changes,
+    text: count,
+    enabled: props.visible,
+  });
+  if (active.length === 0 && !props.menu && !props.children) return null;
   return (
     <View style={{ marginHorizontal: -props.gutter }}>
       <ScrollView
@@ -75,36 +93,37 @@ export function ThreadListFilters(props: {
           );
         })}
       </ScrollView>
-      {active.length > 0 ? <FilterSummary {...props} /> : null}
+      {active.length > 0 ? (
+        <FilterSummary
+          count={count}
+          hiddenNeedingUser={summary.hiddenNeedingUser}
+          onClear={props.filters.clear}
+          onOpenThread={props.onOpenThread}
+        />
+      ) : null}
     </View>
   );
 }
 
 function FilterSummary(props: {
-  readonly filters: ThreadListFilterState;
-  readonly threads: readonly EnvironmentThreadShell[];
-  readonly now: string;
+  readonly count: string;
+  readonly hiddenNeedingUser: readonly EnvironmentThreadShell[];
+  readonly onClear: () => void;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
 }) {
-  const waitingCardsEnvironmentIds = useAtomValue(waitingCardsEnvironmentIdsAtom);
-  const { shown, total, hiddenNeedingUser } = summarizeThreadFilter({
-    threads: props.threads,
-    isShown: props.filters.isShown,
-    now: props.now,
-    waitingCardsEnvironmentIds,
-  });
+  const { hiddenNeedingUser } = props;
   const [first] = hiddenNeedingUser;
   const count = hiddenNeedingUser.length;
   return (
     <View className="flex-row flex-wrap items-center gap-x-4 px-5 pb-1">
       <Text className="py-1.5 text-xs text-foreground-muted" accessibilityLiveRegion="polite">
-        {shown} of {total} threads
+        {props.count}
       </Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Remove all filters"
         hitSlop={10}
-        onPress={props.filters.clear}
+        onPress={props.onClear}
         className="py-1.5 active:opacity-60"
       >
         <Text className="text-xs font-weave-medium text-primary-text">Clear</Text>

@@ -740,6 +740,7 @@ export function HomeScreen(props: HomeScreenProps) {
         threads={props.threads}
         now={now}
         onOpenThread={selectThread}
+        visible={props.visible}
         gutter={sidebarSurface ? 8 : 0}
       >
         {listControls}
