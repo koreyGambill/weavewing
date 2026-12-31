@@ -1,3 +1,5 @@
+import { OTHER_HITS, otherHitsGroup, useOpenedHits } from "../profiles/otherHits";
+import { useProfiles } from "../profiles/profiles";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/projects";
@@ -100,28 +102,44 @@ export function SearchDialog(props: {
     messageLimit: 50,
     includeTitleMatches: true,
   });
-  const messageByValue = new Map(threadSearch.threadMessageItems.map((item) => [item.value, item]));
   const normalizedQuery = foldSearchQuery(query);
-  const scopedThreads = threadSearch.threadItems.filter(
-    (item) => item.threadRef && environmentSet.has(item.threadRef.environmentId),
-  );
-  const titleMatches = normalizedQuery
-    ? rankSearchItems(scopedThreads, (item, options) =>
-        scoreThreadSearch(normalizedQuery, item.threadSearch!, threadSearch.now, options),
-      ).map(({ item }) => messageByValue.get(item.value) ?? item)
-    : scopedThreads;
-  const listed = new Set(titleMatches.map((item) => item.value));
-  const threadItems = normalizedQuery
-    ? [
-        ...titleMatches,
-        ...threadSearch.threadMessageItems.filter(
-          (item) =>
-            !listed.has(item.value) &&
-            item.threadRef &&
-            environmentSet.has(item.threadRef.environmentId),
-        ),
-      ]
-    : titleMatches;
+  const { open: openProfile } = useProfiles();
+  const openedHits = useOpenedHits(query);
+  const hitsOf = (found: Pick<typeof threadSearch, "threadItems" | "threadMessageItems">) => {
+    const messageByValue = new Map(found.threadMessageItems.map((item) => [item.value, item]));
+    const scopedThreads = found.threadItems.filter(
+      (item) => item.threadRef && environmentSet.has(item.threadRef.environmentId),
+    );
+    const titleMatches = normalizedQuery
+      ? rankSearchItems(scopedThreads, (item, options) =>
+          scoreThreadSearch(normalizedQuery, item.threadSearch!, threadSearch.now, options),
+        ).map(({ item }) => messageByValue.get(item.value) ?? item)
+      : scopedThreads;
+    const listed = new Set(titleMatches.map((item) => item.value));
+    return normalizedQuery
+      ? [
+          ...titleMatches,
+          ...found.threadMessageItems.filter(
+            (item) =>
+              !listed.has(item.value) &&
+              item.threadRef &&
+              environmentSet.has(item.threadRef.environmentId),
+          ),
+        ]
+      : titleMatches;
+  };
+  const threadItems = hitsOf(threadSearch);
+  const otherHitsGroups =
+    tab === "threads" && normalizedQuery
+      ? threadSearch.others.flatMap(({ profile, ...found }) =>
+          otherHitsGroup({
+            profile,
+            hits: hitsOf(found),
+            opened: openedHits,
+            nothingIn: threadItems.length === 0 ? openProfile : null,
+          }),
+        )
+      : [];
   const rankedProjects = rankPickerProjects(
     buildSidebarProjectPickerEntries({
       groups: projectGroups,
@@ -182,9 +200,13 @@ export function SearchDialog(props: {
     tab === "threads" && normalizedQuery.length > 0 && messageSearchTokens(query).long.length === 0;
   const lookInCommandsItem =
     items.length === 0 && !threadSearch.isSearchPending ? buildLookInCommandsItem(query) : null;
-  const rows = lookInCommandsItem ? [...listItems, lookInCommandsItem] : listItems;
+  const resultGroups = [
+    ...(listItems.length > 0 ? [{ value: tab, label: "", items: listItems }] : []),
+    ...otherHitsGroups,
+    ...(lookInCommandsItem ? [{ value: "commands", label: "", items: [lookInCommandsItem] }] : []),
+  ];
   // The first row is highlighted until another one is.
-  const highlightedValue = highlighted ?? rows[0]?.value;
+  const highlightedValue = highlighted ?? resultGroups[0]?.items[0]?.value;
   const executeItem = (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => {
     if (item.kind !== "action") return;
     if (!item.keepOpen) props.setOpen(false);
@@ -281,14 +303,16 @@ export function SearchDialog(props: {
           footerActionLabel={
             highlightedValue === showMoreItem.value
               ? "Show more"
-              : highlightedValue !== undefined &&
-                  highlightedValue === threadSearch.retrySearchItem?.value
-                ? "Retry"
-                : highlightedValue !== undefined && highlightedValue === lookInCommandsItem?.value
-                  ? "Look in commands"
-                  : tab === "threads"
-                    ? "Open thread"
-                    : "New thread"
+              : highlightedValue?.startsWith(OTHER_HITS)
+                ? "Open or close"
+                : highlightedValue !== undefined &&
+                    highlightedValue === threadSearch.retrySearchItem?.value
+                  ? "Retry"
+                  : highlightedValue !== undefined && highlightedValue === lookInCommandsItem?.value
+                    ? "Look in commands"
+                    : tab === "threads"
+                      ? "Open thread"
+                      : "New thread"
           }
           footerTrailing={
             canSwitchMachine ? (
@@ -300,7 +324,7 @@ export function SearchDialog(props: {
           }
         >
           <CommandPaletteThreadQueryContext value={threadSearchQuery}>
-            {listItems.length === 0 ? (
+            {listItems.length === 0 && otherHitsGroups.length === 0 ? (
               <CommandPaletteEmptyState
                 isActionsOnly={false}
                 emptyStateMessage={
@@ -313,9 +337,9 @@ export function SearchDialog(props: {
               />
             ) : null}
             {items.length === 0 ? tooShortHint : null}
-            {rows.length > 0 ? (
+            {resultGroups.length > 0 ? (
               <CommandPaletteResults
-                groups={[{ value: tab, label: "", items: rows }]}
+                groups={resultGroups}
                 highlightedItemValue={highlighted}
                 isActionsOnly={false}
                 keybindings={keybindings}

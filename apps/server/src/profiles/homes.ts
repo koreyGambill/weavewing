@@ -140,6 +140,23 @@ export const threadsElsewhere = Effect.fn("profiles.threadsElsewhere")(function*
   return new Set(rows.map(({ thread_id }) => thread_id));
 });
 
+/** The threads that a profile does not list for the user: at home elsewhere, and not visiting. */
+export const threadsNotListed = Effect.fn("profiles.threadsNotListed")(function* (
+  sql: SqlClient.SqlClient,
+  profileId: ProfileId,
+) {
+  const home = yield* storedHome(sql, profileId);
+  const rows = yield* sql<{ readonly thread_id: ThreadId }>`
+    SELECT thread_id FROM orchestration_v2_projection_threads
+    WHERE EXISTS (SELECT 1 FROM profiles) AND json_valid(payload_json)
+      AND json_extract(payload_json, '$.homeProfileId') IS NOT ${home ?? null}
+      AND NOT EXISTS (
+        SELECT 1 FROM json_each(payload_json, '$.shownInProfileIds') WHERE value = ${profileId}
+      )
+  `;
+  return new Set(rows.map(({ thread_id }) => thread_id));
+});
+
 /** The kinds of `declaredReads.ts` for a store that has queries of its own. */
 export const makeStoreReads = <E>(
   sql: SqlClient.SqlClient,

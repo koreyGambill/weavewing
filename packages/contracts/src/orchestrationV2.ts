@@ -5978,6 +5978,11 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   environmentLabel: Schema.optionalKey(Schema.String),
   /** Skips message search, for pickers that match titles only. */
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The open profile. What it lists and what it does not are then each searched up to the limits,
+   * so neither pushes out the other. Without it, all threads share them.
+   */
+  profileId: Schema.optionalKey(ProfileId),
 });
 export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThreadsInput.Type;
 
