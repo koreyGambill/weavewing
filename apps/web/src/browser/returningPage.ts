@@ -59,7 +59,9 @@ export function pageToReturn(
   serverEpoch: string,
   before: ReturningPage | null,
 ): ReturningPage | null {
-  const { navStatus, viewport, profileId, zoomFactor, colorScheme } = snapshot;
+  const { tabId, navStatus, viewport, profileId, zoomFactor, colorScheme } = snapshot;
+  // An older server names its tabs anew in each run, so a saved one could be taken for another.
+  if (!tabId.endsWith(serverEpoch)) return null;
   if (profileId === INCOGNITO_BROWSER_PROFILE_ID) return null;
   const settings = {
     serverEpoch,

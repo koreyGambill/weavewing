@@ -159,13 +159,11 @@ export function surfaceTitle(
       );
     case "preview": {
       const snapshot = surface.resourceId ? sessions[surface.resourceId] : null;
-      if (!snapshot || snapshot.navStatus._tag === "Idle") return "Browser";
-      if (snapshot.navStatus.title.trim().length > 0) return snapshot.navStatus.title;
-      try {
-        return new URL(snapshot.navStatus.url).host || "Browser";
-      } catch {
-        return "Browser";
-      }
+      // A tab that waits for its page after a restart keeps its name.
+      const saved = surface.resourceId ? surface.page : undefined;
+      const shown = snapshot ? snapshot.navStatus : saved;
+      if (!shown || !("url" in shown)) return "Browser";
+      return shown.title.trim() || URL.parse(shown.url)?.host || "Browser";
     }
   }
 }

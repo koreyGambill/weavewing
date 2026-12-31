@@ -8,7 +8,7 @@ const snapshot = (
   extra: Partial<PreviewSessionSnapshot> = {},
 ): PreviewSessionSnapshot => ({
   threadId: "thread-1",
-  tabId: "tab-1",
+  tabId: "tab_1_run-1",
   navStatus,
   canGoBack: false,
   canGoForward: false,
@@ -44,6 +44,12 @@ describe("pageToReturn", () => {
       colorScheme: "dark",
       serverEpoch: "run-1",
     });
+  });
+
+  it("keeps nothing of a tab whose name the next run may give to another", () => {
+    expect(
+      pageToReturn(shown("https://example.com/", { tabId: "tab_1" }), "run-1", null),
+    ).toBeNull();
   });
 
   it("never keeps a private page", () => {

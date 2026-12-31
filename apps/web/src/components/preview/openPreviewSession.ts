@@ -29,6 +29,8 @@ interface OpenPreviewSessionInput<E> {
   zoomFactor?: PreviewZoomFactor;
   colorScheme?: PreviewAppearancePreference;
   runtime?: PreviewRuntime;
+  /** The tab from before a server restart that this page takes the place of. */
+  restores?: string;
 }
 
 export async function openPreviewSession<E>(
@@ -47,6 +49,7 @@ export async function openPreviewSession<E>(
     input: {
       threadId: input.threadRef.threadId,
       ...(input.url === undefined ? {} : { url: input.url }),
+      ...(input.restores === undefined ? {} : { restores: input.restores }),
       viewport: input.viewport ?? defaults.viewport,
       profileId: input.profileId ?? newTabProfileId(input.threadRef.threadId, defaults),
       ...(runtime === undefined || runtime === "desktop"

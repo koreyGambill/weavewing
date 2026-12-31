@@ -86,6 +86,7 @@ export function followPreviewSessions(threadRef: ScopedThreadRef, state: ThreadP
             const session = state.sessions[tabId];
             return session ? pageToReturn(session, state.serverEpoch!, before) : before;
           },
+          standsInFor: (tabId) => state.sessions[tabId]?.restores,
         },
   );
   const miniPlayer = usePreviewMiniPlayerStore.getState();
