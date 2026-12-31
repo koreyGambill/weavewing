@@ -289,6 +289,39 @@ describe("resolveInitialServerAuthGateState", () => {
     expect("refused" in gate).toBe(refused);
   });
 
+  it.each([
+    ["says that it is still signed out", true],
+    ["no longer answers", false],
+  ])("after the exchange the server %s", async (_, refused) => {
+    const testApi = await installAuthApi({
+      session: () => unauthenticatedSession(DESKTOP_AUTH),
+      browserSession: () => Effect.succeed(browserSession(["orchestration:read"])),
+    });
+    const testWindow = installTestBrowser("http://localhost/");
+    testWindow.desktopBridge = {
+      getLocalEnvironmentBootstraps: () => [{ id: "primary", bootstrapToken: "token" }],
+    } as unknown as DesktopBridge;
+    let asked = 0;
+    __setPrimaryHttpRunnerForTests((effect) => {
+      asked += 1;
+      if (refused || asked <= 2) return testApi.run(effect);
+      const request = HttpClientRequest.get("http://localhost/api/auth/session");
+      return Promise.reject(
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, cause: new TypeError("Failed") }),
+        }),
+      );
+    });
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const [gate] = await Promise.all([
+      resolveInitialServerAuthGateState(),
+      vi.advanceTimersByTimeAsync(20_000),
+    ]);
+    expect(gate).toMatchObject({ status: "requires-auth" });
+    expect("refused" in gate).toBe(refused);
+  });
+
   it("strips a pairing token from the location hash", async () => {
     const testWindow = installTestBrowser("http://localhost/#token=pairing-token");
     const { stripPairingTokenFromUrl } = await import("./environments/primary");

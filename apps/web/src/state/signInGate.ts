@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { resolveInitialServerAuthGateState } from "../environments/primary/auth";
+import { isRefusal, resolveInitialServerAuthGateState } from "../environments/primary/auth";
 import {
   forgetConfirmedSignIn,
   rememberConfirmedSignIn,
@@ -18,7 +18,7 @@ import {
 } from "../environments/primary/earlyStart";
 import { ensureClientSettingsHydrated, getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { localSignInsAtom } from "./localSignIns";
+import { localSignInsAtom, type SignInAnswers } from "./localSignIns";
 import { allEnvironmentShellsBootstrappedAtom, environmentShell } from "./shell";
 import { environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -66,22 +66,37 @@ let askAgain = () => {};
 
 const outcomeOf = (signIn: SignIn) =>
   signIn.status === "authenticated" ? "confirmed" : signIn.refused ? "refused" : "unanswered";
+const outcomeOfError = (error: unknown) => (isRefusal(error) ? "refused" : "unanswered");
 
 const RETRY_AFTER_MS = [1_000, 2_000, 4_000];
+/** For all tries together. The first may take longer, as in a start without a list. */
+const RETRY_UNTIL_MS = 15_000;
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
  * A sign-in behind a list that already shows. A server that restarts in the middle breaks it off
  * without refusing, so it is tried again before the list goes for an error page.
  */
 async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
-  let attempt = first;
+  const end = Date.now() + RETRY_UNTIL_MS;
+  let answered = first;
   for (const delay of RETRY_AFTER_MS) {
-    const outcome = await attempt.then(outcomeOf, () => "unanswered" as const);
-    if (outcome !== "unanswered") break;
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    attempt = resolveInitialServerAuthGateState(location);
+    const outcome = await answered.then(outcomeOf, outcomeOfError);
+    if (outcome !== "unanswered" || Date.now() + delay >= end) break;
+    await wait(delay);
+    const attempt = resolveInitialServerAuthGateState(location);
+    const inTime = await Promise.race([
+      attempt.then(
+        () => true,
+        () => true,
+      ),
+      wait(end - Date.now()).then(() => false),
+    ]);
+    if (!inTime) break;
+    answered = attempt;
   }
-  return attempt;
+  return answered;
 }
 
 /** Lets the gate have its routes asked again when a sign-in ends behind a drawn list. */
@@ -90,15 +105,33 @@ export function startSignInGate(invalidate: () => void): void {
 }
 
 export async function resolveAuthGate(location: URL): Promise<AuthGate> {
-  const gate = await resolveGate(location);
-  // Also when a second try succeeds after a refusal, or on the pairing page.
-  if (gate.status === "authenticated") openConnections();
-  return gate;
+  let staysLocked = false;
+  try {
+    const gate = await resolveGate(location);
+    staysLocked =
+      gate.status === "confirming" || (gate.status === "requires-auth" && gate.refused === true);
+    return gate;
+  } finally {
+    // Every other way out opens them, also one that throws: its page waits for a connection.
+    if (!staysLocked) openConnections();
+  }
+}
+
+/** The answer to a sign-in with no list in front of it. No list is early after it. */
+async function lastAnswer(signIn: Promise<SignIn>): Promise<SignIn> {
+  try {
+    const result = await signIn;
+    if (mayShowEarly()) endEarlyStart(outcomeOf(result));
+    return result;
+  } catch (error) {
+    if (mayShowEarly()) endEarlyStart(outcomeOfError(error));
+    throw error;
+  }
 }
 
 async function resolveGate(location: URL): Promise<AuthGate> {
   if (location.pathname.replace(/\/+$/, "") === "/pair")
-    return resolveInitialServerAuthGateState(location);
+    return lastAnswer(resolveInitialServerAuthGateState(location));
   const before = running;
   const signIn = before ?? resolveInitialServerAuthGateState(location);
   if (!mayShowEarly()) {
@@ -119,7 +152,7 @@ async function resolveGate(location: URL): Promise<AuthGate> {
       running
         .then(
           (result) => endEarlyStart(outcomeOf(result)),
-          () => endEarlyStart("unanswered"),
+          (error: unknown) => endEarlyStart(outcomeOfError(error)),
         )
         .catch((error: unknown) => console.error("Could not end the early start.", error))
         .then(() => askAgain());
@@ -127,12 +160,7 @@ async function resolveGate(location: URL): Promise<AuthGate> {
     return { status: "confirming" };
   }
   try {
-    const result = await signIn;
-    if (mayShowEarly()) endEarlyStart(outcomeOf(result));
-    return result;
-  } catch (error) {
-    if (mayShowEarly()) endEarlyStart("unanswered");
-    throw error;
+    return await lastAnswer(signIn);
   } finally {
     running = null;
   }
@@ -141,11 +169,16 @@ async function resolveGate(location: URL): Promise<AuthGate> {
 /** Notes for the next start which machines of the desktop app have confirmed the sign-in. */
 export function startConfirmedSignInNotes(): () => void {
   if (window.desktopBridge === undefined) return () => {};
+  let noted: SignInAnswers = new Map();
   const stopNotes = appAtomRegistry.subscribe(
     localSignInsAtom,
     (answers) => {
+      const before = noted;
+      noted = answers;
+      // An old answer says nothing new: the note may have been deleted since.
       for (const [environmentId, answer] of answers)
-        (answer === "confirmed" ? rememberConfirmedSignIn : forgetConfirmedSignIn)(environmentId);
+        if (before.get(environmentId) !== answer)
+          (answer === "confirmed" ? rememberConfirmedSignIn : forgetConfirmedSignIn)(environmentId);
     },
     { immediate: true },
   );

@@ -4,6 +4,7 @@ import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { useLayoutEffect } from "react";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import { EMPTY_SHELL_STATE } from "@weave/client-runtime/state/shell";
 import { arrayElementsEqual } from "@weave/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -34,9 +35,16 @@ export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
 );
+/** Counts nothing for a machine whose server refused the saved list. */
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
-  environmentShell.stateAtom,
+  Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      get(isRefusedAtom(environmentId))
+        ? AsyncResult.success(EMPTY_SHELL_STATE)
+        : get(environmentShell.stateAtom(environmentId)),
+    ).pipe(Atom.withLabel(`web-shown-older-settled:${environmentId}`)),
+  ),
 );
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,

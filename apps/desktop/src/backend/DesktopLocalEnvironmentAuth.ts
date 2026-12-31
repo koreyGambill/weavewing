@@ -52,7 +52,18 @@ export class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.Tag
   }
 }
 
+/** The server said no, unlike a sign-in that only failed. */
+export class DesktopLocalEnvironmentAuthCredentialRejectedError extends Schema.TaggedError<DesktopLocalEnvironmentAuthCredentialRejectedError>()(
+  "DesktopLocalEnvironmentAuthCredentialRejectedError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "The local backend rejected the desktop credential.";
+  }
+}
+
 export const DesktopLocalEnvironmentAuthError = Schema.Union([
+  DesktopLocalEnvironmentAuthCredentialRejectedError,
   DesktopLocalEnvironmentAuthBackendNotConfiguredError,
   DesktopLocalEnvironmentAuthSessionBootstrapError,
 ]);
@@ -117,11 +128,10 @@ export const make = Effect.gen(function* () {
             schedule: Schedule.spaced(BOOTSTRAP_TRANSIENT_RETRY_INTERVAL),
           }),
           Effect.timeout(BOOTSTRAP_TRANSIENT_RETRY_TIMEOUT),
-          Effect.mapError(
-            (cause) =>
-              new DesktopLocalEnvironmentAuthSessionBootstrapError({
-                cause,
-              }),
+          Effect.mapError((cause) =>
+            cause._tag === "EnvironmentAuthInvalidError"
+              ? new DesktopLocalEnvironmentAuthCredentialRejectedError({ cause })
+              : new DesktopLocalEnvironmentAuthSessionBootstrapError({ cause }),
           ),
         );
         yield* Ref.set(tokenRef, Option.some(session.access_token));

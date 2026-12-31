@@ -1,4 +1,5 @@
 import { BearerConnectionTarget } from "@weave/client-runtime/connection";
+import { EMPTY_SHELL_STATE } from "@weave/client-runtime/state/shell";
 import { EnvironmentId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import * as Option from "effect/Option";
@@ -26,7 +27,7 @@ import { isRefusedAtom, localSignInsAtom } from "./localSignIns";
 import { environmentPresentations } from "./presentation";
 import { environmentSession } from "./session";
 import { resolveAuthGate, startConfirmedSignInNotes, startSignInGate } from "./signInGate";
-import { environmentThreadShells } from "./threads";
+import { environmentThreadShells, olderSettledThreads } from "./threads";
 
 /** Another one for each test, as the app remembers what it knows of a machine. */
 let home = EnvironmentId.make("environment-home");
@@ -254,6 +255,81 @@ it.each([
   expect(await gate).toEqual({ status: "authenticated" });
 });
 
+it("stops asking after 15 seconds, also in the middle of a try", async () => {
+  vi.useFakeTimers();
+  const { fail, signIn, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  // As when the desktop app waits a minute for its server.
+  signIn.mockReturnValue(new Promise(() => {}));
+  fail(new Error("No answer"));
+  await vi.advanceTimersByTimeAsync(14_000);
+  expect(confirming()).toBe(true);
+  await vi.advanceTimersByTimeAsync(1_000);
+  await askedAgain;
+  await expect(resolveAuthGate(start)).rejects.toThrow("No answer");
+  expect(confirming()).toBe(false);
+  expect(hasConfirmedSignIn(home)).toBe(true);
+  expect(connected).toHaveBeenCalledOnce();
+});
+
+it("waits for a slow first sign-in as long as a start without a list", async () => {
+  vi.useFakeTimers();
+  const { answer, connected, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  await vi.advanceTimersByTimeAsync(40_000);
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(connected).not.toHaveBeenCalled();
+  answer({ status: "authenticated" });
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+});
+
+it("takes a refusal that the sign-in throws for one, at the first answer", async () => {
+  const { fail, signIn, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  fail(
+    new Auth.PrimaryEnvironmentRequestError({
+      operation: "fetch-session-state",
+      status: 401,
+      cause: null,
+    }),
+  );
+  await askedAgain;
+  await expect(resolveAuthGate(start)).rejects.toThrow("HTTP 401");
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(hasConfirmedSignIn(home)).toBe(false);
+});
+
+it.each([
+  ["throws", (page: ReturnType<typeof setUp>) => page.fail(new Error("No answer"))],
+  ["only fails", (page: ReturnType<typeof setUp>) => page.answer(failure)],
+])(
+  "opens the connections when the check on the pairing page %s, and shows no list after it",
+  async (_, end) => {
+    const page = setUp({});
+    const gate = resolveAuthGate(new URL("http://localhost/pair")).catch(() => null);
+    expect(await isOpen(gate)).toBe(true);
+    expect(page.connected).not.toHaveBeenCalled();
+    end(page);
+    await gate;
+    await mayOpenConnections();
+    expect(page.connected).toHaveBeenCalledOnce();
+    expect(hasConfirmedSignIn(home)).toBe(true);
+    page.signIn.mockReturnValue(new Promise(() => {}));
+    expect(await isOpen(resolveAuthGate(start))).toBe(true);
+    expect(confirming()).toBe(false);
+  },
+);
+
+it("keeps the connections shut when the pairing page is refused", async () => {
+  const { answer, connected } = setUp({});
+  answer(refusal);
+  await resolveAuthGate(new URL("http://localhost/pair"));
+  expect(await isOpen(mayOpenConnections())).toBe(true);
+  expect(connected).not.toHaveBeenCalled();
+  expect(hasConfirmedSignIn(home)).toBe(false);
+});
+
 it("never shows a saved list on the pairing page", async () => {
   const { answer } = setUp({});
   const gate = resolveAuthGate(new URL("http://localhost/pair"));
@@ -316,6 +392,39 @@ it("notes which machines of the app confirmed the sign-in", () => {
   const { wsl, starting, remote, says, stop } = setUpMachines();
   for (const id of [home, wsl, starting, remote]) says(id, reads);
   expect([home, wsl, starting, remote].map(hasConfirmedSignIn)).toEqual([true, true, false, false]);
+  stop();
+});
+
+it("leaves a deleted note deleted while the machine says nothing new", () => {
+  const { wsl, says, stop } = setUpMachines();
+  says(wsl, reads);
+  // WSL has moved to another port and rejected the new sign-in.
+  forgetConfirmedSignIn(wsl);
+  says(home, reads);
+  expect(hasConfirmedSignIn(home)).toBe(true);
+  expect(hasConfirmedSignIn(wsl)).toBe(false);
+  stop();
+});
+
+it("counts no older threads of a machine that refused the saved list", () => {
+  const { wsl, says, stop } = setUpMachines();
+  const shell = {
+    ...EMPTY_SHELL_STATE,
+    snapshot: Option.some({
+      threads: [],
+      olderSettled: {
+        before: "2026-01-01T00:00:00.000Z",
+        counts: [{ projectId: "project", count: 3 }],
+      },
+    }),
+  };
+  vi.spyOn(Shell.environmentShell, "stateAtom").mockReturnValue(
+    Atom.make(AsyncResult.success(shell)) as never,
+  );
+  const older = () => appAtomRegistry.get(olderSettledThreads.olderSettledAtom(wsl));
+  expect(older()?.counts.size).toBe(1);
+  says(wsl, grants());
+  expect(older()).toBeNull();
   stop();
 });
 

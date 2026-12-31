@@ -13,7 +13,7 @@ import { environmentSession, sessionHasScope } from "./session";
  * `refused`: this page has only the saved copy, and no server ever confirmed it. `ended`: the server
  * had confirmed the access before, and the app may renew it by itself, as after a long sleep.
  */
-type SignInAnswers = ReadonlyMap<EnvironmentId, "confirmed" | "refused" | "ended">;
+export type SignInAnswers = ReadonlyMap<EnvironmentId, "confirmed" | "refused" | "ended">;
 const NO_ANSWERS: SignInAnswers = new Map();
 
 /**

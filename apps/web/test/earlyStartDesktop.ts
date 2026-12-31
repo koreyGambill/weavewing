@@ -59,6 +59,8 @@ const host = new Promise<string | null>((resolve) => (nameHost = resolve));
 export const desktop = {
   machines: [ownMachine] as ReadonlyArray<DesktopEnvironmentBootstrap>,
   requests: [] as Array<string>,
+  /** What the desktop app says when the page asks for its token; null when the server rejected it. */
+  token: (): Promise<string | null> => Promise.resolve("token"),
   /** Answers which server lies in this app's home. The start waits for it. */
   nameHost: (environmentId: string | null) => nameHost(environmentId),
 };
@@ -76,7 +78,7 @@ const bridge: Partial<DesktopBridge> = {
   getConnectionCatalog: async () => null,
   isConnectionCatalogUnreadable: async () => false,
   setConnectionCatalog: async () => true,
-  getLocalEnvironmentBearerToken: async () => "token",
+  getLocalEnvironmentBearerToken: () => desktop.token(),
   getLocalEnvironmentBootstraps: () => desktop.machines,
 };
 // The rest of the desktop app stays silent: no events and no answers, and none of its parts.
