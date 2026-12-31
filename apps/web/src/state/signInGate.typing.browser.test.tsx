@@ -38,7 +38,7 @@ const typed = () =>
 async function keepsWhatIsTypedFromTheFirstClick() {
   await using stack = new AsyncDisposableStack();
   const drafts = useComposerDraftStore.getState();
-  stack.defer(() => useComposerDraftStore.setState(drafts, true));
+  stack.defer(() => void useComposerDraftStore.setState(drafts, true));
   const { answer, connect } = await startBeforeSignIn(stack);
   const saved = page
     .getByRole("navigation", { name: "Threads" })

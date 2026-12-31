@@ -11,6 +11,7 @@ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useMachineThemes } from "../hooks/useMachineThemes";
 import { setMainViewThemeOverride } from "../hooks/useTheme";
+import { useHoldTypedAhead } from "../components/chat/useTypedAhead";
 import { OpeningThreadCover } from "../components/chat/OpeningThreadCover";
 import { useOpenedThreadTarget } from "../hooks/useOpenedThreadTarget";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
@@ -19,6 +20,7 @@ function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   const { openedTarget, openingRef } = useOpenedThreadTarget(shownTarget);
+  useHoldTypedAhead(!modalOpen);
   const settingsFloating = useSettingsFloating();
   const settingsTiled = useSettingsTile((state) => state.ownerKey !== null);
   const [machineThemes] = useMachineThemes();
