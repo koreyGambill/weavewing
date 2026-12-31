@@ -77,6 +77,11 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings"
 import { isEditableFocused } from "../lib/editableFocus";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
 import { cancelTerminalFocus, focusTerminal, isTerminalFocused } from "../lib/terminalFocus";
+import {
+  restoreDropdownFocus,
+  returnToDropdownTile,
+  startDropdownFocus,
+} from "../lib/dropdownFocus";
 import { observeResize } from "../lib/observeResize";
 import { cn } from "../lib/utils";
 import { usePanelExpansionMotion } from "../panelAnimations";
@@ -87,7 +92,7 @@ import {
   type RightPanelSurface,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { registerCommands } from "../shortcuts/dispatcher";
+import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../state/session";
@@ -192,6 +197,12 @@ export function DropdownTerminalHost() {
         },
         { capture: true },
       ),
+    [],
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a focused web page hands the toggle key back as a menu action
+  useEffect(
+    () =>
+      registerMenuAction("terminal.dropdown", () => useDropdownTerminalStore.getState().toggle()),
     [],
   );
   // Appended after any open dialog, such as Settings, so it opens above it; its own menus
@@ -561,7 +572,11 @@ function DropdownTerminalSessionPicker(props: {
         data-dropdown-session-menu
         align="start"
         className="w-64"
-        finalFocus={() => !closedOutside.current && !skipTriggerFocus.current}
+        // Whoever closes the list goes on in the tile, not on the button that opened it.
+        finalFocus={() => {
+          if (!closedOutside.current && !skipTriggerFocus.current) returnToDropdownTile();
+          return false;
+        }}
       >
         <MenuSearchInput
           autoFocus
@@ -1237,6 +1252,15 @@ function DropdownTerminalPanel() {
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- session shortcuts apply while focus is in the open panel
   useEffect(() => registerCommands({}, { capture: true, onKeyDown: onSessionShortcut }), []);
+  const focusTile = useEffectEvent(() => {
+    if (workspace && target)
+      focusActiveTile(dropdownTerminalRef(target.environmentId, workspace.id));
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- follows the keyboard while the panel is mounted, from before it takes it
+  useLayoutEffect(
+    () => (panelRef.current ? startDropdownFocus(panelRef.current, () => focusTile()) : undefined),
+    [],
+  );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the portaled header reserves the space occupied by the fixed window controls, and the panel stops at the docked side panel
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -1659,6 +1683,11 @@ function DropdownTerminalWorkspace({
   const panelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, ref),
   );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a closed tile takes the keyboard with it, and a web page does so without any event
+  useEffect(() => {
+    restoreDropdownFocus();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each opened or closed tile runs it again.
+  }, [panelState.surfaces.length]);
   const knownSessions = useKnownTerminalSessions({
     environmentId: ref.environmentId,
     threadId: ref.threadId,

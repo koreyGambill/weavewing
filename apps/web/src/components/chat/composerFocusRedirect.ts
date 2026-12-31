@@ -1,3 +1,4 @@
+import { dropdownHoldsFocus } from "~/lib/dropdownFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { shouldHandleComposerAttachmentPaste } from "./composerAttachmentFiles";
 import { splitTransferredFiles } from "./workspaceFileDrop";
@@ -96,6 +97,8 @@ function isInNonChatTile(event: Event): boolean {
 
 export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
+  if (dropdownHoldsFocus() || eventPathContainsSelector(event, "[data-dropdown-terminal]"))
+    return false;
   if (eventPathContainsSelector(event, "[data-file-find-scope]")) return false;
   if (isInNonChatTile(event)) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;

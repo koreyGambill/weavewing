@@ -1,17 +1,21 @@
 import { scopedProjectKey } from "@weave/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@weave/contracts";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
+import { useImperativeHandle } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
+import { useComposerHandleContext } from "../composerHandleContext";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { startDropdownFocus } from "../lib/dropdownFocus";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import * as scratchProject from "../hooks/useScratchProject";
+import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { CommandPalette } from "./CommandPalette";
 import * as paletteLogic from "./CommandPalette.logic";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
@@ -341,4 +345,41 @@ describe("CommandPalette open intents", () => {
       .element(page.getByRole("option", { name: /Acme/ }), { timeout: 2500 })
       .toBeVisible();
   });
+});
+
+/** Stands in for the chat's composer, which the palette returns to by itself. */
+function MessageBoxOf({ focus }: { focus: () => void }) {
+  const handle = useComposerHandleContext();
+  useImperativeHandle(handle, () => ({ focusAtEnd: focus }) as unknown as ChatComposerHandle);
+  return null;
+}
+
+it("gives the keyboard back to the drop-down, not to the message box behind it", async () => {
+  setup();
+  const message = document.createElement("textarea");
+  await using _screen = await render(
+    <CommandPalette>
+      <MessageBoxOf focus={() => message.focus()} />
+      <section
+        data-dropdown-terminal
+        tabIndex={-1}
+        ref={(panel) => (panel ? startDropdownFocus(panel, () => undefined) : undefined)}
+      >
+        <input aria-label="Address" />
+      </section>
+    </CommandPalette>,
+  );
+  document.body.append(message);
+  using _message = { [Symbol.dispose]: () => message.remove() };
+  message.focus();
+  const address = page.getByRole("textbox", { name: "Address" });
+  await address.click();
+  await act(() => openCommandPalette());
+  await expect.element(page.getByTestId("command-palette")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByTestId("command-palette")).not.toBeInTheDocument();
+  await expect.element(address).toHaveFocus();
+  await userEvent.keyboard("xyz");
+  await expect.element(address).toHaveValue("xyz");
+  expect(message.value).toBe("");
 });
