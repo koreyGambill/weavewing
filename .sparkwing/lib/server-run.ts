@@ -1,4 +1,4 @@
-import { receiptFor, serverResultFor } from "./suites.ts";
+import { receiptFor, serverReceiptFor, serverResultFor } from "./suites.ts";
 
 /**
  * What a landing may change only after the server suite passed on exactly the tree it lands: the
@@ -63,4 +63,30 @@ export function serverRunMissing(input: {
   if (results.includes("passed")) return undefined;
   const found = results.includes("failed") ? "The server suite failed on this tree." : "The server suite has not run on exactly this tree.";
   return `${why}${found} It must pass there first:\n  sparkwing run suite -C ${input.root} --ref ${commit} -- --suite server --install`;
+}
+
+/**
+ * What tells check:changed to leave out the server tests of a landing: which run passed every one of
+ * them on exactly the tree that lands. Empty, so that all of them run, outside a landing, without such
+ * a receipt, and when another run on this tree failed.
+ */
+export function passedServerSuite(input: {
+  readonly landing: boolean;
+  readonly tested: { readonly tree: string } | undefined;
+  readonly receipts: string;
+  readonly serverReceipts: string;
+}): { readonly CHECK_CHANGED_SERVER_SUITE: string } {
+  const run = () => {
+    if (!input.landing || !input.tested) return "";
+    const { tree } = input.tested;
+    const complete = receiptFor(input.receipts, { tree });
+    const receipts = [
+      ...(complete?.tree === tree ? [{ ...complete, server: complete.results.server }] : []),
+      ...[serverReceiptFor(input.serverReceipts, tree)].filter((receipt) => receipt !== undefined),
+    ];
+    if (receipts.length === 0 || receipts.some(({ server }) => server !== "passed")) return "";
+    const { run, commit, finishedAt } = receipts.at(-1)!;
+    return `${run ?? `the run on ${commit.slice(0, 10)}`}, finished ${finishedAt}`;
+  };
+  return { CHECK_CHANGED_SERVER_SUITE: run() };
 }

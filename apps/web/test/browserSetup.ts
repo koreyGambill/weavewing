@@ -1,3 +1,4 @@
+import * as React from "react";
 import { afterEach, beforeEach } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
@@ -15,6 +16,18 @@ declare module "vite-plus/test/browser" {
     closeLocalListener: () => Promise<string[]>;
   }
 }
+
+// React's development build creates an Error for each element it renders, up to 10,000 a second, only
+// to name the owner in warnings. That took half of the time the app needs to start in a test. A full
+// counter turns it off; React sets it back every second, so the setter ignores that.
+const { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: reactInternals } =
+  React as unknown as Record<string, object>;
+if (!reactInternals || !("recentlyCreatedOwnerStacks" in reactInternals))
+  throw new Error("React no longer counts owner stacks here, so app tests start twice as slowly.");
+Object.defineProperty(reactInternals, "recentlyCreatedOwnerStacks", {
+  get: () => Number.POSITIVE_INFINITY,
+  set: () => {},
+});
 
 // Files share the browser's storage, and stores read it as they load. Without this a file starts
 // with what an earlier one left, such as a remembered arc that its own data does not have.

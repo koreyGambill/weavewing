@@ -4,7 +4,7 @@ import * as OS from "node:os";
 import * as Path from "node:path";
 import { test } from "node:test";
 
-import { SERVER_RUN_PATHS, serverRunMissing, needsServerRun } from "./server-run.ts";
+import { SERVER_RUN_PATHS, passedServerSuite, serverRunMissing, needsServerRun } from "./server-run.ts";
 import { receiptFor, writeReceipt } from "./suites.ts";
 
 const repository = Path.join(import.meta.dirname, "../..");
@@ -71,6 +71,40 @@ test("such a landing waits until the server suite passed on exactly its tree, al
     assert.match(missing([migration])!, /failed on this tree/);
     complete("passed");
     assert.equal(missing([migration]), undefined, "only its server suite counts");
+  } finally {
+    FS.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a landing leaves out the server tests only after the whole suite passed on exactly its tree", () => {
+  const dir = FS.mkdtempSync(Path.join(OS.tmpdir(), "passed-suite-"));
+  const receipts = Path.join(dir, "full");
+  const serverReceipts = Path.join(dir, "server");
+  const commit = "b".repeat(40);
+  const tree = "a".repeat(40);
+  const relied = (on: { tree: string } | undefined = { tree }, landing = true) =>
+    passedServerSuite({ landing, tested: on, receipts, serverReceipts }).CHECK_CHANGED_SERVER_SUITE;
+  const alone = (server: "passed" | "failed") =>
+    writeReceipt(serverReceipts, { commit, tree, server, run: "run-1", passedAgain: [], finishedAt: "today" });
+  const complete = (server: "passed" | "failed") =>
+    writeReceipt(receipts, { commit, tree, results: { web: "failed", server, packages: "passed" }, run: "run-2", finishedAt: "today" });
+  try {
+    assert.equal(relied(), "", "no receipt");
+    alone("passed");
+    assert.equal(relied(), "run-1, finished today");
+    assert.equal(relied({ tree: "c".repeat(40) }), "", "one file differs");
+    assert.equal(passedServerSuite({ landing: true, tested: undefined, receipts, serverReceipts }).CHECK_CHANGED_SERVER_SUITE, "", "uncommitted files");
+    assert.equal(relied({ tree }, false), "", "xwing app test");
+    complete("failed");
+    assert.equal(relied(), "", "two runs disagree");
+    FS.rmSync(serverReceipts, { recursive: true });
+    complete("passed");
+    assert.equal(relied(), "run-2, finished today", "a complete run counts too");
+    alone("failed");
+    assert.equal(relied(), "");
+    FS.rmSync(receipts, { recursive: true });
+    FS.writeFileSync(Path.join(serverReceipts, `${tree}.json`), "{");
+    assert.equal(relied(), "", "an unreadable receipt");
   } finally {
     FS.rmSync(dir, { recursive: true, force: true });
   }
