@@ -8,7 +8,7 @@ import {
 } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { firstReadyAgentSelection } from "./firstReadyAgent.ts";
+import { agentSetupHint, firstReadyAgentSelection } from "./firstReadyAgent.ts";
 
 const agent = (
   driver: string,
@@ -113,5 +113,23 @@ describe("firstReadyAgentSelection", () => {
     const providers = [agent("codex"), agent("claudeAgent")];
     expect(first(providers, settings, projectId)).toBe("claudeAgent");
     expect(first(providers, settings)).toBe("codex");
+  });
+});
+
+describe("agentSetupHint", () => {
+  const signedOut = { status: "error", auth: { status: "unauthenticated" } } as const;
+
+  it("names the agents that wait for a sign-in, and leaves out those that are off", () => {
+    const off = agent("cursor", { ...signedOut, enabled: false });
+    expect(agentSetupHint([off, agent("claudeAgent", signedOut), agent("codex", signedOut)])).toBe(
+      "Sign in to Codex or Claude",
+    );
+    expect(agentSetupHint([off, agent("claudeAgent", signedOut)])).toBe("Sign in to Claude");
+  });
+
+  it("asks for a setup when no installed agent waits for a sign-in", () => {
+    expect(agentSetupHint([agent("codex", { ...signedOut, installed: false })])).toBe(
+      "Set up an agent",
+    );
   });
 });

@@ -4,6 +4,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { AgentSetupControl } from "./AgentSetupControl";
 import { ComposerControl } from "./ComposerControl";
 import {
   ComposerFooterModeControls,
@@ -66,6 +67,8 @@ export function ComposerControlsBar(props: {
   iconOnlyBlockCount: number;
   showProviderUnavailable: boolean;
   providerSetupInstanceId: ProviderInstanceId | undefined;
+  /** From `agentSetupHint`, while nobody has chosen an agent and none is ready. */
+  agentSetup: string | null;
   onOpenProviderSetup: ChatComposerProps["onOpenProviderSetup"];
   providerCatalogPending: boolean;
   isSendBusy: boolean;
@@ -110,6 +113,7 @@ export function ComposerControlsBar(props: {
     iconOnlyBlockCount,
     showProviderUnavailable,
     providerSetupInstanceId,
+    agentSetup,
     onOpenProviderSetup,
     providerCatalogPending,
     isSendBusy,
@@ -245,6 +249,9 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
+  if (agentSetup !== null) {
+    return <AgentSetupControl environmentId={environmentId} hint={agentSetup} />;
+  }
   return showProviderUnavailable ? (
     <ComposerControl
       type="button"
