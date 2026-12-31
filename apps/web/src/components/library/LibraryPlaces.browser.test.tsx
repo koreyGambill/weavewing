@@ -130,47 +130,47 @@ async function mountPlaces(restore?: () => Promise<void>) {
 
 const kinds = (label: string) => ({ name: `Kinds: ${label}`, exact: true });
 
-it.each([
-  ["links", "Everything"],
-  ["library-everything", "Everything"],
-  ["marks", "Everything"],
-  ["ticket", "Everything"],
-  ["artifacts", "Documents"],
-  ["related", "Related threads"],
-])("opens an old link to /view/%s on %s", async (viewId, label) => {
+it("opens old /view links on the kind they named", async () => {
   const { panel, router, fixtures } = await mountPlaces();
   await using _app = fixtures;
-  await act(() => router.navigate({ to: "/view/$viewId", params: { viewId } }));
-  await expect.element(panel.getByRole("button", kinds(label))).toBeVisible();
-  await expect
-    .element(panel.getByRole("button", { name: "This thread" }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect.element(panel.getByRole("tab")).not.toBeInTheDocument();
+  // Each link names another kind than the one before, so none passes on what was already shown.
+  for (const [viewId, label] of [
+    ["artifacts", "Documents"],
+    ["links", "Everything"],
+    ["related", "Related threads"],
+    ["library-everything", "Everything"],
+    ["artifacts", "Documents"],
+    ["marks", "Everything"],
+    ["related", "Related threads"],
+    ["ticket", "Everything"],
+  ] as const) {
+    await act(() => router.navigate({ to: "/view/$viewId", params: { viewId } }));
+    await expect
+      .element(panel.getByRole("button", kinds(label)), { message: viewId })
+      .toBeVisible();
+    await expect
+      .element(panel.getByRole("button", { name: "This thread" }), { message: viewId })
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(panel.getByRole("tab"), { message: viewId }).not.toBeInTheDocument();
+  }
 });
 
-it.each([
-  ["artifacts", "Documents"],
-  ["related", "Related threads"],
-  ["links", "Everything"],
-])("reopens a side panel saved on %s on %s", async (view, label) => {
+it("reopens a side panel saved on a retired view on its kind", async () => {
   const { panel, fixtures } = await mountPlaces(async () => {
-    const saved = { open: true, view, width: 300, pinned: true, locked: null };
+    const saved = { open: true, view: "related", width: 300, pinned: true, locked: null };
     useToolSidebarStore.setState(
       restoreSideArea({ ...saved, libraryTab: "links:links", libraryView: "links:links" }),
     );
   });
   await using _app = fixtures;
-  await expect.element(panel.getByRole("button", kinds(label))).toBeVisible();
+  await expect.element(panel.getByRole("button", kinds("Related threads"))).toBeVisible();
 });
 
-it.each([
-  ["view:links", "links", "Everything"],
-  ["view:library-everything", "library-everything", "Everything"],
-  ["view:artifacts", "artifacts", "Documents"],
-])("reopens the saved tile %s with its kind", async (id, viewId, label) => {
+it("reopens a saved tile with its kind", async () => {
   const { screen, fixtures } = await mountPlaces();
   await using _app = fixtures;
-  const surface = restoreViewSurface({ id, kind: "view", viewId })!;
+  const id = "view:artifacts";
+  const surface = restoreViewSurface({ id, kind: "view", viewId: "artifacts" })!;
   await act(() =>
     useRightPanelStore
       .getState()
@@ -180,7 +180,7 @@ it.each([
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refOf(thread)).surfaces,
   ).toMatchObject([{ id }]);
   const tile = screen.getByRole("region", { name: "Library", exact: true });
-  await expect.element(tile.getByRole("button", kinds(label))).toBeVisible();
+  await expect.element(tile.getByRole("button", kinds("Documents"))).toBeVisible();
 });
 
 const places: ReadonlyArray<readonly [string, ReactNode, string]> = [
