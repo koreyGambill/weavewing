@@ -312,13 +312,14 @@ it("takes a word from an input method right after the shortcut", async () => {
 });
 
 it.each([
-  { name: "New thread", open: chord("n", MOD) },
-  { name: "New thread in this project", open: chord("n", MOD | SHIFT) },
-])("keeps what is typed right after $name for the new thread", async ({ open }) => {
+  { name: "New thread", open: chord("n", MOD), end: [ENTER] },
+  // Nothing holds this one back, so an Enter could already belong to the new thread and send.
+  { name: "New thread in this project", open: chord("n", MOD | SHIFT), end: [] },
+])("keeps what is typed right after $name for the new thread", async ({ open, end }) => {
   const app = await openThread(4);
   await using _app = app.stack;
-  await press([open, ...[..."newx"].map(letter), BACKSPACE, ENTER]);
-  await vi.waitFor(() => expect(app.wordAtEnter() ?? app.reachedPage.at(-1)).toBeDefined());
+  await press([open, ...[..."newx"].map(letter), BACKSPACE, ...end]);
+  if (end.length > 0) await vi.waitFor(() => expect(app.wordAtEnter()).toBe("new"));
   expect(app.unsent()).toContain(HALF);
   app.prepareNewThread();
   await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
