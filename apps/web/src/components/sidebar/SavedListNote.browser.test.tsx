@@ -22,6 +22,7 @@ import * as ConnectionStorage from "~/connection/storage";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { rememberProfiles } from "~/profiles/profiles";
 import { getRouter } from "~/router";
+import { offlineOutbox } from "~/state/offlineOutbox";
 import {
   installFakeEnvironment,
   projectionOf,
@@ -138,6 +139,13 @@ async function showsTheSavedList() {
   await userEvent.keyboard("Written early");
   await page.getByRole("button", { name: "Queue until connected" }).click();
   await expect.element(page.getByText("Queued locally; sends when connected")).toBeVisible();
+  // The text stays in the box until it is delivered, and cannot be queued a second time.
+  await expect
+    .element(page.getByRole("button", { name: "Message already queued locally" }))
+    .toBeDisabled();
+  await page.getByRole("textbox", { name: "Message Thread saved" }).click();
+  await userEvent.keyboard("{Enter}");
+  expect(offlineOutbox.getSnapshot()).toHaveLength(1);
 
   // Gone without another machine in its place, as when WSL cannot start.
   backends = [primary];

@@ -1,5 +1,11 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
@@ -81,3 +87,29 @@ it("keeps a draft edited while the offline message waited", () => {
   expect(draft()?.contextCarry).toEqual(recent);
   offlineOutbox.cancel(submission.input.commandId);
 });
+
+it.each([
+  [
+    "model",
+    (threadRef: ReturnType<typeof queue>["threadRef"]) =>
+      useComposerDraftStore.getState().setModelSelection(threadRef, {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "another-model",
+      }),
+  ],
+  [
+    "access",
+    (threadRef: ReturnType<typeof queue>["threadRef"]) =>
+      useComposerDraftStore.getState().setRuntimeMode(threadRef, "approval-required"),
+  ],
+] as const)(
+  "does not offer a delivered text again after the %s changed meanwhile",
+  (name, change) => {
+    const { threadRef, submission, draft } = queue(`thread-offline-${name}`);
+    change(threadRef);
+    const { modelSelectionByProvider, runtimeMode } = draft()!;
+    settleSentDraft(submission);
+    expect(draft()).toMatchObject({ prompt: "", modelSelectionByProvider, runtimeMode });
+    offlineOutbox.cancel(submission.input.commandId);
+  },
+);

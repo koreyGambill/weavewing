@@ -23,6 +23,7 @@ export function composerDraftContentChanged(
     before.waitingItems !== after.waitingItems ||
     before.pageAnswers !== after.pageAnswers ||
     before.goals !== after.goals ||
+    before.artifactAnswers !== after.artifactAnswers ||
     before.trackedAnswer !== after.trackedAnswer ||
     before.replyTo !== after.replyTo ||
     before.deletedSentAttachmentIds !== after.deletedSentAttachmentIds

@@ -3,6 +3,7 @@ import {
   OFFLINE_SWITCH_REVIEW_MESSAGE,
   offlineSendNeedsSwitchReview,
 } from "../components/chat/providerSwitchConsent";
+import { composerDraftContentChanged } from "../components/chat/composerSend.logic";
 import { readThreadShell } from "./entities";
 import { environmentServerConfigsAtom } from "./server";
 import { createOfflineOutbox, type OfflineSubmission } from "@weave/client-runtime/state/threads";
@@ -115,13 +116,15 @@ const send = async (submission: OfflineSubmission) => {
 };
 
 /**
- * A delivered submission takes its prompt and carry choice from a draft left as it was queued; a
- * draft edited while waiting is the user's next message, so it stays.
+ * A delivered submission takes its prompt and carry choice from a draft whose content is as it was
+ * queued; a draft edited while waiting is the user's next message, so it stays.
  */
 export function settleSentDraft(submission: OfflineSubmission) {
   const draft = drafts.get(submission.input.commandId);
   const store = useComposerDraftStore.getState();
-  if (draft && store.getComposerDraft(draft.target) === draft.snapshot) {
+  const current = draft && store.getComposerDraft(draft.target);
+  // Another model or access chosen meanwhile is for the next message; the text was still sent.
+  if (draft && !composerDraftContentChanged(draft.snapshot, current ?? null)) {
     if (draft.snapshot)
       markAnswersSent(
         scopeThreadRef(submission.environmentId, submission.input.threadId),
@@ -129,7 +132,11 @@ export function settleSentDraft(submission: OfflineSubmission) {
         draft.snapshot,
       );
     store.clearComposerContent(draft.target, { retainTrackedAnswer: true });
-    if (submission.input.contextCarry !== undefined) store.setContextCarry(draft.target, null);
+    if (
+      submission.input.contextCarry !== undefined &&
+      current?.contextCarry === draft.snapshot?.contextCarry
+    )
+      store.setContextCarry(draft.target, null);
   }
   const sentContext = submission.input.message.context;
   if (
