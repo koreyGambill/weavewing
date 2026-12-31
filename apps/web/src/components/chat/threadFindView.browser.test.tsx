@@ -183,6 +183,7 @@ function Chat(props: {
   readonly entries: readonly Entry[];
   readonly thread: typeof openTest.thread;
   readonly listRef: TimelineProps["listRef"];
+  readonly history?: NonNullable<TimelineProps["historyControls"]>;
 }) {
   const { barProps, timelineProps } = useThreadFind({
     thread: props.thread,
@@ -209,6 +210,7 @@ function Chat(props: {
         listRef={props.listRef}
         routeThreadKey={scopedThreadKey(props.thread)}
         timelineEntries={[...props.entries]}
+        historyControls={props.history}
       />
     </>
   );
@@ -453,4 +455,62 @@ it("reads the view again when it shrinks or the composer covers more of it", asy
   await vi.waitFor(() => expect(lastBelow()).toEqual([true, "m3"]));
   (screen.getByTestId("view").element() as HTMLElement).style.height = "200px";
   await vi.waitFor(() => expect(lastBelow()).toEqual([false, "m1"]));
+});
+
+it("stays where it is when the reader stops on the way to a far match, or closes find", async () => {
+  startTest();
+  const far = message("far", "assistant", "Here is the marmalade.", run);
+  const near = Array.from({ length: 20 }, (_, index) =>
+    message(`near-${index}`, "assistant", `Reply ${index}. ${"More words. ".repeat(60)}`, run),
+  );
+  serve([far, ...near]);
+  const listRef = createRef<LegendListRef | null>();
+  const container = document.createElement("div");
+  container.style.cssText = "height: 500px; width: 900px; display: flex; flex-direction: column;";
+  const onLoadEarlier = vi.fn(() => new Promise<unknown>(() => {}));
+  const onStopJump = vi.fn();
+  const chat = (loads: boolean) => (
+    <Chat
+      entries={near}
+      listRef={listRef}
+      thread={openTest.thread}
+      history={{
+        hasMoreHistory: true,
+        historyCursor: "older",
+        loading: loads,
+        error: null,
+        jump: loads ? { throughEntryId: "far", turnsAway: 1430, turnsLeft: 715 } : undefined,
+        onLoadEarlier,
+        onStopJump,
+      }}
+    />
+  );
+  await using screen = await render(chat(false), { container });
+  const says = screen.getByTestId("says");
+  find("marmalade");
+  await expect.element(says).toHaveTextContent("1 above, 0 here, 0 below, at nothing");
+  const place = () =>
+    Math.round(
+      container.querySelector('[data-timeline-row-id="near-19"]')!.getBoundingClientRect().top,
+    );
+  const before = place();
+
+  await screen.getByText("Go up").click();
+  await vi.waitFor(() => expect(onLoadEarlier.mock.calls).toEqual([["far"]]));
+  await screen.rerender(chat(true));
+  await expect.element(screen.getByText("Going 1,430 turns back…")).toBeVisible();
+  await expect.element(screen.getByText("50%")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  expect(onStopJump).toHaveBeenCalledWith("far");
+  await expect.element(says).toHaveTextContent("1 above, 0 here, 0 below, at nothing");
+  await screen.rerender(chat(false));
+  expect(place()).toBe(before);
+  expect(onLoadEarlier).toHaveBeenCalledOnce();
+
+  await screen.getByText("Go up").click();
+  await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(2));
+  await screen.rerender(chat(true));
+  onStopJump.mockClear();
+  closeThreadFind();
+  await vi.waitFor(() => expect(onStopJump).toHaveBeenCalledWith("far"));
 });

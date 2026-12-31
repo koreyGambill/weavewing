@@ -703,6 +703,8 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
   throughEntryId: Schema.optional(TrimmedNonEmptyString),
   view: Schema.optional(Schema.Literals(["conversation", "activity", "work"])),
   deferWork: Schema.optionalKey(Schema.String),
+  /** "1" asks for a page as large as one toward an entry, without looking for one. */
+  wide: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
   /** The same list a client sends as the WebSocket's `clientCapabilities`. */
   clientCapabilities: Schema.optionalKey(Schema.String),

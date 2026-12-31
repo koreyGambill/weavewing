@@ -167,6 +167,7 @@ export function ThreadTimeline({
       <MessagesTimeline
         {...timelineProps}
         timelineEntries={displayedEntries}
+        entriesFromMemory={displayedEntries !== entries}
         inlineSideChats={inlineSideChats}
         inlineBranchHeader={inlineBranchHeader}
       />

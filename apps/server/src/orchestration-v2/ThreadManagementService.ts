@@ -2487,7 +2487,7 @@ const make = Effect.gen(function* () {
     }),
     dispatch,
     getThreadHistoryPage: Effect.fn("ThreadManagementService.getThreadHistoryPage")(
-      function (threadId, cursor, throughEntryId, conversationOnly, workMode) {
+      function (threadId, cursor, throughEntryId, conversationOnly, workMode, wide) {
         return ensureProjectionTranscript(threadId).pipe(
           Effect.andThen(
             orchestrator.getThreadHistoryPage(
@@ -2496,6 +2496,7 @@ const make = Effect.gen(function* () {
               throughEntryId,
               conversationOnly,
               workMode,
+              wide,
             ),
           ),
         );
