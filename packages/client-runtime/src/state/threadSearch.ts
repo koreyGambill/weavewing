@@ -48,15 +48,11 @@ export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, 
 
 export interface EnvironmentThreadSearchMatch extends OrchestrationThreadSearchMatch {
   readonly environmentId: EnvironmentId;
-  /** Not listed by the open profile. */
-  readonly isElsewhere?: true;
 }
 
 export interface ThreadSearchResultsState {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly isLoading: boolean;
-  /** The open profile's hits are in, and those of the others are not. */
-  readonly awaitsOthers?: true;
   /** Whether an environment could not be searched, so missing matches prove nothing. */
   readonly failed: boolean;
   /** Rows of matching older settled threads, which shells that omit them do not hold. */
@@ -144,7 +140,6 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         const rows: Array<ThreadSearchResultsState["rows"][number]> = [];
         const failures: Array<Atom.Atom<unknown>> = [];
         let isLoading = false;
-        let awaitsOthers = false;
 
         for (const environmentId of environmentIds) {
           const before = options.olderSettledBefore
@@ -177,20 +172,14 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
             if (hasFailed) failures.push(searchAtom);
             const value = AsyncResult.getOrElse(result, () => null);
             if (value !== null) {
-              const isElsewhere = side.elsewhere ? { isElsewhere: true as const } : {};
-              matches.push(
-                ...value.matches.map((match) => ({ ...match, environmentId, ...isElsewhere })),
-              );
+              matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
               if (value.threads !== undefined && value.threads.length > 0) {
                 rows.push({
                   environmentId,
                   read: { snapshotSequence: value.snapshotSequence ?? 0, threads: value.threads },
                 });
               }
-            } else if (!hasFailed) {
-              awaitsOthers = side.elsewhere === true;
-              break;
-            }
+            } else if (!hasFailed) break;
           }
         }
 
@@ -198,7 +187,6 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         return {
           matches,
           isLoading,
-          ...(awaitsOthers ? { awaitsOthers } : {}),
           failed: failures.length > 0,
           rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
         };
@@ -351,31 +339,31 @@ export function nextShownOrder(
 export interface SettledThreadSearch {
   readonly query: string;
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
-  readonly awaitsOthers?: true | undefined;
+}
+
+/** Whether one query is the other typed on or shortened, so that its results still say something. */
+export function isSameSearch(query: string, earlier: string): boolean {
+  const [current, before] = [foldSearchQuery(query), foldSearchQuery(earlier)];
+  return (
+    current.length > 0 &&
+    before.length > 0 &&
+    (current.startsWith(before) || before.startsWith(current))
+  );
 }
 
 /**
- * What a search box shows for `query`: its own results (`ready`), else those of a query it refines
- * or widens, so rows do not blink on every keystroke. Other profiles' hits come later than the own
- * ones, so their earlier ones stay until then. Results for an unrelated query clear.
+ * What a search box shows for `query`: its own results once they arrive
+ * (`ready`), else the previous results if `query` refines or widens their
+ * query, so result rows do not blink out and back on every keystroke.
+ * Results for an unrelated query clear.
  */
 export function visibleThreadSearch(
   query: string,
   ready: SettledThreadSearch | null,
   previous: SettledThreadSearch | null,
 ): SettledThreadSearch {
-  const current = foldSearchQuery(query);
-  const before = foldSearchQuery(previous?.query ?? "");
-  const kept =
-    previous !== null &&
-    current.length > 0 &&
-    before.length > 0 &&
-    (current.startsWith(before) || before.startsWith(current))
-      ? previous
-      : { query: "", matches: [] };
-  if (ready === null) return kept;
-  const others = ready.awaitsOthers ? kept.matches.filter((match) => match.isElsewhere) : [];
-  return others.length === 0
-    ? ready
-    : { query: ready.query, matches: [...ready.matches, ...others] };
+  if (ready !== null) return ready;
+  return previous !== null && isSameSearch(query, previous.query)
+    ? previous
+    : { query: "", matches: [] };
 }

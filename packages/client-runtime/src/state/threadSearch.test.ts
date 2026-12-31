@@ -170,23 +170,14 @@ it("asks environments that omit older settled threads for their rows, with the c
 
 it("asks for other profiles' hits once the open one's are in, and only where it is known", () => {
   const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
-  const waiting = () =>
-    Atom.make<AsyncResult.AsyncResult<OrchestrationSearchThreadsResult, Error>>(
-      AsyncResult.initial(true),
-    );
-  const [own, others] = [waiting(), waiting()];
-  const linkedAnswer = Atom.make(AsyncResult.success({ matches: [] }));
-  const hit = {
-    threadId: ThreadId.make("thread-a"),
-    projectId: ProjectId.make("project-a"),
-    source: "user" as const,
-    snippet: "needle",
-    messageCreatedAt: null,
-  };
+  const own = Atom.make<AsyncResult.AsyncResult<OrchestrationSearchThreadsResult, Error>>(
+    AsyncResult.initial(true),
+  );
+  const answered = Atom.make(AsyncResult.success({ matches: [] }));
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);
-      return input.elsewhere ? others : input.profileId ? own : linkedAnswer;
+      return input.elsewhere !== true && input.profileId ? own : answered;
     },
     labelPrefix: "test:thread-search",
   });
@@ -203,19 +194,12 @@ it("asks for other profiles' hits once the open one's are in, and only where it 
   expect(inputs).toEqual([first, linked]);
   inputs.length = 0;
   registry.set(own, AsyncResult.success({ matches: [] }));
-  expect(registry.get(results)).toMatchObject({ isLoading: true, awaitsOthers: true });
+  expect(registry.get(results).isLoading).toBe(false);
   expect(inputs).toEqual([
     first,
     [envA, { query: "needle", profileId: id, elsewhere: true }],
     linked,
   ]);
-  registry.set(others, AsyncResult.success({ matches: [hit] }));
-  expect(registry.get(results)).toEqual({
-    matches: [{ ...hit, environmentId: envA, isElsewhere: true }],
-    isLoading: false,
-    failed: false,
-    rows: [],
-  });
   unmount();
   registry.dispose();
 });
@@ -239,14 +223,6 @@ it("keeps the previous results visible only while a refined or widened query is 
   expect(visibleThreadSearch("billing", null, previous)).toEqual({ query: "", matches: [] });
   const ready = { query: "websocke", matches: [] };
   expect(visibleThreadSearch("websocke", ready, previous)).toBe(ready);
-
-  // Other profiles' hits stay until the new ones are in.
-  const other = { ...previous.matches[0]!, isElsewhere: true as const };
-  const both = { query: "websock", matches: [...previous.matches, other] };
-  const half = { ...ready, awaitsOthers: true as const };
-  expect(visibleThreadSearch("websocke", half, both).matches).toEqual([other]);
-  expect(visibleThreadSearch("websocke", ready, both)).toBe(ready);
-  expect(visibleThreadSearch("billing", { ...half, query: "billing" }, both).matches).toEqual([]);
 });
 
 it("ranks recent threads by this client's own latest open", () => {

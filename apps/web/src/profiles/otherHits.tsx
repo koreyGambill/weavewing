@@ -1,11 +1,13 @@
 import type { Profile } from "@weave/contracts";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
+import { isSameSearch } from "@weave/client-runtime/state/thread-search";
 
 import type {
   CommandPaletteActionItem,
   CommandPaletteGroup,
 } from "../components/CommandPalette.logic";
+import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { cn } from "../lib/utils";
 import { ProfileTile } from "./profileLook";
 
@@ -32,27 +34,59 @@ export function useOpenedHits(query: string) {
   };
 }
 
-const hitsLabel = (profile: Profile, count: number) => `${count} in ${profile.name}`;
+/** How many hits a profile's line shows, or that they are still looked for. */
+export type HitCount = number | "looking";
+const LOOKING_AFTER_MS = 1_000;
+
+/**
+ * The count each profile's line shows, or null for no line. A count shows once the search is over,
+ * so it never changes under the reader. Until then the line of the search typed on from stays.
+ */
+export function useHitCounts(
+  query: string,
+  isPending: boolean,
+  counts: Readonly<Record<string, number>>,
+): (profile: Profile) => HitCount | null {
+  const found = JSON.stringify(counts);
+  const [settled, setSettled] = useState({ query: "", found: "{}" });
+  if (!isPending && (settled.query !== query || settled.found !== found))
+    setSettled({ query, found });
+  const isLate = useDelayedStatus("other-hits", isPending || null, LOOKING_AFTER_MS) !== null;
+  const shown: Readonly<Record<string, number>> = !isPending
+    ? counts
+    : isSameSearch(query, settled.query)
+      ? JSON.parse(settled.found)
+      : {};
+  return (profile) => shown[profile.id] || (isPending && isLate ? "looking" : null);
+}
+
+const hitsLabel = (profile: Profile, count: HitCount) =>
+  count === "looking" ? `Looking in ${profile.name}…` : `${count} in ${profile.name}`;
 
 /** Another profile's hits in a palette: one line, which opens them in place. */
 export function otherHitsGroup(input: {
   readonly profile: Profile;
+  readonly count: HitCount | null;
   readonly hits: ReadonlyArray<CommandPaletteGroup["items"][number]>;
   readonly opened: ReturnType<typeof useOpenedHits>;
   /** Named above the line when the open profile has no hits. */
   readonly nothingIn: Profile | null;
 }): ReadonlyArray<CommandPaletteGroup> {
-  const { profile, hits, opened, nothingIn } = input;
-  if (hits.length === 0) return [];
+  const { profile, count, hits, opened, nothingIn } = input;
+  if (count === null) return [];
   const isOpen = opened.isOpen(profile);
   const Chevron = isOpen ? ChevronDownIcon : ChevronRightIcon;
   const line: CommandPaletteActionItem = {
     kind: "action",
     value: `${OTHER_HITS}${profile.id}`,
-    title: hitsLabel(profile, hits.length),
+    title: hitsLabel(profile, count),
     searchTerms: [],
     icon: <ProfileTile profile={profile} filled small />,
-    titleTrailingContent: <Chevron aria-hidden className="size-4 text-muted-foreground" />,
+    ...(count === "looking"
+      ? { disabled: true }
+      : {
+          titleTrailingContent: <Chevron aria-hidden className="size-4 text-muted-foreground" />,
+        }),
     keepOpen: true,
     run: async () => opened.toggle(profile),
   };
@@ -69,7 +103,7 @@ export function otherHitsGroup(input: {
 export function OtherHitsRow(props: {
   readonly id: string;
   readonly profile: Profile;
-  readonly count: number;
+  readonly count: HitCount;
   readonly isOpen: boolean;
   readonly isHighlighted: boolean;
   readonly onHighlight: () => void;
@@ -82,6 +116,7 @@ export function OtherHitsRow(props: {
       role="option"
       aria-selected={props.isHighlighted}
       aria-expanded={props.isOpen}
+      aria-disabled={props.count === "looking"}
       onMouseMove={props.onHighlight}
       // The search field keeps the focus, and with it the arrow keys.
       onMouseDown={(event) => event.preventDefault()}
@@ -93,7 +128,9 @@ export function OtherHitsRow(props: {
     >
       <ProfileTile profile={props.profile} filled small />
       <span className="min-w-0 flex-1 truncate">{hitsLabel(props.profile, props.count)}</span>
-      <Chevron aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" />
+      {props.count === "looking" ? null : (
+        <Chevron aria-hidden className="size-4 shrink-0 text-sidebar-muted-foreground" />
+      )}
     </li>
   );
 }

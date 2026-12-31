@@ -1,4 +1,4 @@
-import { OTHER_HITS, otherHitsGroup, useOpenedHits } from "../profiles/otherHits";
+import { OTHER_HITS, otherHitsGroup, useHitCounts, useOpenedHits } from "../profiles/otherHits";
 import { useProfiles } from "../profiles/profiles";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@weave/client-runtime/environment";
@@ -129,17 +129,24 @@ export function SearchDialog(props: {
       : titleMatches;
   };
   const threadItems = hitsOf(threadSearch);
-  const otherHitsGroups =
+  const otherHits =
     tab === "threads" && normalizedQuery
-      ? threadSearch.others.flatMap(({ profile, ...found }) =>
-          otherHitsGroup({
-            profile,
-            hits: hitsOf(found),
-            opened: openedHits,
-            nothingIn: threadItems.length === 0 ? openProfile : null,
-          }),
-        )
+      ? threadSearch.others.map(({ profile, ...found }) => ({ profile, hits: hitsOf(found) }))
       : [];
+  const hitCount = useHitCounts(
+    query,
+    threadSearch.isSearchPending,
+    Object.fromEntries(otherHits.map(({ profile, hits }) => [profile.id, hits.length])),
+  );
+  const otherHitsGroups = otherHits.flatMap(({ profile, hits }) =>
+    otherHitsGroup({
+      profile,
+      count: hitCount(profile),
+      hits,
+      opened: openedHits,
+      nothingIn: threadItems.length === 0 && !threadSearch.isSearchPending ? openProfile : null,
+    }),
+  );
   const rankedProjects = rankPickerProjects(
     buildSidebarProjectPickerEntries({
       groups: projectGroups,
