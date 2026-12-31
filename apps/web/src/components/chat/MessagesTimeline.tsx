@@ -499,6 +499,8 @@ interface MessagesTimelineProps {
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
+  /** The entries are the end of what the thread last showed, until it has loaded again. */
+  entriesFromMemory?: boolean;
   /** The user's own turns from the server, so the turn rail reaches past the loaded rows. */
   userTurns?: ReadonlyArray<ThreadUserTurn>;
   onRevealMessage?: (messageId: MessageId) => void;
@@ -626,6 +628,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  entriesFromMemory = false,
   userTurns,
   onRevealMessage,
   onRevealBookmark,
@@ -1287,11 +1290,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
     return index >= 0 ? revealRow(index, request) : search && searchHistory(request);
   };
   const revealReady =
-    !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);
+    !questionsLoading &&
+    !entriesFromMemory &&
+    !historyControls?.loading &&
+    (rows.length > 0 || !hideEmptyPlaceholder);
   const revealCount = revealReady ? rows.length + pendingApprovals.length : null;
   const revealListReady =
     inFlow === true ||
-    (showsEmptyState ? !hideEmptyPlaceholder : findListReady && !restoringThreadPosition);
+    (showsEmptyState
+      ? !hideEmptyPlaceholder
+      : findListReady && !restoringThreadPosition && !entriesFromMemory);
   useQuestionReveal(routeThreadKey, revealCount, revealListReady, (target, notFound, search) => {
     const approvalId = approvalRevealId(target);
     if (approvalId !== null) {
@@ -1409,7 +1417,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       search,
     );
   });
-  useQuestionReferenceReveal(routeThreadKey, rows.length, (target, notFound) => {
+  const loadedRowCount = entriesFromMemory ? null : rows.length;
+  useQuestionReferenceReveal(routeThreadKey, loadedRowCount, (target, notFound) => {
     const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
       list.findIndex((row) => row.kind === "message" && row.message.id === target.messageId);
     if (inFlow) {
@@ -1478,12 +1487,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
       rememberedPosition,
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
-      onPositioned: setPositionedThreadKey,
+      onPositioned: (identity) => {
+        // The row may be missing here, or go again with the loaded entries.
+        if (entriesFromMemory && rememberedPosition?.atEnd === false) return;
+        setPositionedThreadKey(identity);
+      },
       onAbandoned: abandonPosition,
     });
   }, [
     abandonPosition,
     citationRequest,
+    entriesFromMemory,
     findOpenAtOpening,
     listIdentityKey,
     listOpenedOn,

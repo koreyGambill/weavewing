@@ -210,15 +210,20 @@ export function revealItemReference(
   if (!handled) notFound();
 }
 
-/** Lets `revealQuestionReference` scroll this timeline, serving a request made before it loaded. */
+/**
+ * Lets `revealQuestionReference` scroll this timeline, serving a request made before it loaded.
+ * `rowCount` is null until then.
+ */
 export function useQuestionReferenceReveal(
   threadKey: string,
-  rowCount: number,
+  rowCount: number | null,
   reveal: RevealListener,
 ) {
   const onReveal = useEffectEvent(reveal);
+  const loaded = rowCount !== null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes the open timeline to question reference reveal requests
   useEffect(() => {
+    if (!loaded) return;
     const current = listeners.get(threadKey) ?? new Set();
     const listener: RevealListener = (target, notFound) => onReveal(target, notFound);
     current.add(listener);
@@ -227,11 +232,16 @@ export function useQuestionReferenceReveal(
       current.delete(listener);
       if (current.size === 0) listeners.delete(threadKey);
     };
-  }, [threadKey]);
+  }, [threadKey, loaded]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
   useEffect(() => {
     const request = pending.get(threadKey);
-    if (rowCount > 0 && request !== undefined && onReveal(request.target, request.notFound))
+    if (
+      rowCount !== null &&
+      rowCount > 0 &&
+      request !== undefined &&
+      onReveal(request.target, request.notFound)
+    )
       pending.delete(threadKey);
   }, [threadKey, rowCount]);
 }
