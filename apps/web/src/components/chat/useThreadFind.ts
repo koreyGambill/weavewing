@@ -62,6 +62,8 @@ export function useThreadFind({
   const request = progressive ? "progressive" : "whole";
   const count = useServerResults(isOpen ? thread : null, query, countsFromPlace, skills, request);
   const hasMoved = place !== countsFromPlace;
+  // A count that failed goes on from where the reader is now, so that its error shows and can be retried.
+  if (hasMoved && count.error) setCounting({ wordKey, place });
   const moved = useServerResults(
     isOpen && hasMoved ? thread : null,
     query,

@@ -23,6 +23,8 @@ const server = vi.hoisted(() => {
     asked: [] as string[],
     forget: () => given.clear(),
     answer: (_input: Input): unknown => null,
+    fails: (_request: string): boolean => false,
+    retried: [] as string[],
     /** One request keeps its answer, as the query store does. */
     read(input: Input) {
       const key = JSON.stringify(input);
@@ -43,11 +45,17 @@ vi.mock("~/state/entities", () => ({ useThreadProjection: () => null }));
 vi.mock("~/state/query", () => ({
   useEnvironmentQuery: (target: { input: Input; onlyNearest?: boolean } | null) => {
     const data = target && server.read(target.input);
-    if (target)
-      server.asked.push(
-        `${target.onlyNearest ? "nearest" : "count"} ${target.input.start?.entryId ?? "end"}`,
-      );
-    return { data, error: null, isPending: data === null, refresh: server.forget };
+    const request = `${target?.onlyNearest ? "nearest" : "count"} ${target?.input.start?.entryId ?? "end"}`;
+    if (target) server.asked.push(request);
+    return {
+      data,
+      error: target && server.fails(request) ? "The environment request failed." : null,
+      isPending: data === null,
+      refresh: () => {
+        server.retried.push(request);
+        server.forget();
+      },
+    };
   },
 }));
 
@@ -66,7 +74,7 @@ function Find() {
     enabled: true,
     progressive: true,
   });
-  const { counts, end } = barProps;
+  const { counts, end, status } = barProps;
   return (
     <>
       <output>
@@ -74,6 +82,10 @@ function Find() {
         {end ? `, ${end.side} ${end.pushes}` : ""}
         {`, at ${timelineProps.activeFindMatch?.entryId ?? "nothing"}`}
       </output>
+      <p>{`Status: ${status ?? "done"}`}</p>
+      <button type="button" onClick={barProps.onRetry}>
+        Retry
+      </button>
       <button type="button" onClick={barProps.onUp}>
         Up
       </button>
@@ -331,6 +343,37 @@ it("keeps the first count of a word going while the reader steps", async () => {
   server.forget();
   await screen.rerender(<Find />);
   await expect.element(says).toHaveTextContent("1 above, 0 here, 2 below, at b");
+  detach();
+});
+
+it("counts on from the reader's match when the first count fails after a step", async () => {
+  let failing: readonly string[] = [];
+  let counted = false;
+  server.fails = (request) => failing.includes(request);
+  server.answer = (input) => (counted ? answerLikeServer(input) : early(1, 2));
+  const detach = showing(2, 2);
+  type("fails");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at b");
+  failing = ["count c"];
+  server.asked.length = 0;
+  await screen.rerender(<Find />);
+  await vi.waitFor(() => expect(server.asked).toContain("count b"));
+  await expect.element(screen.getByText("Status: loading")).toBeVisible();
+  // That count can fail too. Then the bar says so, and Retry asks for the count, not for a step.
+  failing = ["count c", "count b"];
+  await screen.rerender(<Find />);
+  await expect.element(screen.getByText("Status: error")).toBeVisible();
+  failing = ["count c"];
+  counted = true;
+  server.retried.length = 0;
+  await screen.getByText("Retry").click();
+  expect(server.retried).toEqual(["count b"]);
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("1 above, 0 here, 2 below, at b");
+  server.fails = () => false;
   detach();
 });
 
