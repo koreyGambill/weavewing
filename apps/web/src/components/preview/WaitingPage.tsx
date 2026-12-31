@@ -117,7 +117,7 @@ export function WaitingPage(props: {
     );
   }
   return (
-    <Empty aria-busy={note === null}>
+    <Empty data-waiting-page aria-busy={note === null}>
       {note === null ? (
         <EmptyMedia>
           <Spinner size="md" tone="muted" aria-hidden />
