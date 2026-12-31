@@ -416,6 +416,18 @@ export const unscannedTests = (files: ReadonlyArray<string>, affected: ReadonlyA
     ([, test]) => test,
   ),
 ];
+/**
+ * Whether node_modules holds what the lockfile names, patches included, from the copy pnpm leaves of
+ * what it installed. The lockfile puts pnpm's own packages in a first document that the copy lacks.
+ */
+export const installMatchesLockfile = (lockfile: string, installed: string) => {
+  const plain = (text: string) => text.replaceAll("\r\n", "\n");
+  return (
+    plain(lockfile)
+      .split(/^---\n/m)
+      .at(-1) === plain(installed)
+  );
+};
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // A flag wins over its environment variable; either must be a positive integer.
@@ -511,6 +523,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
     return true;
+  }
+
+  const installed = yield* fs
+    .readFileString(inRoot("node_modules/.pnpm/lock.yaml"))
+    .pipe(Effect.option);
+  const wanted = yield* fs.readFileString(inRoot("pnpm-lock.yaml")).pipe(Effect.option);
+  if (
+    files.some((file) => !file.endsWith(".md")) &&
+    Option.isSome(installed) &&
+    Option.isSome(wanted) &&
+    !installMatchesLockfile(wanted.value, installed.value)
+  ) {
+    return yield* Effect.fail(
+      "check:changed: the installed packages are not those of pnpm-lock.yaml. Run `vp i`, then this check again.",
+    );
   }
   yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
 
