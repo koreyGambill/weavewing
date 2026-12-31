@@ -17,6 +17,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
+import { environmentShell } from "../../state/shell";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -25,6 +26,7 @@ const newcomerConfigsAtom = createNewcomerConfigsAtom({
   presentations: environmentPresentations.presentationsAtom,
   config: serverEnvironment.configValueAtom,
   session: environmentSession.sessionStateAtom,
+  listStatus: environmentShell.statusAtom,
   threads: environmentThreadShells.threadShellsAtom,
 });
 const quiet = { reportFailure: false } as const;
@@ -66,6 +68,7 @@ export function useFullAccessNotice(input: {
       configs,
       asksFirst,
       readThreads: () => appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      isListLive: (target) => appAtomRegistry.get(environmentShell.statusAtom(target)) === "live",
       save: async (target, patch) =>
         (await updateSettings({ environmentId: target, input: { patch } }))._tag === "Success",
       supervise: async (target, threadId) => {
@@ -75,7 +78,8 @@ export function useFullAccessNotice(input: {
     });
     if (!asksFirst) return;
     if (failed.length > 0) setAnswer("failed");
-    setResult(fullAccessAnswerText(failed));
+    // Only a draft shows the notice here, and nobody else can write in one.
+    setResult(fullAccessAnswerText({ failed, hasStarted: false }));
   };
   // Never the phone in the user's hand, so always by its name.
   const computer = configs.find(({ environment }) => environment.environmentId === environmentId);

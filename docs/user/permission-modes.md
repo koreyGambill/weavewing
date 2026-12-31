@@ -12,9 +12,10 @@ and modes you choose in a draft keep their permissions.
 
 Before your very first message, a notice by the message box explains Full access. **Ask me first**
 sets that thread, every other thread without a message and the default for new threads to
-**Supervised**, on each connected computer. If a computer could not be changed, the notice names it
-and stays. **Keep** changes nothing. An agent that cannot ask, such as Cursor, gets no such choice.
-The notice does not come back after your answer or your first message, and it does not appear when
+**Supervised**, on each connected computer. A project with its own permission keeps it. If a computer
+could not be changed, a message names it, and you can try again while that chat stays open.
+**Keep** changes nothing. Cursor and agents from the ACP Registry decide by themselves when to ask,
+so they get no such choice. The notice does not come back after your answer or your first message, and it does not appear when
 you already have threads, chose another default, may not change settings or have a managed policy
 for permissions.
 

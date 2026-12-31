@@ -53,6 +53,11 @@ describe("explainsFullAccess", () => {
     expect(explainsFullAccess({ ...newcomer, runtimeMode: "auto" })).toBe(false);
   });
 
+  it("stays away from an agent that runs such a thread in Supervised", () => {
+    const provider = { supportedRuntimeModes: ["approval-required", "auto"] as const };
+    expect(explainsFullAccess({ ...newcomer, provider })).toBe(false);
+  });
+
   it("comes back while an answer reached only some threads", () => {
     const configs = [computer({ defaultRuntimeMode: "approval-required" })];
     const answered = { ...newcomer, configs, runtimeMode: "approval-required" } as const;
@@ -71,10 +76,10 @@ describe("fullAccessNoticeText", () => {
     expect(fullAccessNoticeText({}, null).ask).toBe("Ask me first");
     for (const agent of [
       { displayName: "Cursor", asksForApproval: false },
-      { displayName: "Cursor", supportedRuntimeModes: ["full-access"] as const },
+      { displayName: "Cursor", supportedRuntimeModes: ["auto", "full-access"] as const },
     ])
       expect(fullAccessNoticeText(agent, null)).toMatchObject({
-        body: expect.stringContaining("Cursor can't ask."),
+        body: expect.stringContaining("Cursor decides by itself when to ask."),
         ask: null,
       });
   });

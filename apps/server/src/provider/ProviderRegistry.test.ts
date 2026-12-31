@@ -2446,33 +2446,40 @@ it.layer(
         }),
     );
 
-    it.effect("says of an agent whose adapter cannot ask for approval that it cannot", () =>
-      Effect.gen(function* () {
-        const { changes, first, instances, registry } = yield* makeWorkspaceRescanHarness;
-        const { approvals } = CodexProviderCapabilitiesV2;
-        const reported = [];
-        for (const supportsCommandApproval of [false, true]) {
-          const capabilities = {
-            ...CodexProviderCapabilitiesV2,
-            approvals: { ...approvals, supportsCommandApproval },
-          };
-          const orchestrationAdapter = {
-            ...first.instance.orchestrationAdapter,
-            getCapabilities: () => Effect.succeed(capabilities),
-          };
-          yield* Ref.set(instances, [{ ...first.instance, orchestrationAdapter }]);
-          yield* PubSub.publish(changes, undefined);
-          const providers = yield* registry.getProviders.pipe(
-            Effect.repeat({
-              until: ([provider]) =>
-                provider?.supportsActiveSteering !== undefined &&
-                "asksForApproval" in provider !== supportsCommandApproval,
-            }),
-          );
-          reported.push(providers[0]?.asksForApproval);
-        }
-        assert.deepStrictEqual(reported, [false, undefined]);
-      }).pipe(Effect.scoped),
+    it.effect(
+      "says of an agent that cannot ask for approval, or asks by its own rules, that no mode makes it ask",
+      () =>
+        Effect.gen(function* () {
+          const { changes, first, instances, registry } = yield* makeWorkspaceRescanHarness;
+          const { approvals } = CodexProviderCapabilitiesV2;
+          const reported = [];
+          for (const ability of [
+            { supportsCommandApproval: false },
+            { supportsCommandApproval: true },
+            { supportsCommandApproval: true, asksByOwnRules: true },
+          ]) {
+            const capabilities = {
+              ...CodexProviderCapabilitiesV2,
+              approvals: { ...approvals, ...ability },
+            };
+            const orchestrationAdapter = {
+              ...first.instance.orchestrationAdapter,
+              getCapabilities: () => Effect.succeed(capabilities),
+            };
+            yield* Ref.set(instances, [{ ...first.instance, orchestrationAdapter }]);
+            yield* PubSub.publish(changes, undefined);
+            const providers = yield* registry.getProviders.pipe(
+              Effect.repeat({
+                until: ([provider]) =>
+                  provider?.supportsActiveSteering !== undefined &&
+                  "asksForApproval" in provider !==
+                    (ability.supportsCommandApproval && ability.asksByOwnRules !== true),
+              }),
+            );
+            reported.push(providers[0]?.asksForApproval);
+          }
+          assert.deepStrictEqual(reported, [false, undefined, false]);
+        }).pipe(Effect.scoped),
     );
 
     it.effect("rescans a requested cwd whose snapshot is still current", () =>

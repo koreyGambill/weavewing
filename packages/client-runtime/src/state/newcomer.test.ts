@@ -30,6 +30,7 @@ const setup = () => ({
   configs,
   asksFirst: true,
   readThreads: () => [thread("a"), thread("b", laptop)],
+  isListLive: (_id: EnvironmentId) => true,
   save: vi.fn(async () => true),
   supervise: vi.fn(async () => true),
 });
@@ -63,6 +64,12 @@ it.each(["save", "supervise"] as const)(
   },
 );
 
+it("counts a computer whose thread list is not live as failed", async () => {
+  const input = { ...setup(), isListLive: (id: EnvironmentId) => id !== laptop };
+  expect(await answerFullAccess(input)).toEqual(["laptop"]);
+  expect(input.save).not.toHaveBeenCalledWith(desk, explained);
+});
+
 it("leaves alone a thread that has started, and one with another permission", async () => {
   const input = setup();
   const readThreads = () => [
@@ -89,6 +96,7 @@ function newcomer() {
   const phase = Atom.make("connected");
   const threads = Atom.make<ReadonlyArray<ReturnType<typeof thread>>>([thread("empty")]);
   const awaits = Atom.make(true);
+  const list = Atom.make("live");
   const scopes = Atom.make<ReadonlyArray<AuthEnvironmentScope>>(AuthStandardClientScopes);
   const atom = createNewcomerConfigsAtom({
     catalog: Atom.make({ isReady: true, entries: { size: 2 } }),
@@ -110,15 +118,27 @@ function newcomer() {
         const session = { authenticated: true, scopes: permissions, permissions };
         return AsyncResult.success(session as unknown as AuthSessionState);
       }),
+    listStatus: (id) => (id === laptop ? list : Atom.make("live")),
     threads,
   });
   registry.mount(atom);
-  return { registry, phase, threads, awaits, scopes, isNew: () => registry.get(atom) !== null };
+  return {
+    registry,
+    phase,
+    list,
+    threads,
+    awaits,
+    scopes,
+    isNew: () => registry.get(atom) !== null,
+  };
 }
 
 it("knows a newcomer, and nobody whose computers leave a doubt", () => {
-  const { awaits, isNew, phase, registry } = newcomer();
+  const { awaits, isNew, list, phase, registry } = newcomer();
   expect(isNew()).toBe(true);
+  registry.set(list, "synchronizing");
+  expect(isNew()).toBe(false);
+  registry.set(list, "live");
   registry.set(phase, "offline");
   expect(isNew()).toBe(false);
   registry.set(phase, "connected");

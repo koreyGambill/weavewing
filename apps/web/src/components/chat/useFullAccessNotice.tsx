@@ -1,7 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { answerFullAccess, createNewcomerConfigsAtom } from "@weave/client-runtime/state/newcomer";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, RuntimeMode, ServerProvider } from "@weave/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  RuntimeMode,
+  ScopedThreadRef,
+  ServerProvider,
+  ThreadId,
+} from "@weave/contracts";
 import {
   explainsFullAccess,
   fullAccessAnswerText,
@@ -10,12 +17,15 @@ import {
 import { useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { threadHasStarted } from "../../lib/chatThreadActions";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { clientHostEnvironmentAtom } from "../../state/clientHostEnvironment";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
+import { environmentShell } from "../../state/shell";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { waitForAtomValue } from "../../state/waitForAtomValue";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -26,19 +36,36 @@ const newcomerConfigsAtom = createNewcomerConfigsAtom({
   presentations: environmentPresentations.presentationsAtom,
   config: serverEnvironment.configValueAtom,
   session: environmentSession.sessionStateAtom,
+  listStatus: environmentShell.statusAtom,
   threads: environmentThreadShells.threadShellsAtom,
 });
 const quiet = { reportFailure: false } as const;
+const SHELL_WAIT_MS = 3_000;
+
+/** Whether a thread whose change was accepted holds it, rather than being skipped as started. */
+async function becomesSupervised(thread: ScopedThreadRef): Promise<boolean> {
+  const atom = environmentThreadShells.threadShellAtom(thread);
+  const isSupervised = () => appAtomRegistry.get(atom)?.runtimeMode === "approval-required";
+  await waitForAtomValue({
+    registry: appAtomRegistry,
+    atom,
+    predicate: (shell) => isSupervised() || threadHasStarted(shell),
+    timeoutMs: SHELL_WAIT_MS,
+  });
+  return isSupervised();
+}
 
 /** Explains full access once, before somebody's very first message, and never holds one up. */
 export function useFullAccessNotice(input: {
   readonly environmentId: EnvironmentId;
+  /** The open thread once a server holds it, null for a draft. */
+  readonly storedThreadId: ThreadId | null;
   readonly projectId: ProjectId | null;
   readonly runtimeMode: RuntimeMode;
   readonly provider: ServerProvider | null;
   readonly onRuntimeModeChange: (mode: RuntimeMode) => void;
 }): ComposerBannerStackItem | null {
-  const { environmentId, onRuntimeModeChange, provider } = input;
+  const { environmentId, onRuntimeModeChange, provider, storedThreadId } = input;
   const configs = useAtomValue(newcomerConfigsAtom);
   const isInFrontOfUser = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const [answer, setAnswer] = useState<"none" | "given" | "failed">("none");
@@ -59,6 +86,7 @@ export function useFullAccessNotice(input: {
       configs,
       asksFirst,
       readThreads: () => appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+      isListLive: (target) => appAtomRegistry.get(environmentShell.statusAtom(target)) === "live",
       save: async (target, patch) => {
         const request = { environmentId: target, input: { patch } };
         const command = serverEnvironment.updateSettings;
@@ -73,9 +101,13 @@ export function useFullAccessNotice(input: {
     });
     if (!asksFirst) return;
     if (failed.length > 0) setAnswer("failed");
+    const hasStarted =
+      storedThreadId !== null &&
+      failed.length === 0 &&
+      !(await becomesSupervised({ environmentId, threadId: storedThreadId }));
     toastManager.add({
-      type: failed.length > 0 ? "warning" : "success",
-      title: fullAccessAnswerText(failed),
+      type: failed.length > 0 || hasStarted ? "warning" : "success",
+      title: fullAccessAnswerText({ failed, hasStarted }),
     });
   };
   const computer = configs.find(({ environment }) => environment.environmentId === environmentId);

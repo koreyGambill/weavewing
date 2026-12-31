@@ -3390,6 +3390,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const fullAccessNotice = useFullAccessNotice({
     environmentId,
+    storedThreadId: serverThread?.id ?? null,
     projectId: activeThread?.projectId ?? null,
     runtimeMode,
     provider: activeProviderStatus,

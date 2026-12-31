@@ -30,6 +30,9 @@ export function explainsFullAccess(input: {
 }): boolean {
   const { configs, isRetry, projectId, provider, runtimeMode } = input;
   if (configs === null || configs.length === 0 || provider === null) return false;
+  // Such an agent runs a Full access thread in Supervised.
+  const modes = provider.supportedRuntimeModes ?? [];
+  if (modes.length > 0 && !modes.includes("full-access")) return false;
   return (
     configs.every(isUnanswered) &&
     // A project's own permission would outlast the answer.
@@ -49,15 +52,26 @@ export function fullAccessNoticeText(provider: Asking, computer: string | null) 
   const canAsk = canAskFirst(provider);
   const body = `It can change files and run commands on ${computer ?? "this computer"}.`;
   return {
-    title: "The agent doesn't ask first.",
-    body: canAsk ? body : `${body} ${provider.displayName ?? "This agent"} can't ask.`,
+    title: canAsk ? "The agent doesn't ask first." : "The agent may not ask first.",
+    body: canAsk
+      ? body
+      : `${body} ${provider.displayName ?? "This agent"} decides by itself when to ask.`,
     ask: canAsk ? "Ask me first" : null,
     keep: canAsk ? "Keep" : "Close",
   };
 }
 
-/** What the user reads after "Ask me first". `failed` names the computers with something left. */
-export const fullAccessAnswerText = (failed: ReadonlyArray<string>): string =>
-  failed.length === 0
-    ? "This thread and new ones are Supervised now."
-    : `Could not change everything on ${failed.join(", ")}. Threads there may still have Full access. Try again.`;
+/** What the user reads after "Ask me first". */
+export function fullAccessAnswerText(input: {
+  /** The computers with something left to change. */
+  readonly failed: ReadonlyArray<string>;
+  /** Somebody had written in the open thread by then, so the server left it alone. */
+  readonly hasStarted: boolean;
+}): string {
+  const { failed, hasStarted } = input;
+  if (failed.length > 0)
+    return `Could not change everything on ${failed.join(", ")}. Threads there may still have Full access. Try again.`;
+  return hasStarted
+    ? "Your default for new threads is Supervised now. This one had already started with Full access and keeps it until you apply the change."
+    : "This thread and your default for new ones are Supervised now.";
+}

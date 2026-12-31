@@ -581,6 +581,8 @@ export type OrchestrationV2ToolCapabilities = typeof OrchestrationV2ToolCapabili
 
 export const OrchestrationV2ApprovalCapabilities = Schema.Struct({
   supportsCommandApproval: Schema.Boolean,
+  /** The agent can ask, but its own rules decide when, whatever the thread's permission mode. */
+  asksByOwnRules: Schema.optionalKey(Schema.Boolean),
   supportsFileReadApproval: Schema.Boolean,
   supportsFileChangeApproval: Schema.Boolean,
   supportsApplyPatchApproval: Schema.Boolean,

@@ -21,6 +21,7 @@ import { getRouter } from "~/router";
 import {
   answerRpc,
   CODEX_PROVIDER,
+  emitThreadShell,
   ENVIRONMENT_ID,
   type FakeDriver,
   type FakeThread,
@@ -52,9 +53,11 @@ async function open(
     readonly threads?: ReadonlyArray<FakeThread>;
     readonly thread?: ThreadId;
     readonly refuses?: "settings" | "threads";
+    /** Another device writes first, so the server leaves the threads alone. */
+    readonly startsMeanwhile?: true;
   } = {},
 ) {
-  const { threads = [], thread, refuses, ...environment } = options;
+  const { threads = [], thread, refuses, startsMeanwhile, ...environment } = options;
   await using stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment(threads, { awaitsFirstMessage: true, ...environment }));
   __setClientSettingsForTests({
@@ -78,8 +81,14 @@ async function open(
   const changed: unknown[] = [];
   const dispatch = (command: OrchestrationV2Command) =>
     Effect.suspend(() => {
-      if (command.type === "thread.runtime-mode.set" && command.onlyIfUnused === true)
-        changed.push([command.threadId, command.runtimeMode]);
+      if (command.type === "thread.runtime-mode.set" && command.onlyIfUnused === true) {
+        const { runtimeMode, threadId } = command;
+        changed.push([threadId, runtimeMode]);
+        const target = threads.find(({ id }) => id === threadId);
+        const change = startsMeanwhile ? { itemCount: 1 } : { runtimeMode };
+        if (target && refuses === undefined)
+          void emitThreadShell({ ...target, shell: { ...target.shell, ...change } });
+      }
       return refuses === "threads" ? Effect.interrupt : Effect.succeed({ sequence: 1 });
     });
   stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, dispatch as never));
@@ -124,7 +133,7 @@ it("lets a newcomer be asked first, in this thread and in new ones", async () =>
   await expect.element(permissions("Supervised")).toBeVisible();
   await expect.element(notice()).not.toBeInTheDocument();
   await expect
-    .element(page.getByText("This thread and new ones are Supervised now."))
+    .element(page.getByText("This thread and your default for new ones are Supervised now."))
     .toBeVisible();
   expect(app.patches).toEqual([NOW_ASKS, EXPLAINED]);
 });
@@ -134,7 +143,10 @@ it("makes every untouched thread the server holds ask first, not only this windo
   const app = await open("stored", { threads: [here, other], thread: here.id });
   await using _app = app.stack;
   await userEvent.click(askFirst());
-  await vi.waitFor(() => expect(app.patches).toEqual([NOW_ASKS, EXPLAINED]));
+  await expect
+    .element(page.getByText("This thread and your default for new ones are Supervised now."))
+    .toBeVisible();
+  expect(app.patches).toEqual([NOW_ASKS, EXPLAINED]);
   expect(app.changed).toHaveLength(2);
   expect(app.changed).toEqual(
     expect.arrayContaining([
@@ -159,11 +171,13 @@ it.each(["settings", "threads"] as const)(
   },
 );
 
-it("offers no question that the agent cannot ask", async () => {
+it("offers no question to an agent that may not ask", async () => {
   const cursor = { ...CODEX_PROVIDER, displayName: "Cursor", asksForApproval: false };
   const app = await open("cannot-ask", { providers: [cursor] });
   await using _app = app.stack;
-  await expect.element(page.getByText("Cursor can't ask.", { exact: false })).toBeVisible();
+  await expect
+    .element(page.getByText("Cursor decides by itself when to ask.", { exact: false }))
+    .toBeVisible();
   await expect.element(askFirst()).not.toBeInTheDocument();
   await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
   await expect.element(notice()).not.toBeInTheDocument();
@@ -194,4 +208,20 @@ it("never explains it where somebody has written before", async () => {
   await using _app = app.stack;
   await expect.element(permissions("Full access")).toBeVisible();
   await expect.element(notice()).not.toBeInTheDocument();
+});
+
+// Last, because a sent message ends the notice for the rest of the page.
+it("says that a thread somebody has started meanwhile keeps full access", async () => {
+  const thread = untouched("started-elsewhere");
+  const app = await open("meanwhile", {
+    startsMeanwhile: true,
+    threads: [thread],
+    thread: thread.id,
+  });
+  await using _app = app.stack;
+  await userEvent.click(askFirst());
+  await expect
+    .element(page.getByText("This one had already started with Full access", { exact: false }))
+    .toBeVisible();
+  expect(app.patches).toEqual([NOW_ASKS, EXPLAINED]);
 });

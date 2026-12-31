@@ -46,6 +46,8 @@ export function createNewcomerConfigsAtom(sources: {
   readonly session: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
+  /** "live" once a computer's thread list is complete and current. */
+  readonly listStatus: (environmentId: EnvironmentId) => Atom.Atom<string>;
   readonly threads: Atom.Atom<ReadonlyArray<Shell>>;
 }) {
   // A config says until the next connection that nobody has written, even once somebody has.
@@ -58,6 +60,8 @@ export function createNewcomerConfigsAtom(sources: {
     for (const [environmentId, { connection }] of presentations) {
       const config = get(sources.config(environmentId));
       if (config?.awaitsFirstMessage !== true || connection.phase !== "connected") return null;
+      // An answer could not reach the threads of a list that is still loading.
+      if (get(sources.listStatus(environmentId)) !== "live") return null;
       const session = AsyncResult.getOrElse(get(sources.session(environmentId)), () => null);
       if (session === null || !ANSWER_SCOPES.every((scope) => sessionGrantsScope(session, scope)))
         return null;
@@ -76,13 +80,16 @@ export async function answerFullAccess(input: {
   readonly configs: ReadonlyArray<ServerConfig>;
   readonly asksFirst: boolean;
   readonly readThreads: () => ReadonlyArray<Shell>;
+  /** Whether the computer's thread list is complete at this moment. */
+  readonly isListLive: (environmentId: EnvironmentId) => boolean;
   readonly save: (environmentId: EnvironmentId, patch: ServerSettingsPatch) => Promise<boolean>;
   readonly supervise: (environmentId: EnvironmentId, threadId: ThreadId) => Promise<boolean>;
 }): Promise<ReadonlyArray<string>> {
-  const { asksFirst, configs, readThreads, save, supervise } = input;
+  const { asksFirst, configs, isListLive, readThreads, save, supervise } = input;
   const askOn = async ({ environment: { environmentId } }: ServerConfig): Promise<boolean> => {
     // The default first, so no thread that opens meanwhile is missed.
     const isDefault = await save(environmentId, ASKS_FIRST);
+    const isComplete = isListLive(environmentId);
     const changed = await Promise.all(
       readThreads()
         .filter(
@@ -93,7 +100,7 @@ export async function answerFullAccess(input: {
         )
         .map(({ id }) => supervise(environmentId, id)),
     );
-    return isDefault && changed.every(Boolean);
+    return isDefault && isComplete && changed.every(Boolean);
   };
   const done = asksFirst ? await Promise.all(configs.map(askOn)) : [];
   const failed = configs.filter((_, index) => done[index] === false);

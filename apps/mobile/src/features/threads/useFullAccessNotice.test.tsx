@@ -15,6 +15,7 @@ const mocks = await vi.hoisted(async () => {
     supervise: vi.fn(),
     session: Atom.make<object>({}),
     phase: Atom.make("connected"),
+    list: Atom.make("live"),
     config: Atom.make<object>({}),
     threads: Atom.make<ReadonlyArray<object>>([]),
     catalog: Atom.make({ isReady: true, entries: new Map([["env-1", {}]]) }),
@@ -51,6 +52,9 @@ vi.mock("../../state/server", () => ({
     configValueAtom: () => mocks.config,
     updateSettings: "save",
   },
+}));
+vi.mock("../../state/shell", () => ({
+  environmentShell: { statusAtom: () => mocks.list },
 }));
 vi.mock("../../state/threads", () => ({
   environmentThreadShells: { threadShellsAtom: mocks.threads },
@@ -136,7 +140,7 @@ it("makes this thread, new ones and those on the computer ask first, and says so
   expect(screen.text()).toContain("on Studio.");
   await screen.press("Ask me first");
   expect(screen.text()).toContain("approval-required");
-  expect(screen.text()).toContain("This thread and new ones are Supervised now.");
+  expect(screen.text()).toContain("This thread and your default for new ones are Supervised now.");
   expect(saved()).toEqual([{ defaultRuntimeMode: "approval-required" }, explained]);
   expect(mocks.supervise).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -164,7 +168,7 @@ it.each(["save", "supervise"] as const)("names the computer when a %s fails", as
 
 it("offers no question that the agent cannot ask", () => {
   using screen = open(true, { displayName: "Cursor", asksForApproval: false });
-  expect(screen.text()).toContain("Cursor can't ask.");
+  expect(screen.text()).toContain("Cursor decides by itself when to ask.");
   expect(screen.text()).not.toContain("Ask me first");
   expect(screen.text()).toContain("Close");
 });
