@@ -41,6 +41,8 @@ type BootResult = {
 
 function runBootScript(options: {
   storage?: Record<string, string>;
+  /** What only this window holds, such as its open profile. */
+  windowStorage?: Record<string, string>;
   storageThrows?: boolean;
   prefersDark: boolean;
   localStorage?: Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
@@ -83,6 +85,7 @@ function runBootScript(options: {
         return options.storage?.[key] ?? null;
       },
     },
+    sessionStorage: { getItem: (key: string) => options.windowStorage?.[key] ?? null },
     matchMedia: () => ({ matches: options.prefersDark }),
   };
 
@@ -102,6 +105,26 @@ function runBootScript(options: {
     metaContent: meta.content,
   };
 }
+
+it("starts each window with the theme of its own profile", () => {
+  const open = (id: string) => ({
+    "weave:open-profile:v1": JSON.stringify({ open: id, last: {} }),
+  });
+  const storage = {
+    [THEME_STORAGE_KEY]: "dark",
+    "weave:client-settings:profile:personal:v1": "{}",
+    [`${THEME_STORAGE_KEY}@personal`]: "light",
+    ...open("personal"),
+  };
+  const isDark = (windowStorage: Record<string, string>) =>
+    runBootScript({ storage, windowStorage, prefersDark: false }).isDark;
+  expect(isDark(open("work"))).toBe(true);
+  expect(isDark(open("personal"))).toBe(false);
+  // A new window takes the profile used last.
+  expect(isDark({})).toBe(false);
+  // One this device has given no settings yet still looks like the first.
+  expect(isDark(open("garden"))).toBe(true);
+});
 
 function runtimeResolvedAppearance(
   storage: Record<string, string>,

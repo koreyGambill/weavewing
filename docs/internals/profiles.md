@@ -77,3 +77,7 @@ Lists that say who else uses a checkout (`getShellSnapshot`, `readShellSnapshot`
 A thread's home and its settings always come from the same answer. Take both from the caller or both from the thread, so nothing runs in one profile with what another one allows.
 
 The app gets the settings of every profile and shows those of the one open in its window (`configValueAtom`). "Copy all settings" leaves out which files outside the projects the user may edit, because that opens access.
+
+App settings live on each device. The first profile keeps them in the one file that was always there, together with the device's; a further profile has an entry of its own (`ownClientSettings.ts`), and `useSettings.ts` joins the two. The server only says how a profile was created (`appSettingsStart`). A device copies the first profile's settings, theme included, when it first sees one made with "copy".
+
+What else a profile keeps apart on a device, such as its theme, filters and stashed prompts, is stored under the name `profileKeyOf` gives. `index.html` picks the theme the same way before the app loads, so both have to change together. Browser history is kept by project and the home of the thread, not by the open profile, because a page can load while another profile is open.

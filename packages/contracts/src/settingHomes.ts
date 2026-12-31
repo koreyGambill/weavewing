@@ -127,6 +127,7 @@ const SERVER_SETTING_HOMES = {
   // One list for the computer. Which of its servers a profile offers will be a setting of its own.
   mcpServers: "computer",
   disabledSkills: "profile",
+  appSettingsStart: "profile",
   wingTools: "computer",
 } as const satisfies Record<keyof ServerSettings, "profile" | "computer" | "retired">;
 
@@ -255,6 +256,12 @@ const isProfileKey = (key: string): key is ProfileServerSettingKey =>
   (SERVER_SETTING_HOMES as Readonly<Record<string, string>>)[key] === "profile";
 
 export const PROFILE_SERVER_SETTING_KEYS = Object.keys(SERVER_SETTING_HOMES).filter(isProfileKey);
+
+const isProfileClientKey = (key: string): key is ProfileClientSettingKey =>
+  (CLIENT_SETTING_HOMES as Readonly<Record<string, string>>)[key] === "profile";
+
+export const PROFILE_CLIENT_SETTING_KEYS =
+  Object.keys(CLIENT_SETTING_HOMES).filter(isProfileClientKey);
 
 /** Parts of a patch that change a profile's settings under another name. */
 const PROFILE_PATCH_KEYS = {

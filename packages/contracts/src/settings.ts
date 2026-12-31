@@ -2381,6 +2381,13 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /**
+   * How a profile was created. Each device keeps app settings of its own, so it copies the first
+   * profile's when it first sees one made with `copy`. Set once; no patch changes it.
+   */
+  appSettingsStart: Schema.Literals(["fresh", "copy"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("fresh" as const)),
+  ),
   wingTools: WingToolsSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 export type ServerSettings = typeof ServerSettings.Type;

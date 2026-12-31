@@ -300,7 +300,8 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
         const { own, stored } = yield* read(settingsPath);
         // Folders outside the projects open access, so each profile's user allows them anew.
         const { outsideWorkspaceEditGrants: _, ...rest } = stored as Record<string, unknown>;
-        return yield* write(id, { ...own, outsideWorkspaceEditGrants: [] }, rest);
+        const copied = { ...own, outsideWorkspaceEditGrants: [], appSettingsStart: from };
+        return yield* write(id, copied, rest);
       }
       // Null asks the apps for lists they kept from before servers had them: the first profile's.
       const { defaults } = managed;
@@ -310,6 +311,7 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
           ...defaults,
           favorites: defaults.favorites ?? [],
           providerModelPreferences: defaults.providerModelPreferences ?? {},
+          appSettingsStart: from,
         }),
         undefined,
       );

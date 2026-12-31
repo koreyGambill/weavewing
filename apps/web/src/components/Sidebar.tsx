@@ -174,7 +174,7 @@ import {
   isSidebarGroupVisible,
   useServerThreadGroups,
 } from "./sidebar/useServerThreadGroups";
-import { useLocalStorage } from "../hooks/useLocalStorage";
+import { useProfileStorage } from "../profiles/useProfileStorage";
 import {
   claimSidebarSort,
   forgetSidebarSort,
@@ -939,12 +939,12 @@ function useSidebarThreads(input: {
   const nowMinute = useNowMinute();
   // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
   const snoozeWakeClock = useSnoozeWakeClock(threads);
-  const [settledShelfExpanded, setSettledShelfExpanded] = useLocalStorage(
+  const [settledShelfExpanded, setSettledShelfExpanded] = useProfileStorage(
     SETTLED_SHELF_EXPANDED_KEY,
     false,
     Schema.Boolean,
   );
-  const [snoozedShelfExpanded, setSnoozedShelfExpanded] = useLocalStorage(
+  const [snoozedShelfExpanded, setSnoozedShelfExpanded] = useProfileStorage(
     SNOOZED_SHELF_EXPANDED_KEY,
     false,
     Schema.Boolean,
@@ -1603,17 +1603,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const collapsedArcIds = useClientSettings((settings) => settings.sidebarClosedArcs) ?? NO_IDS;
   const chosenArcs = useClientSettings((settings) => settings.sidebarArcHomes) ?? NO_ARC_HOMES;
   const [heldArcOrder, setHeldArcOrder] = useState<readonly string[] | null>(null);
-  const [storedLabelFilter, setLabelFilter] = useLocalStorage(
+  const [storedLabelFilter, setLabelFilter] = useProfileStorage(
     LABEL_FILTER_KEY,
     null,
     StoredFilterIds,
   );
-  const [providerFilter, setProviderFilter] = useLocalStorage(
+  const [providerFilter, setProviderFilter] = useProfileStorage(
     PROVIDER_FILTER_KEY,
     NO_IDS,
     SidebarProviderFilter,
   );
-  const [hiddenFilter, setHiddenFilter] = useLocalStorage(
+  const [hiddenFilter, setHiddenFilter] = useProfileStorage(
     HIDDEN_FILTER_KEY,
     NOTHING_HIDDEN,
     HiddenFilterValues,
@@ -1697,7 +1697,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
-  const [collapsedGroupBySections, setCollapsedGroupBySections] = useLocalStorage(
+  const [collapsedGroupBySections, setCollapsedGroupBySections] = useProfileStorage(
     GROUP_BY_COLLAPSED_KEY,
     [],
     CollapsedGroupBySections,
@@ -1815,12 +1815,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   // An arrow that is the same in every row says nothing.
   const localityDiffers = new Set(computerLocalityById.values()).size > 1;
-  const [automationFilter, setAutomationFilter] = useLocalStorage(
+  const [automationFilter, setAutomationFilter] = useProfileStorage(
     AUTOMATION_THREAD_FILTER_KEY,
     "show",
     SidebarAutomationThreadFilter,
   );
-  const [remoteSubagentFilter, setRemoteSubagentFilter] = useLocalStorage(
+  const [remoteSubagentFilter, setRemoteSubagentFilter] = useProfileStorage(
     REMOTE_SUBAGENT_FILTER_KEY,
     "hide",
     SidebarRemoteSubagentFilter,
@@ -2114,7 +2114,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // The first with an id counts, as it does in the list.
     groupRecords.toReversed().map((group) => [group.id, group]),
   );
-  const [storedInitiativeFilter, setInitiativeFilter] = useLocalStorage(
+  const [storedInitiativeFilter, setInitiativeFilter] = useProfileStorage(
     INITIATIVE_FILTER_KEY,
     null,
     StoredFilterIds,

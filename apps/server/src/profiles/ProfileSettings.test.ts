@@ -117,6 +117,8 @@ it.effect("copies the first profile's settings once, but no folder outside the p
     assert.deepEqual(own(yield* get(personal)), {
       ...own(yield* get(work)),
       outsideWorkspaceEditGrants: [],
+      // Each device then copies its own settings for the app.
+      appSettingsStart: "copy",
     });
     yield* update(work, { defaultRuntimeMode: "full-access", branchNamePrefix: "new/" });
     const copy = yield* get(personal);
