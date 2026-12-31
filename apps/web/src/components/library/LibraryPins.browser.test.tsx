@@ -118,6 +118,8 @@ async function mountPins(
   );
   const { stack, screen } = await mountApp([thread], 1280, undefined, undefined, scopes);
   fixtures.use(stack);
+  // The opened thread's message box takes the keyboard once, which `press` must not mistake for a return.
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await act(() => {
     openLibrarySearch();
     librarySearchOf(null).store.setState({ scope: "thread" });
