@@ -7,6 +7,7 @@ import type { SnoozePresetSetting } from "@weave/contracts/settings";
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
+import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
@@ -23,6 +24,11 @@ import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
+import {
+  THREAD_FILTER_KIND,
+  type ThreadFilterValue,
+  type ThreadListFilterState,
+} from "../home/useThreadListFilters";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useCanSettleDelegates, useSettleFinishedDelegates } from "./settleFinishedDelegates";
 import { snoozeFromMenu } from "./snoozeFromMenu";
@@ -85,13 +91,21 @@ export interface ThreadActionSource {
 }
 
 /** The sheet of the thread whose row was held, for the list that renders it. */
-export function useThreadActionSheet(labels: readonly string[]) {
+export function useThreadActionSheet(
+  labels: readonly string[],
+  filters: Pick<ThreadListFilterState, "valuesOf" | "toggle">,
+) {
   const [source, setSource] = useState<ThreadActionSource | null>(null);
   return {
     open: setSource,
     sheet:
       source === null ? null : (
-        <ThreadActionSheet source={source} labels={labels} onClose={() => setSource(null)} />
+        <ThreadActionSheet
+          source={source}
+          labels={labels}
+          filters={filters}
+          onClose={() => setSource(null)}
+        />
       ),
   };
 }
@@ -207,6 +221,7 @@ function SheetLine(props: {
 function ThreadActionSheet(props: {
   readonly source: ThreadActionSource;
   readonly labels: readonly string[];
+  readonly filters: Pick<ThreadListFilterState, "valuesOf" | "toggle">;
   readonly onClose: () => void;
 }) {
   const { source } = props;
@@ -411,6 +426,10 @@ function ThreadActionSheet(props: {
                 <QuickButton key={action.id} action={action} onPress={() => press(action)} />
               ))}
             </View>
+            <FilterChoices
+              values={props.filters.valuesOf(thread)}
+              onPress={(value) => leave(() => props.filters.toggle(value))}
+            />
             <View className="mx-5 mb-1 h-px bg-border-subtle" />
             {lines.map((action) => (
               <SheetLine
@@ -426,6 +445,69 @@ function ThreadActionSheet(props: {
         )}
       </FitSheet>
     </Sheet>
+  );
+}
+
+/** What the thread belongs to. A tap leaves only the threads that share it, or all again. */
+function FilterChoices(props: {
+  readonly values: readonly ThreadFilterValue[];
+  readonly onPress: (value: ThreadFilterValue) => void;
+}) {
+  const { themeAppearance } = useAppearancePreferences();
+  const colors = useThreadLabelColors();
+  if (props.values.length === 0) return null;
+  return (
+    <View className="gap-2 px-5 pb-4">
+      <Text className="text-xs text-foreground-muted" accessibilityRole="header">
+        Filter by
+      </Text>
+      <View className="flex-row flex-wrap gap-2">
+        {props.values.map((value) => {
+          const { label, icon } = THREAD_FILTER_KIND[value.kind];
+          return (
+            <Pressable
+              key={`${value.kind}:${value.id}`}
+              accessibilityRole="button"
+              accessibilityLabel={`${label} ${value.name}`}
+              accessibilityHint={value.selected ? "Shows all threads again" : "Shows only these"}
+              accessibilityState={{ selected: value.selected }}
+              hitSlop={4}
+              onPress={() => props.onPress(value)}
+              className={cn(
+                "min-h-9 max-w-full flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 active:opacity-60",
+                value.selected ? "border-primary bg-primary" : "border-border",
+              )}
+            >
+              {value.kind === "provider" && !value.selected ? (
+                <ProviderIcon provider={value.id} size={14} />
+              ) : (
+                <SymbolView
+                  name={icon}
+                  size={14}
+                  {...(value.kind === "label" && !value.selected
+                    ? { tintColor: threadLabelAccent(value.id, colors)[themeAppearance] }
+                    : {
+                        tintColorClassName: value.selected
+                          ? "accent-primary-foreground"
+                          : "accent-icon-muted",
+                      })}
+                  type="monochrome"
+                />
+              )}
+              <Text
+                className={cn(
+                  "shrink text-sm font-weave-medium",
+                  value.selected ? "text-primary-foreground" : "text-foreground",
+                )}
+                numberOfLines={1}
+              >
+                {value.name}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 

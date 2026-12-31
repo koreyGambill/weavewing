@@ -7,7 +7,7 @@ import type {
 } from "@weave/contracts/settings";
 
 import { SIDEBAR_FIELDS } from "../components/sidebar/sidebarFields";
-import { filterChoicesOf } from "../components/sidebar/sidebarFilters";
+import { filterChoicesOf } from "@weave/client-runtime/state/sidebar-filters";
 import { randomUUID } from "../lib/utils";
 import { useClientSettings } from "./useSettings";
 import { updateSidebarSetting } from "./useSidebarList";

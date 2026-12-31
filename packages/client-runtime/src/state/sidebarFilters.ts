@@ -1,8 +1,6 @@
 import type { SidebarFilters } from "@weave/contracts/settings";
 import * as Schema from "effect/Schema";
 
-import { isMacPlatform } from "~/lib/utils";
-
 export type SidebarFilterMode = "only" | "hide";
 export type SidebarFilterKindId = "project" | "computer" | "provider" | "label" | "arc";
 
@@ -44,12 +42,6 @@ export const NOTHING_HIDDEN: typeof HiddenFilterValues.Type = {
   provider: [],
   label: [],
 };
-
-/** What a press on a value asks for: only it, or with Ctrl (Cmd on a Mac) everything but it. */
-export const pressedFilterMode = (
-  event: Pick<MouseEvent, "ctrlKey" | "metaKey">,
-): SidebarFilterMode =>
-  (isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey) ? "hide" : "only";
 
 export const sidebarFilterMode = (
   { only, hide }: SidebarFilterChoices,

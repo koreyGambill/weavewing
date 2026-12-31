@@ -11,7 +11,9 @@ import type { HomeProjectSortOrder } from "./homeThreadList";
 export interface HomeListOptions {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
-  readonly selectedLabel: string | null;
+  readonly selectedLabels: readonly string[];
+  readonly selectedProviders: readonly string[];
+  readonly selectedArcs: readonly string[];
   readonly projectSortOrder: HomeProjectSortOrder;
 }
 
@@ -19,11 +21,15 @@ export interface ResolvedHomeListOptions extends HomeListOptions {
   readonly projectGroupingMode: SidebarProjectGroupingMode;
 }
 
+const NO_VALUES: readonly string[] = [];
+
 function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
   return {
     selectedEnvironmentId: filters?.environmentId ?? null,
     selectedProjectKey: filters?.projectKey ?? null,
-    selectedLabel: filters?.label ?? null,
+    selectedLabels: filters?.labels ?? (filters?.label ? [filters.label] : NO_VALUES),
+    selectedProviders: filters?.providers ?? NO_VALUES,
+    selectedArcs: filters?.arcs ?? NO_VALUES,
     projectSortOrder:
       DEFAULT_SIDEBAR_PROJECT_SORT_ORDER === "manual"
         ? "updated_at"
@@ -51,22 +57,20 @@ export function HomeListOptionsProvider({
   const [optionsAtom] = useState(() => Atom.make(defaultHomeListOptions(savedFilters)));
   const options = useAtomValue(optionsAtom);
   const savePreferences = useAtomSet(updateMobilePreferencesAtom);
-  // Only the scope persists; the sort order is per session. Updates read the
+  // Only the filters persist; the sort order is per session. Updates read the
   // registry, so several in one event each build on the last and save it.
   const updateOptions = (patch: Partial<HomeListOptions>) => {
     const current = registry.get(optionsAtom);
     const next = { ...current, ...patch };
     registry.set(optionsAtom, next);
-    if (
-      next.selectedEnvironmentId !== current.selectedEnvironmentId ||
-      next.selectedProjectKey !== current.selectedProjectKey ||
-      next.selectedLabel !== current.selectedLabel
-    ) {
+    if (patch.projectSortOrder === undefined || Object.keys(patch).length > 1) {
       savePreferences({
         threadListFilters: {
           environmentId: next.selectedEnvironmentId,
           projectKey: next.selectedProjectKey,
-          ...(next.selectedLabel === null ? {} : { label: next.selectedLabel }),
+          ...(next.selectedLabels.length > 0 ? { labels: next.selectedLabels } : {}),
+          ...(next.selectedProviders.length > 0 ? { providers: next.selectedProviders } : {}),
+          ...(next.selectedArcs.length > 0 ? { arcs: next.selectedArcs } : {}),
         },
       });
     }
@@ -96,20 +100,5 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
     projectGroupingMode: shared?.projectGroupingMode ?? "repository",
   };
 
-  const setSelectedEnvironmentId = (value: EnvironmentId | null) => {
-    updateOptions({ selectedEnvironmentId: value });
-  };
-  const setSelectedProjectKey = (value: string | null) => {
-    updateOptions({ selectedProjectKey: value });
-  };
-  const setProjectSortOrder = (value: HomeProjectSortOrder) => {
-    updateOptions({ projectSortOrder: value });
-  };
-  return {
-    options: resolvedOptions,
-    setSelectedEnvironmentId,
-    setSelectedProjectKey,
-    setSelectedLabel: (value: string | null) => updateOptions({ selectedLabel: value }),
-    setProjectSortOrder,
-  } as const;
+  return { options: resolvedOptions, updateOptions } as const;
 }

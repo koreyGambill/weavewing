@@ -17,6 +17,8 @@ export function Chip(props: {
   readonly selected?: boolean;
   readonly icon?: AppSymbolName;
   readonly trailingIcon?: AppSymbolName;
+  /** Leaves the label to screen readers. */
+  readonly iconOnly?: boolean;
   readonly size?: "small" | "default";
   readonly glass?: boolean;
   readonly colorScheme?: "light" | "dark";
@@ -35,18 +37,20 @@ export function Chip(props: {
       {props.icon ? (
         <SymbolView name={props.icon} size={15} tintColorClassName={iconColor} />
       ) : null}
-      <AppText
-        textRole={small ? "caption" : "footnote"}
-        numberOfLines={small ? undefined : 1}
-        className={cn(
-          "shrink",
-          !small && "max-w-[180px]",
-          !small && "font-weave-medium",
-          props.selected ? "text-primary-foreground" : "text-foreground-muted",
-        )}
-      >
-        {props.label}
-      </AppText>
+      {props.iconOnly ? null : (
+        <AppText
+          textRole={small ? "caption" : "footnote"}
+          numberOfLines={small ? undefined : 1}
+          className={cn(
+            "shrink",
+            !small && "max-w-[180px]",
+            !small && "font-weave-medium",
+            props.selected ? "text-primary-foreground" : "text-foreground-muted",
+          )}
+        >
+          {props.label}
+        </AppText>
+      )}
       {props.trailingIcon ? (
         <SymbolView name={props.trailingIcon} size={11} tintColorClassName={iconColor} />
       ) : null}

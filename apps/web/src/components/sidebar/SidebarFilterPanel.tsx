@@ -30,12 +30,12 @@ import {
   usePanelPin,
 } from "./SidebarPanelParts";
 import {
-  pressedFilterMode,
   type SidebarFilterChoices,
   type SidebarFilterKindId,
   sidebarFilterMode,
   type SidebarFilterMode,
-} from "./sidebarFilters";
+} from "@weave/client-runtime/state/sidebar-filters";
+import { pressedFilterMode } from "./pressedFilterMode";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
 type Thread = EnvironmentThreadShell;

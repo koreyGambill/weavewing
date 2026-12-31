@@ -30,3 +30,6 @@ export function useOpenGoals({ environmentId, id }: ThreadIdentity) {
 export function useThreadArcs({ environmentId, id }: ThreadIdentity) {
   return useAtomValue(threadStandings.arcsAtom(scopeThreadRef(environmentId, id)));
 }
+
+/** Every thread's arcs, by scoped thread key. */
+export const useArcsByThread = () => useAtomValue(threadStandings.arcsByThreadAtom);

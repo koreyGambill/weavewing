@@ -47,7 +47,13 @@ export type PullRequestListControls = typeof PullRequestListControls.Type;
 const ThreadListFilters = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   projectKey: Schema.NullOr(Schema.String),
+  /** The one label an older version filtered by. */
   label: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  labels: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Provider drivers. */
+  providers: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Arcs, each as its server's id and its own. */
+  arcs: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type ThreadListFilters = typeof ThreadListFilters.Type;
 

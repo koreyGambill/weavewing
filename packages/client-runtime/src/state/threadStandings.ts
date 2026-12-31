@@ -179,6 +179,8 @@ export function createThreadStandingAtoms(input: {
   return {
     /** Every thread's, for a view that shows them all. */
     activitiesAtom,
+    /** Every thread's arcs, for a list that filters by them. */
+    arcsByThreadAtom: arcsAtom,
     /** Those of the threads, or arcs, with these keys. */
     activitiesAmong: among(activitiesAtom),
     goalsAmong: among(goalsAtom),

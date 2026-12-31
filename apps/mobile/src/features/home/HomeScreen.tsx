@@ -1,3 +1,4 @@
+import type { ThreadListFilterState } from "./useThreadListFilters";
 import { useThreadActionSheet } from "../threads/ThreadActionSheet";
 import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
 import {
@@ -108,7 +109,6 @@ import {
   buildPresentedProjectByKey,
   findHomeProjectScope,
   type HomeProjectSortOrder,
-  sortHomeProjectScopes,
 } from "./homeThreadList";
 import { useServerConfigs } from "../../state/entities";
 import { createSwipeRowActivation } from "./swipe-row-activation";
@@ -136,8 +136,6 @@ interface HomeScreenProps {
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
   readonly onSearchQueryChange: (query: string) => void;
-  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-  readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
@@ -161,8 +159,7 @@ interface HomeScreenProps {
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
   ) => Promise<boolean>;
-  readonly selectedLabel: string | null;
-  readonly onLabelChange: (label: string | null) => void;
+  readonly filters: ThreadListFilterState;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
@@ -280,7 +277,7 @@ export function HomeScreen(props: HomeScreenProps) {
     openSwipeableRef.current?.close();
   };
   const openThreadPullRequests = useOpenThreadPullRequests();
-  const threadActions = useThreadActionSheet(sidebarThreadLabels(props.threads));
+  const threadActions = useThreadActionSheet(sidebarThreadLabels(props.threads), props.filters);
   const handleOpenThreadPullRequests = (
     thread: EnvironmentThreadShell,
     pr: ThreadPrPresentation,
@@ -336,7 +333,7 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
 
-  const { projects, selectedEnvironmentId, projectGroupingMode } = props;
+  const { projects, selectedEnvironmentId, projectGroupingMode, filters } = props;
   const serverConfigs = useServerConfigs();
   const projectScopes = useMemo(
     () =>
@@ -390,7 +387,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}:${props.selectedLabel ?? ""}`;
+  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}:${filters.active.map(({ kind, id }) => `${kind}:${id}`).join()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -428,7 +425,7 @@ export function HomeScreen(props: HomeScreenProps) {
     providers: providersByEnvironmentId,
     threads: props.threads,
     sidebarGroupEnvironmentIds,
-    showEmptyGroups: props.selectedEnvironmentId === null && v2ProjectScopeKey === null,
+    showEmptyGroups: filters.active.length === 0,
   });
   const {
     layout: threadListV2Layout,
@@ -437,7 +434,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
   } = useThreadListV2({
     threads: props.threads,
-    labelFilter: props.selectedLabel,
+    passes: filters.passes,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -670,6 +667,7 @@ export function HomeScreen(props: HomeScreenProps) {
     <ListFilterMenu
       label="View"
       accessibilityLabel="Chat view"
+      {...(filters.active.length > 0 ? { icon: "eye", iconOnly: true } : {})}
       actions={menuActionsFromAppBarItems(grouping.menu)}
       onSelect={(id) => findAppBarMenuItem(grouping.menu, id)?.onPress()}
     />
@@ -732,34 +730,17 @@ export function HomeScreen(props: HomeScreenProps) {
       {listHeader}
       {props.visible ? <MachineWarning /> : null}
       {props.visible ? <WaitingEverywhereEntry /> : null}
-      {Platform.OS === "ios" && workspace ? (
-        <ThreadListFilters
-          gutter={sidebarSurface ? 8 : 0}
-          environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-          }))}
-          selectedEnvironmentId={props.selectedEnvironmentId}
-          selectedProjectKey={props.selectedProjectKey}
-          labels={sidebarThreadLabels(props.threads)}
-          selectedLabel={props.selectedLabel}
-          onLabelChange={props.onLabelChange}
-          onEnvironmentChange={props.onEnvironmentChange}
-          onProjectChange={props.onProjectChange}
-        >
-          {listControls}
-        </ThreadListFilters>
-      ) : (
-        listControlsWithoutFilters
-      )}
+      <ThreadListFilters
+        filters={filters}
+        // Elsewhere the header has the button for it.
+        menu={Platform.OS === "ios" && workspace !== null}
+        threads={props.threads}
+        now={now}
+        onOpenThread={selectThread}
+        gutter={sidebarSurface ? 8 : 0}
+      >
+        {listControls}
+      </ThreadListFilters>
       {props.visible ? <FilteredServerNotice environmentId={props.selectedEnvironmentId} /> : null}
     </>
   );
@@ -785,6 +766,12 @@ export function HomeScreen(props: HomeScreenProps) {
         detail={`No threads matching "${props.searchQuery}".`}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
+    ) : filters.passes !== null ? (
+      <EmptyState
+        title="No threads match"
+        detail="Remove a filter above to see more."
+        variant={Platform.OS === "android" ? "plain" : undefined}
+      />
     ) : v2ScopedProjectGroup !== null ? (
       <EmptyState
         title={`No threads in ${v2ScopedProjectGroup.title}`}
@@ -805,7 +792,8 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
+  // A filter that leaves nothing keeps the list, whose header has the chips that remove it.
+  if (Platform.OS === "android" && threadListV2Items.length === 0 && filters.active.length === 0) {
     return (
       <ScreenContent surface="screen">
         <View
