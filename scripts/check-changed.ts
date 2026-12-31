@@ -393,6 +393,7 @@ const SOURCE_GUARDS: ReadonlyArray<readonly [reads: RegExp, test: string]> = [
   [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/themeCssHooks.test.ts"],
   [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/cssHasSelectors.browser.test.ts"],
   [/^apps\/server\/src\/.*\.ts$/, "apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
+  [/^apps\/mobile\/(?:babel|metro)\.config\.js$/, "apps/mobile/src/reactCompilerCoverage.test.ts"],
   [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/dependency-graph.test.ts"],
   [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/features/threads/remoteMediaWiring.test.ts"],
 ];
@@ -597,7 +598,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   for (const test of unscannedTests(files, affected)) tests.add(test);
   // A moved file can be one that .sparkwing/lib/server-run.ts names.
   if (present.length < files.length) tests.add(".sparkwing/lib/server-run.test.ts");
-  const { vitestTests: chosenTests, nodeTests } = splitTests(tests);
+  const { vitestTests: allChosenTests, nodeTests } = splitTests(tests);
+  // Only the landing gate sets this, once a receipt shows that every server test passed on this tree.
+  const serverSuite = Option.getOrElse(
+    yield* Config.option(Config.String("CHECK_CHANGED_SERVER_SUITE")),
+    () => "",
+  );
+  const chosenTests = allChosenTests.filter(
+    (test) => serverSuite === "" || !test.startsWith("apps/server/"),
+  );
+  if (chosenTests.length < allChosenTests.length)
+    yield* Console.log(
+      `Left out ${allChosenTests.length - chosenTests.length} server test files: the whole server suite passed on exactly this tree in ${serverSuite}.`,
+    );
   const store = Option.getOrUndefined(yield* Config.option(Config.String(GREEN_TESTS_DIR)));
   const environment = Option.getOrUndefined(yield* Config.option(Config.String(GREEN_TESTS_ENV)));
   const time = yield* Clock.currentTimeMillis;
@@ -658,15 +671,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       root: "apps/mobile/src/",
       name: (file: string) => file.slice("apps/mobile/".length),
       compiled: (file: string) => /\.tsx?$/.test(file) && !/\.(test\.tsx?|d\.ts)$/.test(file),
-      // The Metro, cache, and stale-allowlist cases check more than one file, deletions included.
-      always: ["^(?!.*compiles )"],
+      // Notices a deleted file that the list of known bailouts still names.
+      always: ["lists only files that exist"],
     },
   ].flatMap(({ test, root: appRoot, name, compiled, always }) => {
     const changed = files.filter((file) => file.startsWith(appRoot) && compiled(file));
     if (changed.length === 0 || tests.has(test)) return [];
     const names = changed
       .filter((file) => present.includes(file))
-      .map((file) => `compiles ${escapeRegExp(name(file))}$`);
+      .map((file) => ` ${escapeRegExp(name(file))}$`);
     const pattern = [...names, ...always];
     return pattern.length > 0 ? [{ test, names, pattern }] : [];
   });

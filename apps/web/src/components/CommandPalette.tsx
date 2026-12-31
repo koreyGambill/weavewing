@@ -1,3 +1,7 @@
+import { usePickableThreadShells } from "../profiles/pickableThreads";
+import { otherHitsGroup, useOpenedHits } from "../profiles/otherHits";
+import { livesElsewhere, profileElsewhere, useProfiles } from "../profiles/profiles";
+import { groupsIn } from "../profiles/profiles.logic";
 import { useOnlyProfileOn } from "../profiles/otherComputers";
 import { profilePaletteItems } from "../profiles/paletteItems";
 import { confirmCloseArc } from "./initiative/closeArc";
@@ -208,7 +212,6 @@ import {
   useEnvironmentThreadRefs,
   useProjects,
   useServerConfigs,
-  useVisibleThreadShells,
   waitForProject,
   readThreadShells,
 } from "../state/entities";
@@ -756,7 +759,7 @@ function OpenCommandPaletteDialog(props: {
   };
   // Threads the sidebar shows under their parent open there, so opening a project never lands on one.
   const delegatedUnderParent = useDelegatedUnderParent();
-  const threads = useVisibleThreadShells().filter(
+  const threads = usePickableThreadShells().filter(
     (thread) =>
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
@@ -1049,10 +1052,13 @@ function OpenCommandPaletteDialog(props: {
   const {
     threadItems: allThreadItems,
     threadMessageItems,
+    others: otherProfiles,
     now: searchNow,
     isSearchPending: isThreadSearchPending,
     retrySearchItem,
   } = useCommandPaletteThreadItems({ activeThread: activeThread ?? null, threadSearchQuery });
+  const { open: openProfile, profiles } = useProfiles();
+  const openedHits = useOpenedHits(deferredQuery);
   // Recent means used recently: written in or opened, whichever is later. The
   // open thread would always lead that list, so it is left out.
   const activeThreadValue = activeThread
@@ -1428,7 +1434,8 @@ function OpenCommandPaletteDialog(props: {
 
   const initiativesEnabled = useClientSettings((settings) => settings.initiativesEnabled);
   const writableGroupEnvironments = useAtomValue(writableGroupEnvironmentsAtom);
-  const groupProjections = useAtomValue(groupProjectionsAtom);
+  const everyGroupProjection = useAtomValue(groupProjectionsAtom);
+  const groupProjections = groupsIn(everyGroupProjection, openProfile, profiles);
   const dispatchGroup = useGroupMutation();
   const setInitiativeStatus = async (
     environmentId: EnvironmentId,
@@ -2847,6 +2854,27 @@ function OpenCommandPaletteDialog(props: {
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
+  const linkedItems =
+    isLinkedThreadSearch && linkedThreadSearch?.linkedThreads
+      ? buildLinkedThreadActionItems({
+          ...linkedThreadSearch.linkedThreads,
+          threads: visibleLinkedThreads(
+            linkedThreadSearch.linkedThreads.threads,
+            linkedThreadSearch.linkedThreads.environmentId,
+            linkedThreadRefs,
+            hiddenKeys,
+            hidingAnywhere,
+          ),
+          query: linkedThreadSearch.query,
+          icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+          runThread: async (thread) => {
+            await navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+            });
+          },
+        })
+      : [];
   const filteredGroups = filterCommandPaletteGroups({
     activeGroups,
     query: deferredQuery,
@@ -2861,32 +2889,44 @@ function OpenCommandPaletteDialog(props: {
       : {}),
     projectSearchItems: [],
     settingsSearchItems,
-    threadSearchItems:
-      isLinkedThreadSearch && linkedThreadSearch?.linkedThreads
-        ? buildLinkedThreadActionItems({
-            ...linkedThreadSearch.linkedThreads,
-            threads: visibleLinkedThreads(
-              linkedThreadSearch.linkedThreads.threads,
-              linkedThreadSearch.linkedThreads.environmentId,
-              linkedThreadRefs,
-              hiddenKeys,
-              hidingAnywhere,
-            ),
-            query: linkedThreadSearch.query,
-            icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
-            runThread: async (thread) => {
-              await navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-              });
-            },
-          })
-        : isLinkedSearch
-          ? allThreadItems
-          : [],
+    threadSearchItems: isLinkedThreadSearch
+      ? linkedItems.filter(({ threadRef }) => !threadRef || !livesElsewhere(threadRef))
+      : isLinkedSearch
+        ? allThreadItems
+        : [],
     threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
     now: searchNow,
   });
+
+  const hasThreadHits = filteredGroups.some(
+    ({ value }) => value === "threads-search" || value === "threads-messages",
+  );
+  const otherHitsGroups =
+    currentView !== null ||
+    !isLinkedSearch ||
+    deferredQuery.trim().length === 0 ||
+    deferredQuery.startsWith(">")
+      ? []
+      : otherProfiles.flatMap(({ profile, threadItems, threadMessageItems }) =>
+          otherHitsGroup({
+            profile,
+            hits: filterCommandPaletteGroups({
+              activeGroups: [],
+              query: deferredQuery,
+              isInSubmenu: false,
+              projectSearchItems: [],
+              threadSearchItems: isLinkedThreadSearch
+                ? linkedItems.filter(
+                    ({ threadRef }) => threadRef && profileElsewhere(threadRef)?.id === profile.id,
+                  )
+                : threadItems,
+              threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
+              now: searchNow,
+            }).flatMap(({ items }) => items),
+            opened: openedHits,
+            nothingIn: hasThreadHits ? null : openProfile,
+          }),
+        );
 
   const handleAddProjectForEnvironment = async (input: {
     readonly environmentId: EnvironmentId;
@@ -3488,8 +3528,12 @@ function OpenCommandPaletteDialog(props: {
 
   let displayedGroups: CommandPaletteView["groups"] =
     retrySearchItem !== null && currentView === null && !isLinkedThreadSearch
-      ? [...filteredGroups, { value: "thread-search-retry", label: "", items: [retrySearchItem] }]
-      : filteredGroups;
+      ? [
+          ...filteredGroups,
+          ...otherHitsGroups,
+          { value: "thread-search-retry", label: "", items: [retrySearchItem] },
+        ]
+      : [...filteredGroups, ...otherHitsGroups];
   if (newProjectFlow !== null) {
     displayedGroups = [
       ...(newProjectMachineGroup ? [newProjectMachineGroup] : []),

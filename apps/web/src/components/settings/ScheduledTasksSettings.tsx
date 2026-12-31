@@ -1,3 +1,4 @@
+import { usePickableThreadShells } from "../../profiles/pickableThreads";
 import { OnlyIn } from "../../profiles/OnlyIn";
 import { refuseComputer, useOnlyProfileOn } from "../../profiles/otherComputers";
 import { homeForNew } from "../../profiles/profiles";
@@ -68,12 +69,7 @@ import {
   useEnvironmentHttpBaseUrl,
   type EnvironmentPresentation,
 } from "../../state/environments";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useThreadShell,
-  useVisibleThreadShells,
-} from "../../state/entities";
+import { useProjects, useQuietThreadShell, useThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -316,7 +312,7 @@ function EventThreadPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const shells = useVisibleThreadShells(open);
+  const shells = usePickableThreadShells(open);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(open && !disabled ? [environmentId] : [], query, {
     titlesOnly: true,
@@ -1838,7 +1834,7 @@ function ScheduledTaskDestination({
       : threadMode === "new_thread"
         ? "New thread each run"
         : "Started by the first run";
-  const shells = useVisibleThreadShells(open);
+  const shells = usePickableThreadShells(open);
   // Mounts older settled threads matching the query, which shells may leave out.
   useThreadSearch(open && projectId ? [environmentId] : [], query, {
     titlesOnly: true,

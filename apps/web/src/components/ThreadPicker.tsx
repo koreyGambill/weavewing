@@ -1,25 +1,30 @@
+import { usePickableThreadShells } from "../profiles/pickableThreads";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { useState } from "react";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { useProjects } from "~/state/entities";
 import { useThreadSearch } from "~/state/queries";
 import { ThreadGlyph } from "./ThreadGlyph";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 
 export function ThreadPicker({
   environmentId,
-  excludeThreadId,
+  forThreadId,
   unavailableReason,
   pending = false,
   onSelect,
 }: {
   environmentId: EnvironmentId;
-  excludeThreadId?: ThreadId;
+  /** The thread the pick is for: left out, and its profile says which others are offered. */
+  forThreadId?: ThreadId;
   unavailableReason?: (thread: EnvironmentThreadShell) => string | undefined;
   pending?: boolean;
   onSelect: (threadId: ThreadId) => void;
 }) {
-  const threads = useVisibleThreadShells();
+  const threads = usePickableThreadShells(
+    true,
+    forThreadId === undefined ? null : { environmentId, threadId: forThreadId },
+  );
   const projects = useProjects();
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
@@ -35,7 +40,7 @@ export function ThreadPicker({
       (thread) =>
         thread.environmentId === environmentId &&
         thread.archivedAt === null &&
-        thread.id !== excludeThreadId &&
+        thread.id !== forThreadId &&
         `${thread.title} ${projectNames.get(thread.projectId) ?? ""}`
           .toLocaleLowerCase()
           .includes(search),

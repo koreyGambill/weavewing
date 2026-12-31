@@ -98,7 +98,7 @@ definePipeline({
         const before = testedTree(co.root);
         const { server, passedAgain } = await serverSuite(ctx, co);
         nameFlaky(passedAgain);
-        if (!recordServerReceipt(serverReceiptsDir(), co.root, server, before, testedTree(co.root), passedAgain))
+        if (!recordServerReceipt(serverReceiptsDir(), co.root, server, before, testedTree(co.root), passedAgain, ctx.run.id))
           ctx.log.warn("No receipt: the server suite did not reach its tests, or the tree changed.");
         if (server !== "passed") throw new Error(`The server suite failed (${server})`);
         return { commit, tree, results: { server } };
@@ -113,7 +113,7 @@ definePipeline({
       NodeFS.writeFileSync(NodePath.join(co.evidence, "results.json"), JSON.stringify({ commit, tree, results, passedAgain }));
       nameFlaky(passedAgain);
       const after = testedTree(co.root);
-      if (!recordReceipt(receiptsDir(), co.root, results, before, after, passedAgain))
+      if (!recordReceipt(receiptsDir(), co.root, results, before, after, passedAgain, ctx.run.id))
         ctx.log.warn(
           "No receipt: this run reports but confirms nothing, because it was not in a Sparkwing branch checkout, " +
             "a suite did not reach its tests, or the tree changed.",

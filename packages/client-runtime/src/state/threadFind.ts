@@ -17,15 +17,6 @@ export interface ThreadFindMatch {
   readonly occurrence: number;
 }
 
-function clampThreadFindIndex(index: number, total: number): number {
-  if (total <= 0 || !Number.isFinite(index) || index < 0) return 0;
-  return Math.min(Math.trunc(index), total - 1);
-}
-
-export function formatThreadFindCount(index: number, total: number): string {
-  return total <= 0 ? "0/0" : `${clampThreadFindIndex(index, total) + 1}/${total}`;
-}
-
 export interface PendingThreadFind {
   readonly query: string;
   /** Where find starts, such as the message a palette result came from. */

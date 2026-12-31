@@ -5,12 +5,37 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import { browserPasses, recordBrowserPasses } from "./browser-passes.ts";
+import { browserPasses, recordBrowserPasses, SETUP } from "./browser-passes.ts";
 
 const HOUR = 60 * 60 * 1000;
 const now = Date.UTC(2100, 0);
 const long = "apps/web/src/Long.browser.test.tsx";
 const unit = "apps/web/src/logic.test.ts";
+
+it("counts every script the Vite configs import as setup", () => {
+  const repository = NodePath.resolve(import.meta.dirname, "../..");
+  const found = new Set<string>();
+  const pending = ["apps/web/vite.config.ts", "vite.config.ts", "vite-test.config.ts"];
+  for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
+    if (found.has(file)) continue;
+    found.add(file);
+    const text = NodeFS.readFileSync(NodePath.join(repository, file), "utf8");
+    for (const [, specifier] of text.matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)) {
+      const target = NodePath.posix.join(NodePath.posix.dirname(file), specifier!);
+      const module = [target, `${target}.ts`, `${target}.tsx`].find((path) =>
+        NodeFS.statSync(NodePath.join(repository, path), { throwIfNoEntry: false })?.isFile(),
+      );
+      if (module && /\.tsx?$/.test(module)) pending.push(module);
+    }
+  }
+  const scripts = [...found].filter((file) => /^(?:scripts|infra)\//.test(file));
+  expect(scripts).toContain("scripts/lib/public-config.ts");
+  expect(
+    scripts.filter((file) => !SETUP.some((path) => file === path || file.startsWith(`${path}/`))),
+  ).toEqual([]);
+  // A path that is gone would no longer end any pass.
+  expect(SETUP.filter((path) => !NodeFS.existsSync(NodePath.join(repository, path)))).toEqual([]);
+});
 
 describe("browser tests that passed with the same change", () => {
   let base: string;
@@ -98,6 +123,12 @@ describe("browser tests that passed with the same change", () => {
     mainMoves({ "apps/web/vite.config.ts": "new config\n" });
     mergeMain();
     expect(taken().size).toBe(0);
+  });
+
+  it("counts when main changed a script that no browser test uses", () => {
+    mainMoves({ "scripts/lib/slow-tests.json": "{}\n" });
+    mergeMain();
+    expect(taken().size).toBe(1);
   });
 
   it("runs again after a day, in another environment and while the file is red on main", () => {

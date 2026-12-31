@@ -135,6 +135,7 @@ function compilerCachedCalls(file: string, callee: string): boolean[] {
   return cached;
 }
 
+// check:changed runs only the cases whose name holds a changed file, so a case about one file names it.
 describe("React Compiler coverage", () => {
   it("Metro's transformer applies the compiler", async () => {
     const { transformer } = await metroConfig;
@@ -176,21 +177,21 @@ describe("React Compiler coverage", () => {
 
   // The compiler once silently dropped this cache, so every
   // ThreadFeed render rebuilt the feed and handed LegendList a new data array.
-  it("caches the thread feed derivation", () => {
+  it("caches the thread feed derivation in src/features/threads/ThreadFeed.tsx", () => {
     expect(
       compilerCachedCalls("src/features/threads/ThreadFeed.tsx", "deriveThreadFeedPresentation"),
     ).toEqual([true]);
   });
 
   // The compiler once silently dropped this cache, so every render of a chat gave its list new rows.
-  it("caches the chat's feed", () => {
+  it("caches the chat's feed in src/state/use-thread-composer-state.ts", () => {
     expect(
       compilerCachedCalls("src/state/use-thread-composer-state.ts", "buildThreadFeed"),
     ).toEqual([true]);
   });
 
   // Every row of the thread list takes these, so uncached ones redrew the whole list each time.
-  it("caches the thread list's row actions", () => {
+  it("caches the thread list's row actions in src/features/home/useThreadListActions.ts", () => {
     expect(compilerCachedCalls("src/features/home/useThreadListActions.ts", "offerUndo")).toEqual([
       true,
       true,
@@ -200,14 +201,14 @@ describe("React Compiler coverage", () => {
 
   // The compiler once silently dropped these caches, so the new-task context
   // value changed on every provider render and re-rendered every consumer.
-  it("caches the new-task model options and host environments", () => {
+  it("caches the new-task model options and host environments in src/features/threads/new-task-flow-provider.tsx", () => {
     const file = "src/features/threads/new-task-flow-provider.tsx";
     expect(compilerCachedCalls(file, "buildModelOptions")).toEqual([true]);
     expect(compilerCachedCalls(file, "repositoryGroupingKeyOf")).toEqual([true, true]);
   });
 
   // An uncached registration would re-register the workspace inspector on every render.
-  it("registers the workspace inspector only when its renderer changes", () => {
+  it("registers the workspace inspector only when its renderer changes in src/features/layout/AdaptiveWorkspaceLayout.tsx", () => {
     expect(
       compilerCachedCalls(
         "src/features/layout/AdaptiveWorkspaceLayout.tsx",

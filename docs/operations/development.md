@@ -267,7 +267,8 @@ together create shows up the next morning.
 `xwing env land` runs the same checks as `land-check`. When the landing changes the database or
 permissions, which [server-run.ts](../../.sparkwing/lib/server-run.ts) lists, it first looks for a
 receipt that the server suite passed on exactly the tree that lands, alone or in a complete run. Without one it refuses, naming the
-files and the command that makes the receipt.
+files and the command that makes the receipt. Whatever it changes, a landing with such a receipt leaves out
+the tests in `apps/server` and names the run it relies on; `xwing app test` always runs them.
 It uses a Sparkwing home of its own, so it never waits for free cores, and one landing is checked at a
 time. It runs four test files at once, or two when the load is twice the number of cores. Its runs are not
 in the usual queue; read them with `SPARKWING_HOME=~/.sparkwing-land sparkwing runs list`.

@@ -264,6 +264,8 @@ export interface SuiteReceipt {
   readonly commit: string;
   readonly tree: string;
   readonly results: Record<SuiteName, "passed" | "failed">;
+  /** The Sparkwing run that tested it. */
+  readonly run?: string;
   /** Files that passed only when run once more on their own. */
   readonly passedAgain?: readonly TestFile[];
   readonly finishedAt: string;
@@ -294,6 +296,8 @@ export interface ServerReceipt {
   readonly commit: string;
   readonly tree: string;
   readonly server: "passed" | "failed";
+  /** The Sparkwing run that tested it. */
+  readonly run?: string;
   readonly passedAgain: readonly TestFile[];
   readonly finishedAt: string;
 }
@@ -321,10 +325,11 @@ export function recordReceipt(
   before: { commit: string; tree: string } | undefined,
   after: { commit: string; tree: string } | undefined,
   passedAgain: readonly TestFile[] = [],
+  run?: string,
 ): boolean {
   const ran = Object.values(results).every((result) => result !== "not-run");
   if (!ran || !provesTree(root, before, after)) return false;
-  writeReceipt(dir, { ...before, results: results as SuiteReceipt["results"], passedAgain, finishedAt: new Date().toISOString() });
+  writeReceipt(dir, { ...before, results: results as SuiteReceipt["results"], ...(run && { run }), passedAgain, finishedAt: new Date().toISOString() });
   return true;
 }
 
@@ -341,21 +346,25 @@ export function recordServerReceipt(
   before: Tested,
   after: Tested,
   passedAgain: readonly TestFile[] = [],
+  run?: string,
 ): boolean {
   if (server === "not-run" || !provesTree(root, before, after)) return false;
-  writeReceipt(dir, { ...before, server, passedAgain, finishedAt: new Date().toISOString() });
+  writeReceipt(dir, { ...before, server, ...(run && { run }), passedAgain, finishedAt: new Date().toISOString() });
   return true;
 }
 
-/** The server suite's result on exactly this tree, from a run of its own. */
-export function serverResultFor(dir: string, tree: string): ServerReceipt["server"] | undefined {
+/** The receipt of a server suite run of its own on exactly this tree, or undefined when it cannot be read. */
+export function serverReceiptFor(dir: string, tree: string): ServerReceipt | undefined {
   try {
     const receipt: ServerReceipt = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, `${tree}.json`), "utf8"));
-    return receipt.tree === tree && ["passed", "failed"].includes(receipt.server) ? receipt.server : undefined;
+    return receipt.tree === tree && ["passed", "failed"].includes(receipt.server) ? receipt : undefined;
   } catch {
     return undefined;
   }
 }
+
+/** The server suite's result on exactly this tree, from a run of its own. */
+export const serverResultFor = (dir: string, tree: string) => serverReceiptFor(dir, tree)?.server;
 
 /** The receipt whose full commit or tree id equals the one given, compared exactly. */
 export function receiptFor(dir: string, match: { commit?: string; tree?: string }): SuiteReceipt | undefined {
