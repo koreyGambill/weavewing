@@ -316,7 +316,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
   "orchestration-v2/MessageSummaryService.ts": ["2 905bb7b7", "counts attempts"],
   "orchestration-v2/PendingProviderSwitch.ts": ["5 e9e0eef8", "a thread's own pending switch"],
   "orchestration-v2/ProjectionMaintenance.ts": ["2 2e8c69bf", "rebuilds and trims, for nobody"],
-  "orchestration-v2/ThreadFind.ts": ["7 c9aff43b", "behind searchThread of the thread store"],
+  "orchestration-v2/ThreadFind.ts": ["5 67ad5028", "behind searchThread of the thread store"],
   "orchestration-v2/TurnItemPositionStore.ts": ["1 47967d04", "positions"],
   "orchestration-v2/currentUserMessage.ts": ["8 4c11176d", "a part of its callers' queries"],
   "orchestration-v2/groups/GoalLookRunner.ts": [

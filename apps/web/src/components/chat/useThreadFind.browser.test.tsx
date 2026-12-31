@@ -34,13 +34,19 @@ const server = vi.hoisted(() => {
   return answers;
 });
 vi.mock("~/state/orchestration", () => ({
-  orchestrationEnvironment: { threadFindProgressive: (target: unknown) => target },
+  orchestrationEnvironment: {
+    threadFindProgressive: (target: object) => target,
+    threadFindNearest: (target: object) => ({ ...target, onlyNearest: true }),
+  },
 }));
 vi.mock("~/state/entities", () => ({ useThreadProjection: () => null }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (target: { input: Input } | null) => {
+  useEnvironmentQuery: (target: { input: Input; onlyNearest?: boolean } | null) => {
     const data = target && server.read(target.input);
-    if (target) server.asked.push(target.input.start?.entryId ?? "end");
+    if (target)
+      server.asked.push(
+        `${target.onlyNearest ? "nearest" : "count"} ${target.input.start?.entryId ?? "end"}`,
+      );
     return { data, error: null, isPending: data === null, refresh: server.forget };
   },
 }));
@@ -319,11 +325,31 @@ it("keeps the first count of a word going while the reader steps", async () => {
   await expect.element(says).toHaveTextContent("none, at b");
   server.asked.length = 0;
   await screen.rerender(<Find />);
-  expect(server.asked).toContain("c");
-  expect(server.asked).toContain("b");
+  // One request counts, from where the word was typed. The step asks for its nearest matches only.
+  expect(new Set(server.asked)).toEqual(new Set(["count c", "nearest b"]));
   counted = true;
   server.forget();
   await screen.rerender(<Find />);
   await expect.element(says).toHaveTextContent("1 above, 0 here, 2 below, at b");
+  detach();
+});
+
+it("shows no end for a word before it is certain that there is a match", async () => {
+  server.answer = () => early(null, undefined);
+  const detach = showing(2, 2);
+  type("nowhere");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  server.forget();
+  server.answer = () => early(null, null);
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  // With a match the other way, there is an end here.
+  server.forget();
+  server.answer = () => early(null, 2);
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("none, first 1, at nothing");
   detach();
 });

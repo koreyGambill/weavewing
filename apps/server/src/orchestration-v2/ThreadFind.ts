@@ -309,7 +309,9 @@ function resultForSelection(
 export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   readIndex: (threadId: ThreadId) => Effect.Effect<
     readonly (Omit<FindRow, "position"> & {
-      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId" | "status">;
+      readonly item: Pick<OrchestrationV2TurnItem, "type" | "runId" | "status"> & {
+        readonly messageId?: string | null | undefined;
+      };
     })[],
     ProjectionStoreV2Error
   >,
@@ -597,29 +599,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         isSnapshotError(cause) ? cause : new ProjectionStoreReadError({ threadId, cause }),
       ),
     );
-  /** The item of the message `messageId`, looked up where the runs of the thread have it. */
-  const findMessageItem = Effect.fn("ThreadFind.findMessageItem")(function* (
-    plan: Plan,
-    messageId: string,
-  ) {
-    const sources = yield* encodeThreadIds(plan.sourceThreadIds);
-    const found = yield* sql<{ id: TurnItemId }>`
-      SELECT item.turn_item_id AS id
-      FROM (
-        SELECT DISTINCT run_id FROM orchestration_v2_projection_turn_items
-        WHERE thread_id IN (SELECT value FROM json_each(${sources})) AND run_id IS NOT NULL
-      ) AS run
-      CROSS JOIN orchestration_v2_projection_turn_items AS item
-        INDEXED BY orchestration_v2_projection_turn_items_search_message_idx
-        ON item.run_id = run.run_id
-          AND CAST(json_extract(item.payload_json, '$.messageId') AS TEXT) = ${messageId}
-      WHERE json_valid(item.payload_json)
-        AND CAST(json_extract(item.payload_json, '$.messageId') AS TEXT) IS NOT NULL
-        AND json_extract(item.payload_json, '$.inputIntent') IS NOT 'queued_turn'
-    `;
-    return new Set(found.map(({ id }) => id));
-  });
-  const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
+  const search = (input: OrchestrationV2SearchThreadInput, sendsEarly: boolean) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const { threadId } = input;
@@ -921,18 +901,24 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             nearest: found,
           });
           const known: { above?: Match | null; below?: Match | null } = {};
+          // A reply that streams in can gain a nearer match while this looks, also one the kept
+          // messages do not have. Then only the counts, which read the thread afresh, tell.
+          const sendKnown = readRevision(from.sourceThreadIds).pipe(
+            Effect.mapError(asReadError),
+            Effect.map((sequence) =>
+              sequence === from.sequence ? frame({ ...known }) : undefined,
+            ),
+          );
           const next = { above: spots.length - 1, below: spots.length };
           if (input.start) {
             const { entryId, occurrence } = input.start;
-            const isStart = (spot: Spot) =>
+            const at = spots.findIndex((spot) =>
               "step" in spot
                 ? spot.step.sourceItemId === entryId
-                : "message" in spot && spot.message.entryId === entryId;
-            let at = spots.findIndex(isStart);
-            if (at === -1 && from.candidates) {
-              const items = yield* inSnapshot(threadId, findMessageItem(from, entryId));
-              at = spots.findIndex((spot) => "row" in spot && items.has(spot.row.sourceItemId));
-            }
+                : "message" in spot
+                  ? spot.message.entryId === entryId
+                  : (spot.row.item.messageId ?? spot.row.sourceItemId) === entryId,
+            );
             const spot = spots[at];
             if (!spot) return Stream.empty;
             const look = yield* matchesIn([spot]);
@@ -945,7 +931,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             next.above = at - 1;
             next.below = at + 1;
           }
-          const search = (
+          const lookOn = (
             side: "above" | "below",
             size: number,
           ): Stream.Stream<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error> =>
@@ -953,7 +939,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               Effect.gen(function* () {
                 const other = side === "above" ? "below" : "above";
                 if (known[side] !== undefined)
-                  return known[other] === undefined ? search(other, size) : Stream.empty;
+                  return known[other] === undefined ? lookOn(other, size) : Stream.empty;
                 const direction = side === "above" ? -1 : 1;
                 const some: Spot[] = [];
                 for (let index = 0; index < size; index += 1) {
@@ -974,22 +960,23 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 if (known[side] === undefined && some.length < size) known[side] = null;
                 const further =
                   known[other] === undefined
-                    ? search(other, side === "below" ? Math.min(size * 2, 128) : size)
+                    ? lookOn(other, side === "below" ? Math.min(size * 2, 128) : size)
                     : known[side] === undefined
-                      ? search(side, Math.min(size * 2, 128))
+                      ? lookOn(side, Math.min(size * 2, 128))
                       : Stream.empty;
-                return known[side] === undefined
-                  ? further
-                  : Stream.concat(Stream.succeed(frame({ ...known })), further);
+                if (known[side] === undefined) return further;
+                const answer = yield* sendKnown;
+                return answer ? Stream.concat(Stream.succeed(answer), further) : Stream.empty;
               }),
             );
-          const outward = search("above", 8);
-          return Object.keys(known).length > 0
-            ? Stream.concat(Stream.succeed(frame({ ...known })), outward)
-            : outward;
+          const outward = lookOn("above", 8);
+          if (Object.keys(known).length === 0) return outward;
+          const answer = yield* sendKnown;
+          return answer ? Stream.concat(Stream.succeed(answer), outward) : Stream.empty;
         });
 
         const startsAtPlace =
+          sendsEarly &&
           input.index === undefined &&
           (input.offset === -1 || (input.start !== undefined && !input.offset));
         // Release SQLite before decoding and parsing. All answers describe one snapshot.
@@ -1015,9 +1002,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }),
     );
   return {
-    searchThreadStream,
+    searchThreadStream: (input: OrchestrationV2SearchThreadInput) => search(input, true),
     searchThread: (input: OrchestrationV2SearchThreadInput) =>
-      searchThreadStream(input).pipe(
+      search(input, false).pipe(
         Stream.runCollect,
         Effect.map((results) => results[results.length - 1]!),
       ),

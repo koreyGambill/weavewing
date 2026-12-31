@@ -436,6 +436,68 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("starts beside a plan and in imported messages without a run", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        { ...item("imported:1", 1, "needle one"), runId: null },
+        { ...item("imported:2", 2, "nothing", "user_message"), runId: null },
+        item("plan", 3, "# Nothing here", "proposed_plan"),
+        item("reply", 4, "needle two"),
+      ]);
+      for (const entryId of ["imported:2", "plan"]) {
+        const frames = yield* Stream.runCollect(
+          projection.searchThreadStream({
+            threadId,
+            query: "needle",
+            // A search with the same skills would be answered from the last one's counts.
+            skills: [{ name: entryId }],
+            start: { entryId, occurrence: 0 },
+          }),
+        );
+        const early = frames.findLast(({ nearest }) => nearest)?.nearest;
+        assert.equal(early?.above?.entryId, "imported:1", entryId);
+        assert.equal(early?.below?.entryId, "reply", entryId);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("never names a match past one that streams in while it looks", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const streaming = item("streams", 60, "still nothing");
+      yield* putItems([
+        item("above", 1, "needle"),
+        item("start", 2, "nothing"),
+        ...Array.from({ length: 50 }, (_, i) => item(`fill:${i}`, 3 + i, "nothing")),
+        streaming,
+        item("far", 200, "needle"),
+      ]);
+      // The messages of an earlier word are kept.
+      yield* projection.searchThread({ threadId, query: "still" });
+      const frames = yield* projection
+        .searchThreadStream({
+          threadId,
+          query: "needle",
+          start: { entryId: "start", occurrence: 0 },
+        })
+        .pipe(
+          Stream.tap(({ nearest }) =>
+            nearest?.above && nearest.below === undefined
+              ? putItems([{ ...streaming, text: "now a needle" } as typeof streaming], "grown")
+              : Effect.void,
+          ),
+          Stream.runCollect,
+        );
+      assert.equal(frames[0]?.nearest?.above?.entryId, "above");
+      assert.deepEqual(
+        frames.flatMap(({ nearest }) => (nearest?.below ? [nearest.below.entryId] : [])),
+        [],
+      );
+      assert.equal(frames.at(-1)?.totalMatches, 3);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("counts a message that came in after the nearest matches were sent", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
