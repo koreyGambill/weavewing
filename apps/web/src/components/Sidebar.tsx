@@ -3,8 +3,8 @@ import {
   type HitCount,
   OTHER_HITS,
   OtherHitsRow,
-  useHitCounts,
   useOpenedHits,
+  useOtherHits,
 } from "../profiles/otherHits";
 import { useProfiles } from "../profiles/profiles";
 import { homeOf, isShownIn, onlyProfileOn, scopeIn, threadsIn } from "../profiles/profiles.logic";
@@ -3421,13 +3421,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         new Set(messageOrder.keys),
       ),
     }));
-  const hitCount = useHitCounts(
+  const shownHits = useOtherHits(
     threadSearchQuery,
-    threadSearch.isPending,
+    threadSearch,
     Object.fromEntries(
       otherSearchResults.map(({ profile, titleMatches, contentMatches }) => [
         profile.id,
-        titleMatches.length + contentMatches.length,
+        [...titleMatches, ...contentMatches].map(({ id }) => id),
       ]),
     ),
   );
@@ -3435,10 +3435,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const searchEntries: ReadonlyArray<SidebarSearchEntry> = [
     ...threadSearchResults.map((thread) => ({ thread })),
     ...otherSearchResults.flatMap(({ profile, titleMatches, contentMatches }) => {
-      const count = hitCount(profile);
-      if (count === null) return [];
-      const hits = openedHits.isOpen(profile) ? [...titleMatches, ...contentMatches] : [];
-      return [{ profile, count }, ...hits.map((thread) => ({ thread }))];
+      const shown = shownHits(profile);
+      if (shown === null) return [];
+      const hits = openedHits.isOpen(profile)
+        ? [...titleMatches, ...contentMatches].filter(({ id }) => shown.includes(id))
+        : [];
+      return [{ profile, count: shown.count }, ...hits.map((thread) => ({ thread }))];
     }),
   ];
   // Only rows listed for their messages show one, and open find on it.

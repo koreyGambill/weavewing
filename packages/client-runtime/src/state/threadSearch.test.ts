@@ -186,7 +186,7 @@ it("asks for other profiles' hits once the open one's are in, and only where it 
   const scope = { profile: { environmentId: envA, id } };
   const results = search.results(makeThreadSearchKey([envA, envB], "needle", scope));
   const unmount = registry.mount(results);
-  expect(registry.get(results).isLoading).toBe(true);
+  expect(registry.get(results)).toMatchObject({ isLoading: true, awaitsHome: true });
   const [first, linked] = [
     [envA, { query: "needle", profileId: id }],
     [envB, { query: "needle" }],
@@ -194,7 +194,7 @@ it("asks for other profiles' hits once the open one's are in, and only where it 
   expect(inputs).toEqual([first, linked]);
   inputs.length = 0;
   registry.set(own, AsyncResult.success({ matches: [] }));
-  expect(registry.get(results).isLoading).toBe(false);
+  expect(registry.get(results)).toEqual({ matches: [], isLoading: false, failed: false, rows: [] });
   expect(inputs).toEqual([
     first,
     [envA, { query: "needle", profileId: id, elsewhere: true }],

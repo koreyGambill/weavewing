@@ -53,6 +53,8 @@ export interface EnvironmentThreadSearchMatch extends OrchestrationThreadSearchM
 export interface ThreadSearchResultsState {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly isLoading: boolean;
+  /** The computer that knows the profiles has not answered in full. */
+  readonly awaitsHome?: true;
   /** Whether an environment could not be searched, so missing matches prove nothing. */
   readonly failed: boolean;
   /** Rows of matching older settled threads, which shells that omit them do not hold. */
@@ -140,6 +142,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         const rows: Array<ThreadSearchResultsState["rows"][number]> = [];
         const failures: Array<Atom.Atom<unknown>> = [];
         let isLoading = false;
+        let awaitsHome = false;
 
         for (const environmentId of environmentIds) {
           const before = options.olderSettledBefore
@@ -168,6 +171,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
             const searchAtom = options.getSearchAtom(environmentId, side);
             const result = get(searchAtom);
             isLoading ||= result.waiting;
+            awaitsHome ||= result.waiting && side.profileId !== undefined;
             const hasFailed = AsyncResult.isFailure(result) && !result.waiting;
             if (hasFailed) failures.push(searchAtom);
             const value = AsyncResult.getOrElse(result, () => null);
@@ -187,6 +191,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         return {
           matches,
           isLoading,
+          ...(awaitsHome ? { awaitsHome } : {}),
           failed: failures.length > 0,
           rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
         };

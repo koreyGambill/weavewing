@@ -37,28 +37,46 @@ export function useOpenedHits(query: string) {
 /** How many hits a profile's line shows, or that they are still looked for. */
 export type HitCount = number | "looking";
 const LOOKING_AFTER_MS = 1_000;
+const LEAVE_OUT_AFTER_MS = 3_000;
+
+export interface OtherHits {
+  readonly count: HitCount;
+  /** Whether a hit belongs to the count. One that came too late does not. */
+  readonly includes: (key: string) => boolean;
+}
 
 /**
- * The count each profile's line shows, or null for no line. A count shows once the search is over,
- * so it never changes under the reader. Until then the line of the search typed on from stays.
+ * What each profile's line counts, from the keys of its hits, or null for no line. A count shows
+ * once the search is over, so it never changes under the reader; until then that of the search typed
+ * on from stays. A slow linked computer is left out, but not the one that knows the profiles.
  */
-export function useHitCounts(
+export function useOtherHits(
   query: string,
-  isPending: boolean,
-  counts: Readonly<Record<string, number>>,
-): (profile: Profile) => HitCount | null {
-  const found = JSON.stringify(counts);
-  const [settled, setSettled] = useState({ query: "", found: "{}" });
-  if (!isPending && (settled.query !== query || settled.found !== found))
-    setSettled({ query, found });
+  search: { readonly isPending: boolean; readonly awaitsHome: boolean },
+  found: Readonly<Record<string, ReadonlyArray<string>>>,
+): (profile: Profile) => OtherHits | null {
+  const { isPending, awaitsHome } = search;
   const isLate = useDelayedStatus("other-hits", isPending || null, LOOKING_AFTER_MS) !== null;
-  const shown: Readonly<Record<string, number>> = !isPending
-    ? counts
-    : isSameSearch(query, settled.query)
-      ? JSON.parse(settled.found)
-      : {};
-  return (profile) => shown[profile.id] || (isPending && isLate ? "looking" : null);
+  const isSlow = useDelayedStatus(query, isPending || null, LEAVE_OUT_AFTER_MS) !== null;
+  const [settled, setSettled] = useState({ query: "", found, isCut: false });
+  const isCut = settled.isCut && settled.query === query;
+  const cuts = isPending && isSlow && !awaitsHome;
+  const isStale =
+    settled.query !== query ||
+    settled.isCut !== cuts ||
+    JSON.stringify(countsOf(settled.found)) !== JSON.stringify(countsOf(found));
+  if (!isCut && (!isPending || cuts) && isStale) setSettled({ query, found, isCut: cuts });
+  const isKnown = settled.query === query || isSameSearch(query, settled.query);
+  return (profile) => {
+    const keys = isKnown ? (settled.found[profile.id] ?? []) : [];
+    if (keys.length > 0)
+      return { count: keys.length, includes: (key) => !isCut || keys.includes(key) };
+    return isPending && !isCut && isLate ? { count: "looking", includes: () => false } : null;
+  };
 }
+
+const countsOf = (found: Readonly<Record<string, ReadonlyArray<string>>>) =>
+  Object.entries(found).map(([id, keys]) => [id, keys.length]);
 
 const hitsLabel = (profile: Profile, count: HitCount) =>
   count === "looking" ? `Looking in ${profile.name}…` : `${count} in ${profile.name}`;
@@ -66,14 +84,15 @@ const hitsLabel = (profile: Profile, count: HitCount) =>
 /** Another profile's hits in a palette: one line, which opens them in place. */
 export function otherHitsGroup(input: {
   readonly profile: Profile;
-  readonly count: HitCount | null;
+  readonly shown: OtherHits | null;
   readonly hits: ReadonlyArray<CommandPaletteGroup["items"][number]>;
   readonly opened: ReturnType<typeof useOpenedHits>;
   /** Named above the line when the open profile has no hits. */
   readonly nothingIn: Profile | null;
 }): ReadonlyArray<CommandPaletteGroup> {
-  const { profile, count, hits, opened, nothingIn } = input;
-  if (count === null) return [];
+  const { profile, shown, hits, opened, nothingIn } = input;
+  if (shown === null) return [];
+  const { count } = shown;
   const isOpen = opened.isOpen(profile);
   const Chevron = isOpen ? ChevronDownIcon : ChevronRightIcon;
   const line: CommandPaletteActionItem = {
@@ -94,7 +113,7 @@ export function otherHitsGroup(input: {
     {
       value: `${OTHER_HITS}${profile.id}`,
       label: nothingIn === null ? "" : `Nothing in ${nothingIn.name}`,
-      items: isOpen ? [line, ...hits] : [line],
+      items: isOpen ? [line, ...hits.filter(({ value }) => shown.includes(value))] : [line],
     },
   ];
 }

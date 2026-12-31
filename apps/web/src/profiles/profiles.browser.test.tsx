@@ -615,7 +615,7 @@ it.each(["window", "thread list"])(
     else await page.getByRole("combobox", { name: "Search threads" }).fill("recipes");
     await expect.element(results.getByText("Shorten the checkout")).toBeVisible();
     expect(results.getByRole("option", { name: /in Personal/ }).query()).toBeNull();
-    const looking = results.getByRole("option", { name: "Looking in Personal…" });
+    const looking = results.getByText("Looking in Personal…");
     await expect.element(looking).toBeVisible();
     // Nothing to open yet, so a click must not open the hits once they come.
     await act(() => (looking.element() as HTMLElement).click());

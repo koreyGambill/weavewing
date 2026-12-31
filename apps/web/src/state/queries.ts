@@ -117,6 +117,8 @@ export function useThreadSearch(
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly query: string;
   readonly isPending: boolean;
+  /** Whether that includes the computer that knows the profiles. */
+  readonly awaitsHome: boolean;
   /** Whether an environment could not be searched; `retry` asks those again. */
   readonly failed: boolean;
   readonly retry: () => void;
@@ -144,6 +146,7 @@ export function useThreadSearch(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
   );
   const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
+  const awaitsHome = isPending && (normalizedQuery !== debouncedQuery || !!result.awaitsHome);
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
   const ready =
@@ -179,6 +182,7 @@ export function useThreadSearch(
     matches: visible.matches,
     query: visible.query,
     isPending,
+    awaitsHome,
     failed: result.failed,
     retry: () => {
       if (searchKey !== null) appAtomRegistry.refresh(threadSearch.results(searchKey));

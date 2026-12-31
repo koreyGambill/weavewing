@@ -1,4 +1,4 @@
-import { OTHER_HITS, otherHitsGroup, useHitCounts, useOpenedHits } from "../profiles/otherHits";
+import { OTHER_HITS, otherHitsGroup, useOpenedHits, useOtherHits } from "../profiles/otherHits";
 import { useProfiles } from "../profiles/profiles";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@weave/client-runtime/environment";
@@ -133,15 +133,17 @@ export function SearchDialog(props: {
     tab === "threads" && normalizedQuery
       ? threadSearch.others.map(({ profile, ...found }) => ({ profile, hits: hitsOf(found) }))
       : [];
-  const hitCount = useHitCounts(
+  const shownHits = useOtherHits(
     query,
-    threadSearch.isSearchPending,
-    Object.fromEntries(otherHits.map(({ profile, hits }) => [profile.id, hits.length])),
+    { isPending: threadSearch.isSearchPending, awaitsHome: threadSearch.awaitsHome },
+    Object.fromEntries(
+      otherHits.map(({ profile, hits }) => [profile.id, hits.map(({ value }) => value)]),
+    ),
   );
   const otherHitsGroups = otherHits.flatMap(({ profile, hits }) =>
     otherHitsGroup({
       profile,
-      count: hitCount(profile),
+      shown: shownHits(profile),
       hits,
       opened: openedHits,
       nothingIn: threadItems.length === 0 && !threadSearch.isSearchPending ? openProfile : null,
