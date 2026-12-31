@@ -83,7 +83,7 @@ export function CreateProfileDialog(props: {
     {
       value: "copy",
       label: `Copy all settings from ${nameOfFirst}`,
-      help: "Except your permissions to edit files outside your projects. To allow one again, open the file and click “Read-only”.",
+      help: "Everything except permission to edit files outside your projects.",
     },
   ] as const;
   const name = profile.name.trim();
