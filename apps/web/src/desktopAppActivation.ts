@@ -100,7 +100,7 @@ export async function handleDesktopAppActivationRequest(
       return failure(
         request.requestId,
         "thread-open-failed",
-        `${APP_BASE_NAME} could not open a new thread for the project.`,
+        `${APP_BASE_NAME} added the project, but did not open a new thread for it.`,
       );
     }
     return {

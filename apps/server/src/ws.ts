@@ -827,6 +827,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "threadWorkspace",
   "threadRecord",
   "scripts",
+  "profiles",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -2658,6 +2659,7 @@ export const layerWsRpc = (
         [WS_METHODS.messageFollowUpsList]: (input) => followUps.list(input),
         [WS_METHODS.messageFollowUpsUpdate]: (input) => followUps.update(input),
         [WS_METHODS.profilesSubscribe]: () => profiles.subscribe(),
+        [WS_METHODS.profilesUpdate]: (input) => profiles.update(input),
         [WS_METHODS.calendarSubscribe]: () => calendar.subscribe(),
         [WS_METHODS.calendarUpsert]: (input) => calendar.upsert(input),
         [WS_METHODS.calendarDelete]: (input) => calendar.remove(input),

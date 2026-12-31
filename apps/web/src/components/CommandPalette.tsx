@@ -3574,6 +3574,8 @@ function OpenCommandPaletteDialog(props: {
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
+  /** The row that Enter runs until another one is chosen, so it is marked from the start. */
+  const firstItemValue = autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null;
 
   const inputPlaceholder =
     newProjectFlow !== null
@@ -3674,8 +3676,7 @@ function OpenCommandPaletteDialog(props: {
     if (command === "thread.pin") {
       const highlightedItem = findHighlightedCommandPaletteItem(
         displayedGroups,
-        highlightedItemValue ??
-          (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
+        highlightedItemValue ?? firstItemValue,
       );
       if (highlightedItem?.kind === "action" && highlightedItem.pin) {
         event.preventDefault();
@@ -3795,25 +3796,6 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
-    if (
-      event.key === "ArrowDown" &&
-      highlightClearedRef.current &&
-      firstItemValue &&
-      !event.nativeEvent.isComposing
-    ) {
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-      event.preventDefault();
-      highlightClearedRef.current = false;
-      setHighlightedItemValue(firstItemValue);
-      scrollCommandPaletteRowIntoView(
-        resultListRef.current,
-        resultRows.rowIndexByItemIndex[0] ?? 0,
-        true,
-      );
-      return;
-    }
-
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
       if (autoHighlightsFirstRow && deferredQuery !== query) {
@@ -3827,7 +3809,7 @@ function OpenCommandPaletteDialog(props: {
       }
       const highlightedItem =
         findHighlightedCommandPaletteItem(displayedGroups, highlightedItemValue) ??
-        findHighlightedCommandPaletteItem(displayedGroups, firstItemValue ?? null);
+        findHighlightedCommandPaletteItem(displayedGroups, firstItemValue);
       if (highlightedItem) {
         (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
         event.preventDefault();
@@ -4231,7 +4213,7 @@ function OpenCommandPaletteDialog(props: {
         <CommandPaletteVirtualizedResults
           rows={resultRows.rows}
           listRef={resultListRef}
-          highlightedItemValue={highlightedItemValue}
+          highlightedItemValue={highlightedItemValue ?? firstItemValue}
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
           onExecuteItem={executeItem}

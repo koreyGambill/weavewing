@@ -554,6 +554,11 @@ export function publishGroups(snapshot: GroupProjection) {
 
 let fakeProfiles: ProfileList = [];
 const profileSubscribers = new Set<Queue.Queue<ProfileList>>();
+/** The server's list after a change, told to the app as the real one does. */
+export function setFakeProfiles(profiles: ProfileList) {
+  fakeProfiles = profiles;
+  for (const queue of profileSubscribers) Effect.runSync(Queue.offer(queue, profiles));
+}
 
 const handlers: Record<string, (input: never) => unknown> = {
   [WS_METHODS.channelsSubscribe]: () => subscribe([[]]),
@@ -812,6 +817,8 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** Advertise where new projects go, so New project and cloning are offered. */
+    readonly newProjectsRoot?: string;
     /** Advertise find in a thread. */
     readonly threadFind?: boolean;
     /** The session's grants; the standard client grants when omitted. */
@@ -826,12 +833,12 @@ export function installFakeEnvironment(
     ...(options?.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
+    ...(options?.newProjectsRoot === undefined ? {} : { newProjectsRoot: options.newProjectsRoot }),
     ...(options?.threadFind ? { threadFind: true } : {}),
   };
-  fakeProfiles = options?.profiles ?? [];
-  olderSettled = options?.olderSettled;
   // The subscription outlives a test, and would keep the last test's profiles.
-  for (const queue of profileSubscribers) Effect.runSync(Queue.offer(queue, fakeProfiles));
+  setFakeProfiles(options?.profiles ?? []);
+  olderSettled = options?.olderSettled;
   if (
     options?.threadStop ||
     options?.sideChats ||

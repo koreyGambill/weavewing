@@ -27,7 +27,7 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
   useNavigate: (() => state.navigate) as never,
   useRouter: (() => ({
     navigate: state.navigate,
-    state: { matches: [{ params: state.routeParams }] },
+    state: { location: { href: "/" }, matches: [{ params: state.routeParams }] },
   })) as never,
 }));
 vi.mock(import("../../state/environments"), async (original) => ({

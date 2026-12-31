@@ -10,6 +10,7 @@ interface ImportMetaEnv {
   readonly VITE_RELEASE_CHANNEL: string;
   readonly WEAVE_DESKTOP_UPDATE_REPOSITORY: string;
   readonly WEAVE_FEATURE_SECRETS: string;
+  readonly WEAVE_FEATURE_PROFILES: string;
   readonly APP_VERSION: string;
 }
 

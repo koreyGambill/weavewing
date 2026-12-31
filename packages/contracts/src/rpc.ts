@@ -621,7 +621,12 @@ import {
   CalendarSubscriptionList,
   CalendarSubscriptionUpsertInput,
 } from "./calendar.ts";
-import { ProfileList, ProfilesError } from "./profiles.ts";
+import {
+  ProfileList,
+  ProfilesError,
+  ProfilesRefusedError,
+  ProfilesUpdateInput,
+} from "./profiles.ts";
 import {
   McpSignInBeginInput,
   McpSignInBeginResult,
@@ -971,6 +976,7 @@ export const WS_METHODS = {
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksSubscribeSummaries: "scheduledTasks.subscribeSummaries",
   profilesSubscribe: "profiles.subscribe",
+  profilesUpdate: "profiles.update",
 
   calendarSubscribe: "calendar.subscribe",
   calendarUpsert: "calendar.upsert",
@@ -3253,6 +3259,11 @@ const WsMessageFollowUpsUpdateRpc = Rpc.make(WS_METHODS.messageFollowUpsUpdate, 
   error: Schema.Union([MessageFollowUpError, EnvironmentAuthorizationError]),
 });
 
+const WsProfilesUpdateRpc = Rpc.make(WS_METHODS.profilesUpdate, {
+  payload: ProfilesUpdateInput,
+  success: ProfileList,
+  error: Schema.Union([ProfilesError, ProfilesRefusedError, EnvironmentAuthorizationError]),
+});
 const WsProfilesSubscribeRpc = Rpc.make(WS_METHODS.profilesSubscribe, {
   payload: Schema.Struct({}),
   success: ProfileList,
@@ -3512,6 +3523,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksSubscribeSummariesRpc,
   WsProfilesSubscribeRpc,
+  WsProfilesUpdateRpc,
   WsCalendarSubscribeRpc,
   WsCalendarUpsertRpc,
   WsCalendarDeleteRpc,

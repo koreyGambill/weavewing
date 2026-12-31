@@ -18,10 +18,67 @@ export type Profile = typeof Profile.Type;
 export const ProfileList = Schema.Array(Profile);
 export type ProfileList = typeof ProfileList.Type;
 
+/** What the user picks from. `Profile` takes any, as an app may read a newer server's. */
+export const PROFILE_SYMBOLS = [
+  "briefcase",
+  "home",
+  "book",
+  "music",
+  "sprout",
+  "wrench",
+  "globe",
+  "heart",
+] as const;
+export const PROFILE_COLORS = ["indigo", "emerald", "rose", "sky", "amber", "violet"] as const;
+/** One for each of the keys 1 to 9. */
+export const PROFILES_LIMIT = 9;
+export const PROFILE_NAME_MAX_LENGTH = 40;
+
+const look = {
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(PROFILE_NAME_MAX_LENGTH)),
+  symbol: Schema.Literals(PROFILE_SYMBOLS),
+  color: Schema.Literals(PROFILE_COLORS),
+};
+export const ProfileLook = Schema.Struct(look);
+export type ProfileLook = typeof ProfileLook.Type;
+
+export const ProfilesUpdateInput = Schema.Union([
+  /** With the second profile the first gets its name too: it holds everything there was before. */
+  Schema.TaggedStruct("create", {
+    first: Schema.optionalKey(ProfileLook),
+    profile: ProfileLook,
+  }),
+  Schema.TaggedStruct("edit", {
+    id: ProfileId,
+    name: Schema.optionalKey(look.name),
+    symbol: Schema.optionalKey(look.symbol),
+    color: Schema.optionalKey(look.color),
+  }),
+  /** Every profile, in its new place. */
+  Schema.TaggedStruct("order", { ids: Schema.Array(ProfileId) }),
+]);
+export type ProfilesUpdateInput = typeof ProfilesUpdateInput.Type;
+
+const REFUSALS = {
+  closed: "Profiles can't be created yet.",
+  "name-taken": "Another profile has this name.",
+  "too-many": "There can be at most nine profiles.",
+  changed: "The profiles have changed meanwhile. Look at the list and try again.",
+} as const;
+
+export class ProfilesRefusedError extends Schema.TaggedError<ProfilesRefusedError>()(
+  "ProfilesRefusedError",
+  { reason: Schema.Literals(["closed", "name-taken", "too-many", "changed"]) },
+) {
+  override get message(): string {
+    return REFUSALS[this.reason];
+  }
+}
+
 export class ProfilesError extends Schema.TaggedError<ProfilesError>()("ProfilesError", {
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return "Could not read the profiles.";
+    return "Could not read or change the profiles.";
   }
 }

@@ -1,6 +1,6 @@
 import { setUnaskedDraft } from "../lib/unaskedDraft";
 import { canUseComputer, refuseComputer } from "../profiles/otherComputers";
-import { openHome } from "../profiles/profiles";
+import { openHome, staysHere } from "../profiles/profiles";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -402,7 +402,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     const createdAt = new Date().toISOString();
     return (async () => {
       const initialEnvMode = options?.envMode ?? (await resolveDefaultEnvMode());
-      if (abandonedSinceRequest()) {
+      if (!(await staysHere()) || abandonedSinceRequest()) {
         return null;
       }
       // Reuse drafts registered while awaiting so their pending navigation cannot lose them.
