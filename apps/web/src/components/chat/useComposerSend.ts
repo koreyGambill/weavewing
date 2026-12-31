@@ -160,7 +160,11 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope } from "../../state/session";
-import { enqueueOfflineSubmission, offlineOutbox } from "../../state/offlineOutbox";
+import {
+  canSendOrQueueAtom,
+  enqueueOfflineSubmission,
+  offlineOutbox,
+} from "../../state/offlineOutbox";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   readReturnedQuestionsWorkspace,
@@ -622,7 +626,7 @@ export function useComposerSend(input: ComposerSendInput) {
       );
     };
     if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      !appAtomRegistry.get(canSendOrQueueAtom(environmentId)) ||
       !activeThread ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||

@@ -20,6 +20,7 @@ import { startBackgroundThreadAnnouncements } from "./components/BackgroundThrea
 import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
 import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
+import { startStrandedMessageToasts } from "./components/chat/strandedMessageToasts";
 import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
@@ -307,6 +308,7 @@ export function startAppServices(): AppRouter {
   startHostFreezeToasts();
   startSilentEnvironmentTracking();
   startLegacyThreadMigrationToast();
+  startStrandedMessageToasts();
   startPermissionUpdateNotices(router);
   startThreadNotifications(appAtomRegistry, router);
   // One shared stream per environment, so a thread view reads automations without opening one.

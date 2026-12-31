@@ -58,11 +58,13 @@ export const groupProjectionsAtom = Atom.make((get) => {
 /** What an earlier run saved of a computer's folders and arcs, until that computer refuses once. */
 const savedGroupsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): GroupProjection | "refused" | null => {
-    if (Option.contains(get.self<GroupProjection | "refused" | null>(), "refused"))
-      return "refused";
+    const before = Option.getOrNull(get.self<GroupProjection | "refused" | null>());
+    if (before === "refused") return "refused";
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return "refused";
-    return get(environmentShell.stateValueAtom(environmentId)).savedGroups ?? null;
+    const saved = get(environmentShell.stateValueAtom(environmentId)).savedGroups ?? null;
+    // A computer registered again reads the same copy anew.
+    return before !== null && before.sequence === saved?.sequence ? before : saved;
   }),
 );
 

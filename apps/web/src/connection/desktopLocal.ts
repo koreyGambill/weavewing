@@ -108,7 +108,8 @@ export function createDesktopSecondaryBootstrapsReader(
             entry.httpBaseUrl !== previous.httpBaseUrl ||
             entry.wsBaseUrl !== previous.wsBaseUrl ||
             entry.bootstrapToken !== previous.bootstrapToken ||
-            entry.sharesHostLoopback !== previous.sharesHostLoopback
+            entry.sharesHostLoopback !== previous.sharesHostLoopback ||
+            entry.expectedEnvironmentId !== previous.expectedEnvironmentId
           );
         })
       ) {

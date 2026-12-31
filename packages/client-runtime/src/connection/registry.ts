@@ -457,7 +457,8 @@ export const make = Effect.gen(function* () {
           const supervisor = yield* EnvironmentSupervisor.make(entry, {
             // Seed the intent to avoid publishing a false switched-off state
             // before an enabled, compatible environment starts connecting.
-            initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
+            initiallyDesired:
+              entry.enabled && entry.unsupportedReason === undefined && entry.starting !== true,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
@@ -741,6 +742,16 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           let applied = true;
           const previous = (yield* SubscriptionRef.get(entries)).get(target.environmentId);
+          if (registered.starting === true) {
+            // An unproven identity never replaces a connection, saved or live, nor revives one that
+            // is being removed.
+            if (previous !== undefined) return true;
+            yield* Ref.update(platformEnvironmentIds, (current) =>
+              new Set(current).add(target.environmentId),
+            );
+            yield* installEntryLocked(registered);
+            return true;
+          }
           const entry: ConnectionCatalogEntry =
             previous?.unsupportedReason !== undefined &&
             pullRequestRoutingConnectionKey(previous) ===
@@ -871,7 +882,7 @@ export const make = Effect.gen(function* () {
   );
 
   const removePlatformEnvironment = Effect.fn("EnvironmentRegistry.removePlatformEnvironment")(
-    function* (environmentId: EnvironmentId) {
+    function* (environmentId: EnvironmentId, replacements: ReadonlySet<string>) {
       return yield* withLeaseLock(
         environmentId,
         Effect.gen(function* () {
@@ -912,7 +923,14 @@ export const make = Effect.gen(function* () {
           }
           // A backend also leaves the list while it restarts or fails a check, so what the user made
           // or signed in to stays. Only the copy that the server sends again is dropped.
-          yield* dropSavedCopy(environmentId);
+          // One that never answered has nothing to send again, unless its backend is now another one.
+          if (
+            entry?.starting !== true ||
+            (entry.target._tag === "BearerConnectionTarget" &&
+              replacements.has(entry.target.connectionId))
+          ) {
+            yield* dropSavedCopy(environmentId);
+          }
           return true;
         }),
       );
@@ -926,11 +944,16 @@ export const make = Effect.gen(function* () {
     const desiredIds = new Set(
       platformRegistrations.map((registration) => registration.target.environmentId),
     );
+    const connectionIds = new Set(
+      platformRegistrations.flatMap(({ target }) =>
+        target._tag === "BearerConnectionTarget" ? [target.connectionId] : [],
+      ),
+    );
     const currentPlatformIds = yield* Ref.get(platformEnvironmentIds);
     const removed = yield* Effect.forEach(currentPlatformIds, (environmentId) =>
       desiredIds.has(environmentId)
         ? Effect.succeed(true)
-        : removePlatformEnvironment(environmentId),
+        : removePlatformEnvironment(environmentId, connectionIds),
     );
     const installed = yield* Effect.forEach(platformRegistrations, installPlatformRegistration);
     return [...removed, ...installed].every(Boolean);
@@ -1141,8 +1164,13 @@ export const make = Effect.gen(function* () {
   });
 
   const retryNow = (environmentId: EnvironmentId) =>
-    acquireSupervisor(environmentId).pipe(
-      Effect.flatMap((supervisor) => supervisor.retryNow),
+    getEntry(environmentId).pipe(
+      // Without an address there is nothing to try yet.
+      Effect.flatMap((entry) =>
+        entry.starting === true
+          ? Effect.void
+          : Effect.flatMap(acquireSupervisor(environmentId), (supervisor) => supervisor.retryNow),
+      ),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),
     );

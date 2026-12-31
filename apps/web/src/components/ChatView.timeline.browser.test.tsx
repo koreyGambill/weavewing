@@ -500,10 +500,13 @@ it.each([
     await act(() =>
       app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, thread.id, target)),
     );
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
-        `Answer ${jump}`,
-      ),
+    // The chat glides there first, which takes close to a second even on a computer with time.
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+          `Answer ${jump}`,
+        ),
+      { timeout: 10_000 },
     );
     expect(timelineFromEnd()).toBeGreaterThan(50);
   }
@@ -566,7 +569,8 @@ function recordRow(matches: (row: Element) => boolean) {
     tops,
     more: async () => {
       const enough = tops.length + 8;
-      await vi.waitFor(() => expect(tops.length).toBeGreaterThan(enough));
+      // A busy computer draws fewer than nine frames in the usual second.
+      await vi.waitFor(() => expect(tops.length).toBeGreaterThan(enough), { timeout: 5_000 });
     },
     [Symbol.dispose]: () => void (recording = false),
   };

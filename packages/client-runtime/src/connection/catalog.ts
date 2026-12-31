@@ -69,6 +69,8 @@ export interface ConnectionCatalogEntry {
   readonly enabled: boolean;
   readonly unsupportedReason?: string;
   readonly serverUpdateRequired?: boolean;
+  /** Known only from an earlier start. Its saved copy is shown, and nothing connects to it. */
+  readonly starting?: true;
 }
 
 export class BearerConnectionCredential extends Schema.TaggedClass<BearerConnectionCredential>()(
@@ -125,6 +127,18 @@ export const ConnectionRegistration = Schema.Union([
 export type ConnectionRegistration = typeof ConnectionRegistration.Type;
 
 /**
+ * A local backend whose server has not answered yet, named by the identity it had at an earlier
+ * start. It finds what this device saved of it and proves nothing: it carries no address and no
+ * credential, and the registration that follows the server's answer replaces it.
+ */
+export class StartingConnectionRegistration extends Schema.TaggedClass<StartingConnectionRegistration>()(
+  "StartingConnectionRegistration",
+  {
+    target: BearerConnectionTarget,
+  },
+) {}
+
+/**
  * The primary stays on same-origin cookie auth
  * (`PrimaryConnectionRegistration`); secondary local backends live on a
  * separate loopback origin and authenticate with a bearer token minted from
@@ -133,13 +147,21 @@ export type ConnectionRegistration = typeof ConnectionRegistration.Type;
 export const PlatformConnectionRegistration = Schema.Union([
   PrimaryConnectionRegistration,
   BearerConnectionRegistration,
+  StartingConnectionRegistration,
 ]);
 export type PlatformConnectionRegistration = typeof PlatformConnectionRegistration.Type;
 
 export function connectionRegistrationCatalogEntry(
-  registration: ConnectionRegistration | PrimaryConnectionRegistration,
+  registration: ConnectionRegistration | PlatformConnectionRegistration,
 ): ConnectionCatalogEntry {
   switch (registration._tag) {
+    case "StartingConnectionRegistration":
+      return {
+        target: registration.target,
+        profile: Option.none(),
+        enabled: true,
+        starting: true,
+      };
     case "PrimaryConnectionRegistration":
       return {
         target: registration.target,

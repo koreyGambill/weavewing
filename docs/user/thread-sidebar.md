@@ -18,8 +18,8 @@ an automation show beside the project. The computer shows while the list has cha
 Touch and hold a chat to open its actions in a sheet: **Labels**, **Settle**, **Snooze**,
 **Unread**, **Rename** and **Delete** on top, everything else as a list below. **Filter by** in the
 same sheet leaves only the chats that share this one's arc, label, project, provider or computer.
-A linked pull request and the notice that a snoozed chat woke open and close there too. On a
-connection that can only read, the sheet offers filtering, copying and the pull request.
+Open a linked pull request there, or dismiss the notice that a snoozed chat woke up. On a connection
+that can only read, the sheet offers filtering, copying and the pull request.
 **Filter** above the list offers the same for every chat, on Android and on an iPad's sidebar from
 the filter button in the header. Each filter that is on shows as a chip above the list. Tap a chip to
 remove that filter, or **Clear** to remove them all. The line below says how many chats are left and
@@ -43,9 +43,10 @@ When two servers have the same name, mobile puts what tells them apart in front,
 **test copy · Workstation**. If you filter the list to one server and it can't be reached, a line above
 the chats says so.
 
-To label a thread, open its [menu](#the-thread-menu) and choose **Labels…** on web or desktop,
-or touch and hold it and tap **Labels** on mobile. There a tap sets a label or takes it off, and the
-row shows the first label's color and how many more there are. On web and desktop, turn
+To label a thread, open its [menu](#the-thread-menu) and choose **Labels**. On web and desktop it is
+the tag at the top: choose a label to set it or take it off, as many as you like while the menu is
+open, or **New label…** to write one. On mobile, touch and hold the thread and tap **Labels**, which
+works the same way. Its row there shows the first label's color and how many more there are. On web and desktop, turn
 on **Labels** under Fields: Detailed shows them in their colors on a line of their own, with a number for those that
 do not fit, and Compact shows small colored tags beside the title while the list is wide enough. A new label gets a color that your
 other labels do not have, as long as there are enough colors, and keeps it on this device. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
@@ -58,10 +59,10 @@ Drag the chosen ones, or use their arrows, to set the order. Threads with none o
 **Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
 touch and hold a heading in the list. A saved view remembers its headings.
 
-Ask an agent to label threads, and it uses your labels before it makes a new one. In **Labels…** a small
+Ask an agent to label threads, and it uses your labels before it makes a new one. In **Labels** a small
 robot marks a label an agent added; point at it to see which thread did, and choose the label to take it
-off. The row menu has the same under **Remove an agent's label**. An agent cannot remove a label you set.
-To make an agent's label yours, type its name and choose **Add**.
+off. An agent cannot remove a label you set.
+To make an agent's label yours, choose **New label…**, type its name and choose **Add**.
 
 Labels do not travel along when a thread moves to another computer.
 
@@ -1166,12 +1167,12 @@ and worktree while you stay in the new thread composer. This requires a Git proj
 On web and desktop, right-click a thread in the list, or its header, to open its menu. With the
 keyboard, use the Menu key or `Shift+F10` on a row.
 
-The symbols at the top are **Pin**, **Settle**, **Snooze**, **Mark unread**, **Rename** and, apart from
-the others, **Delete**. Point at one to read its name and shortcut. A symbol turns around when it
-applies, such as **Unpin** on a pinned thread. **Delete** always asks first here, also when **Settings**
+The symbols at the top are **Labels**, **Settle**, **Snooze**, **Mark unread**, **Rename** and, apart
+from the others, **Delete**. Point at one to read its name and shortcut. A symbol turns around when it
+applies, such as **Un-settle** on a settled thread. **Delete** always asks first here, also when **Settings**
 says not to ask.
 
-Below them is every other action, in groups. **Filter by** shows only the threads with the same
+Below them is every other action, in groups, with **Pin** right above **Archive**. **Filter by** shows only the threads with the same
 project, computer, provider, label or arc. `mod`-click one to hide those threads instead; an arc can't
 be hidden. A check or a crossed circle marks what is on. **Arc or folder** checks the ones the thread
 is in: choose one to add the thread to it or take it out.
