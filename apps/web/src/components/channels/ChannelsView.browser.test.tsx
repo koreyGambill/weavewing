@@ -1044,7 +1044,11 @@ it("keeps the reader's place when a message changes its height", async () => {
   // What the reader opens there stays under the pointer.
   const more = mounted.feed.getByRole("button", { name: "Show more" });
   const top = rows().at(-1)!.getBoundingClientRect().top;
-  await act(() => (more.element() as HTMLElement).click());
+  await act(() => {
+    (more.element() as HTMLElement).click();
+    // The browser may tell of the list's last jump to the end only now, before the message grows.
+    viewport.dispatchEvent(new Event("scroll"));
+  });
   await expect.element(mounted.feed.getByRole("button", { name: "Show less" })).toBeInTheDocument();
   await vi.waitFor(() => expect(left()).toBeGreaterThan(200));
   expect(Math.abs(rows().at(-1)!.getBoundingClientRect().top - top)).toBeLessThan(2);
