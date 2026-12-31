@@ -6,6 +6,8 @@ import { isScratchProject } from "@weave/client-runtime/state/projects";
 import { isTriagePrompt } from "@weave/shared/triagePrompt";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
+import { useStartNewThread } from "~/hooks/useStartNewThread";
+import { StartNewThread } from "../StartNewThread";
 import { TriageDraftHero } from "./TriageDraftHero";
 
 interface DraftHeroHeadlineProps {
@@ -51,13 +53,24 @@ export function DraftHeroHeadline({
     );
   }
 
-  return (
+  const heading = (
     <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
-      {activeProjectTitle === null
-        ? "Add a project to start"
-        : isScratchDraft
-          ? "What should we work on?"
-          : activeProjectTitle}
+      {activeProjectTitle === null || isScratchDraft
+        ? "What should we work on?"
+        : activeProjectTitle}
     </h1>
   );
+  if (activeProjectTitle !== null) return heading;
+  // The folder this draft was for is gone.
+  return (
+    <div className="flex w-full flex-col items-center gap-4">
+      {heading}
+      <StartElsewhere />
+    </div>
+  );
+}
+
+function StartElsewhere() {
+  const { readiness, start } = useStartNewThread();
+  return <StartNewThread readiness={readiness} onStart={start} offersFolder />;
 }
