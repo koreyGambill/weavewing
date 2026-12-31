@@ -262,3 +262,36 @@ it("gives the message box the keyboard back when no new thread comes", async () 
   await userEvent.keyboard("!");
   await expect.element(app.box).toHaveTextContent(`${HALF}!`);
 });
+
+it.each([
+  { list: "just opening", isOpen: false },
+  { list: "already open", isOpen: true },
+])("runs the command that a fast word finds, with the palette $list", async ({ isOpen }) => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  if (isOpen) {
+    await press([chord("p", MOD)]);
+    await expect.element(page.getByRole("option").first()).toBeVisible();
+  }
+  await press([...(isOpen ? [] : [chord("p", MOD)]), ...[..."usage"].map(letter), ENTER]);
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toBe("/usage"));
+});
+
+it("runs nothing when a fast word finds no command", async () => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  await press([chord("p", MOD)]);
+  await expect.element(page.getByRole("option").first()).toBeVisible();
+  await press([..."qzvx"].map(letter).concat(ENTER));
+  await vi.waitFor(() => expect(app.wordAtEnter()).toBe("qzvx"));
+  await expect.element(page.getByText(/^No matching commands/)).toBeVisible();
+  await expect.element(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+  await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveValue("qzvx");
+});
+
+it("picks the model that a fast word finds", async () => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  await press([chord("m", MOD | SHIFT), ...[..."gpt55"].map(letter), ENTER]);
+  await expect.element(page.getByRole("button", { name: "GPT-5.5" }).first()).toBeVisible();
+});
