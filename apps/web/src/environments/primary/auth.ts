@@ -18,7 +18,7 @@ import {
   stripPairingTokenFromUrl as stripPairingTokenUrl,
 } from "@weave/shared/remote";
 
-import { isDesktopCredentialRejected } from "./desktopAuth";
+import { isDesktopCredentialRejected, readDesktopPrimaryBearerToken } from "./desktopAuth";
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";
 
@@ -184,10 +184,24 @@ export async function fetchPrimaryEnvironmentLabel(): Promise<string | null> {
   }
 }
 
+/** A busy computer needed 23 seconds for its first answer. */
+export const SIGN_IN_ANSWER_TIMEOUT_MS = 30_000;
+
+/**
+ * A question of the sign-in. Without an answer it fails, so that the next try can ask anew. The
+ * desktop app has its token only once its server is up, and that wait has no limit here.
+ */
+async function askWithinLimit<A, E>(
+  question: Effect.Effect<A, E, PrimaryEnvironmentHttpClient>,
+): Promise<A> {
+  await readDesktopPrimaryBearerToken();
+  return runPrimaryHttp(question.pipe(Effect.timeout(SIGN_IN_ANSWER_TIMEOUT_MS)));
+}
+
 export async function fetchSessionState(): Promise<AuthSessionState> {
   return retryTransientBootstrap(async () => {
     try {
-      return await runPrimaryHttp(
+      return await askWithinLimit(
         PrimaryEnvironmentHttpClient.pipe(
           Effect.flatMap((client) => client.auth.session({ headers: {} })),
         ),
@@ -234,7 +248,7 @@ function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): 
 async function exchangeBootstrapCredential(credential: string): Promise<AuthBrowserSessionResult> {
   return retryTransientBootstrap(async () => {
     try {
-      return await runPrimaryHttp(
+      return await askWithinLimit(
         PrimaryEnvironmentHttpClient.pipe(
           Effect.flatMap((client) => client.auth.browserSession({ payload: { credential } })),
         ),
