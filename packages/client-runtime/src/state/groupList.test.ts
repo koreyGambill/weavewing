@@ -26,7 +26,7 @@ import {
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { groupList } from "./groupList.ts";
+import { groupList, loadSavedGroupOutline } from "./groupList.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -104,25 +104,30 @@ const makeDevice = Effect.fn("groupListTest.makeDevice")(function* () {
     yield* SubscriptionRef.set(session, Option.some(next));
     return answers;
   });
+  const store = {
+    load: (_environment: EnvironmentId, key: string) =>
+      Effect.sync(() => Option.fromNullishOr(stored.get(key))),
+    save: (_environment: EnvironmentId, key: string, payload: string) =>
+      Effect.sync(() => {
+        saves.count++;
+        stored.set(key, payload);
+      }),
+  };
+  const outline = loadSavedGroupOutline(environmentId).pipe(
+    Effect.provideService(EnvironmentQueryStore, store),
+  );
   const run = Effect.fn("groupListTest.run")(function* () {
     const shown = yield* Queue.unbounded<GroupProjection>();
     const fiber = yield* groupList.pipe(
       Stream.runForEach((projection) => Queue.offer(shown, projection)),
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-      Effect.provideService(EnvironmentQueryStore, {
-        load: (_environment, key) => Effect.sync(() => Option.fromNullishOr(stored.get(key))),
-        save: (_environment, key, payload) =>
-          Effect.sync(() => {
-            saves.count++;
-            stored.set(key, payload);
-          }),
-      }),
+      Effect.provideService(EnvironmentQueryStore, store),
       Effect.exit,
       Effect.forkScoped,
     );
     return { shown, fiber };
   });
-  return { stored, saves, asked, connect, run };
+  return { stored, saves, asked, connect, run, outline };
 });
 
 it.effect("applies changes, and asks for no more than those after a reconnect", () =>
@@ -265,5 +270,34 @@ it.effect("shows nothing any longer once the server refuses to let it read", () 
     const next = yield* device.run();
     yield* TestClock.adjust("1 minute");
     expect(yield* Queue.size(next.shown)).toBe(0);
+  }),
+);
+
+it.effect("gives a list to draw the saved folders and arcs, with their goals but no notes", () =>
+  Effect.gen(function* () {
+    const device = yield* makeDevice();
+    expect(yield* device.outline).toBeNull();
+    const { shown } = yield* device.run();
+    const answers = yield* device.connect();
+    yield* Queue.offer(answers, list(3, goal(1)));
+    yield* Queue.take(shown);
+    yield* TestClock.adjust("1 second");
+    // Nothing but goals gives a list nothing to draw.
+    expect(yield* device.outline).toBeNull();
+
+    const arc: Group = {
+      ...goal(2, "Launch"),
+      kind: "initiative",
+      status: "paused",
+      homeProfileId: "work" as NonNullable<Group["homeProfileId"]>,
+    };
+    const asking: Group = { ...goal(1), parentId: arc.id, status: "needs_you" };
+    yield* Queue.offer(answers, list(4, { ...arc, notes: "Private words" }, asking));
+    yield* Queue.take(shown);
+    yield* TestClock.adjust("11 seconds");
+    expect(yield* device.outline).toEqual(list(4, arc, { ...asking, status: "active" }));
+
+    device.stored.set("groups", "{}");
+    expect(yield* device.outline).toBeNull();
   }),
 );

@@ -18,9 +18,11 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 import "~/components/ChatView";
+import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession } from "~/state/session";
 import { getRouter } from "~/router";
@@ -48,6 +50,9 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 const HALF = "half a message";
+/** Searches that are answered at once; every other one waits for `giveHits`. */
+const EARLIER = ["tes", "run"];
+const fileFor = (query: string) => (EARLIER.includes(query) ? "src/earlier.ts" : "src/train.ts");
 const MOD = isMacPlatform(navigator.platform) ? 4 : 2;
 const SHIFT = 8;
 const SCRATCH_ID = ProjectId.make("scratch");
@@ -94,6 +99,7 @@ async function openThread(
   const size = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(size.width, size.height));
   await page.viewport(1280, 800);
+  useRightPanelStore.setState({ byThreadKey: {} });
   const drafts = useComposerDraftStore.getState();
   stack.defer(() => {
     useComposerDraftStore.setState(drafts, true);
@@ -120,6 +126,28 @@ async function openThread(
         byteLength: 0,
         truncated: false,
         exists: false,
+      }),
+    ),
+  );
+  const searchedFor: string[] = [];
+  let giveHits = () => {};
+  const hits = new Promise<void>((resolve) => {
+    giveHits = resolve;
+  });
+  const onHits = <A,>(answer: A) => Effect.promise(() => hits).pipe(Effect.as(answer));
+  stack.use(
+    answerRpc(WS_METHODS.projectsSearchEntries, ({ query }: { readonly query: string }) =>
+      (searchedFor.push(query), EARLIER.includes(query) ? Effect.succeed : onHits)({
+        entries: [{ path: fileFor(query), kind: "file" }],
+        truncated: false,
+      }),
+    ),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.projectsSearchContents, ({ query }: { readonly query: string }) =>
+      (searchedFor.push(query), EARLIER.includes(query) ? Effect.succeed : onHits)({
+        matches: [{ path: fileFor(query), lineNumber: 3, lineContent: "hit", matchRanges: [] }],
+        truncated: false,
       }),
     ),
   );
@@ -168,6 +196,13 @@ async function openThread(
     reachedPage,
     /** A new thread in the default folder waits for this. */
     prepareNewThread,
+    /** The file and project searches wait for this. */
+    giveHits,
+    searchedFor: () => searchedFor,
+    openFiles: () =>
+      Object.values(useRightPanelStore.getState().byThreadKey).flatMap(({ surfaces }) =>
+        surfaces.flatMap((surface) => (surface.kind === "file" ? [surface.relativePath] : [])),
+      ),
     wordAtEnter: () => wordAtEnter,
     /** What is written and unsent. Sending empties the message box. */
     unsent: () =>
@@ -197,16 +232,17 @@ async function typeIntoDisabledSearch(app: Awaited<ReturnType<typeof openThread>
 const searchField = () => page.getByRole("dialog").getByRole("combobox");
 
 // First in this file: once the app knows what it may do, it never asks as at a start again.
-it("keeps keys from the message while it is unclear whether files may be searched", async () => {
+it("keeps what is typed while it is unclear whether files may be searched", async () => {
   using rights = holdSession();
   const app = await openThread(1);
   await using _app = app.stack;
-  await typeIntoDisabledSearch(app);
+  await press([chord("f", MOD | SHIFT), ...[..."early"].map(letter), ENTER]);
+  await vi.waitFor(() => expect(app.wordAtEnter()).toBe("early"));
+  expect(app.reachedPage).toEqual([]);
+  expect(app.unsent()).toContain(HALF);
   rights[Symbol.dispose]();
-  await expect.element(searchField()).toBeEnabled();
-  await expect.element(searchField()).toHaveFocus();
-  await press([letter("c")]);
-  await expect.element(searchField()).toHaveValue("c");
+  app.giveHits();
+  await vi.waitFor(() => expect(app.openFiles()).toEqual(["src/train.ts"]));
   expect(app.unsent()).toContain(HALF);
 });
 
@@ -392,4 +428,105 @@ it("picks the model that a fast word finds", async () => {
   await using _app = app.stack;
   await press([chord("m", MOD | SHIFT), ...[..."gpt55"].map(letter), ENTER]);
   await expect.element(page.getByRole("button", { name: "GPT-5.5" }).first()).toBeVisible();
+});
+
+const SEARCHES = [
+  { name: "file search", mode: "files" },
+  { name: "project search", mode: "content" },
+] as const;
+
+it.each(SEARCHES)(
+  "opens the first hit of the $name for an Enter that came first",
+  async ({ mode }) => {
+    const app = await openThread(1);
+    await using _app = app.stack;
+    await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode }));
+    await press([..."train"].map(letter).concat(ENTER));
+    await vi.waitFor(() => expect(app.wordAtEnter()).toBe("train"));
+    expect(app.openFiles()).toEqual([]);
+    app.giveHits();
+    await vi.waitFor(() => expect(app.openFiles()).toEqual(["src/train.ts"]));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  },
+);
+
+it.each(SEARCHES)("forgets an Enter in the $name once the text changes", async ({ mode }) => {
+  const app = await openThread(1);
+  await using _app = app.stack;
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode }));
+  await press([...[..."trai"].map(letter), ENTER, letter("n")]);
+  await vi.waitFor(() => expect(app.wordAtEnter()).toBe("trai"));
+  app.giveHits();
+  await expect.element(page.getByRole("dialog").getByText("train.ts").first()).toBeVisible();
+  expect(app.openFiles()).toEqual([]);
+});
+
+it("marks the command that Enter runs, and moves on at the first arrow", async () => {
+  const app = await openThread(1);
+  await using _app = app.stack;
+  await press([chord("p", MOD), ...[..."new"].map(letter)]);
+  const option = (index: number) => page.getByRole("option").nth(index);
+  await expect.element(option(1)).toBeVisible();
+  await expect.element(option(0)).toHaveAttribute("data-highlighted");
+  await press([{ key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 }]);
+  await expect.element(option(1)).toHaveAttribute("data-highlighted");
+  await expect.element(option(0)).not.toHaveAttribute("data-highlighted");
+});
+
+// The app remembers answers, so each run has a word of its own.
+const WORDS = [
+  { earlier: "tes", last: "t", slowdown: 1 },
+  { earlier: "run", last: "s", slowdown: 4 },
+];
+it.each(SEARCHES.flatMap((search) => WORDS.map((word) => ({ ...search, ...word }))))(
+  "opens only the new hit when Enter follows one more letter in the $name, at $slowdown× slowdown",
+  async ({ mode, earlier, last, slowdown }) => {
+    const app = await openThread(slowdown);
+    await using _app = app.stack;
+    const { openFile } = useRightPanelStore.getState();
+    const opened: string[] = [];
+    useRightPanelStore.setState({
+      openFile: (ref, path, reveal) => {
+        opened.push(path);
+        openFile(ref, path, reveal);
+      },
+    });
+    app.stack.defer(() => {
+      useRightPanelStore.setState({ openFile });
+    });
+    await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode }));
+    await press([...earlier].map(letter));
+    const earlierHit = page.getByRole("dialog").getByText("earlier.ts").first();
+    await expect.element(earlierHit).toBeVisible();
+
+    await press([letter(last), ENTER]);
+    await vi.waitFor(() => expect(app.wordAtEnter()).toBe(earlier + last));
+    // The old hit would open with the key itself or in the frames after it.
+    await vi.waitFor(() => expect(app.searchedFor()).toContain(earlier + last));
+    expect(opened).toEqual([]);
+
+    app.giveHits();
+    await vi.waitFor(() => expect(opened).toEqual(["src/train.ts"]));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(opened).toEqual(["src/train.ts"]);
+  },
+);
+
+it.each([
+  { list: "just opening", isOpen: false },
+  { list: "already open", isOpen: true },
+])("runs the command that a fast arrow reached, with the palette $list", async ({ isOpen }) => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  if (isOpen) {
+    await press([chord("p", MOD)]);
+    await expect.element(page.getByRole("option").first()).toBeVisible();
+  }
+  const down: Key = { key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 };
+  await press([...(isOpen ? [] : [chord("p", MOD)]), ...[..."usage"].map(letter), down, ENTER]);
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).not.toBe(`/${ENVIRONMENT_ID}/keys`),
+  );
+  // The first row opens Usage, the second a setting with that word.
+  expect(app.router.state.location.pathname).toMatch(/^\/settings\//);
 });

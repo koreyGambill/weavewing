@@ -485,7 +485,8 @@ const subscribeServerConfig = () =>
     return () => serverConfigSubscribers.delete(queue);
   });
 
-function shellSnapshot(): Extract<OrchestrationV2ShellStreamItem, { kind: "snapshot" }> {
+/** The thread list as the server sends it, also for a test that starts with a saved one. */
+export function shellSnapshot(): Extract<OrchestrationV2ShellStreamItem, { kind: "snapshot" }> {
   return {
     kind: "snapshot",
     snapshot: {
@@ -537,6 +538,8 @@ interface FakeGroups {
   snapshot: GroupProjection;
   importGroups: (input: GroupImportInput) => GroupProjection;
   dispatch: (input: GroupDispatchInput) => GroupProjection;
+  /** Leaves the request for the groups unanswered until `publishGroups`. */
+  held?: boolean;
 }
 
 let fakeGroups: FakeGroups | undefined;
@@ -566,7 +569,9 @@ const handlers: Record<string, (input: never) => unknown> = {
     }),
   [WS_METHODS.groupsSubscribe]: () =>
     subscribe<GroupProjection>(
-      [fakeGroups?.snapshot ?? { sequence: 0, groups: [], memberships: [] }],
+      fakeGroups?.held
+        ? []
+        : [fakeGroups?.snapshot ?? { sequence: 0, groups: [], memberships: [] }],
       (queue) => {
         groupSubscribers.add(queue);
         return () => {
@@ -812,6 +817,8 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** Advertise where new projects go, so New project and cloning are offered. */
+    readonly newProjectsRoot?: string;
     /** Advertise find in a thread. */
     readonly threadFind?: boolean;
     /** The session's grants; the standard client grants when omitted. */
@@ -826,6 +833,7 @@ export function installFakeEnvironment(
     ...(options?.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
+    ...(options?.newProjectsRoot === undefined ? {} : { newProjectsRoot: options.newProjectsRoot }),
     ...(options?.threadFind ? { threadFind: true } : {}),
   };
   // The subscription outlives a test, and would keep the last test's profiles.
@@ -902,7 +910,8 @@ export function installFakeEnvironment(
     };
   }
   fakeGroups = options?.groups;
-  publishGroups(fakeGroups?.snapshot ?? { sequence: 0, groups: [], memberships: [] });
+  if (!fakeGroups?.held)
+    publishGroups(fakeGroups?.snapshot ?? { sequence: 0, groups: [], memberships: [] });
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
