@@ -2,6 +2,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   isProviderAvailable,
+  PROVIDER_DISPLAY_NAMES,
   type ModelSelection,
   type ProjectId,
   ProviderDriverKind,
@@ -57,6 +58,30 @@ export function firstReadyAgent(
         driverRank(left) - driverRank(right) ||
         (left.driver === right.driver ? instanceRank(left) - instanceRank(right) : 0),
     )[0];
+}
+
+/**
+ * What to do first when no agent is ready, as the start of a sentence: "Sign in to Codex or
+ * Claude", or "Set up an agent" when none of the installed ones is waiting for a sign-in.
+ */
+export function agentSetupHint(providers: ReadonlyArray<ServerProvider>): string {
+  const names = new Set(
+    providers
+      .filter(
+        (provider) =>
+          provider.enabled &&
+          provider.installed &&
+          provider.auth.status === "unauthenticated" &&
+          isProviderAvailable(provider),
+      )
+      .sort((left, right) => driverRank(left) - driverRank(right))
+      .map(
+        ({ displayName, driver }) =>
+          displayName?.trim() || (PROVIDER_DISPLAY_NAMES[driver] ?? driver),
+      ),
+  );
+  if (names.size === 0) return "Set up an agent";
+  return names.size > 2 ? "Sign in to an agent" : `Sign in to ${[...names].join(" or ")}`;
 }
 
 /** `firstReadyAgent` among those the project allows, with its default model. */

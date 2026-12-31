@@ -186,6 +186,8 @@ it("asks before the first message goes to a folder nobody chose, then sends it",
   await using _app = app.stack;
   await expect.element(page.getByRole("button", { name: "No folder chosen yet" })).toBeVisible();
   await expect.element(page.getByText("/workspace/hidden")).not.toBeInTheDocument();
+  // Nothing says yet whether the folder has a repository, so no branch is offered.
+  await expect.element(page.getByText("Current checkout")).not.toBeInTheDocument();
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("fix the build{Enter}");
@@ -209,6 +211,8 @@ it("asks before the first message goes to a folder nobody chose, then sends it",
     },
     { timeout: 8_000 },
   );
+  await expect.element(question()).not.toBeInTheDocument();
+  await expect.element(editor).toHaveFocus();
 });
 
 it("opens the thread without a question where the folder exists", async () => {
@@ -222,6 +226,10 @@ it("opens the thread without a question where the folder exists", async () => {
   expect(app.mutate).not.toHaveBeenCalled();
   // The app had opened that empty thread by itself already, so nothing else would do this.
   await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+  // The current thread is in the default folder, so both header buttons name that folder.
+  await expect
+    .poll(() => page.getByRole("button", { name: "New thread in ~/code" }).elements().length)
+    .toBe(2);
 });
 
 it("hands over to the folder search for another folder", async () => {

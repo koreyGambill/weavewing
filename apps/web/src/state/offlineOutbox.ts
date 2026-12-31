@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { environmentCatalog } from "../connection/catalog";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { confirmingSignInAtom } from "../environments/primary/earlyStart";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { environmentSession, sessionHasScope } from "./session";
@@ -49,6 +50,7 @@ const drafts = new Map<
  */
 export const canSendOrQueueAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
+    if (get(confirmingSignInAtom)) return false;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (sessionHasScope(session, AuthOrchestrationOperateScope)) return true;
     const { generation } = get(environmentShell.stateValueAtom(environmentId));

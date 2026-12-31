@@ -11,6 +11,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { environmentCatalog } from "../connection/catalog";
+import { confirmingSignInAtom } from "../environments/primary/earlyStart";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
 import { environmentShell } from "./shell";
@@ -164,5 +165,9 @@ it.each([
         ) as never,
       );
     expect(appAtomRegistry.get(canSendOrQueueAtom(id))).toBe(may);
+    // Before the page's own sign-in is confirmed, nobody has any right.
+    appAtomRegistry.set(confirmingSignInAtom, true);
+    expect(appAtomRegistry.get(canSendOrQueueAtom(id))).toBe(false);
+    appAtomRegistry.set(confirmingSignInAtom, false);
   },
 );

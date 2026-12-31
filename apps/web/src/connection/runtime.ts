@@ -5,9 +5,11 @@ import {
   ThreadHistoryController,
 } from "@weave/client-runtime/state/threads";
 import { PullRequestDiffLoader } from "@weave/client-runtime/state/pull-requests";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
+import { mayOpenConnections } from "../environments/primary/earlyStart";
 import * as Runtime from "../lib/runtime";
 import { openProfileOfWindow } from "../profiles/openProfileOfWindow";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
@@ -38,6 +40,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       machinePressure: true,
       usageLimitsCommand: true,
       openProfile: openProfileOfWindow,
+      mayConnect: Effect.promise(mayOpenConnections),
     }),
   ),
   Layer.provideMerge(

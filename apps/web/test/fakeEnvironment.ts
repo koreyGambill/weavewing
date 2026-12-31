@@ -257,6 +257,9 @@ export interface FakeThread {
       | "waitingCounts"
       | "waitingAnswers"
       | "waitingFlags"
+      | "createdBy"
+      | "creationSource"
+      | "modelSelection"
       | "agentTags"
       | "pinnedAt"
       | "pendingRuntimeRequest"
@@ -438,8 +441,8 @@ export function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjectio
       activeProviderThreadId: shell.activeProviderThreadId,
       lineage: shell.lineage,
       forkedFrom: null,
-      createdBy: "user",
-      creationSource: "web",
+      createdBy: shell.createdBy,
+      creationSource: shell.creationSource,
       createdAt: AT,
       updatedAt: AT,
       archivedAt: thread.archived ? AT : null,

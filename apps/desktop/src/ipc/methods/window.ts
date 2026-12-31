@@ -195,10 +195,15 @@ function extractWslDistroFromEnvironmentId(envId: string): string | null {
 export const getLocalEnvironmentBearerToken = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL,
   payload: Schema.Void,
-  result: Schema.String,
+  result: Schema.NullOr(Schema.String),
   handler: Effect.fn("desktop.ipc.window.getLocalEnvironmentBearerToken")(function* () {
     const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
-    return yield* localAuth.getBearerToken;
+    // An error crosses to the page as text only, so a rejection travels as an answer.
+    return yield* localAuth.getBearerToken.pipe(
+      Effect.catchTags({
+        DesktopLocalEnvironmentAuthCredentialRejectedError: () => Effect.succeed(null),
+      }),
+    );
   }),
 });
 
