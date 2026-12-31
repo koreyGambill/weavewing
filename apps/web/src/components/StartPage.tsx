@@ -5,6 +5,7 @@ import { Atom } from "effect/reactivity";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
+import { confirmingSignInAtom } from "~/environments/primary/earlyStart";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { defaultPlaceEnvironmentId, startPageAction } from "~/lib/defaultPlace.logic";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -39,6 +40,7 @@ const canCreateThreadAtom = Atom.family((environmentId: EnvironmentId) =>
 /** The start page: opens a draft in the default place, or says why it cannot. */
 export function StartPage() {
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const confirmingSignIn = useAtomValue(confirmingSignInAtom);
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
@@ -84,8 +86,8 @@ export function StartPage() {
   if (action === "read-only" && placeEnvironmentId !== null)
     return <ReadOnlyLanding environmentId={placeEnvironmentId} />;
   if (action === "pending") return null;
-  // A pending environment cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
+  // A pending environment cannot prove the workspace is empty, and neither can a saved list.
+  return bootstrapped && !confirmingSignIn ? <NoProjectsHero /> : null;
 }
 
 function LandingNotice({ children }: { readonly children: ReactNode }) {

@@ -35,6 +35,8 @@ async function readsBeforeTheSignIn() {
   await expect.element(saved).toBeVisible();
   // The rows are there with the first picture, so none slides in as a new one.
   expect(slide).not.toHaveBeenCalled();
+  // Saved threads are there, and which projects there are is not known yet.
+  await expect.element(page.getByText(/Add a project/)).not.toBeInTheDocument();
 
   await saved.click();
   await expect.element(page.getByText("saved: question 0")).toBeVisible();
