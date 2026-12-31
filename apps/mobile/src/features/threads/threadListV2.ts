@@ -209,7 +209,7 @@ export function resolveThreadListV2WokeAt(
     : null;
 }
 
-function isListedChat(thread: EnvironmentThreadShell): boolean {
+export function isListedChat(thread: EnvironmentThreadShell): boolean {
   return thread.archivedAt === null && isListedThreadLineage(thread.lineage);
 }
 
@@ -338,24 +338,12 @@ export function getThreadListV2OrderedSection(input: {
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
-  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const threads = input.threads.filter((thread) => {
-    if (!isListedChat(thread)) return false;
-    if (
-      (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      thread.settledOverride === "settled" &&
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true
-    ) {
-      return false;
-    }
-    if (
-      (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      effectiveSnoozed(thread, { now: input.now })
-    ) {
-      return false;
-    }
-    return (thread.pinnedAt != null) === (input.section === "pinned");
-  });
+  const threads = input.threads.filter(
+    (thread) =>
+      isListedChat(thread) &&
+      threadShelf(thread, input) === "open" &&
+      (thread.pinnedAt != null) === (input.section === "pinned"),
+  );
   const ordered =
     input.section === "pinned"
       ? sortPinnedThreadsByOrderKey(threads)
@@ -785,6 +773,29 @@ function sortSettledThreadsReusingLast(
   return lastSettledOutput;
 }
 
+/** Where the list keeps a thread: among the pinned and active ones, snoozed, or settled. */
+export function threadShelf(
+  thread: EnvironmentThreadShell,
+  input: {
+    readonly now: string;
+    readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+    readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+    /** A thread with a message still to send stays open. */
+    readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
+  },
+): "open" | "snoozed" | "settled" {
+  if (
+    (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
+    effectiveSnoozed(thread, { now: input.now })
+  )
+    return "snoozed";
+  return (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
+    thread.settledOverride === "settled" &&
+    input.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true
+    ? "settled"
+    : "open";
+}
+
 export function buildThreadListV2Items(input: {
   readonly order?: SidebarThreadOrder | undefined;
   readonly pendingOrder?: PendingThreadOrder | null;
@@ -832,7 +843,6 @@ export function buildThreadListV2Items(input: {
   const settled: EnvironmentThreadShell[] = [];
   const snoozed: EnvironmentThreadShell[] = [];
   let nextSnoozeWakeAt: string | null = null;
-  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const listedThreads = input.threads.filter(
     (thread) =>
       isListedChat(thread) &&
@@ -863,9 +873,8 @@ export function buildThreadListV2Items(input: {
       if (input.matchedThreadKeys?.has(key) !== true) continue;
       contentOnlyThreadKeys.add(key);
     }
-    const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
-    const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
-    if (supportsSnooze && effectiveSnoozed(thread, { now })) {
+    const shelf = threadShelf(thread, input);
+    if (shelf === "snoozed") {
       snoozed.push(thread);
       if (
         thread.snoozedUntil != null &&
@@ -877,9 +886,7 @@ export function buildThreadListV2Items(input: {
       }
       continue;
     }
-    const hasQueuedMessages =
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
-    if (supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages) {
+    if (shelf === "settled") {
       settled.push(thread);
     } else if (thread.pinnedAt != null) {
       pinned.push(thread);

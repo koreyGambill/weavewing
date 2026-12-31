@@ -1,7 +1,6 @@
-import { hasSeveralComputers } from "../threads/threadListV2";
+import { hasSeveralComputers, isListedChat, threadShelf } from "../threads/threadListV2";
 import type { ThreadListFilterState } from "./useThreadListFilters";
 import { useThreadActionSheet } from "../threads/ThreadActionSheet";
-import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
 import {
   findAppBarMenuItem,
   menuActionsFromAppBarItems,
@@ -278,7 +277,6 @@ export function HomeScreen(props: HomeScreenProps) {
     openSwipeableRef.current?.close();
   };
   const openThreadPullRequests = useOpenThreadPullRequests();
-  const threadActions = useThreadActionSheet(sidebarThreadLabels(props.threads), props.filters);
   const handleOpenThreadPullRequests = (
     thread: EnvironmentThreadShell,
     pr: ThreadPrPresentation,
@@ -377,12 +375,6 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleSettleThread = props.onSettleThread;
   const handleSnoozeThread = props.onSnoozeThread;
   const handleUnsnoozeThread = props.onUnsnoozeThread;
-  const handlePinThread = props.onPinThread;
-  const handleMoveThread = props.onMoveThread;
-  const handleUnpinThread = props.onUnpinThread;
-  const handleSetThreadAutoSettle = props.onSetThreadAutoSettle;
-  const handleRegenerateThreadTitle = props.onRegenerateThreadTitle;
-  const handleRenameThread = props.onRenameThread;
   const handleDeleteThread = props.onDeleteThread;
   const handleUnsettleThread = props.onUnsettleThread;
   const [settledVisibleCount, setSettledVisibleCount] = useState(
@@ -411,12 +403,9 @@ export function HomeScreen(props: HomeScreenProps) {
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
     snoozePresetsByEnvironmentId,
-    pinningEnvironmentIds,
-    autoSettleOptOutEnvironmentIds,
     sidebarGroupEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
-    titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
@@ -456,6 +445,14 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
+  const isOpen = (thread: EnvironmentThreadShell) =>
+    isListedChat(thread) &&
+    threadShelf(thread, {
+      now,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      queuedThreadKeys,
+    }) === "open";
   const listsSeveralComputers = hasSeveralComputers(threadListV2Layout.items);
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
@@ -481,6 +478,34 @@ export function HomeScreen(props: HomeScreenProps) {
     if (swipeEnabled) activateVisibleRows(threadListV2Items);
   }, [activateVisibleRows, swipeEnabled, threadListV2Items]);
 
+  const threadActions = useThreadActionSheet({
+    threads: props.threads,
+    items: threadListV2Items,
+    now,
+    queuedThreadKeys,
+    filters,
+    grouping,
+    projectTitleOf: (thread) =>
+      projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId))?.title,
+    environmentLabelOf: (thread) =>
+      listsSeveralComputers
+        ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
+        : null,
+    onMoveThread: props.onMoveThread,
+    onDeleteThread: props.onDeleteThread,
+    onNewThreadOnBranch: props.onNewThreadOnBranch,
+    onRenameThread: props.onRenameThread,
+    onRegenerateThreadTitle: props.onRegenerateThreadTitle,
+    onSettleThread: props.onSettleThread,
+    onSnoozeThread: props.onSnoozeThread,
+    onUnsnoozeThread: props.onUnsnoozeThread,
+    onUnsettleThread: props.onUnsettleThread,
+    onArchiveThread: props.onArchiveThread,
+    onPinThread: props.onPinThread,
+    onUnpinThread: props.onUnpinThread,
+    onSetThreadAutoSettle: props.onSetThreadAutoSettle,
+    onOpenThreadPullRequests: handleOpenThreadPullRequests,
+  });
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {
       const pendingScopeKey = scopedProjectKey(
@@ -557,16 +582,11 @@ export function HomeScreen(props: HomeScreenProps) {
         pane={sidebarSurface ? "sidebar" : "screen"}
         selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
         fullSwipeWidth={fullSwipeWidth}
-        onNewThreadOnBranch={props.onNewThreadOnBranch}
         thread={thread}
         variant={item.item.variant}
         hasQueuedMessages={item.hasQueuedMessages}
         animateGlyph={props.visible}
         familyDepth={item.familyDepth}
-        groupNames={
-          sidebarGroupEnvironmentIds.has(thread.environmentId) ? grouping.groupNames : undefined
-        }
-        onRememberGroup={grouping.rememberGroup}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
         wokeAt={item.item.wokeAt}
@@ -596,34 +616,17 @@ export function HomeScreen(props: HomeScreenProps) {
         searchQuery={threadSearch.query}
         onSelectThread={selectThread}
         onOpenActions={threadActions.open}
+        onPickSnoozeTime={threadActions.pickSnoozeTime}
         onOpenThreadPullRequests={handleOpenThreadPullRequests}
         onDeleteThread={handleDeleteThread}
         onArchiveThread={props.onArchiveThread}
-        onRenameThread={handleRenameThread}
-        onRegenerateThreadTitle={handleRegenerateThreadTitle}
-        titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
         settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
         onSettleThread={handleSettleThread}
         snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
         snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
-        pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
-        autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
-        reorderSupported={
-          item.item.pinned
-            ? pinReorderEnvironmentIds.has(thread.environmentId)
-            : grouping.order === "fixed" && activeReorderEnvironmentIds.has(thread.environmentId)
-        }
-        canMoveUp={item.canMoveUp}
-        canMoveDown={item.canMoveDown}
-        moveUpTarget={item.moveUpTarget}
-        moveDownTarget={item.moveDownTarget}
         onSnoozeThread={handleSnoozeThread}
         onUnsnoozeThread={handleUnsnoozeThread}
         onUnsettleThread={handleUnsettleThread}
-        onPinThread={handlePinThread}
-        onUnpinThread={handleUnpinThread}
-        onSetThreadAutoSettle={handleSetThreadAutoSettle}
-        onMoveThread={handleMoveThread}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         simultaneousSwipeGesture={homeScrollGesture}
@@ -738,7 +741,7 @@ export function HomeScreen(props: HomeScreenProps) {
         // Elsewhere the header has the button for it.
         menu={Platform.OS === "ios" && workspace !== null}
         threads={props.threads}
-        now={now}
+        isOpen={isOpen}
         onOpenThread={selectThread}
         visible={props.visible}
         gutter={sidebarSurface ? 8 : 0}

@@ -12,7 +12,7 @@ import { useFilterCountAnnouncement } from "./useFilterCountAnnouncement";
 
 it("speaks the new count once per filter change, and not when threads come and go", () => {
   function Probe(props: { readonly changes: number; readonly text: string }) {
-    useFilterCountAnnouncement({ ...props, enabled: true });
+    useFilterCountAnnouncement({ changes: props.changes, text: () => props.text, enabled: true });
     return null;
   }
   const root = createRoot(document.createElement("div"));

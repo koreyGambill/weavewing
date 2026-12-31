@@ -7,7 +7,7 @@ import { AccessibilityInfo, Platform } from "react-native";
  */
 export function useFilterCountAnnouncement(input: {
   readonly changes: number;
-  readonly text: string;
+  readonly text: () => string;
   readonly enabled: boolean;
 }) {
   const { changes } = input;
@@ -15,7 +15,7 @@ export function useFilterCountAnnouncement(input: {
   const announce = useEffectEvent(() => {
     // Queued, or the sheet that closes over the list would cut it off.
     if (Platform.OS === "ios" && input.enabled)
-      AccessibilityInfo.announceForAccessibilityWithOptions(input.text, { queue: true });
+      AccessibilityInfo.announceForAccessibilityWithOptions(input.text(), { queue: true });
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- speaks through the native screen reader once the list shows the new count
   useEffect(() => {

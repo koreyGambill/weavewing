@@ -23,6 +23,13 @@ export type ThreadArc = Pick<Group, "id" | "name" | "status"> & {
   readonly goals: { readonly done: number; readonly total: number };
 };
 
+/** An arc as a filter names it. */
+export interface NamedArc {
+  readonly name: string;
+  /** Whether a thread is in it, so that filtering by it leaves something. */
+  readonly hasThreads: boolean;
+}
+
 const NO_GOALS: readonly ThreadGoal[] = [];
 const NO_ARCS: readonly ThreadArc[] = [];
 
@@ -127,6 +134,45 @@ export function createThreadStandingAtoms(input: {
     byThread(arcsByThread),
     sameList(sameArc),
   );
+  // For filters: they wake for a name or a membership, and not when an arc's goals move on.
+  const namedArcsAtom = steady<NamedArc>(
+    "named-arcs",
+    (get) => {
+      const named = new Map<string, NamedArc>();
+      for (const [environmentId, projection] of get(input.projectionsAtom)) {
+        const taken = new Set([...initiativesByThread(projection).values()].flat());
+        for (const group of projection.groups)
+          if (group.kind === "initiative" && group.status !== "done" && group.status !== "dropped")
+            named.set(groupKey(environmentId, group.id), {
+              name: group.name,
+              hasThreads: taken.has(group),
+            });
+      }
+      return named;
+    },
+    (left, right) => left.name === right.name && left.hasThreads === right.hasThreads,
+  );
+  const arcKeysByThreadAtom = steady<readonly string[]>(
+    "thread-arc-keys",
+    (get) => {
+      const keys = new Map<string, readonly string[]>();
+      for (const [environmentId, projection] of get(input.projectionsAtom))
+        for (const [thread, arcs] of initiativesByThread(projection))
+          keys.set(thread, [
+            ...(keys.get(thread) ?? []),
+            ...arcs
+              .filter(({ status }) => status !== "dropped")
+              .map(({ id }) => groupKey(environmentId, id)),
+          ]);
+      return keys;
+    },
+    sameList(Object.is),
+  );
+  const answeringAtom = steady<true>(
+    "environments-with-arcs",
+    (get) => new Map([...get(input.projectionsAtom).keys()].map((id) => [id, true])),
+    Object.is,
+  );
   const readAttention = createArcReader(
     ({ projection, environmentId, arc, threads, scope, known }) =>
       arcAttention(projection, environmentId, arc, threads, scope, known),
@@ -179,8 +225,12 @@ export function createThreadStandingAtoms(input: {
   return {
     /** Every thread's, for a view that shows them all. */
     activitiesAtom,
-    /** Every thread's arcs, for a list that filters by them. */
-    arcsByThreadAtom: arcsAtom,
+    /** Every open arc by its key. */
+    namedArcsAtom,
+    /** The keys of each thread's open arcs. */
+    arcKeysByThreadAtom,
+    /** The computers whose arcs are known. */
+    answeringAtom,
     /** Those of the threads, or arcs, with these keys. */
     activitiesAmong: among(activitiesAtom),
     goalsAmong: among(goalsAtom),

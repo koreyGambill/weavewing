@@ -3,17 +3,16 @@ import type { EnvironmentAccents } from "@weave/client-runtime/environment-accen
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { SidebarFilterKindId } from "@weave/client-runtime/state/sidebar-filters";
 import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
-import { arcKey } from "@weave/client-runtime/state/thread-standings";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@weave/contracts";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
+import { scopedProjectKey } from "../../lib/scopedEntities";
 import { useEnvironmentAccents } from "../../state/environment-accents";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { useThreadLabelColors } from "../../state/thread-label-colors";
-import { useArcsByThread } from "../../state/thread-standings";
+import { useArcKeysByThread, useNamedArcs } from "../../state/thread-standings";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   buildHomeListFilterMenuItems,
@@ -23,6 +22,7 @@ import {
 import type { HomeProjectScope } from "./homeThreadList";
 import type { useHomeListOptions } from "./home-list-options";
 import {
+  liveArcFilters,
   NO_THREAD_FILTERS,
   threadFilterOf,
   threadProviderDriver,
@@ -69,11 +69,13 @@ export function useThreadListFilters(input: {
   const { threads, environments, projects, selectedProjectKey } = input;
   const { options, updateOptions } = input.list;
   const { providersByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
-  const arcsByThread = useArcsByThread();
+  const { arcs, answering } = useNamedArcs();
   const environmentAccents: EnvironmentAccents = useEnvironmentAccents();
   const labelColors = useThreadLabelColors();
   const { themeAppearance } = useAppearancePreferences();
-  const selection = { ...options, selectedProjectKey };
+  const selectedArcs = liveArcFilters(options.selectedArcs, arcs, answering);
+  const arcKeysByThread = useArcKeysByThread(selectedArcs.length > 0);
+  const selection = { ...options, selectedProjectKey, selectedArcs };
 
   const scopeByProject = new Map(
     input.scopes.flatMap((scope) =>
@@ -86,19 +88,20 @@ export function useThreadListFilters(input: {
   const scopeOf = ({ environmentId, projectId }: EnvironmentThreadShell) =>
     scopeByProject.get(scopedProjectKey(environmentId, projectId));
   const passes = threadFilterOf({
-    selection: options,
+    selection,
     providers: providersByEnvironmentId,
-    arcsByThread,
+    arcKeysByThread,
   });
 
-  const arcNames = new Map<string, string>();
-  const drivers = new Set<string>(options.selectedProviders);
-  for (const thread of threads) {
-    for (const arc of arcsByThread.get(scopedThreadKey(thread.environmentId, thread.id)) ?? [])
-      if (arc.status !== "dropped") arcNames.set(arcKey(thread.environmentId, arc.id), arc.name);
-    const driver = threadProviderDriver(thread, providersByEnvironmentId);
-    if (driver !== undefined) drivers.add(driver);
-  }
+  const drivers = useMemo(() => {
+    const found = new Set<string>();
+    for (const thread of threads) {
+      const driver = threadProviderDriver(thread, providersByEnvironmentId);
+      if (driver !== undefined) found.add(driver);
+    }
+    return found;
+  }, [threads, providersByEnvironmentId]);
+  const labels = useMemo(() => sidebarThreadLabels(threads), [threads]);
   const [changes, setChanges] = useState(0);
   const change = (patch: Parameters<typeof updateOptions>[0]) => {
     updateOptions(patch);
@@ -114,8 +117,8 @@ export function useThreadListFilters(input: {
     selected,
   });
   const active: ThreadFilterValue[] = [
-    // An arc whose server is away has no name here, but its filter must still be seen to be removed.
-    ...options.selectedArcs.map((id) => value("arc", id, arcNames.get(id) ?? "Arc", true)),
+    // An arc whose computer has not answered has no name yet, but its filter must be seen to be removed.
+    ...selectedArcs.map((id) => value("arc", id, arcs.get(id)?.name ?? "Arc", true)),
     ...options.selectedLabels.map((label) => value("label", label, label, true)),
     ...projects
       .filter(({ key }) => key === selectedProjectKey)
@@ -129,9 +132,14 @@ export function useThreadListFilters(input: {
     active.some((chosen) => chosen.kind === kind && chosen.id === id);
 
   const menu: AppBarMenuItem[] = buildHomeListFilterMenuItems({
-    arcs: [...arcNames].map(([id, name]) => ({ id, name })).sort(byName),
-    labels: [...new Set([...sidebarThreadLabels(threads), ...options.selectedLabels])],
-    providers: [...drivers].map((id) => ({ id, name: providerName(id) })).sort(byName),
+    arcs: [...arcs]
+      .filter(([, arc]) => arc.hasThreads)
+      .map(([id, { name }]) => ({ id, name }))
+      .sort(byName),
+    labels: [...new Set([...labels, ...options.selectedLabels])],
+    providers: [...new Set([...drivers, ...options.selectedProviders])]
+      .map((id) => ({ id, name: providerName(id) }))
+      .sort(byName),
     projects,
     environments,
     isOn,
@@ -157,7 +165,10 @@ export function useThreadListFilters(input: {
       (selectedProjectKey === null || scopeOf(thread)?.key === selectedProjectKey) &&
       passes?.(thread) !== false,
     /** What a thread can be filtered by. A computer only where there are several. */
-    valuesOf: (thread: EnvironmentThreadShell): readonly ThreadFilterValue[] => {
+    valuesOf: (
+      thread: EnvironmentThreadShell,
+      arcKeys: readonly string[],
+    ): readonly ThreadFilterValue[] => {
       const project = scopeOf(thread);
       const driver = threadProviderDriver(thread, providersByEnvironmentId);
       const computer =
@@ -165,9 +176,10 @@ export function useThreadListFilters(input: {
           ? environments.find(({ environmentId }) => environmentId === thread.environmentId)
           : undefined;
       return [
-        ...(arcsByThread.get(scopedThreadKey(thread.environmentId, thread.id)) ?? [])
-          .filter(({ status }) => status !== "dropped")
-          .map((arc) => ["arc", arcKey(thread.environmentId, arc.id), arc.name] as const),
+        ...arcKeys.flatMap((key) => {
+          const arc = arcs.get(key);
+          return arc ? [["arc", key, arc.name] as const] : [];
+        }),
         ...(thread.tags ?? []).map((label) => ["label", label, label] as const),
         ...(project ? [["project", project.key, project.title] as const] : []),
         ...(driver === undefined ? [] : [["provider", driver, providerName(driver)] as const]),

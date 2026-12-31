@@ -3,7 +3,9 @@ import { EnvironmentId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
+import { isListedChat, threadShelf } from "../threads/threadListV2";
 import {
+  liveArcFilters,
   NO_THREAD_FILTERS,
   summarizeThreadFilter,
   threadFilterOf,
@@ -49,12 +51,11 @@ describe("threadFilterOf", () => {
   const providers = new Map([
     [home, [{ instanceId: "work", driver: "codex" } as unknown as ThreadListProvider]],
   ]);
-  const arcs = [{ id: "spring", name: "Spring", status: "active", goals: { done: 0, total: 1 } }];
   const passes = (selection: Partial<typeof NO_THREAD_FILTERS>, subject: EnvironmentThreadShell) =>
     threadFilterOf({
       selection: { ...NO_THREAD_FILTERS, ...selection },
       providers,
-      arcsByThread: new Map([["home:a", arcs]]) as never,
+      arcKeysByThread: new Map([["home:a", ["home:spring"]]]),
     })?.(subject);
 
   it("shows a thread with any chosen label that also passes every other kind", () => {
@@ -73,19 +74,34 @@ describe("threadFilterOf", () => {
   });
 });
 
-it("counts open threads only, and names the hidden ones that wait on the user", () => {
+it("drops a filter on an arc that is dropped or gone, but not while its computer is silent", () => {
+  const open = new Map([["home:spring", { name: "Spring", hasThreads: true }]]);
+  const selected = ["home:spring", "home:dropped", "away:summer"];
+  expect(liveArcFilters(selected, open, new Map([["home", true]]))).toEqual([
+    "home:spring",
+    "away:summer",
+  ]);
+});
+
+it("counts the threads the list keeps open, and names the hidden ones that wait on the user", () => {
+  const now = "2026-01-02T00:00:00.000Z";
   const asks = thread("asks", { hasPendingUserInput: true });
+  // A message still to send keeps a settled thread open in the list.
+  const queued = thread("queued", { settledOverride: "settled", hasPendingUserInput: true });
   const summary = summarizeThreadFilter({
     threads: [
       thread("shown", { tags: ["shop"] }),
       asks,
+      queued,
       thread("quiet"),
       thread("settled", { settledOverride: "settled", hasPendingUserInput: true }),
       thread("archived", { archivedAt: "2026-01-01T00:00:00.000Z" }),
     ],
     isShown: ({ tags }) => tags?.includes("shop") === true,
-    now: "2026-01-02T00:00:00.000Z",
+    isOpen: (each) =>
+      isListedChat(each) &&
+      threadShelf(each, { now, queuedThreadKeys: new Set(["home:queued"]) }) === "open",
     waitingCardsEnvironmentIds: [],
   });
-  expect(summary).toEqual({ shown: 1, total: 3, hiddenNeedingUser: [asks] });
+  expect(summary).toEqual({ shown: 1, total: 4, hiddenNeedingUser: [asks, queued] });
 });

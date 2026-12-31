@@ -1,10 +1,22 @@
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@weave/contracts";
+import type { SidebarThreadOrder } from "@weave/client-runtime/state/sidebar-grouping";
+import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
+import { resolveThreadActivityTimestamp } from "@weave/client-runtime/state/thread-sort";
+import { useNowAfter } from "../../lib/clock";
+import { scopedThreadKey } from "../../lib/scopedEntities";
+import { relativeTime } from "../../lib/time";
+import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { useEnvironmentScope } from "../../state/session";
+import { useArcKeysByThread } from "../../state/thread-standings";
+import { useThreadPr } from "../../state/use-thread-pr";
+import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
+import { useThreadRowState } from "./ThreadRowContent";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { canSnooze } from "@weave/client-runtime/state/thread-settled";
 import { threadLabelAccent } from "@weave/client-runtime/thread-label-colors";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
-import type { SnoozePresetSetting } from "@weave/contracts/settings";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -22,7 +34,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useThreadLabelColors } from "../../state/thread-label-colors";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { createInboxDismissal } from "../inbox/inboxDismissal";
 import {
@@ -36,78 +48,114 @@ import { snoozeFromMenu } from "./snoozeFromMenu";
 import { getThreadListV2NewBranchMenuTitle } from "./thread-list-v2-row-appearance";
 import {
   threadSheetActions,
+  threadWakeReason,
   type ThreadSheetAction,
   type ThreadSheetActionId,
   type ThreadSheetPage,
 } from "./threadActionSheet.logic";
 import { promptThreadLabel } from "./threadLabelActions";
-import { resolveThreadListV2SnoozePresets } from "./threadListV2";
+import {
+  resolveThreadListV2SnoozeGateExpiryMs,
+  resolveThreadListV2SnoozePresets,
+  resolveThreadListV2WokeAt,
+  threadShelf,
+  type ThreadListV2ThreadListItem,
+} from "./threadListV2";
 import type { ThreadMoveDestination } from "./threadOrder";
 import { useMarkThreadUnread } from "./useMarkThreadUnread";
 
 type OnThread = (thread: EnvironmentThreadShell) => void;
 
-/** What a thread's row hands its sheet: what the list offers for it, and how to do it. */
-export interface ThreadActionSource {
-  readonly thread: EnvironmentThreadShell;
-  readonly variant: "card" | "slim";
-  readonly snoozed?: boolean | undefined;
-  readonly settlementSupported: boolean;
-  readonly snoozeSupported: boolean;
-  readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
-  readonly pinningSupported: boolean;
-  readonly autoSettleOptOutSupported: boolean;
-  readonly titleRegenerationSupported: boolean;
-  readonly reorderSupported?: boolean | undefined;
-  readonly groupNames?: readonly string[] | undefined;
-  readonly onRememberGroup?: ((name: string) => void) | undefined;
-  readonly canMoveUp?: boolean | undefined;
-  readonly canMoveDown?: boolean | undefined;
-  readonly moveUpTarget?: string | undefined;
-  readonly moveDownTarget?: string | undefined;
-  readonly onMoveThread?:
-    | ((thread: EnvironmentThreadShell, direction: ThreadMoveDestination) => void)
-    | undefined;
+/** What the list knows and can do, which a thread's sheet reads as it is now. */
+export interface ThreadActionHost {
+  readonly threads: readonly EnvironmentThreadShell[];
+  /** The rows, for where a thread can move to. */
+  readonly items: readonly { readonly type: string }[];
+  readonly now: string;
+  readonly queuedThreadKeys: ReadonlySet<string>;
+  readonly filters: Pick<ThreadListFilterState, "valuesOf" | "toggle">;
+  readonly grouping: {
+    readonly order: SidebarThreadOrder;
+    readonly groupNames: readonly string[];
+    readonly rememberGroup: (name: string) => void;
+  };
+  readonly projectTitleOf: (thread: EnvironmentThreadShell) => string | undefined;
+  /** The computer's name, or null where the whole list runs on one. */
+  readonly environmentLabelOf: (thread: EnvironmentThreadShell) => string | null;
+  readonly onMoveThread: (
+    thread: EnvironmentThreadShell,
+    direction: ThreadMoveDestination,
+  ) => unknown;
   readonly onDeleteThread: OnThread;
   readonly onNewThreadOnBranch: OnThread;
   readonly onRenameThread: OnThread;
-  readonly onRegenerateThreadTitle: OnThread;
-  readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
-  readonly onSnoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => void;
-  readonly onUnsnoozeThread: OnThread;
+  readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => unknown;
+  readonly onSettleThread: (thread: EnvironmentThreadShell) => unknown;
+  readonly onSnoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => unknown;
+  readonly onUnsnoozeThread: (thread: EnvironmentThreadShell) => unknown;
   readonly onUnsettleThread: OnThread;
   readonly onArchiveThread: OnThread;
-  readonly onPinThread: OnThread;
-  readonly onUnpinThread: OnThread;
-  readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
+  readonly onPinThread: (thread: EnvironmentThreadShell) => unknown;
+  readonly onUnpinThread: (thread: EnvironmentThreadShell) => unknown;
+  readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => unknown;
   readonly onOpenThreadPullRequests: (
     thread: EnvironmentThreadShell,
     pr: ThreadPrPresentation,
   ) => void;
-  readonly pr: ThreadPrPresentation | null;
-  /** How the thread is doing and where it runs, in words. */
-  readonly summary: string;
-  readonly onDismissWoke: (() => void) | null;
-  readonly onCustomSnooze: () => void;
 }
 
-/** The sheet of the thread whose row was held, for the list that renders it. */
-export function useThreadActionSheet(
-  labels: readonly string[],
-  filters: Pick<ThreadListFilterState, "valuesOf" | "toggle">,
-) {
-  const [source, setSource] = useState<ThreadActionSource | null>(null);
+const findThread = (
+  threads: readonly EnvironmentThreadShell[],
+  { environmentId, id }: Pick<EnvironmentThreadShell, "environmentId" | "id">,
+) =>
+  threads.find(
+    (thread) =>
+      thread.environmentId === environmentId && thread.id === id && thread.archivedAt === null,
+  );
+
+const sayThreadIsGone = () =>
+  Dialog.alert(
+    "This thread is no longer in the list",
+    "It may have been archived or deleted on another device.",
+  );
+
+/**
+ * The sheet of the thread whose row was held, and the picker for a snooze time of one's own. Both
+ * belong to the list and to one thread, never to a row, which the list may give to another thread
+ * while they are open.
+ */
+export function useThreadActionSheet(host: ThreadActionHost) {
+  const [held, setHeld] = useState<EnvironmentThreadShell | null>(null);
+  const [snoozing, setSnoozing] = useState<EnvironmentThreadShell | null>(null);
   return {
-    open: setSource,
-    sheet:
-      source === null ? null : (
-        <ThreadActionSheet
-          source={source}
-          labels={labels}
-          filters={filters}
-          onClose={() => setSource(null)}
-        />
-      ),
+    open: setHeld,
+    pickSnoozeTime: setSnoozing,
+    sheet: (
+      <>
+        {held === null ? null : (
+          <ThreadActionSheet
+            key={scopedThreadKey(held.environmentId, held.id)}
+            held={held}
+            host={host}
+            onPickSnoozeTime={setSnoozing}
+            onClose={() => setHeld(null)}
+          />
+        )}
+        {snoozing === null ? null : (
+          // The iOS picker points at the view it is in.
+          <View pointerEvents="none" className="absolute top-1/4 left-1/2 size-px">
+            <CustomSnoozeSheet
+              onClose={() => setSnoozing(null)}
+              onSnooze={(until) => {
+                const thread = findThread(host.threads, snoozing);
+                if (thread) host.onSnoozeThread(thread, until);
+                else sayThreadIsGone();
+              }}
+            />
+          </View>
+        )}
+      </>
+    ),
   };
 }
 
@@ -220,16 +268,22 @@ function SheetLine(props: {
 }
 
 function ThreadActionSheet(props: {
-  readonly source: ThreadActionSource;
-  readonly labels: readonly string[];
-  readonly filters: Pick<ThreadListFilterState, "valuesOf" | "toggle">;
+  readonly held: EnvironmentThreadShell;
+  readonly host: ThreadActionHost;
+  readonly onPickSnoozeTime: OnThread;
   readonly onClose: () => void;
 }) {
-  const { source } = props;
-  const ref = { environmentId: source.thread.environmentId, threadId: source.thread.id };
-  // The sheet stays open while its labels change, so it reads the thread as it is now.
-  const thread = useAtomValue(environmentThreadShells.threadShellAtom(ref)) ?? source.thread;
-  const [page, setPage] = useState<ThreadSheetPage | null>(null);
+  const { held, host } = props;
+  const ref = { environmentId: held.environmentId, threadId: held.id };
+  const listed = findThread(host.threads, held);
+  // A thread that is gone keeps its last words on the sheet while it closes.
+  const thread = listed ?? held;
+  const environments = useAtomValue(threadListEnvironmentsAtom);
+  const canOperate = useEnvironmentScope(held.environmentId, AuthOrchestrationOperateScope);
+  const arcKeys = useArcKeysByThread(true).get(scopedThreadKey(held.environmentId, held.id));
+  const state = useThreadRowState(thread);
+  const pr = useThreadPr(thread);
+  const [openedPage, setPage] = useState<ThreadSheetPage | null>(null);
   // What a chosen action does once the sheet is gone; null while it is open.
   const [next, setNext] = useState<(() => void) | null>(null);
   const [openedAt] = useState(() => new Date().toISOString());
@@ -237,32 +291,77 @@ function ThreadActionSheet(props: {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the native sheet's dismissal fallback if its screen unmounts
   useEffect(() => dismissal.dispose, [dismissal]);
   const markThreadUnread = useMarkThreadUnread();
+  const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const settleDelegates = useSettleFinishedDelegates();
+  const canSettleDelegates = useCanSettleDelegates(thread);
+
+  const has = (ids: ReadonlySet<EnvironmentId>) => ids.has(thread.environmentId);
+  const shelf = threadShelf(thread, { ...environments, ...host });
+  const wokeAt =
+    state.status === "ready" ? resolveThreadListV2WokeAt(thread, { now: host.now }) : null;
+  const row = host.items.find(
+    (item): item is ThreadListV2ThreadListItem =>
+      item.type === "v2-thread" &&
+      "item" in item &&
+      findThread([(item as ThreadListV2ThreadListItem).item.thread], thread) !== undefined,
+  );
+  const snoozeSupported = has(environments.snoozeEnvironmentIds);
+  const snoozeGateExpiryMs = snoozeSupported
+    ? resolveThreadListV2SnoozeGateExpiryMs(thread, { now: thread.latestUserMessageAt ?? "" })
+    : null;
+  const snoozeGateNowMs = useNowAfter(snoozeGateExpiryMs === null ? null : snoozeGateExpiryMs + 1);
+  const presets = environments.snoozePresetsByEnvironmentId.get(thread.environmentId);
   const snoozePresets = resolveThreadListV2SnoozePresets({
     secondary: "snooze",
     now: openedAt,
-    presets: source.snoozePresets,
+    presets,
   });
   const { quick, lines } = threadSheetActions({
-    settled: source.variant === "slim" && source.snoozed !== true,
-    snoozed: source.snoozed === true,
+    canOperate,
+    settled: shelf === "settled",
+    snoozed: shelf === "snoozed",
     pinned: thread.pinnedAt != null,
-    woke: source.onDismissWoke !== null,
-    canSnoozeNow: canSnooze(thread, { now: openedAt }),
+    wakeReason: wokeAt === null ? null : threadWakeReason(thread, wokeAt),
+    canSnoozeNow: canSnooze(thread, { now: new Date(snoozeGateNowMs).toISOString() }),
     newThreadLabel: thread.branch ? getThreadListV2NewBranchMenuTitle(thread.branch) : null,
-    pullRequestsLabel: source.pr?.accessibilityLabel ?? null,
+    pullRequest:
+      pr === null
+        ? null
+        : {
+            label:
+              pr.kind === "stack" || pr.others > 0
+                ? `Show ${pr.changeRequest.plural}`
+                : `Open ${pr.changeRequest.singular}`,
+            detail: pr.accessibilityLabel,
+          },
     regeneratingTitle: thread.titleRegeneration != null,
-    canSettleDelegates: useCanSettleDelegates(thread),
-    canFile: source.groupNames !== undefined,
-    canArrange: source.reorderSupported === true,
+    canSettleDelegates,
+    canFile: has(environments.sidebarGroupEnvironmentIds),
+    canArrange:
+      thread.pinnedAt != null
+        ? has(environments.pinReorderEnvironmentIds)
+        : host.grouping.order === "fixed" && has(environments.activeReorderEnvironmentIds),
     supports: {
-      settlement: source.settlementSupported,
-      snooze: source.snoozeSupported,
-      pinning: source.pinningSupported,
-      autoSettleOptOut: source.autoSettleOptOutSupported,
-      titleRegeneration: source.titleRegenerationSupported,
+      settlement: has(environments.settlementEnvironmentIds),
+      snooze: snoozeSupported,
+      pinning: has(environments.pinningEnvironmentIds),
+      autoSettleOptOut: has(environments.autoSettleOptOutEnvironmentIds),
+      titleRegeneration: has(environments.titleRegenerationEnvironmentIds),
     },
   });
+  // A choice that stopped being offered, such as snoozing a thread another device snoozed, closes.
+  const page =
+    [...quick, ...lines].find((action) => action.page === openedPage && !action.disabled)?.page ??
+    null;
+  const summary = [
+    shelf === "snoozed" ? "Snoozed" : shelf === "settled" ? "Settled" : null,
+    state.statusLabel?.accessibilityLabel ??
+      relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt),
+    host.projectTitleOf(thread),
+    host.environmentLabelOf(thread),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   // What follows may open a dialog or another screen, which cannot show above a closing sheet.
   const finish = (then: (() => void) | null) => {
@@ -274,23 +373,36 @@ function ThreadActionSheet(props: {
     setNext(() => then);
     dismissal.arm(() => finish(then));
   };
+  const isGone = listed === undefined;
+  const closed = () => finish(next ?? (isGone ? sayThreadIsGone : null));
+  const armClose = useEffectEvent(() => dismissal.arm(closed));
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- iOS can drop the native sheet's dismissal callback, so its close is also timed
+  useEffect(() => {
+    if (isGone) armClose();
+  }, [isGone]);
   const run: Record<Exclude<ThreadSheetActionId, ThreadSheetPage>, () => void> = {
-    settle: () => void source.onSettleThread(thread),
-    unsettle: () => source.onUnsettleThread(thread),
-    unsnooze: () => source.onUnsnoozeThread(thread),
+    settle: () => void host.onSettleThread(thread),
+    unsettle: () => host.onUnsettleThread(thread),
+    unsnooze: () => void host.onUnsnoozeThread(thread),
     "mark-unread": () => void markThreadUnread(ref),
-    rename: () => source.onRenameThread(thread),
-    delete: () => source.onDeleteThread(thread),
+    rename: () => host.onRenameThread(thread),
+    delete: () => host.onDeleteThread(thread),
     "pull-requests": () => {
-      if (source.pr) source.onOpenThreadPullRequests(thread, source.pr);
+      if (pr) host.onOpenThreadPullRequests(thread, pr);
     },
-    "dismiss-woke": () => source.onDismissWoke?.(),
-    "new-thread-on-branch": () => source.onNewThreadOnBranch(thread),
-    "regenerate-title": () => source.onRegenerateThreadTitle(thread),
-    pin: () => source.onPinThread(thread),
-    unpin: () => source.onUnpinThread(thread),
+    "dismiss-woke": () => {
+      if (wokeAt === null) return;
+      void visitThread({
+        environmentId: ref.environmentId,
+        input: { threadId: ref.threadId, visitedAt: wokeAt },
+      });
+    },
+    "new-thread-on-branch": () => host.onNewThreadOnBranch(thread),
+    "regenerate-title": () => void host.onRegenerateThreadTitle(thread),
+    pin: () => void host.onPinThread(thread),
+    unpin: () => void host.onUnpinThread(thread),
     "settle-delegates": () => settleDelegates(thread),
-    archive: () => source.onArchiveThread(thread),
+    archive: () => host.onArchiveThread(thread),
   };
   const press = ({ id, page: opened }: ThreadSheetAction) => {
     if (opened) setPage(opened);
@@ -302,8 +414,8 @@ function ThreadActionSheet(props: {
       title={page === null ? thread.title : PAGE_TITLE[page]}
       hideBar={page === null}
       initialHeight={0.75}
-      open={next === null}
-      onClose={() => dismissal.complete(() => finish(next))}
+      open={next === null && !isGone}
+      onClose={() => dismissal.complete(closed)}
       {...(page === null ? {} : { onBack: () => setPage(null), backLabel: "Back to all actions" })}
     >
       <FitSheet
@@ -319,7 +431,7 @@ function ThreadActionSheet(props: {
                 >
                   {thread.title}
                 </Text>
-                <Text className="text-xs text-foreground-muted">{source.summary}</Text>
+                <Text className="text-xs text-foreground-muted">{summary}</Text>
               </View>
               <IconButton
                 icon="xmark"
@@ -332,7 +444,7 @@ function ThreadActionSheet(props: {
         contentContainerClassName="pt-1"
       >
         {page === "labels" ? (
-          <LabelChoices thread={thread} labels={props.labels} />
+          <LabelChoices thread={thread} threads={host.threads} />
         ) : page === "snooze" ? (
           <>
             {snoozePresets.map((preset) => (
@@ -346,20 +458,23 @@ function ThreadActionSheet(props: {
                       event: `snooze:${preset.id}`,
                       displayedPresets: snoozePresets,
                       now: new Date(),
-                      presets: source.snoozePresets,
-                      onSnooze: (until) => source.onSnoozeThread(thread, until),
+                      presets,
+                      onSnooze: (until) => void host.onSnoozeThread(thread, until),
                     }),
                   )
                 }
               />
             ))}
-            <SheetLine label="Custom…" onPress={() => leave(source.onCustomSnooze)} />
+            <SheetLine
+              label="Custom…"
+              onPress={() => leave(() => props.onPickSnoozeTime(thread))}
+            />
           </>
         ) : page === "folder" ? (
           <FolderChoices
             thread={thread}
-            names={source.groupNames ?? []}
-            onRemember={source.onRememberGroup}
+            names={host.grouping.groupNames}
+            onRemember={host.grouping.rememberGroup}
             leave={leave}
           />
         ) : page === "arrange" ? (
@@ -369,35 +484,37 @@ function ThreadActionSheet(props: {
               label="Arrange threads…"
               onPress={() => leave(() => appAtomRegistry.set(threadArrangementOpenAtom, true))}
             />
-            {source.variant === "card" ? (
+            {shelf === "open" ? (
               <>
                 <SheetLine
                   icon="arrow.up"
                   label="Move up"
-                  disabled={source.canMoveUp !== true}
+                  disabled={row?.canMoveUp !== true}
                   onPress={() =>
-                    leave(() =>
-                      source.onMoveThread?.(
-                        thread,
-                        source.moveUpTarget === undefined
-                          ? "up"
-                          : { targetId: source.moveUpTarget, placement: "before" },
-                      ),
+                    leave(
+                      () =>
+                        void host.onMoveThread(
+                          thread,
+                          row?.moveUpTarget === undefined
+                            ? "up"
+                            : { targetId: row?.moveUpTarget, placement: "before" },
+                        ),
                     )
                   }
                 />
                 <SheetLine
                   icon="arrow.down"
                   label="Move down"
-                  disabled={source.canMoveDown !== true}
+                  disabled={row?.canMoveDown !== true}
                   onPress={() =>
-                    leave(() =>
-                      source.onMoveThread?.(
-                        thread,
-                        source.moveDownTarget === undefined
-                          ? "down"
-                          : { targetId: source.moveDownTarget, placement: "after" },
-                      ),
+                    leave(
+                      () =>
+                        void host.onMoveThread(
+                          thread,
+                          row?.moveDownTarget === undefined
+                            ? "down"
+                            : { targetId: row?.moveDownTarget, placement: "after" },
+                        ),
                     )
                   }
                 />
@@ -409,12 +526,12 @@ function ThreadActionSheet(props: {
             <SheetLine
               label="Follow settings"
               checked={thread.autoSettleDisabledAt == null}
-              onPress={() => leave(() => source.onSetThreadAutoSettle(thread, true))}
+              onPress={() => leave(() => void host.onSetThreadAutoSettle(thread, true))}
             />
             <SheetLine
               label="Never"
               checked={thread.autoSettleDisabledAt != null}
-              onPress={() => leave(() => source.onSetThreadAutoSettle(thread, false))}
+              onPress={() => leave(() => void host.onSetThreadAutoSettle(thread, false))}
             />
           </>
         ) : page === "copy" ? (
@@ -440,14 +557,20 @@ function ThreadActionSheet(props: {
           </>
         ) : (
           <>
-            <View className="flex-row flex-wrap gap-y-3 px-3 pb-3">
-              {quick.map((action) => (
-                <QuickButton key={action.id} action={action} onPress={() => press(action)} />
-              ))}
-            </View>
+            {quick.length > 0 ? (
+              <View className="flex-row flex-wrap gap-y-3 px-3 pb-3">
+                {quick.map((action) => (
+                  <QuickButton key={action.id} action={action} onPress={() => press(action)} />
+                ))}
+              </View>
+            ) : (
+              <Text className="px-5 pb-4 text-sm text-foreground-muted">
+                This connection can look at the thread, but not change it.
+              </Text>
+            )}
             <FilterChoices
-              values={props.filters.valuesOf(thread)}
-              onPress={(value) => leave(() => props.filters.toggle(value))}
+              values={host.filters.valuesOf(thread, arcKeys ?? [])}
+              onPress={(value) => leave(() => host.filters.toggle(value))}
             />
             <View className="mx-5 mb-1 h-px bg-border-subtle" />
             {lines.map((action) => (
@@ -455,6 +578,7 @@ function ThreadActionSheet(props: {
                 key={action.id}
                 icon={action.icon}
                 label={action.label}
+                detail={action.detail}
                 disabled={action.disabled}
                 opensPage={action.page !== undefined}
                 onPress={() => press(action)}
@@ -547,15 +671,16 @@ function FilterChoices(props: {
 /** Every label in the list. A tap sets one on the thread or takes it off, and the sheet stays. */
 function LabelChoices(props: {
   readonly thread: EnvironmentThreadShell;
-  readonly labels: readonly string[];
+  readonly threads: readonly EnvironmentThreadShell[];
 }) {
   const { thread } = props;
   const setTag = useAtomCommand(threadEnvironment.setTag);
   const { themeAppearance } = useAppearancePreferences();
   const colors = useThreadLabelColors();
+  const inUse = sidebarThreadLabels(props.threads);
   // A label taken off its last thread keeps its line, so it can be set again at the same place.
-  const [opened] = useState(() => new Set([...props.labels, ...(thread.tags ?? [])]));
-  const names = [...new Set([...opened, ...props.labels, ...(thread.tags ?? [])])].sort((a, b) =>
+  const [opened] = useState(() => new Set([...inUse, ...(thread.tags ?? [])]));
+  const names = [...new Set([...opened, ...inUse, ...(thread.tags ?? [])])].sort((a, b) =>
     a.localeCompare(b),
   );
   const byAgents = new Set(thread.agentTags?.map(({ tag }) => tag));

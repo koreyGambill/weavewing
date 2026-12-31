@@ -5,10 +5,8 @@ import {
   toggleFilterChoice,
   NO_FILTER_VALUES,
 } from "@weave/client-runtime/state/sidebar-filters";
-import { arcKey, type ThreadArc } from "@weave/client-runtime/state/thread-standings";
-import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
 import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
-import { isListedThreadLineage, type EnvironmentId } from "@weave/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { HomeListOptions } from "./home-list-options";
@@ -73,16 +71,24 @@ export const threadProviderDriver = (
     ?.driver;
 };
 
-export const threadArcKeys = (
-  thread: Pick<EnvironmentThreadShell, "environmentId">,
-  arcs: readonly ThreadArc[] | undefined,
-) => arcs?.map((arc) => arcKey(thread.environmentId, arc.id)) ?? [];
+/**
+ * The chosen arcs that can still be filtered by. One that is dropped, done or gone no longer
+ * filters, as with a project that is gone. While its computer has not answered, it stays.
+ */
+export const liveArcFilters = (
+  selected: readonly string[],
+  arcs: ReadonlyMap<string, unknown>,
+  answering: ReadonlyMap<string, unknown>,
+) =>
+  selected.filter(
+    (key) => arcs.has(key) || !answering.has(key.slice(0, Math.max(0, key.lastIndexOf(":")))),
+  );
 
 /** Whether a thread passes the label, provider and arc filters; null while none of them is on. */
 export function threadFilterOf(input: {
   readonly selection: Pick<Selection, "selectedLabels" | "selectedProviders" | "selectedArcs">;
   readonly providers: ReadonlyMap<EnvironmentId, ReadonlyArray<ThreadListProvider>>;
-  readonly arcsByThread: ReadonlyMap<string, readonly ThreadArc[]>;
+  readonly arcKeysByThread: ReadonlyMap<string, readonly string[]>;
 }): ((thread: EnvironmentThreadShell) => boolean) | null {
   const { selectedLabels, selectedProviders, selectedArcs } = input.selection;
   if (selectedLabels.length + selectedProviders.length + selectedArcs.length === 0) return null;
@@ -92,7 +98,7 @@ export function threadFilterOf(input: {
     passesFilter(
       selectedArcs,
       [],
-      threadArcKeys(thread, input.arcsByThread.get(`${thread.environmentId}:${thread.id}`)),
+      input.arcKeysByThread.get(`${thread.environmentId}:${thread.id}`) ?? [],
     );
 }
 
@@ -100,16 +106,11 @@ export function threadFilterOf(input: {
 export function summarizeThreadFilter(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly isShown: (thread: EnvironmentThreadShell) => boolean;
-  readonly now: string;
+  /** Whether the list keeps a thread among its pinned and active ones. */
+  readonly isOpen: (thread: EnvironmentThreadShell) => boolean;
   readonly waitingCardsEnvironmentIds: readonly EnvironmentId[];
 }) {
-  const open = input.threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      isListedThreadLineage(thread.lineage) &&
-      thread.settledOverride !== "settled" &&
-      !effectiveSnoozed(thread, { now: input.now }),
-  );
+  const open = input.threads.filter(input.isOpen);
   const hidden = open.filter((thread) => !input.isShown(thread));
   return {
     total: open.length,

@@ -1,8 +1,7 @@
-import { hasSeveralComputers } from "./threadListV2";
+import { hasSeveralComputers, isListedChat, threadShelf } from "./threadListV2";
 import { ThreadListFilters } from "../home/ThreadListFilters";
 import { useThreadListFilters } from "../home/useThreadListFilters";
 import { useThreadActionSheet } from "./ThreadActionSheet";
-import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
 import { useSidebarThreadGrouping } from "./useSidebarThreadGrouping";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -265,12 +264,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
     snoozePresetsByEnvironmentId,
-    pinningEnvironmentIds,
-    autoSettleOptOutEnvironmentIds,
     sidebarGroupEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
-    titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
@@ -310,6 +306,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settledShelfExpanded,
     selectedThreadKey: activeNewTask ? null : selectedThreadKey,
   });
+  const isOpen = (thread: EnvironmentThreadShell) =>
+    isListedChat(thread) &&
+    threadShelf(thread, {
+      now,
+      settlementEnvironmentIds,
+      snoozeEnvironmentIds,
+      queuedThreadKeys,
+    }) === "open";
   const listsSeveralComputers = hasSeveralComputers(threadListV2Layout.items);
   const listItems: readonly SidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
@@ -341,7 +345,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   // Destructure callback props; capturing all props would invalidate these row-closing handlers on unrelated changes.
   const { onSelectThread, onOpenThreadPullRequests } = props;
-  const threadActions = useThreadActionSheet(sidebarThreadLabels(threads), filters);
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
@@ -384,6 +387,34 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     sidebarThreadOrder: grouping.order,
     visible: props.visible,
   };
+  const threadActions = useThreadActionSheet({
+    threads,
+    items: threadListV2Items,
+    now,
+    queuedThreadKeys,
+    filters,
+    grouping,
+    projectTitleOf: (thread) =>
+      projectByKey.get(scopedProjectKey(thread.environmentId, thread.projectId))?.title,
+    environmentLabelOf: (thread) =>
+      listsSeveralComputers
+        ? (savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
+        : null,
+    onMoveThread: moveThread,
+    onDeleteThread: confirmDeleteThread,
+    onNewThreadOnBranch: props.onNewThreadOnBranch,
+    onRenameThread: renameThread,
+    onRegenerateThreadTitle: regenerateThreadTitle,
+    onSettleThread: settleThread,
+    onSnoozeThread: snoozeThread,
+    onUnsnoozeThread: unsnoozeThread,
+    onUnsettleThread: unsettleThread,
+    onArchiveThread: archiveThread,
+    onPinThread: pinThread,
+    onUnpinThread: unpinThread,
+    onSetThreadAutoSettle: setThreadAutoSettle,
+    onOpenThreadPullRequests: handleOpenThreadPullRequests,
+  });
   useThreadJumpShortcuts(listItems, handleSelectThread);
   const displayedGroupKeys = listItems.flatMap((item) =>
     item.type === "v2-group" ? [item.groupKey] : [],
@@ -438,16 +469,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
         return (
           <ThreadListV2Row
-            onNewThreadOnBranch={props.onNewThreadOnBranch}
             thread={thread}
             variant={item.item.variant}
             hasQueuedMessages={item.hasQueuedMessages}
             animateGlyph={props.visible}
             familyDepth={item.familyDepth}
-            groupNames={
-              sidebarGroupEnvironmentIds.has(thread.environmentId) ? grouping.groupNames : undefined
-            }
-            onRememberGroup={grouping.rememberGroup}
             snoozed={item.item.snoozed}
             pinned={item.item.pinned}
             wokeAt={item.item.wokeAt}
@@ -485,35 +511,17 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             fullSwipeWidth={props.width - 20}
             onSelectThread={handleSelectThread}
             onOpenActions={threadActions.open}
+            onPickSnoozeTime={threadActions.pickSnoozeTime}
             onOpenThreadPullRequests={handleOpenThreadPullRequests}
             onDeleteThread={confirmDeleteThread}
             onArchiveThread={archiveThread}
-            onRenameThread={renameThread}
-            onRegenerateThreadTitle={regenerateThreadTitle}
-            titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
             settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
             onSettleThread={settleThread}
             snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
             snoozePresets={snoozePresetsByEnvironmentId.get(thread.environmentId)}
-            pinningSupported={pinningEnvironmentIds.has(thread.environmentId)}
-            autoSettleOptOutSupported={autoSettleOptOutEnvironmentIds.has(thread.environmentId)}
-            reorderSupported={
-              item.item.pinned
-                ? pinReorderEnvironmentIds.has(thread.environmentId)
-                : grouping.order === "fixed" &&
-                  activeReorderEnvironmentIds.has(thread.environmentId)
-            }
-            canMoveUp={item.canMoveUp}
-            canMoveDown={item.canMoveDown}
-            moveUpTarget={item.moveUpTarget}
-            moveDownTarget={item.moveDownTarget}
             onSnoozeThread={snoozeThread}
             onUnsnoozeThread={unsnoozeThread}
             onUnsettleThread={unsettleThread}
-            onPinThread={pinThread}
-            onUnpinThread={unpinThread}
-            onSetThreadAutoSettle={setThreadAutoSettle}
-            onMoveThread={moveThread}
             onSwipeableClose={handleSwipeableClose}
             onSwipeableWillOpen={handleSwipeableWillOpen}
             simultaneousSwipeGesture={sidebarScrollGesture}
@@ -609,7 +617,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       filters={filters}
       menu={false}
       threads={threads}
-      now={now}
+      isOpen={isOpen}
       onOpenThread={handleSelectThread}
       visible={props.visible}
       gutter={8}

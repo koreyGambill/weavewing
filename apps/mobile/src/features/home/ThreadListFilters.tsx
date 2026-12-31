@@ -24,7 +24,8 @@ export function ThreadListFilters(props: {
   readonly filters: ThreadListFilterState;
   readonly menu: boolean;
   readonly threads: readonly EnvironmentThreadShell[];
-  readonly now: string;
+  /** Whether the list keeps a thread among its pinned and active ones. */
+  readonly isOpen: (thread: EnvironmentThreadShell) => boolean;
   readonly onOpenThread: (thread: EnvironmentThreadShell) => void;
   /** Whether this list is the one on screen, and so may speak. */
   readonly visible: boolean;
@@ -35,17 +36,20 @@ export function ThreadListFilters(props: {
   const { active, menu } = props.filters;
   const { themeAppearance } = useAppearancePreferences();
   const waitingCardsEnvironmentIds = useAtomValue(waitingCardsEnvironmentIdsAtom);
-  const summary = summarizeThreadFilter({
-    threads: props.threads,
-    isShown: props.filters.isShown,
-    now: props.now,
-    waitingCardsEnvironmentIds,
-  });
-  const count =
-    active.length > 0 ? `${summary.shown} of ${summary.total} threads` : `${summary.total} threads`;
+  const summarize = () =>
+    summarizeThreadFilter({
+      threads: props.threads,
+      isShown: props.filters.isShown,
+      isOpen: props.isOpen,
+      waitingCardsEnvironmentIds,
+    });
+  // Counted only while something is filtered, or once to say that nothing is any more.
+  const summary = active.length > 0 ? summarize() : null;
+  const count = (of: ReturnType<typeof summarize>) =>
+    active.length > 0 ? `${of.shown} of ${of.total} threads` : `${of.total} threads`;
   useFilterCountAnnouncement({
     changes: props.filters.changes,
-    text: count,
+    text: () => count(summary ?? summarize()),
     enabled: props.visible,
   });
   if (active.length === 0 && !props.menu && !props.children) return null;
@@ -93,9 +97,9 @@ export function ThreadListFilters(props: {
           );
         })}
       </ScrollView>
-      {active.length > 0 ? (
+      {summary ? (
         <FilterSummary
-          count={count}
+          count={count(summary)}
           hiddenNeedingUser={summary.hiddenNeedingUser}
           onClear={props.filters.clear}
           onOpenThread={props.onOpenThread}

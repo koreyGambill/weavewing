@@ -2,7 +2,6 @@ import { threadLabelAccent } from "@weave/client-runtime/thread-label-colors";
 import { useThreadLabelColors } from "../../state/thread-label-colors";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import * as Haptics from "expo-haptics";
-import type { ThreadActionSource } from "./ThreadActionSheet";
 import { ThreadRowContent, useThreadRowState } from "./ThreadRowContent";
 import type { ThreadArc } from "@weave/client-runtime/state/thread-standings";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -14,11 +13,9 @@ import {
 } from "./thread-list-v2-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { EnvironmentAccentEdge } from "../../components/EnvironmentAccent";
-import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { snoozeFromMenu } from "./snoozeFromMenu";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { ThreadMoveDestination } from "./threadOrder";
 import type { PresentedEnvironmentProject } from "../home/homeThreadList";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@weave/client-runtime/state/thread-search";
@@ -599,42 +596,23 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly selected?: boolean;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
-  readonly onOpenActions: (source: ThreadActionSource) => void;
+  readonly onOpenActions: (thread: EnvironmentThreadShell) => void;
+  readonly onPickSnoozeTime: (thread: EnvironmentThreadShell) => void;
   readonly onOpenThreadPullRequests: (
     thread: EnvironmentThreadShell,
     pr: ThreadPrPresentation,
   ) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
-  readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
-  readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
-  readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly onSnoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => void;
   readonly onUnsnoozeThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnsettleThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
-  readonly onPinThread: (thread: EnvironmentThreadShell) => void;
-  readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
-  readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
-  readonly pinningSupported: boolean;
-  readonly autoSettleOptOutSupported: boolean;
-  readonly titleRegenerationSupported: boolean;
-  readonly reorderSupported?: boolean;
-  readonly groupNames?: readonly string[] | undefined;
-  readonly onRememberGroup?: (name: string) => void;
   readonly animateGlyph?: boolean;
   readonly familyDepth?: number | undefined;
-  readonly onMoveThread?: (
-    thread: EnvironmentThreadShell,
-    direction: ThreadMoveDestination,
-  ) => void;
-  readonly canMoveUp?: boolean;
-  readonly canMoveDown?: boolean;
-  readonly moveUpTarget?: string | undefined;
-  readonly moveDownTarget?: string | undefined;
   readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
   readonly onSwipeableClose: (methods: SwipeableMethods) => void;
   readonly activationKey?: string;
@@ -651,6 +629,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     onDeleteThread,
     onSettleThread,
     onSnoozeThread,
+    onPickSnoozeTime,
     onUnsnoozeThread,
     onUnsettleThread,
     onArchiveThread,
@@ -721,23 +700,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   // VoiceOver cannot focus buttons inside the accessible row.
   const rowAccessibilityActions = useMemo(
     () => [
-      ...(canOperateThread ? [{ name: "openActions", label: "Show all actions" }] : []),
+      { name: "openActions", label: "Show all actions" },
       ...(prBadgeLabel ? [{ name: "openPullRequests", label: prBadgeLabel }] : []),
       ...(showsWoke ? [{ name: "dismissWoke", label: "Dismiss Woke notification" }] : []),
     ],
-    [canOperateThread, prBadgeLabel, showsWoke],
+    [prBadgeLabel, showsWoke],
   );
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
   const handleSettle = useCallback(() => onSettleThread(thread), [onSettleThread, thread]);
-  const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
-  // Recycling changes identity without remounting; clear local UI directly because equality may skip the render closure.
-  const rowIdentity = `${thread.environmentId}:${thread.id}`;
-  const [boundIdentity, setBoundIdentity] = useState(rowIdentity);
-  if (boundIdentity !== rowIdentity) {
-    setBoundIdentity(rowIdentity);
-    setCustomSnoozeOpen(false);
-  }
   const handleSnooze = useCallback(
     (snoozedUntil: string) => onSnoozeThread(thread, snoozedUntil),
     [onSnoozeThread, thread],
@@ -781,7 +752,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleSnoozeMenu = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
       if (nativeEvent.event === "snooze:custom") {
-        setCustomSnoozeOpen(true);
+        onPickSnoozeTime(thread);
         return;
       }
       snoozeFromMenu({
@@ -792,7 +763,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         onSnooze: handleSnooze,
       });
     },
-    [handleSnooze, setCustomSnoozeOpen, snoozePresets, props.snoozePresets],
+    [handleSnooze, onPickSnoozeTime, snoozePresets, props.snoozePresets, thread],
   );
   const primaryAction = useMemo(() => {
     if (swipeActions.primary === "archive") {
@@ -851,19 +822,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const openActions = () => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    props.onOpenActions({
-      ...props,
-      pr,
-      summary: [
-        (snoozedRow ? props.snoozeWakeLabelText : statusLabel?.accessibilityLabel) ?? timeLabel,
-        props.project?.title,
-        props.environmentLabel,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      onDismissWoke: showsWoke ? handleAcknowledgeWoke : null,
-      onCustomSnooze: () => setCustomSnoozeOpen(true),
-    });
+    props.onOpenActions(thread);
   };
   const swipeAccessibilityHint = !canOperateThread
     ? "Opens the thread"
@@ -924,7 +883,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         close();
         selectThread();
       }}
-      {...(canOperateThread ? { onLongPress: openActions } : {})}
+      onLongPress={openActions}
       style={rowAppearance.cardStyle}
     >
       <EnvironmentAccentEdge environmentId={thread.environmentId} selected={selected} />
@@ -946,9 +905,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   return (
     <View collapsable={false}>
-      {customSnoozeOpen && (
-        <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
-      )}
       <ThreadSwipeable
         dormant={dormant}
         threadKey={`${thread.environmentId}:${thread.id}`}

@@ -6,10 +6,11 @@ const active: ThreadSheetState = {
   settled: false,
   snoozed: false,
   pinned: false,
-  woke: false,
+  canOperate: true,
+  wakeReason: null,
   canSnoozeNow: true,
   newThreadLabel: "New thread on branch",
-  pullRequestsLabel: null,
+  pullRequest: null,
   regeneratingTitle: false,
   canSettleDelegates: false,
   canFile: true,
@@ -72,5 +73,15 @@ describe("threadSheetActions", () => {
     });
     expect(old.quick).toEqual(["labels", "mark-unread", "rename", "delete"]);
     expect(old.lines).toEqual(["new-thread-on-branch", "copy", "archive"]);
+  });
+
+  it("leaves looking and copying on a connection that may only read", () => {
+    const { quick, lines } = ids({
+      canOperate: false,
+      wakeReason: "Its snooze time is over",
+      pullRequest: { label: "Open pull request", detail: "#12 pull request open" },
+    });
+    expect(quick).toEqual([]);
+    expect(lines).toEqual(["pull-requests", "copy"]);
   });
 });

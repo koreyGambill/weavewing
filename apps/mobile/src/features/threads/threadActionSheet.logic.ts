@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 
@@ -23,6 +24,7 @@ export type ThreadSheetActionId =
 export interface ThreadSheetAction {
   readonly id: ThreadSheetActionId;
   readonly label: string;
+  readonly detail?: string;
   readonly icon: AppSymbolName;
   readonly destructive?: boolean;
   readonly disabled?: boolean;
@@ -31,14 +33,17 @@ export interface ThreadSheetAction {
 }
 
 export interface ThreadSheetState {
+  /** Whether this connection may change the thread. Without it only looking and copying is left. */
+  readonly canOperate: boolean;
   readonly settled: boolean;
   readonly snoozed: boolean;
   readonly pinned: boolean;
-  readonly woke: boolean;
+  /** Why a snoozed thread came back, until the user has seen it. */
+  readonly wakeReason: string | null;
   /** Whether the thread can be snoozed now, which a running turn prevents. */
   readonly canSnoozeNow: boolean;
   readonly newThreadLabel: string | null;
-  readonly pullRequestsLabel: string | null;
+  readonly pullRequest: { readonly label: string; readonly detail: string } | null;
   readonly regeneratingTitle: boolean;
   readonly canSettleDelegates: boolean;
   readonly canFile: boolean;
@@ -67,6 +72,12 @@ export function threadSheetActions(state: ThreadSheetState): {
   const { supports } = state;
   // Snoozed and settled threads have no place among the pinned and active ones.
   const listed = !state.snoozed && !state.settled;
+  const pullRequest: readonly ThreadSheetAction[] =
+    state.pullRequest === null
+      ? []
+      : [{ id: "pull-requests", icon: PullRequestGlyph.pullRequest, ...state.pullRequest }];
+  const copy = opens("copy", "Copy", "doc.on.doc");
+  if (!state.canOperate) return { quick: [], lines: [...pullRequest, copy] };
   return {
     quick: [
       opens("labels", "Labels", "tag"),
@@ -87,18 +98,17 @@ export function threadSheetActions(state: ThreadSheetState): {
       { id: "delete", label: "Delete", icon: "trash", destructive: true },
     ],
     lines: [
-      ...(state.woke
-        ? [{ id: "dismiss-woke", label: "Dismiss Woke notification", icon: "bell.slash" } as const]
-        : []),
-      ...(state.pullRequestsLabel === null
+      ...(state.wakeReason === null
         ? []
         : [
             {
-              id: "pull-requests",
-              label: state.pullRequestsLabel,
-              icon: PullRequestGlyph.pullRequest,
+              id: "dismiss-woke",
+              label: "Dismiss wake notice",
+              detail: state.wakeReason,
+              icon: "bell.slash",
             } as const,
           ]),
+      ...pullRequest,
       ...(state.newThreadLabel === null
         ? []
         : [
@@ -132,7 +142,7 @@ export function threadSheetActions(state: ThreadSheetState): {
             } as const,
           ]
         : []),
-      opens("copy", "Copy", "doc.on.doc"),
+      copy,
       ...(supports.pinning && !state.snoozed
         ? [
             state.pinned
@@ -143,4 +153,15 @@ export function threadSheetActions(state: ThreadSheetState): {
       { id: "archive", label: "Archive", icon: "archivebox" },
     ],
   };
+}
+
+/** What brought a snoozed thread back, for the line that dismisses the notice. */
+export function threadWakeReason(
+  thread: Pick<EnvironmentThreadShell, "snoozedUntil" | "latestRun">,
+  wokeAt: string,
+) {
+  if (thread.snoozedUntil === wokeAt) return "Its snooze time is over";
+  return thread.latestRun?.status === "failed"
+    ? "It stopped on an error while snoozed"
+    : "It needed you while snoozed";
 }
