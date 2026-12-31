@@ -944,6 +944,15 @@ it("a new thread whose chosen agent is off keeps the reason in view", async () =
   using _environment = installFakeEnvironment([], {
     providers: [{ ...CODEX_PROVIDER, enabled: false, status: "disabled" }],
   });
+  setFakeServerSettings({
+    providerInstances: {
+      [ProviderInstanceId.make("codex")]: {
+        driver: ProviderDriverKind.make("codex"),
+        enabled: false,
+        config: {},
+      },
+    },
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
