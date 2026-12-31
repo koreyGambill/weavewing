@@ -216,7 +216,7 @@ export function createScratchProjectActions(
    * Opens a new thread in the default place: the opened draft, or null when nothing usable is left
    * or the user went elsewhere meanwhile.
    */
-  const openDefaultPlace = async (options?: { readonly replace?: boolean }) => {
+  const openDefaultPlace = async (options?: { readonly unasked?: boolean }) => {
     const place = defaultPlace();
     if (place.kind === "none") return null;
     const requestedFrom = input.currentHref();
@@ -229,7 +229,7 @@ export function createScratchProjectActions(
     // The handler only notices a user who leaves after this point.
     if (projectRef === null || input.currentHref() !== requestedFrom) return null;
     return input
-      .handleNewThread(projectRef, options?.replace ? { replace: true } : undefined)
+      .handleNewThread(projectRef, options?.unasked ? { replace: true, unasked: true } : undefined)
       .catch((error: unknown) => {
         reportScratchFailure("Could not start a new thread", error);
         return null;
@@ -237,7 +237,7 @@ export function createScratchProjectActions(
   };
 
   /** New thread: opens the default place, or the project picker when nothing usable is left. */
-  const startDefaultPlace = async (options?: { readonly replace?: boolean }): Promise<boolean> => {
+  const startDefaultPlace = async (options?: { readonly unasked?: boolean }): Promise<boolean> => {
     if (defaultPlace().kind === "none") {
       openCommandPalette({ open: "new-thread-in" });
       return false;
