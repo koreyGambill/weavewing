@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   type Profile,
   ProfileId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProjectId,
   ThreadId,
@@ -46,7 +47,6 @@ import {
   type FakeDriver,
   type FakeThread,
   installFakeEnvironment,
-  CLAUDE_PROVIDER,
   CODEX_PROVIDER,
   setFakeProviders,
   setFakeServerSettings,
@@ -402,36 +402,43 @@ it("starts each thread with the permissions of the profile it goes to", async ()
   expect(launches[1]).toMatchObject({ runtimeMode: "approval-required" });
 });
 
-it("says which account takes over when a thread's profile no longer offers its sign-in", async () => {
+it("says so when a thread's profile no longer offers its sign-in, and what takes over", async () => {
   await using stack = new AsyncDisposableStack();
   const { go, at } = await mount(stack);
-  await act(() => {
-    setFakeProviders([CODEX_PROVIDER, CLAUDE_PROVIDER]);
-    setFakeServerSettings(
-      {},
-      { [personal]: { withheldProviderInstances: [ProviderInstanceId.make("codex")] } },
+  // Two accounts that can go on with each other's conversations.
+  const continuation = { groupKey: "codex" };
+  const withhold = (...ids: ReadonlyArray<string>) =>
+    act(() =>
+      setFakeServerSettings(
+        {},
+        {
+          [personal]: {
+            withheldProviderInstances: ids.map((id) => ProviderInstanceId.make(id)),
+            providerInstances: {
+              [ProviderInstanceId.make("codex_own")]: { driver: ProviderDriverKind.make("codex") },
+            },
+          },
+        },
+      ),
     );
-  });
+  await act(() =>
+    setFakeProviders([
+      { ...CODEX_PROVIDER, continuation },
+      { ...CODEX_PROVIDER, instanceId: "codex_own", displayName: "Codex at home", continuation },
+    ]),
+  );
+  await withhold("codex");
   // A thread of Work keeps it, and one of Personal that visits Work follows Personal.
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  expect(page.getByText("no longer offers").query()).toBeNull();
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(composer).toBeVisible();
+  const shown = () => document.body.textContent;
+  expect(shown()).not.toContain("no longer offers");
   go("frame");
   await expect.poll(at).toBe("frame");
-  await expect.element(page.getByText("Personal no longer offers Codex")).toBeVisible();
-  await expect.element(page.getByText(/^Your next message goes to Claude/)).toBeVisible();
-  await act(() =>
-    setFakeServerSettings(
-      {},
-      {
-        [personal]: {
-          withheldProviderInstances: ["codex", "claudeAgent"].map((id) =>
-            ProviderInstanceId.make(id),
-          ),
-        },
-      },
-    ),
-  );
-  await expect.element(page.getByText(/^Offer a sign-in in Personal/)).toBeVisible();
+  await expect.poll(shown).toContain("Personal no longer offers Codex");
+  expect(shown()).toContain("Your next message goes to Codex at home.");
+  await withhold("codex", "codex_own");
+  await expect.poll(shown).toContain("Choose another model to go on");
 });
 
 it("keeps a draft in the profile it was started in", async () => {

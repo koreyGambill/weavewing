@@ -57,7 +57,7 @@ export function useSignInNotOfferedItems(input: {
       title: `${home.name} no longer offers ${name}`,
       description:
         next === undefined
-          ? `Offer a sign-in in ${home.name} to go on with this thread.`
+          ? `Choose another model to go on, or offer it again in the settings of ${home.name}.`
           : `Your next message goes to ${next.displayName}. You can choose another model below.`,
       // Settings change the open profile, so from another one the button would lead astray.
       actions:

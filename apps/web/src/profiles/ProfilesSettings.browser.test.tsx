@@ -330,8 +330,9 @@ it("switches a sign-in off for the open profile alone", async () => {
   await page.getByRole("switch", { name: "Offer in Personal" }).click();
   await expect.poll(() => saved).toEqual([{ withheldProviderInstances: ["codex"] }]);
   await expect.element(page.getByRole("switch", { name: "Offer in Personal" })).not.toBeChecked();
-  await expect.element(page.getByText("Not offered in Personal")).toBeVisible();
+  const row = () => page.getByRole("button", { name: "Select Codex" }).element().parentElement;
+  await expect.poll(() => row()?.textContent).toContain("Not offered in Personal");
   await act(() => openProfile(work, null));
   await expect.element(page.getByRole("switch", { name: "Offer in Work" })).toBeChecked();
-  expect(page.getByText("Not offered in").query()).toBeNull();
+  expect(row()?.textContent).not.toContain("Not offered in");
 });

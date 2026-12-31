@@ -87,3 +87,5 @@ What else a profile keeps apart on a device, such as its theme, filters and stas
 A sign-in stays on the computer, and each profile lists those it doesn't offer (`withheldProviderInstances`). `resolveProjectProviderInstanceEnabled` asks that list first, so a project both profiles share can't switch one on again. It needs the settings of the thread's profile, and passing the computer's doesn't compile. Whatever chose the model, `ProviderSessionManager.open` refuses before every turn, also when the profile's settings can't be read.
 
 A new sign-in is offered only in the profile it is added in: `offerOnlyToCaller` first puts it on the list of every other profile, so nothing shows it if adding fails halfway. This is no lock. An agent that may run commands can still read a sign-in's files.
+
+The built-in browser's own sign-ins, to websites, are shared by all profiles, and so is the default browser profile. An agent's tab takes the default that a window reported last, whichever profile that window showed.

@@ -160,7 +160,8 @@ const CLIENT_SETTING_HOMES = {
   browserCustomSearchUrl: "profile",
   browserAutoShowFloatingPreview: "profile",
   browserProfiles: "device",
-  browserDefaultProfileId: "profile",
+  // An agent's tab takes the one of whichever window reported last, so it can't differ by profile yet.
+  browserDefaultProfileId: "device",
   confirmQuit: "device",
   confirmThreadArchive: "profile",
   confirmThreadDelete: "profile",
