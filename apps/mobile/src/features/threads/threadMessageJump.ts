@@ -33,8 +33,10 @@ export function retainThreadMessageJump(threadKey: string): void {
   if (pending?.threadKey === threadKey) pending = { ...pending, at: null };
 }
 
-export function finishThreadMessageJump(threadKey: string): void {
+/** Ends the jump, or only the one to `landedId`, as another can have been asked for meanwhile. */
+export function finishThreadMessageJump(threadKey: string, landedId?: MessageId | null): void {
   if (pending?.threadKey !== threadKey) return;
+  if (landedId != null && pending.messageId !== landedId) return;
   pending = null;
   notify();
 }

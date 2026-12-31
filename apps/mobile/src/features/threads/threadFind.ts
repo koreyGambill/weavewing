@@ -8,12 +8,16 @@ import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { THREAD_END_VIEW, type ThreadFindSpot, type ThreadFindView } from "./threadFindPosition";
-import { pendingThreadMessageJump } from "./threadMessageJump";
 
 /** Where the search counts from. Typing and scrolling keep to the screen; only a step leaves it. */
 export type ThreadFindPlace =
   | { readonly kind: "view"; readonly view: ThreadFindView }
-  | { readonly kind: "match"; readonly match: ThreadFindMatch }
+  | {
+      readonly kind: "match";
+      readonly match: ThreadFindMatch;
+      /** The reader has been taken there. Until then no scrolling or keyboard gives it up. */
+      readonly arrived?: boolean;
+    }
   /** Waits for the server to name the match `offset` away from `start`. */
   | {
       readonly kind: "seek";
@@ -108,6 +112,15 @@ export function goToThreadFindPlace(
 const sameSpot = (a: ThreadFindView["end"], b: ThreadFindView["end"]) =>
   a?.entryId === b?.entryId && a?.occurrence === b?.occurrence;
 
+/** The reader has been taken to `match`, unless they went on to another one meanwhile. */
+export function arriveAtThreadFindMatch(threadKey: string, match: ThreadFindMatch) {
+  changeThreadFind(threadKey, (find) =>
+    find.place.kind === "match" && find.place.match === match && !find.place.arrived
+      ? { ...find, place: { ...find.place, arrived: true } }
+      : find,
+  );
+}
+
 /**
  * Counts from the screen again once the reader has scrolled away from the match they were at. One
  * still on its way there stays the one to go to, and one the keyboard covers stays too: a step has
@@ -122,8 +135,7 @@ export function followThreadFindView(
     if (place.kind === "seek") return find;
     if (
       place.kind === "match" &&
-      (pendingThreadMessageJump(threadKey) !== null ||
-        readView("ignored").sideOf(place.match) === "here")
+      (!place.arrived || readView("ignored").sideOf(place.match) === "here")
     )
       return find;
     const view = readView("covers");

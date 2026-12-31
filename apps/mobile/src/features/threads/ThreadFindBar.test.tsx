@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId } from "@weave/contracts";
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -9,6 +9,7 @@ type Request = { readonly start?: { entryId: string; occurrence: number }; offse
 const harness = vi.hoisted(() => ({
   jumps: [] as string[],
   scrollTo: (_id: string) => {},
+  landed: () => {},
   search: (_input: unknown): unknown => null,
   answers: new Map<string, unknown>(),
   /** Set while the server is still counting. */
@@ -62,9 +63,14 @@ vi.mock("../../state/query", () => ({
 }));
 vi.mock("./threadMessageJump", () => ({
   pendingThreadMessageJump: () => null,
+  subscribeThreadMessageJump: (listener: () => void) => {
+    harness.landed = listener;
+    return () => {};
+  },
   requestThreadMessageJump: (_key: string, id: string) => {
     harness.jumps.push(id);
     harness.scrollTo(id);
+    harness.landed();
   },
 }));
 
@@ -76,6 +82,7 @@ import {
   noteThreadFindScroll,
   setThreadFindQuery,
   useThreadFindOpen,
+  useThreadFindState,
 } from "./threadFind";
 import {
   landOnThreadFindMatch,
@@ -113,6 +120,17 @@ const thread = Array.from({ length: 30 }, (_, index) => `m${index}`);
 const ROW = 100;
 const texts = new Map<string, string>();
 let unmount = async () => {};
+
+let atNamedMatch = () => {};
+/** Runs `atNamedMatch` when the bar has a new match, but has not asked to go there yet. */
+function AtNamedMatch() {
+  const place = useThreadFindState("env:chat")?.place;
+  const match = place?.kind === "match" ? place.match : null;
+  useLayoutEffect(() => {
+    if (match !== null) atNamedMatch();
+  }, [match]);
+  return null;
+}
 
 /** Shows `rows` a hundred pixels each, with three of them on screen from `firstShown` on. */
 async function render(
@@ -177,6 +195,7 @@ async function render(
             coveredBottom={() => keyboard}
             keyboardCover={keyboard}
           />
+          <AtNamedMatch />
         </RegistryContext.Provider>,
       ),
     );
@@ -223,6 +242,7 @@ afterEach(async () => {
   harness.answers.clear();
   harness.counting = false;
   harness.bumps = 0;
+  atNamedMatch = () => {};
   texts.clear();
 });
 
@@ -273,6 +293,22 @@ it("stays at a match the closing keyboard still covers, and goes on from it", as
   await coverWithKeyboard(0);
   await press("Match above");
   expect(harness.jumps).toEqual(["m5", "m1"]);
+});
+
+it("still goes to a match when the scrolling before it comes to rest in between", async () => {
+  harness.search = matchesIn(["m1", "m5", "m20"]) as never;
+  const { container, press } = await render(messages, "m10");
+  await act(async () => openThreadFind("env:chat"));
+  await press("type");
+  await press("Match below");
+  await press("Match below");
+  atNamedMatch = () => {
+    noteThreadFindScroll("env:chat");
+    vi.advanceTimersByTime(200);
+  };
+  await press("Go to the first");
+  expect(harness.jumps).toEqual(["m20", "m1"]);
+  expect(container.textContent).toContain("0 above · 2 below");
 });
 
 it("counts again when the keyboard uncovers more of the thread", async () => {

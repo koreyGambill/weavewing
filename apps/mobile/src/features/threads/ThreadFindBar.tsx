@@ -1,4 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
+import type { ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { type EnvironmentId, MessageId, type ThreadId } from "@weave/contracts";
 import * as Haptics from "expo-haptics";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -14,6 +15,7 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import {
+  arriveAtThreadFindMatch,
   changeThreadFind,
   closeThreadFind,
   followThreadFindView,
@@ -36,7 +38,11 @@ import {
   threadFindStepIndex,
   type ThreadFindCounts,
 } from "./threadFindPosition";
-import { requestThreadMessageJump } from "./threadMessageJump";
+import {
+  pendingThreadMessageJump,
+  requestThreadMessageJump,
+  subscribeThreadMessageJump,
+} from "./threadMessageJump";
 
 const TYPING_PAUSE_MS = 250;
 const FEED_PAUSE_MS = 300;
@@ -140,6 +146,7 @@ function OpenThreadFind({
     });
 
   const activeMatch = place.kind === "match" ? place.match : null;
+  const jumpingToRef = useRef<ThreadFindMatch | null>(null);
   const arrive = useEffectEvent(() => {
     if (activeMatch === null) {
       markThreadFound(threadKey, null);
@@ -147,14 +154,30 @@ function OpenThreadFind({
     }
     markThreadFound(threadKey, { match: activeMatch, query });
     // What the reader can see already stays where it is.
-    if (!readView().shows(activeMatch))
-      requestThreadMessageJump(threadKey, MessageId.make(activeMatch.entryId));
+    if (readView().shows(activeMatch)) {
+      arriveAtThreadFindMatch(threadKey, activeMatch);
+      return;
+    }
+    jumpingToRef.current = activeMatch;
+    requestThreadMessageJump(threadKey, MessageId.make(activeMatch.entryId));
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native list to the match a step led to
   useEffect(() => {
     arrive();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each match is gone to once, also the next one in the same message.
   }, [activeMatch?.entryId, activeMatch?.occurrence, threadKey]);
+
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- learns from the jump store when the native list has landed
+  useEffect(
+    () =>
+      subscribeThreadMessageJump(() => {
+        const match = jumpingToRef.current;
+        if (match === null || pendingThreadMessageJump(threadKey) !== null) return;
+        jumpingToRef.current = null;
+        arriveAtThreadFindMatch(threadKey, match);
+      }),
+    [threadKey],
+  );
 
   const named = place.kind === "seek" ? (answer?.match ?? null) : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- goes to the match once the server has named it

@@ -2047,7 +2047,9 @@ function ThreadDetailBody(
                     freeze={freeze}
                     anchorMessageId={anchorMessageId}
                     jumpToEntryId={jumpEntryId}
-                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    onJumpedToMessage={() =>
+                      finishThreadMessageJump(selectedThreadKey, jumpMessageId)
+                    }
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
                     sendingWithKeyboard={sendingWithKeyboard}
