@@ -2,7 +2,10 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ClientThreadProjection,
 } from "@weave/contracts";
-import { isOrchestrationV2TurnItemVisible } from "@weave/shared/orchestrationV2Timeline";
+import {
+  createOrchestrationV2TurnItemVisibility,
+  isOrchestrationV2TurnItemVisible,
+} from "@weave/shared/orchestrationV2Timeline";
 
 /** Loading on its way to one entry. It joins the chat in one go, once the entry is there. */
 export type ThreadHistoryJump = {
@@ -117,6 +120,14 @@ export function mergeOlderHistoryIntoProjection(
     projection.visibleTurnItems.map((row) => [projectedItemKey(row), row]),
   );
   const turnItemById = new Map(projection.turnItems.map((item) => [String(item.id), item]));
+  const isLocal = (row: OrchestrationV2ProjectedTurnItem) =>
+    row.visibility === "local" || row.sourceThreadId === projection.thread.id;
+  // The thread can have changed since the server read the page: a turn can be rolled back.
+  const isStillVisible = createOrchestrationV2TurnItemVisibility({
+    runs: projection.runs,
+    attempts: projection.attempts,
+    items: [...projection.turnItems, ...olderItems.filter(isLocal).map(({ item }) => item)],
+  });
   const pageKeys = new Set<string>();
   const page: OrchestrationV2ProjectedTurnItem[] = [];
   for (const pageRow of olderItems) {
@@ -132,10 +143,7 @@ export function mergeOlderHistoryIntoProjection(
     const key = projectedItemKey(pageRow);
     if (pageKeys.has(key)) continue;
     let row = currentByKey.get(key) ?? pageRow;
-    if (
-      !currentByKey.has(key) &&
-      (row.visibility === "local" || row.sourceThreadId === projection.thread.id)
-    ) {
+    if (!currentByKey.has(key) && isLocal(row)) {
       const currentItem = turnItemById.get(String(row.sourceItemId));
       // Hidden live items stay hidden. Snapshots also retain interrupt requests and
       // pending request cards outside the visible window; their history page shows them.
@@ -153,14 +161,11 @@ export function mergeOlderHistoryIntoProjection(
         )
           continue;
         row = { ...row, item: currentItem };
-      }
+      } else if (!isStillVisible(row.item)) continue;
     }
     pageKeys.add(key);
     page.push(row);
-    if (
-      (row.visibility === "local" || row.sourceThreadId === projection.thread.id) &&
-      !turnItemById.has(String(row.sourceItemId))
-    )
+    if (isLocal(row) && !turnItemById.has(String(row.sourceItemId)))
       turnItemById.set(String(row.sourceItemId), row.item);
   }
   if (page.length === 0 && work === undefined) return projection;

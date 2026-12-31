@@ -1316,6 +1316,63 @@ describe("a jump into history that is not loaded", () => {
     expect(screen.text()).not.toContain("turns back");
   });
 
+  it("ends by Escape only in the tile that has the keyboard", async () => {
+    const tiles = ["first", "second"].map((name) => ({ name, onStopJump: vi.fn() }));
+    await using _screen = await renderElement(
+      <>
+        {tiles.map(({ name, onStopJump }) => {
+          const { timeline, props } = historyScrollFixture();
+          return (
+            <div key={name} data-related-thread-pane={name} style={{ height: 400 }}>
+              <input aria-label={name} />
+              {timeline({
+                threadKey: `${props.routeThreadKey}-${name}`,
+                history: { loading: true, jump, onStopJump },
+              })}
+            </div>
+          );
+        })}
+      </>,
+    );
+    page.getByRole("textbox", { name: "second" }).element().focus();
+    await userEvent.keyboard("{Escape}");
+    expect(tiles.map(({ onStopJump }) => onStopJump.mock.calls.length)).toEqual([0, 1]);
+    page.getByRole("textbox", { name: "first" }).element().focus();
+    await userEvent.keyboard("{Escape}");
+    expect(tiles.map(({ onStopJump }) => onStopJump.mock.calls.length)).toEqual([1, 1]);
+  });
+
+  it("gives up an older search once the reader picks a message that is already there", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const page = pendingHistoryLoad();
+    onLoadEarlier.mockReturnValue(page.promise);
+    using toast = vi.spyOn(toastManager, "add");
+    await using screen = await renderElement(timeline());
+    const list = props.listRef.current!;
+    await waitForHistoryListLoaded(list.getScrollableNode()!);
+    revealTrackedMessageInChat(props.routeThreadKey, "far");
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalled());
+    using scroll = vi.spyOn(list, "scrollToIndex");
+    revealTrackedMessageInChat(props.routeThreadKey, "history-20");
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+    // The page the older search asked for still arrives, with its message.
+    await screen.rerender(
+      timeline({
+        items: [message("Far back", {}, "far"), ...entries],
+        history: { hasMoreHistory: false },
+      }),
+    );
+    await act(() => page.finish());
+    await screen.rerender(
+      timeline({
+        items: [message("Far back", {}, "far"), ...entries],
+        history: { hasMoreHistory: false },
+      }),
+    );
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(toast.mock.calls.filter(([one]) => one.type === "info")).toEqual([]);
+  });
+
   it.each([
     { ending: "notFound", told: 1 },
     { ending: "stopped", told: 0 },

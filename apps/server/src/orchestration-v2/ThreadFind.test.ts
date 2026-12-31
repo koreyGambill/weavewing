@@ -1374,6 +1374,17 @@ describe("V2 history materialization", () => {
           "another-thread-message",
         );
         assert.deepEqual(absent, { ...ordinary, throughEntry: null });
+        // The way to a far entry: the first page finds it, the next ones only have to be as large.
+        const wide = yield* projection.getThreadHistoryPage(
+          threadId,
+          cursor,
+          undefined,
+          false,
+          undefined,
+          true,
+        );
+        const { throughEntry: _throughEntry, ...towardEntry } = capped;
+        assert.deepEqual(wide, towardEntry);
       }).pipe(Effect.provide(layerTest)),
   );
 

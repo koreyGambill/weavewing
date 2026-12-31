@@ -1,12 +1,17 @@
 import type { MessageId } from "@weave/contracts";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { finishThreadMessageJump, retainThreadMessageJump } from "./threadMessageJump";
+import {
+  finishThreadMessageJump,
+  pendingThreadMessageJump,
+  retainThreadMessageJump,
+} from "./threadMessageJump";
 import type { ThreadHistoryControls } from "./useThreadHistoryPrefetch";
 
 /**
  * Loads earlier history until it holds the message a jump goes to. Whatever ends the jump, such as
- * Stop, a scroll or another jump, stops the loading too, and the chat stays as it was.
+ * Stop, a scroll or another jump, stops the loading too, and the chat stays as it was. Returns the
+ * history controls for the feed, whose Retry then goes on to the message.
  */
 export function useMessageJumpHistory(input: {
   readonly threadKey: string;
@@ -18,7 +23,7 @@ export function useMessageJumpHistory(input: {
   readonly history: ThreadHistoryControls | undefined;
   /** The thread does not hold the message. */
   readonly onMissing: () => void;
-}): void {
+}): ThreadHistoryControls | undefined {
   const { threadKey, messageId, messageLoaded, ready, history } = input;
   const askedRef = useRef<MessageId | null>(null);
   const [answers, setAnswers] = useState(0);
@@ -32,22 +37,27 @@ export function useMessageJumpHistory(input: {
     };
   }, [messageId]);
 
-  const miss = useEffectEvent((id: MessageId) => {
-    if (messageId !== id) return;
+  const miss = (id: MessageId) => {
+    // The reader may have gone elsewhere while the answer was on its way.
+    if (pendingThreadMessageJump(threadKey) !== id) return;
     finishThreadMessageJump(threadKey, id);
     input.onMissing();
-  });
-  const load = useEffectEvent((id: MessageId) => {
+  };
+  const loadThrough = async (id: MessageId, controls: ThreadHistoryControls) => {
     askedRef.current = id;
-    void history?.onLoadThrough(id).then((outcome) => {
-      if (outcome === "missing" || outcome === "skipped") miss(id);
-      else if (outcome === "stopped") finishThreadMessageJump(threadKey, id);
-      // After a failure the chat offers Retry, so nothing asks again by itself.
-      else if (outcome !== "failed" && askedRef.current === id) {
-        askedRef.current = null;
-        setAnswers((count) => count + 1);
-      }
-    });
+    const outcome = await controls.onLoadThrough(id);
+    if (outcome === "missing" || outcome === "skipped") miss(id);
+    else if (outcome === "stopped") finishThreadMessageJump(threadKey, id);
+    // After a failure the chat offers Retry, so nothing asks again by itself.
+    else if (outcome !== "failed" && askedRef.current === id) {
+      askedRef.current = null;
+      setAnswers((count) => count + 1);
+    }
+    return outcome;
+  };
+  const proceed = useEffectEvent((id: MessageId) => {
+    if (history?.hasMoreHistory) void loadThrough(id, history);
+    else miss(id);
   });
   const loading = history?.loading === true;
   const failed = history?.error != null;
@@ -57,8 +67,7 @@ export function useMessageJumpHistory(input: {
     if (messageId === null || messageLoaded || !ready) return;
     retainThreadMessageJump(threadKey);
     if (loading || failed || askedRef.current === messageId) return;
-    if (hasMoreHistory) load(messageId);
-    else miss(messageId);
+    proceed(messageId);
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A load can end with the message still hidden, and the next one then says that it is not there.
     answers,
@@ -70,4 +79,14 @@ export function useMessageJumpHistory(input: {
     ready,
     threadKey,
   ]);
+
+  if (history === undefined || messageId === null || messageLoaded) return history;
+  return {
+    ...history,
+    onLoadEarlier: async () => {
+      const outcome = await loadThrough(messageId, history);
+      return outcome === "missing" || outcome === "stopped" ? "skipped" : outcome;
+    },
+    onCancelJump: () => finishThreadMessageJump(threadKey),
+  };
 }

@@ -21,8 +21,9 @@ async function open() {
   );
   const onStopLoad = vi.fn();
   const onMissing = vi.fn();
+  let shown: ReturnType<typeof useMessageJumpHistory>;
   function Screen(props: { loading?: boolean; loaded?: boolean; hasMoreHistory?: boolean }) {
-    useMessageJumpHistory({
+    shown = useMessageJumpHistory({
       threadKey: KEY,
       messageId: pendingThreadMessageJump(KEY),
       messageLoaded: props.loaded === true,
@@ -33,7 +34,11 @@ async function open() {
         loading: props.loading === true,
         error: null,
         connected: true,
-        onLoadEarlier: async () => "skipped",
+        // As the screen has it: the feed's own loads know nothing of a missing message.
+        onLoadEarlier: async (id) => {
+          const outcome = id === undefined ? "loaded" : await onLoadThrough(id);
+          return outcome === "missing" || outcome === "stopped" ? "skipped" : outcome;
+        },
         onLoadThrough,
         onStopLoad,
       },
@@ -51,6 +56,8 @@ async function open() {
     onLoadThrough,
     onStopLoad,
     onMissing,
+    /** Retry in the row above the messages. */
+    retry: () => act(async () => void shown!.onLoadEarlier()),
     answer: (outcome: ThreadHistoryJumpOutcome) => act(async () => answers.shift()!(outcome)),
     [Symbol.dispose]: () => {
       finishThreadMessageJump(KEY);
@@ -100,4 +107,10 @@ it("leaves another try to the reader when the loading fails", async () => {
   await screen.show();
   expect(screen.onLoadThrough).toHaveBeenCalledOnce();
   expect(screen.onMissing).not.toHaveBeenCalled();
+  await screen.retry();
+  expect(screen.onLoadThrough).toHaveBeenCalledTimes(2);
+  // The message went away since the first try.
+  await screen.answer("missing");
+  expect(screen.onMissing).toHaveBeenCalledOnce();
+  expect(pendingThreadMessageJump(KEY)).toBeNull();
 });

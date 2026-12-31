@@ -1,8 +1,9 @@
 import type { ThreadHistoryJump } from "@weave/client-runtime/state/threads";
-import { useEffect, useEffectEvent, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { messageBoxPaneKey, relatedPaneKeyOf } from "../../lib/sideChatPane";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -28,6 +29,7 @@ export function TimelineHistoryJump(props: {
 }) {
   const { jump, viewportRef } = props;
   const { throughEntryId, turnsAway, turnsLeft } = jump;
+  const rootRef = useRef<HTMLDivElement>(null);
   const stop = useEffectEvent(props.onStop);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens for the reader's own movement in the chat and for Escape while the jump loads
   useEffect(() => {
@@ -38,6 +40,8 @@ export function TimelineHistoryJump(props: {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       if (
+        // Several tiles can each go somewhere at once.
+        messageBoxPaneKey(event.target) !== relatedPaneKeyOf(rootRef.current) ||
         isCommandPaletteOpen() ||
         isTerminalFocused() ||
         eventPathContainsSelector(event, TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)
@@ -55,35 +59,37 @@ export function TimelineHistoryJump(props: {
     };
   }, [viewportRef]);
   const shown = useDelayedStatus(throughEntryId, true, SHOW_DELAY_MS) === true;
-  if (!shown) return null;
   const percent =
     turnsAway === null || turnsLeft === null || turnsAway === 0
       ? null
       : Math.round((1 - turnsLeft / turnsAway) * 100);
   return (
     <div
+      ref={rootRef}
       data-timeline-history-jump
       className="pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3"
       style={{ top: props.top }}
     >
-      <div className="pointer-events-auto flex items-center gap-2 rounded-lg border bg-popover py-1 ps-3 pe-1 text-xs text-muted-foreground shadow-sm">
-        <span role="status">
-          {turnsAway === null || turnsAway < 2
-            ? "Going to an earlier message…"
-            : `Going ${turnsAway.toLocaleString()} turns back…`}
-        </span>
-        {percent === null ? null : (
-          <span aria-hidden className="tabular-nums">
-            {percent}%
+      {shown ? (
+        <div className="pointer-events-auto flex items-center gap-2 rounded-lg border bg-popover py-1 ps-3 pe-1 text-xs text-muted-foreground shadow-sm">
+          <span role="status">
+            {turnsAway === null || turnsAway < 2
+              ? "Going to an earlier message…"
+              : `Going ${turnsAway.toLocaleString()} turns back…`}
           </span>
-        )}
-        <Tooltip>
-          <TooltipTrigger render={<Button size="xs" variant="ghost" onClick={props.onStop} />}>
-            Stop
-          </TooltipTrigger>
-          <TooltipPopup>Stay where you are (Esc)</TooltipPopup>
-        </Tooltip>
-      </div>
+          {percent === null ? null : (
+            <span aria-hidden className="tabular-nums">
+              {percent}%
+            </span>
+          )}
+          <Tooltip>
+            <TooltipTrigger render={<Button size="xs" variant="ghost" onClick={props.onStop} />}>
+              Stop
+            </TooltipTrigger>
+            <TooltipPopup>Stay where you are (Esc)</TooltipPopup>
+          </Tooltip>
+        </div>
+      ) : null}
     </div>
   );
 }

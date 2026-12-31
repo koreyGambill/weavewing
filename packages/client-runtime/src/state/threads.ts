@@ -179,7 +179,26 @@ interface HistoryJump {
   >;
 }
 
-const HISTORY_REPLACED = "The chat changed while it loaded.";
+const JUMP_ENDS = {
+  stopped: { _tag: "stopped" },
+  replaced: { _tag: "error", message: "The chat changed while it loaded." },
+} as const satisfies Record<string, ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
+
+interface RunningHistoryJump {
+  readonly jump: HistoryJump;
+  /** Set at once, so that a jump about to be shown still sees it. `ended` ends its requests. */
+  end?: keyof typeof JUMP_ENDS;
+  readonly ended: Deferred.Deferred<void>;
+}
+
+/** The turns the server counts in a page's `throughEntry`. */
+function isUserTurn(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "user_message" &&
+    (item.inputIntent === "turn_start" || item.inputIntent === "queued_turn") &&
+    item.createdBy === "user"
+  );
+}
 
 function historyEntryId(item: OrchestrationV2TurnItem): string {
   return "messageId" in item ? item.messageId : item.id;
@@ -324,11 +343,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
-  let runningJump:
-    | { readonly jump: HistoryJump; readonly stopped: Deferred.Deferred<void> }
-    | undefined;
+  let runningJump: RunningHistoryJump | undefined;
   /** A jump that failed. Another try goes on from its last page. */
   let failedJump: HistoryJump | undefined;
+  const endJump = (running: RunningHistoryJump, end: keyof typeof JUMP_ENDS) => {
+    running.end ??= end;
+    return Effect.asVoid(Deferred.succeed(running.ended, undefined));
+  };
   let committed: ThreadResumeSnapshot = {
     state: initialState,
     sequence: initialSequence,
@@ -484,6 +505,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       readonly history?: ThreadHistoryMeta;
     },
   ) {
+    if (options !== undefined) {
+      failedJump = undefined;
+      if (runningJump !== undefined) yield* endJump(runningJump, "replaced");
+    }
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Atomic with concurrent history meta updates: never get-then-set the whole
@@ -535,6 +560,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
     yield* Ref.set(awaitingCompletion, false);
+    if (runningJump !== undefined) yield* endJump(runningJump, "replaced");
     yield* SubscriptionRef.set(state, {
       data: Option.none(),
       status: "deleted",
@@ -714,7 +740,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
-      failedJump = undefined;
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -789,17 +814,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         : { throughEntryId, startCursor, pages: [], changedItems: new Map() };
     failedJump = undefined;
     const { pages } = jump;
-    const running = { jump, stopped: yield* Deferred.make<void>() };
+    const running: RunningHistoryJump = { jump, ended: yield* Deferred.make<void>() };
     runningJump = running;
     const patchJump = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>
-      patchHistoryMeta((latest) =>
-        isActiveHistoryRequestCursor(startCursor, latest) ? patch(latest) : latest,
-      );
+      patchHistoryMeta((latest) => (running.end === "replaced" ? latest : patch(latest)));
+    /** Said with the first page. An older server does not say it. */
+    const turnsAway = () => pages[0]?.throughEntry?.turnsAway ?? null;
+    const turnsLeft = () => {
+      const away = turnsAway();
+      if (away === null) return null;
+      const passed = pages.flatMap(({ items }) => items.filter(({ item }) => isUserTurn(item)));
+      return away - passed.length;
+    };
     const progress = () => ({
       throughEntryId,
-      // An older server does not count the turns.
-      turnsAway: pages[0]?.throughEntry?.turnsAway ?? null,
-      turnsLeft: pages.at(-1)?.throughEntry?.turnsAway ?? null,
+      turnsAway: turnsAway(),
+      turnsLeft: turnsLeft(),
     });
     yield* patchJump((latest) => ({ ...latest, loading: true, jump: progress(), error: null }));
     const load = Effect.gen(function* () {
@@ -812,7 +842,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           prepared: prepared.value,
           threadId,
           cursor,
-          throughEntryId,
+          // Looking for the entry can cost the server the whole thread, so one page does it.
+          ...(turnsAway() === null ? { throughEntryId } : { wide: true }),
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
         if (Result.isFailure(fetched))
           return { _tag: "error", message: formatHistoryError(fetched.failure) } as const;
@@ -821,22 +852,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         pages.push(page);
         if (page.items.some(({ item }) => historyEntryId(item) === throughEntryId))
           return { _tag: "loaded" } as const;
-        if (!page.hasMoreHistory || page.nextCursor === null) return { _tag: "notFound" } as const;
+        const left = turnsLeft();
+        // Past its place, the entry is gone by now.
+        if (!page.hasMoreHistory || page.nextCursor === null || (left !== null && left < 0))
+          return { _tag: "notFound" } as const;
         if (page.nextCursor === cursor)
           return { _tag: "error", message: "History did not advance." } as const;
-        const latest = yield* SubscriptionRef.get(state);
-        if (!isActiveHistoryRequestCursor(startCursor, latest.history))
-          return latest.status === "deleted"
-            ? ({ _tag: "noop" } as const)
-            : ({ _tag: "error", message: HISTORY_REPLACED } as const);
         cursor = page.nextCursor;
         yield* patchJump((latest) => ({ ...latest, jump: progress() }));
       }
     });
     const settle = Effect.fn("EnvironmentThreadState.settleHistoryJump")(function* (
-      outcome: ThreadHistoryController.ThreadHistoryLoadEarlierResult,
+      loaded: ThreadHistoryController.ThreadHistoryLoadEarlierResult,
     ) {
-      const oldest = outcome._tag === "loaded" ? pages.at(-1) : undefined;
       const waiting = yield* Ref.get(awaitingCompletion);
       const result = yield* SubscriptionRef.modify(
         state,
@@ -846,14 +874,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ThreadHistoryController.ThreadHistoryLoadEarlierResult,
           EnvironmentThreadState,
         ] => {
-          if (!isActiveHistoryRequestCursor(startCursor, latest.history))
-            return [
-              outcome._tag === "loaded" ? { _tag: "error", message: HISTORY_REPLACED } : outcome,
-              latest,
-            ];
+          // Read here, where nothing can come in between, and not when the last page arrived.
+          const outcome = running.end === undefined ? loaded : JUMP_ENDS[running.end];
+          if (running.end === "replaced") return [outcome, latest];
           if (Option.isNone(latest.data) || latest.status === "deleted")
             return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
           if (outcome._tag === "error") failedJump = jump;
+          const oldest = outcome._tag === "loaded" ? pages.at(-1) : undefined;
           if (oldest === undefined)
             return [
               outcome,
@@ -881,13 +908,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ];
         },
       );
-      if (oldest !== undefined) yield* remember;
+      if (result._tag === "loaded") yield* remember;
       return result;
     }, applyLock.withPermits(1));
     return yield* load.pipe(
-      Effect.raceFirst(
-        Deferred.await(running.stopped).pipe(Effect.as({ _tag: "stopped" } as const)),
-      ),
+      Effect.raceFirst(Deferred.await(running.ended).pipe(Effect.as({ _tag: "stopped" } as const))),
       Effect.flatMap(settle),
       Effect.onInterrupt(() => patchJump(settledHistory)),
       Effect.ensuring(
@@ -901,7 +926,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const stopHistoryJump = (throughEntryId: string) =>
     Effect.suspend(() =>
       runningJump?.jump.throughEntryId === throughEntryId
-        ? Effect.asVoid(Deferred.succeed(runningJump.stopped, undefined))
+        ? endJump(runningJump, "stopped")
         : Effect.void,
     );
 

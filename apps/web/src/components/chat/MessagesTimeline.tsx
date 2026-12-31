@@ -1290,7 +1290,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (activeFindMatch?.entryId === entryId) leaveThreadFindMatch(listIdentityKey);
     historyControls?.onStopJump(entryId);
   };
-  const searchHistory = useTimelineHistorySearch({
+  const historySearch = useTimelineHistorySearch({
     key: routeThreadKey,
     rows,
     history: inFlow ? undefined : historyControls,
@@ -1301,7 +1301,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     search = true,
   ) => {
     const index = request.locate(rows);
-    return index >= 0 ? revealRow(index, request) : search && searchHistory(request);
+    if (index < 0) return search && historySearch.start(request);
+    historySearch.cancel();
+    return revealRow(index, request);
   };
   const revealReady =
     !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);

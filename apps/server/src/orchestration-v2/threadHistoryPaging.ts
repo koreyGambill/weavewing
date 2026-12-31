@@ -474,25 +474,31 @@ export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   readonly cursor: string;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly throughEntryId?: string | undefined;
+  readonly wide?: boolean | undefined;
 }): ThreadHistoryPagePolicy {
   const policy = input.policy ?? {
     ...THREAD_HISTORY_PAGE_POLICY,
     maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
   };
+  const larger = {
+    ...policy,
+    maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT * 2,
+    maxItems: policy.maxItems * 2,
+    maxTurnItems: (policy.maxTurnItems ?? policy.maxItems) * 2,
+  };
+  if (input.wide) return larger;
   if (input.throughEntryId === undefined) return policy;
   const target = findEntryBeforeCursor({ ...input, entryId: input.throughEntryId });
   if (target === null) return policy;
   return {
-    ...policy,
+    ...larger,
     maxUserTurns: Math.min(
-      OLDER_THREAD_USER_TURN_LIMIT * 2,
+      larger.maxUserTurns,
       Math.max(
         OLDER_THREAD_USER_TURN_LIMIT,
         target.turnsAway + (isThreadHistoryUserTurn(target.row.item) ? 0 : 1),
       ),
     ),
-    maxItems: policy.maxItems * 2,
-    maxTurnItems: (policy.maxTurnItems ?? policy.maxItems) * 2,
   };
 }
 

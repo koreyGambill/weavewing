@@ -73,8 +73,8 @@ export function nextTimelineHistorySearchStep<Row>(input: {
 
 /**
  * Loads earlier turns until a row a reveal asked for is in the timeline, then reveals it. The
- * returned function starts a search and returns false when the thread has no earlier turns to
- * load, so the caller reports the row missing itself.
+ * returned `start` returns false when the thread has no earlier turns to load, so the caller
+ * reports the row missing itself.
  */
 export function useTimelineHistorySearch<Row>(input: {
   readonly key: string;
@@ -108,6 +108,7 @@ export function useTimelineHistorySearch<Row>(input: {
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests earlier history pages until the sought row is loaded, then scrolls the list to it
   useEffect(() => {
+    if (search === null) hideLoadingToast();
     if (search === null || consumedRef.current === search) return;
     const step = nextTimelineHistorySearchStep({ search, key, rows, history });
     if (step._tag === "wait") return;
@@ -119,9 +120,12 @@ export function useTimelineHistorySearch<Row>(input: {
         const ended = jumpEnding(result);
         setSearch((current) => {
           if (current !== search) return current;
-          return ended === null ? { ...search, pages: search.pages + 1 } : null;
+          if (ended === "stopped") return null;
+          return {
+            ...search,
+            pages: ended === "notFound" ? MAX_HISTORY_SEARCH_PAGES : search.pages + 1,
+          };
         });
-        if (ended === "notFound") search.notFound();
       };
       void history?.onLoadEarlier(search.throughEntryId).then(settle, () => settle());
       return;
@@ -134,11 +138,20 @@ export function useTimelineHistorySearch<Row>(input: {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- removes the loading toast from the external toast stack when the timeline unmounts mid-search
   useEffect(() => () => hideLoadingToast(), []);
 
-  return (request: TimelineHistorySearchRequest<Row>) => {
-    if (history?.hasMoreHistory !== true) return false;
+  const leave = (next: ActiveSearch<Row> | null) => {
     const left = search?.throughEntryId;
-    if (left !== undefined && left !== request.throughEntryId) history.onStopJump(left);
-    setSearch({ ...request, key, pages: 0 });
-    return true;
+    if (left !== undefined && left !== next?.throughEntryId) history?.onStopJump(left);
+    setSearch(next);
+  };
+  return {
+    start: (request: TimelineHistorySearchRequest<Row>) => {
+      if (history?.hasMoreHistory !== true) return false;
+      leave({ ...request, key, pages: 0 });
+      return true;
+    },
+    /** The reader goes somewhere else. */
+    cancel: () => {
+      if (search !== null) leave(null);
+    },
   };
 }

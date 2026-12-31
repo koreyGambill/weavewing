@@ -1179,15 +1179,7 @@ function ThreadDetailBody(
   });
   const updatePromptViewport = previousPrompt.updateViewport;
   const historyForJump = props.historyControls;
-  const historyWithJumpRetry =
-    historyForJump && jumpMessageId !== null && !jumpMessageLoaded
-      ? {
-          ...historyForJump,
-          onLoadEarlier: () => historyForJump.onLoadEarlier(jumpMessageId),
-          onCancelJump: () => finishThreadMessageJump(selectedThreadKey),
-        }
-      : historyForJump;
-  useMessageJumpHistory({
+  const historyWithJumpRetry = useMessageJumpHistory({
     threadKey: selectedThreadKey,
     messageId: jumpMessageId,
     messageLoaded: jumpMessageLoaded,
