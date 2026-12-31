@@ -692,19 +692,21 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ),
     );
 
+  const updateSettings: ServerSettingsService["Service"]["updateSettings"] = (patch, authorize) =>
+    updateTestSettings((currentSettings) =>
+      (authorize?.(currentSettings) ?? Effect.void).pipe(
+        Effect.as(applySettingsPatchWithCompactionGenerations(currentSettings, patch)),
+      ),
+    );
+
   return {
     managedPolicy,
     start: Effect.void,
     ready: Effect.void,
     getSettings: Effect.map(getSettings, sharedOf),
-    ...oneProfileSettings(getSettings),
+    ...oneProfileSettings(getSettings, updateSettings),
     worktreeProvider: getSettings.pipe(Effect.map((settings) => settings.worktreeProvider)),
-    updateSettings: (patch, authorize) =>
-      updateTestSettings((currentSettings) =>
-        (authorize?.(currentSettings) ?? Effect.void).pipe(
-          Effect.as(applySettingsPatchWithCompactionGenerations(currentSettings, patch)),
-        ),
-      ),
+    updateSettings,
     updateProviderInstance: (mutation, patch = {}, authorize, confirm) =>
       updateTestSettings((currentSettings) =>
         Effect.gen(function* () {

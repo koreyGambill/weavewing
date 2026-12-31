@@ -36,7 +36,8 @@ function makeEarlyStart() {
 
 /** This computer, when the server in its own home is the one that confirmed the last sign-in. */
 async function findMachine(): Promise<EarlyMachine | null> {
-  const bridge = window.desktopBridge;
+  // A test without a page can load this file through something else it reads.
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   if (bridge === undefined || isLocalEnvironmentDisabled() || !hasAnyConfirmedSignIn()) return null;
   try {
     const id = await bridge.getHostEnvironmentId?.();
