@@ -1188,7 +1188,7 @@ it.effect("rebuilds nothing on an account that the thread's profile doesn't offe
   withService(
     {
       runs: [],
-      state: settled,
+      base: { ...rebuilding, status: "failed" },
       todayCount: 0,
       settings: {
         commentChecks: "always",
@@ -1196,10 +1196,11 @@ it.effect("rebuilds nothing on an account that the thread's profile doesn't offe
         withheldProviderInstances: [owner.modelSelection.instanceId],
       },
     },
-    ({ service, dispatched }) =>
+    ({ service, dispatched, base }) =>
       Effect.gen(function* () {
         yield* service.rebuild({ threadId: ownerId, requested: true });
         assert.isFalse(startedRebuild(dispatched));
+        assert.include(base()?.reason ?? "", "Enable a provider");
       }),
   ),
 );
