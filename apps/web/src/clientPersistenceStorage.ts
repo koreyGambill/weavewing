@@ -19,7 +19,7 @@ const StoredClientSettings = Schema.Unknown.pipe(
 const storedJson = Schema.fromJsonString(StoredClientSettings);
 /** Null for text that is damaged. */
 export const decodeClientSettings = (text: string): ClientSettings | null =>
-  Option.getOrNull(Schema.decodeUnknownOption(storedJson)(text));
+  Option.getOrNull(Schema.decodeOption(storedJson)(text));
 export const encodeClientSettings = Schema.encodeSync(Schema.fromJsonString(ClientSettingsSchema));
 
 const CLIENT_SETTINGS_STORAGE_KEY = "weave:client-settings:v1";
