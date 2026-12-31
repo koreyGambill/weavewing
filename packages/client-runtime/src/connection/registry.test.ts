@@ -31,6 +31,7 @@ import {
   type ConnectionRegistration,
   type ConnectionRoute,
   PrimaryConnectionRegistration,
+  StartingConnectionRegistration,
   SshConnectionProfile,
   SshConnectionRegistration,
   TailcatConnectionProfile,
@@ -1579,6 +1580,74 @@ describe("EnvironmentRegistry", () => {
           yield* registry.reconcilePlatform([registration]);
           yield* connected;
           expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  const STARTING = new StartingConnectionRegistration({ target: BEARER_TARGET });
+  const STARTED = new BearerConnectionRegistration({
+    target: BEARER_TARGET,
+    profile: BEARER_PROFILE,
+    credential: BEARER_CREDENTIAL,
+  });
+
+  it.effect(
+    "shows a starting backend without connecting, and keeps its saved copy when it answers",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness([]);
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const { environmentId } = BEARER_TARGET;
+          yield* registry.reconcilePlatform([STARTING]);
+          expect((yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.starting).toBe(
+            true,
+          );
+          yield* registry.retryNow(environmentId);
+          expect(yield* Ref.get(harness.sessions)).toEqual([]);
+
+          yield* registry.reconcilePlatform([STARTED]);
+          yield* awaitConnectionState(
+            registry,
+            environmentId,
+            ({ phase }) => phase === "connected",
+          );
+          expect(
+            (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.starting,
+          ).toBeUndefined();
+          // A repeated announcement never takes a live connection away.
+          yield* registry.reconcilePlatform([STARTED, STARTING]);
+          expect(yield* Ref.get(harness.sessions)).toHaveLength(1);
+          expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "drops a starting backend's saved copy only when another one answers in its place",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness([]);
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.reconcilePlatform([STARTING]);
+          yield* registry.reconcilePlatform([]);
+          expect((yield* SubscriptionRef.get(registry.entries)).size).toBe(0);
+          expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+
+          yield* registry.reconcilePlatform([STARTING]);
+          const environmentId = EnvironmentId.make("environment-replaced");
+          yield* registry.reconcilePlatform([
+            new BearerConnectionRegistration({
+              target: new BearerConnectionTarget({ ...BEARER_TARGET, environmentId }),
+              profile: new BearerConnectionProfile({ ...BEARER_PROFILE, environmentId }),
+              credential: BEARER_CREDENTIAL,
+            }),
+          ]);
+          expect([...(yield* SubscriptionRef.get(registry.entries)).keys()]).toEqual([
+            environmentId,
+          ]);
+          expect(yield* Ref.get(harness.cacheClears)).toEqual([BEARER_TARGET.environmentId]);
         }).pipe(Effect.provide(harness.layer));
       }),
   );

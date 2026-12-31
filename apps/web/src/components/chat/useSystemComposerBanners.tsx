@@ -25,7 +25,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
 import { useAutoBalanceUpdateBanner } from "./useAutoBalanceUpdateBanner";
-import { environmentUnavailableBanner } from "./environmentUnavailableBanner.logic";
+import {
+  environmentMissingBanner,
+  environmentUnavailableBanner,
+} from "./environmentUnavailableBanner.logic";
 import { ComposerServerUpdateIcon } from "./ComposerServerUpdateStatus";
 import {
   dismissServerUpdateFailure,
@@ -45,7 +48,9 @@ interface SystemComposerBannersInput {
   readonly activeEnvironment: EnvironmentPresentation | null;
   readonly activeEnvironmentUnavailable: boolean;
   readonly activeEnvironmentUnavailableState: EnvironmentUnavailableState | null;
+  readonly missingEnvironmentLabel: string | null;
   readonly activeThreadEnvironmentId: EnvironmentId | null;
+  readonly activeThreadMessagesLoaded: boolean;
   readonly serverConfig: EnvironmentPresentation["serverConfig"] | null;
   readonly hasMultipleRegisteredEnvironments: boolean;
   readonly automaticEnvironment: boolean;
@@ -61,7 +66,9 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     activeEnvironment,
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
+    missingEnvironmentLabel,
     activeThreadEnvironmentId,
+    activeThreadMessagesLoaded,
     serverConfig,
     hasMultipleRegisteredEnvironments,
     automaticEnvironment,
@@ -184,10 +191,31 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       activeEnvironmentUnavailableState !== null &&
       unavailableConnection !== null &&
       !suppressUnavailableBanner;
+    if (missingEnvironmentLabel !== null) {
+      items.push({
+        id: `environment-missing:${activeThreadEnvironmentId}`,
+        variant: "warning",
+        group: "environment",
+        icon: <WifiOffIcon />,
+        ...environmentMissingBanner(missingEnvironmentLabel, activeThreadMessagesLoaded),
+        actions: (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => void navigate({ to: "/settings/connections" })}
+          >
+            Environments
+          </Button>
+        ),
+      });
+    }
     if (showUnavailableBanner) {
       const banner = environmentUnavailableBanner(
         activeEnvironmentUnavailableState.label,
         unavailableConnection.phase,
+        activeEnvironment?.entry.starting
+          ? { messagesLoaded: activeThreadMessagesLoaded }
+          : undefined,
       );
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,

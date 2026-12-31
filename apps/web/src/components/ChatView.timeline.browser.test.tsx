@@ -566,7 +566,8 @@ function recordRow(matches: (row: Element) => boolean) {
     tops,
     more: async () => {
       const enough = tops.length + 8;
-      await vi.waitFor(() => expect(tops.length).toBeGreaterThan(enough));
+      // A busy computer draws fewer than nine frames in the usual second.
+      await vi.waitFor(() => expect(tops.length).toBeGreaterThan(enough), { timeout: 5_000 });
     },
     [Symbol.dispose]: () => void (recording = false),
   };

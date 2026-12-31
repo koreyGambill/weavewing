@@ -68,6 +68,8 @@ export interface EnvironmentShellState {
    * the cache has its threads in place at once. Only for clients that ask for them.
    */
   readonly savedGroups?: GroupProjection;
+  /** When this device saved the rows this state began with. They are shown while `generation` is 0. */
+  readonly savedAt?: number;
 }
 
 const EMPTY_REMOVALS: ReadonlyMap<ThreadId, number> = new Map();
@@ -201,13 +203,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     { concurrency: "unbounded" },
   );
   const cachedOrigin = Option.isSome(cached) ? cached.value.origin : undefined;
-  const cachedSnapshot = Option.map(cached, ({ origin: _origin, ...rows }) =>
+  const cachedSnapshot = Option.map(cached, ({ origin: _origin, savedAt: _savedAt, ...rows }) =>
     withoutDeferredPullRequests(rows),
   );
   const state = yield* SubscriptionRef.make<EnvironmentShellState>({
     ...EMPTY_SHELL_STATE,
     snapshot: cachedSnapshot,
     status: shellStatusForSnapshot(cachedSnapshot),
+    ...(Option.isSome(cached) && cached.value.savedAt !== undefined
+      ? { savedAt: cached.value.savedAt }
+      : {}),
     ...(savedGroups !== null && Option.isSome(cachedSnapshot) ? { savedGroups } : {}),
   });
   const awaitingCompletion = yield* Ref.make(false);

@@ -1,7 +1,12 @@
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@weave/contracts";
+import {
+  type DesktopEnvironmentBootstrap,
+  EDITORS,
+  EnvironmentId,
+  REMOTE_CAPABLE_EDITOR_IDS,
+} from "@weave/contracts";
 import { resolveEditorCommand } from "@weave/shared/editor";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +38,7 @@ vi.mock("electron", () => ({
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
+import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
@@ -98,8 +104,36 @@ const backendConfigurationLayer = Layer.succeed(
   } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
 );
 
-const bootstrapsLayer = (instances: ReadonlyArray<DesktopBackendManager.DesktopBackendInstance>) =>
-  Layer.merge(DesktopBackendPool.layerTest([...instances]), backendConfigurationLayer);
+const bootstrapsLayer = (
+  instances: ReadonlyArray<DesktopBackendManager.DesktopBackendInstance>,
+  announced?: DesktopEnvironmentBootstrap,
+) =>
+  Layer.mergeAll(
+    DesktopBackendPool.layerTest([...instances]),
+    backendConfigurationLayer,
+    Layer.succeed(DesktopWslBackend.DesktopWslBackend, {
+      reconcile: Effect.void,
+      retry: Effect.void,
+      lastPreflightError: Effect.succeedNone,
+      announced: Effect.succeed(Option.fromUndefinedOr(announced)),
+    }),
+  );
+
+// Not configured yet, so it is left out of the list.
+const primaryInstance: DesktopBackendManager.DesktopBackendInstance = {
+  ...defaultWslInstance,
+  id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
+  currentConfig: Effect.succeedNone,
+};
+
+const announcedWsl: DesktopEnvironmentBootstrap = {
+  id: "wsl:default",
+  label: "WSL (default distro)",
+  runningDistro: null,
+  httpBaseUrl: null,
+  wsBaseUrl: null,
+  expectedEnvironmentId: EnvironmentId.make("environment-wsl"),
+};
 
 describe("getLocalEnvironmentBootstraps", () => {
   it.effect("hands out the current window's token to a backend launched with the secret", () =>
@@ -132,6 +166,28 @@ describe("getLocalEnvironmentBootstraps", () => {
         ]),
       ),
     ),
+  );
+
+  it.effect("names a known WSL backend before it is in the pool, without an address or token", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* getLocalEnvironmentBootstraps.handler(), [announcedWsl]);
+    }).pipe(Effect.provide(bootstrapsLayer([primaryInstance], announcedWsl))),
+  );
+
+  it.effect("lists a backend in the pool once, with the identity it is expected to have", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(yield* getLocalEnvironmentBootstraps.handler(), [
+        {
+          id: "wsl:default",
+          label: "WSL (Ubuntu)",
+          runningDistro: "Ubuntu",
+          httpBaseUrl: "http://127.0.0.1:3774/",
+          wsBaseUrl: "ws://127.0.0.1:3774/",
+          bootstrapToken: "bootstrap-token",
+          expectedEnvironmentId: announcedWsl.expectedEnvironmentId,
+        },
+      ]);
+    }).pipe(Effect.provide(bootstrapsLayer([defaultWslInstance], announcedWsl))),
   );
 
   it.effect("publishes a pending bootstrap only while a transient retry is scheduled", () => {

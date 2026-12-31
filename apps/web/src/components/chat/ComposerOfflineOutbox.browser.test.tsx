@@ -30,7 +30,7 @@ it("lets the offline send button submit an existing thread and blocks resume", a
     onInterrupt: vi.fn(),
   };
   await using screen = await render(<ComposerFooterPrimaryActions {...props} />);
-  await screen.getByRole("button", { name: "Queue until reconnected" }).click();
+  await screen.getByRole("button", { name: "Queue until connected" }).click();
   expect(submit).toHaveBeenCalledTimes(1);
   await screen.rerender(
     <ComposerFooterPrimaryActions {...props} hasSendableContent={false} canResume />,
