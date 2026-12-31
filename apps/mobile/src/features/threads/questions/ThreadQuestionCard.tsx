@@ -728,13 +728,13 @@ function QuestionCard(props: {
       />
     </View>
   );
-  const cancelAction = (
+  const takeOutAction = (
     <View className={largeText ? undefined : "flex-1"}>
       <Button
         fullWidth
         size="row"
-        label="Cancel"
-        accessibilityLabel={`Cancel, take ${original.id} out of your message`}
+        label="Take out"
+        accessibilityLabel={`Take out ${original.id} from your message`}
         accessibilityHint="Your choices and note stay on the question"
         disabled={!canAdd}
         onPress={() => removeQuestionResponseFromComposer(threadRef, question.id)}
@@ -744,7 +744,7 @@ function QuestionCard(props: {
   const sendActions =
     props.send !== undefined && staged ? (
       <View className={largeText ? "gap-2" : "flex-row gap-2"} {...form.actions}>
-        {largeText ? null : cancelAction}
+        {largeText ? null : takeOutAction}
         <View className={largeText ? undefined : "flex-[1.6]"}>
           <Button
             fullWidth
@@ -759,7 +759,7 @@ function QuestionCard(props: {
             }}
           />
         </View>
-        {largeText ? cancelAction : null}
+        {largeText ? takeOutAction : null}
       </View>
     ) : null;
   const actions = sendActions ?? (

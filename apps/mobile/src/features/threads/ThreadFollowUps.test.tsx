@@ -751,6 +751,33 @@ it("offers Undo after a mark is done or snoozed, and brings it back", async () =
   expect(marks.button("Mark follow-up done")).not.toBeNull();
 });
 
+it("stops offering Undo once a snoozed mark is back in the list", async () => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-01T00:00:00.000Z") });
+  const threadId = ThreadId.make("returned-thread");
+  const mark = { ...bookmarkIn(threadId), id: "mark-1", todo: true } satisfies MessageFollowUp;
+  harness.reminders = true;
+  harness.data = [mark];
+  harness.pickedAt = "2026-12-01T00:01:00.000Z";
+  harness.update.mockReset().mockImplementation(() => {
+    harness.data = [{ ...mark, remindAt: harness.pickedAt }];
+    return Promise.resolve({ _tag: "Success" });
+  });
+  try {
+    await using marks = await renderMarks(threadId);
+    await marks.press("Snooze");
+    await marks.press("Pick for Snooze until");
+    expect(marks.button("Undo")).not.toBeNull();
+
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(marks.button("Mark follow-up done")).not.toBeNull();
+    expect(marks.button("Undo")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    harness.data = [];
+    harness.reminders = false;
+  }
+});
+
 it("calls an empty Marks list what its title does, snoozed and done ones shown or not", async () => {
   harness.data = [];
   await using marks = await renderMarks(ThreadId.make("no-marks-thread"));
