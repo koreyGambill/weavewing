@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -14,23 +15,33 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 /** Short starts end before a note could be read. */
 const NOTE_AFTER_MS = 1_000;
 
-/** The first local machine whose rows are still those of an earlier run. */
-const savedListAtom = Atom.make((get) => {
+/** The local machines whose rows are still those of an earlier run. */
+const savedListsAtom = Atom.make((get) => {
+  const saved = [];
   for (const [environmentId, { target }] of get(environmentCatalog.catalogValueAtom).entries) {
     if (!isDesktopLocalConnectionTarget(target)) continue;
     const { snapshot, generation, savedAt } = get(environmentShell.stateValueAtom(environmentId));
     if (generation > 0 || Option.isNone(snapshot)) continue;
-    return { environmentId, label: target.label, savedAt };
+    saved.push({ environmentId, label: target.label, savedAt });
   }
-  return null;
-}).pipe(Atom.withLabel("web-saved-list-of-starting-machine"));
+  return saved;
+}).pipe(Atom.withLabel("web-saved-lists-of-starting-machines"));
 
 /**
  * Says that rows come from an earlier run while their machine starts. It lies over the end of the
  * list, so no row moves when it comes or goes.
  */
-export function SavedListNote() {
-  const saved = useAtomValue(savedListAtom);
+export function SavedListNote({
+  rows,
+}: {
+  /** The threads the list shows now, by their key. */
+  readonly rows: ReadonlyMap<string, { readonly environmentId: EnvironmentId }>;
+}) {
+  const lists = useAtomValue(savedListsAtom);
+  const saved =
+    lists.find((list) =>
+      [...rows.values()].some(({ environmentId }) => environmentId === list.environmentId),
+    ) ?? null;
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const shown = useEnvironmentStateHeldFor(saved?.environmentId ?? null, NOTE_AFTER_MS);
   const savedAt = saved?.savedAt;

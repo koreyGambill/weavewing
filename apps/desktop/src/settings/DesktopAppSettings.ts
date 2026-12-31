@@ -29,8 +29,8 @@ import { desktopUpdateChannelOf } from "@weave/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
 const WslEnvironmentIdentitySchema = Schema.Struct({
-  /** The configured distro, or null for the default one. */
-  distro: Schema.NullOr(Schema.String),
+  /** The distro that answered, by its own name also when it is the default one. */
+  distro: Schema.String,
   environmentId: EnvironmentId,
 });
 export type WslEnvironmentIdentity = typeof WslEnvironmentIdentitySchema.Type;

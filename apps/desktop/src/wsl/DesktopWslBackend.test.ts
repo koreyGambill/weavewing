@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as NetService from "@weave/shared/Net";
 
@@ -112,12 +113,33 @@ const layerNet = Layer.succeed(NetService.NetService, {
   findAvailablePort: (preferred) => Effect.succeed(preferred),
 } satisfies NetService.NetService["Service"]);
 
+/** The server in WSL, once it answers. */
+const layerAnswers = Layer.succeed(
+  HttpClient.HttpClient,
+  HttpClient.make((request) =>
+    Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        Response.json({
+          environmentId: "answered",
+          label: "WSL",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "1.0.0",
+          capabilities: { repositoryIdentity: true },
+        }),
+      ),
+    ),
+  ),
+);
+
 function layerLauncher(input: {
   readonly settings: DesktopAppSettings.DesktopSettings;
   readonly canListenOnHost: (port: number) => boolean;
   readonly launchedPorts: Array<number>;
   readonly isAvailable?: boolean;
-  readonly environmentId?: string;
+  readonly defaultDistro?: string;
+  /** What the preflight finds out about the distro. */
+  readonly found?: Partial<DesktopBackendStartConfig>;
   readonly registered: Array<DesktopBackendPool.BackendInstanceSpec>;
 }) {
   const primary = makeStubInstance({
@@ -152,9 +174,7 @@ function layerLauncher(input: {
       resolveWsl: ({ port }) =>
         Effect.sync(() => {
           input.launchedPorts.push(port);
-          return input.environmentId === undefined
-            ? wslStartConfig
-            : { ...wslStartConfig, expectedEnvironmentId: input.environmentId };
+          return { ...wslStartConfig, ...input.found };
         }),
       currentBootstrapToken: Effect.die("unexpected currentBootstrapToken"),
     } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
@@ -173,7 +193,17 @@ function layerLauncher(input: {
       } satisfies NetService.NetService["Service"]),
     ),
     Layer.provideMerge(DesktopAppSettings.layerTest(input.settings)),
-    Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: input.isAvailable ?? true })),
+    Layer.provideMerge(
+      DesktopWslEnvironment.layerTest({
+        isAvailable: input.isAvailable ?? true,
+        distros: ["Ubuntu", "Debian"].map((name) => ({
+          name,
+          isDefault: name === input.defaultDistro,
+          version: 2 as const,
+        })),
+      }),
+    ),
+    Layer.provideMerge(layerAnswers),
   );
 }
 
@@ -248,36 +278,124 @@ describe("DesktopWslBackend", () => {
     }).pipe(Effect.provide(layerBusyPreferred));
   });
 
-  it.effect(
-    "announces WSL by the identity of the last start, and then by the one it has now",
-    () => {
-      const known = { distro: "Ubuntu", environmentId: EnvironmentId.make("environment-before") };
+  const remembered = { distro: "Ubuntu", environmentId: EnvironmentId.make("remembered") };
+  const announcedWsl = {
+    id: "wsl:Ubuntu",
+    label: "WSL (Ubuntu)",
+    runningDistro: null,
+    httpBaseUrl: null,
+    wsBaseUrl: null,
+    expectedEnvironmentId: remembered.environmentId,
+  };
+
+  it.effect("announces the chosen distro by its remembered identity before anything started", () =>
+    Effect.gen(function* () {
+      const backend = yield* DesktopWslBackend.DesktopWslBackend;
+      assert.deepEqual(
+        yield* backend.announced,
+        Option.some({ ...announcedWsl, id: "wsl:ubuntu", label: "WSL (ubuntu)" }),
+      );
+    }).pipe(
+      Effect.provide(
+        layerLauncher({
+          settings: { ...wslEnabledSettings, wslDistro: "ubuntu", wslEnvironment: remembered },
+          canListenOnHost: () => true,
+          launchedPorts: [],
+          registered: [],
+        }),
+      ),
+    ),
+  );
+
+  // The preflight has found nothing out yet.
+  const pending = { runningDistro: undefined } as unknown as Partial<DesktopBackendStartConfig>;
+  it.effect.each<
+    readonly [
+      string,
+      {
+        readonly defaultDistro: string;
+        readonly found: Partial<DesktopBackendStartConfig>;
+        readonly announces: string | null;
+      },
+    ]
+  >([
+    [
+      "is still the remembered one",
+      { defaultDistro: "Ubuntu", found: pending, announces: "remembered" },
+    ],
+    ["is another one now", { defaultDistro: "Debian", found: pending, announces: null }],
+    [
+      "changed after it was looked up",
+      { defaultDistro: "Ubuntu", found: { runningDistro: "Debian" }, announces: null },
+    ],
+    [
+      "was reinstalled and has no identity yet",
+      { defaultDistro: "Ubuntu", found: { wslRuntimeId: "runtime" }, announces: null },
+    ],
+    [
+      "was reinstalled and has another identity",
+      {
+        defaultDistro: "Ubuntu",
+        found: { wslRuntimeId: "runtime", expectedEnvironmentId: "reinstalled" },
+        announces: "reinstalled",
+      },
+    ],
+  ])("announces only what the default distro has when it %s", ([, { announces, ...input }]) =>
+    Effect.gen(function* () {
+      const backend = yield* DesktopWslBackend.DesktopWslBackend;
+      // Which distro is the default is not known yet.
+      assert.isTrue(Option.isNone(yield* backend.announced));
+      const { settings } = yield* launchWslOnce;
+      assert.deepEqual(
+        Option.getOrNull(yield* backend.announced),
+        announces === null
+          ? null
+          : {
+              ...announcedWsl,
+              id: "wsl:default",
+              expectedEnvironmentId: EnvironmentId.make(announces),
+            },
+      );
+      // Its server has not answered.
+      assert.deepEqual(settings.wslEnvironment, remembered);
+    }).pipe(
+      Effect.provide(
+        layerLauncher({
+          ...input,
+          settings: { ...wslEnabledSettings, wslDistro: null, wslEnvironment: remembered },
+          canListenOnHost: () => true,
+          launchedPorts: [],
+          registered: [],
+        }),
+      ),
+    ),
+  );
+
+  it.effect.each<readonly [string, Partial<DesktopBackendStartConfig>, string]>([
+    ["its server created one", {}, "answered"],
+    ["the distro named it before", { expectedEnvironmentId: "expected" }, "expected"],
+  ])(
+    "remembers the identity and the distro's name once the server answered: %s",
+    ([, found, id]) => {
+      const registered: Array<DesktopBackendPool.BackendInstanceSpec> = [];
       return Effect.gen(function* () {
         const backend = yield* DesktopWslBackend.DesktopWslBackend;
-        assert.deepEqual(
-          yield* backend.announced,
-          Option.some({
-            id: "wsl:Ubuntu",
-            label: "WSL (Ubuntu)",
-            runningDistro: null,
-            httpBaseUrl: null,
-            wsBaseUrl: null,
-            expectedEnvironmentId: known.environmentId,
-          }),
-        );
-
-        const { settings } = yield* launchWslOnce;
-        assert.equal(settings.wslEnvironment?.environmentId, "environment-now");
+        yield* launchWslOnce;
+        const config = { ...wslStartConfig, runningDistro: "Debian", ...found };
+        yield* registered[0]!.onReady!(config.httpBaseUrl, 123, config);
+        const environmentId = EnvironmentId.make(id);
+        const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
+        assert.deepEqual(settings.wslEnvironment, { distro: "Debian", environmentId });
         const now = Option.getOrUndefined(yield* backend.announced);
-        assert.equal(now?.expectedEnvironmentId, "environment-now");
+        assert.equal(now?.expectedEnvironmentId, environmentId);
       }).pipe(
         Effect.provide(
           layerLauncher({
-            settings: { ...wslEnabledSettings, wslEnvironment: known },
+            settings: { ...wslEnabledSettings, wslDistro: null, wslEnvironment: remembered },
+            defaultDistro: "Debian",
             canListenOnHost: () => true,
-            environmentId: "environment-now",
             launchedPorts: [],
-            registered: [],
+            registered,
           }),
         ),
       );
@@ -513,6 +631,7 @@ describe("DesktopWslBackend", () => {
             }),
           ),
           Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
+          Layer.provideMerge(layerAnswers),
         ),
       ),
     );

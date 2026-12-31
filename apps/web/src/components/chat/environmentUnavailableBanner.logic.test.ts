@@ -39,7 +39,7 @@ describe("environmentUnavailableBanner", () => {
   });
 
   it.each([
-    [true, "Messages wait here until it's ready."],
+    [true, "Keep the app open, and messages go out once it's ready."],
     [false, "This thread loads when it's ready."],
   ])(
     "says what a starting machine's thread can do, messages loaded: %s",

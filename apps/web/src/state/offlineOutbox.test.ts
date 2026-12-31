@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@weave/contracts";
+import { BearerConnectionTarget } from "@weave/client-runtime/connection";
 import { expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
@@ -15,7 +16,13 @@ import { environmentSession } from "./session";
 import { environmentShell } from "./shell";
 
 import { useComposerDraftStore } from "../composerDraftStore";
-import { enqueueOfflineSubmission, offlineOutbox, settleSentDraft } from "./offlineOutbox";
+import {
+  canSendOrQueueAtom,
+  enqueueOfflineSubmission,
+  offlineOutbox,
+  settleSentDraft,
+} from "./offlineOutbox";
+import { environmentPresentations } from "./presentation";
 
 const environmentId = EnvironmentId.make("environment-offline");
 const recent = { mode: "recent", tokens: 64_000 } as const;
@@ -111,5 +118,51 @@ it.each([
     settleSentDraft(submission);
     expect(draft()).toMatchObject({ prompt: "", modelSelectionByProvider, runtimeMode });
     offlineOutbox.cancel(submission.input.commandId);
+  },
+);
+
+const local = new BearerConnectionTarget({
+  environmentId,
+  label: "WSL",
+  connectionId: "local:wsl:default",
+});
+const remote = new BearerConnectionTarget({
+  environmentId,
+  label: "Laptop",
+  connectionId: "laptop",
+});
+const granted = (scopes: ReadonlyArray<string>) =>
+  AsyncResult.success({ authenticated: true, scopes, permissions: scopes });
+
+it.each([
+  ["a local machine that has not answered yet", local, AsyncResult.initial(true), 0, true],
+  ["a disconnected machine that allowed it", local, granted(["orchestration:operate"]), 1, true],
+  [
+    "a disconnected local machine that refused it",
+    local,
+    granted(["orchestration:read"]),
+    1,
+    false,
+  ],
+  ["a local machine whose answer is no longer known", local, AsyncResult.initial(true), 1, false],
+  ["another computer that has not answered yet", remote, AsyncResult.initial(true), 0, false],
+] as const)(
+  "decides whether a message may wait for %s",
+  (name, target, session, generation, may) => {
+    const id = EnvironmentId.make(name);
+    using _session = vi
+      .spyOn(environmentSession, "sessionStateAtom")
+      .mockReturnValue(Atom.make(session) as never);
+    using _shell = vi
+      .spyOn(environmentShell, "stateValueAtom")
+      .mockReturnValue(Atom.make({ generation }) as never);
+    using _machines = vi
+      .spyOn(environmentPresentations, "presentationsAtom", "get")
+      .mockReturnValue(
+        Atom.make(
+          new Map([[id, { connection: { phase: "connecting" }, entry: { target } }]]),
+        ) as never,
+      );
+    expect(appAtomRegistry.get(canSendOrQueueAtom(id))).toBe(may);
   },
 );

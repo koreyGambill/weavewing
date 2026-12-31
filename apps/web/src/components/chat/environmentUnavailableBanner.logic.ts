@@ -19,7 +19,7 @@ export function environmentUnavailableBanner(
       variant: "warning",
       title: `${label} is starting`,
       description: starting.messagesLoaded
-        ? "Messages wait here until it's ready."
+        ? "Keep the app open, and messages go out once it's ready."
         : "This thread loads when it's ready.",
       action: null,
     };

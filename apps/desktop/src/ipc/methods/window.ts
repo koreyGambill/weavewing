@@ -130,12 +130,8 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
     const instances = yield* pool.list;
     const announced = yield* (yield* DesktopWslBackend.DesktopWslBackend).announced;
-    const expected = (id: string): Pick<DesktopEnvironmentBootstrap, "expectedEnvironmentId"> => {
-      const known = Option.getOrUndefined(announced);
-      return known?.id === id && known.expectedEnvironmentId !== undefined
-        ? { expectedEnvironmentId: known.expectedEnvironmentId }
-        : {};
-    };
+    const known = (id: string) =>
+      Option.getOrUndefined(Option.filter(announced, (backend) => backend.id === id));
     const bootstraps: DesktopEnvironmentBootstrap[] = [];
     for (const instance of instances) {
       const isPrimary = instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID;
@@ -151,18 +147,20 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
           Option.isSome(config.value.preflightFailure) &&
           (!snapshot.desiredRunning || !snapshot.restartScheduled);
         if (isPrimary || fatalPreflight || stoppedPreflight) continue;
-        bootstraps.push({
-          id: instance.id,
-          label: yield* instance.label,
-          runningDistro: null,
-          httpBaseUrl: null,
-          wsBaseUrl: null,
-          ...expected(instance.id),
-        });
+        bootstraps.push(
+          known(instance.id) ?? {
+            id: instance.id,
+            label: yield* instance.label,
+            runningDistro: null,
+            httpBaseUrl: null,
+            wsBaseUrl: null,
+          },
+        );
         continue;
       }
       const { bootstrap, httpBaseUrl } = config.value;
       const runningDistro = config.value.runningDistro ?? null;
+      const expectedEnvironmentId = known(instance.id)?.expectedEnvironmentId;
       bootstraps.push({
         id: instance.id,
         label: runningDistro === null ? yield* instance.label : `WSL (${runningDistro})`,
@@ -170,7 +168,7 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
         httpBaseUrl: httpBaseUrl.href,
         wsBaseUrl: toWebSocketBaseUrl(httpBaseUrl),
         ...(config.value.sharesHostLoopback === true ? { sharesHostLoopback: true } : {}),
-        ...expected(instance.id),
+        ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
         // Use the current window's derived token; the launch config's token may be stale.
         ...(bootstrap.desktopBootstrapSecret
           ? { bootstrapToken: yield* configuration.currentBootstrapToken }

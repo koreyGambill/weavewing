@@ -1,3 +1,4 @@
+import { fetchRemoteEnvironmentDescriptor } from "@weave/client-runtime/environment";
 import { EnvironmentId, type DesktopEnvironmentBootstrap } from "@weave/contracts";
 import { CLI_INSTALL_GUIDE_URL } from "@weave/shared/releaseIdentity";
 import * as Cause from "effect/Cause";
@@ -8,11 +9,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
+import * as HttpClient from "effect/http/HttpClient";
 
 import * as NetService from "@weave/shared/Net";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
+import type * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -49,6 +52,19 @@ const isWslInstanceId = (id: DesktopBackendPool.BackendInstanceId): boolean =>
 
 const buildLabel = (distro: string | null): string =>
   distro === null ? "WSL (default distro)" : `WSL (${distro})`;
+
+// WSL names its distros without regard to case.
+const isSameDistro = (left: string, right: string): boolean =>
+  left.toLowerCase() === right.toLowerCase();
+
+/** What is known of the distro a reconcile starts. */
+interface StartingDistro {
+  /** The setting it was started for; null follows the default distro. */
+  readonly configured: string | null;
+  readonly name: string;
+  /** Null when the distro has none yet, undefined until it was asked. */
+  readonly environmentId: EnvironmentId | null | undefined;
+}
 
 // WSL auto-forwards loopback ports, so only IPv4 loopback availability matters.
 const waitForWslPort = Effect.fn("desktop.wslBackend.waitForWslPort")(function* (
@@ -106,12 +122,14 @@ export const layer = Layer.effect(
     const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const net = yield* NetService.NetService;
+    const httpClient = yield* HttpClient.HttpClient;
     // Serialize bootstrap and IPC reconciles so concurrent reads cannot register competing WSL instances.
     const reconcileMutex = yield* Semaphore.make(1);
 
     const preflightErrorRef = yield* Ref.make(Option.none<string>());
     // Set once a reconcile found that these settings start no second backend, as without WSL installed.
     const startsNoneRef = yield* Ref.make(false);
+    const startingRef = yield* Ref.make(Option.none<StartingDistro>());
     const ownershipRefusedRef = yield* Ref.make(
       Option.none<DesktopBackendPool.BackendInstanceId>(),
     );
@@ -132,23 +150,62 @@ export const layer = Layer.effect(
         }),
       );
 
-    // Read from the distro before its server runs, so a changed identity is noticed first.
-    const rememberIdentity = (
-      distro: string | null,
-      { expectedEnvironmentId }: { readonly expectedEnvironmentId?: string },
+    /** Read before the server runs, so another distro or a reinstalled one is noticed first. */
+    const noticeDistro = (
+      configured: string | null,
+      config: DesktopBackendManager.DesktopBackendStartConfig,
     ) =>
-      expectedEnvironmentId === undefined
+      config.runningDistro === undefined
         ? Effect.void
-        : appSettings
-            .setWslEnvironment({ distro, environmentId: EnvironmentId.make(expectedEnvironmentId) })
-            .pipe(
-              Effect.catch((error) =>
-                logWslBackendWarning("could not save the WSL environment's identity", {
-                  error: error.message,
-                }),
-              ),
-              Effect.asVoid,
-            );
+        : Ref.set(
+            startingRef,
+            Option.some({
+              configured,
+              name: config.runningDistro,
+              environmentId:
+                config.expectedEnvironmentId !== undefined
+                  ? EnvironmentId.make(config.expectedEnvironmentId)
+                  : // Only the packaged runtime looks for the identity.
+                    config.wslRuntimeId !== undefined
+                    ? null
+                    : undefined,
+            }),
+          );
+
+    /** Which distro is the default can change between starts, and costs one call of wsl.exe. */
+    const noticeDefaultDistro = wslEnvironment.listDistros.pipe(
+      Effect.flatMap((distros) => {
+        const name = distros.find(({ isDefault }) => isDefault)?.name;
+        return name === undefined
+          ? Effect.void
+          : Ref.set(startingRef, Option.some({ configured: null, name, environmentId: undefined }));
+      }),
+    );
+
+    const rememberIdentity = Effect.fn("desktop.wslBackend.rememberIdentity")(
+      function* (
+        configured: string | null,
+        httpBaseUrl: URL,
+        config: DesktopBackendManager.DesktopBackendStartConfig,
+      ) {
+        const name = config.runningDistro;
+        if (name === undefined) return;
+        // The readiness check has compared an expected identity with the server's own.
+        const environmentId =
+          config.expectedEnvironmentId === undefined
+            ? (yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl: httpBaseUrl.href }).pipe(
+                Effect.provideService(HttpClient.HttpClient, httpClient),
+              )).environmentId
+            : EnvironmentId.make(config.expectedEnvironmentId);
+        yield* Ref.set(startingRef, Option.some({ configured, name, environmentId }));
+        yield* appSettings.setWslEnvironment({ distro: name, environmentId });
+      },
+      Effect.catch((error) =>
+        logWslBackendWarning("could not remember the WSL environment's identity", {
+          error: error.message,
+        }),
+      ),
+    );
 
     const startNew = Effect.fn("desktop.wslBackend.startNew")(function* (input: {
       readonly distro: string | null;
@@ -192,7 +249,7 @@ export const layer = Layer.effect(
           label: Effect.succeed(buildLabel(input.distro)),
           configResolve: configuration
             .resolveWsl({ port: allocatedPort, distro: input.distro })
-            .pipe(Effect.tap((config) => rememberIdentity(input.distro, config))),
+            .pipe(Effect.tap((config) => noticeDistro(input.distro, config))),
           onPreflightFailed: (failure) =>
             Ref.set(preflightErrorRef, Option.some(failure.reason)).pipe(Effect.as(false)),
           onStateDirOwned: () =>
@@ -206,9 +263,10 @@ export const layer = Layer.effect(
                 ),
               ),
             ),
-          onReady: () =>
+          onReady: (httpBaseUrl, _pid, config) =>
             Ref.set(ownershipRefusedRef, Option.none()).pipe(
               Effect.andThen(Ref.set(preflightErrorRef, Option.none())),
+              Effect.andThen(rememberIdentity(input.distro, httpBaseUrl, config)),
             ),
         })
         .pipe(
@@ -281,8 +339,15 @@ export const layer = Layer.effect(
       }
 
       if (Option.isSome(targetId)) {
+        yield* Ref.set(startingRef, Option.none());
         // Pre-warm WSL so readiness cannot race its cold start.
-        yield* wslEnvironment.preWarm(settings.wslDistro);
+        yield* Effect.all(
+          [
+            wslEnvironment.preWarm(settings.wslDistro),
+            settings.wslDistro === null ? noticeDefaultDistro : Effect.void,
+          ],
+          { concurrency: "unbounded", discard: true },
+        );
         yield* startNew({ distro: settings.wslDistro });
       }
     });
@@ -303,25 +368,37 @@ export const layer = Layer.effect(
       lastPreflightError: Ref.get(preflightErrorRef),
       announced: Effect.gen(function* () {
         const settings = yield* appSettings.get;
-        const known = settings.wslEnvironment;
         if (
           !settings.localEnvironmentEnabled ||
           !settings.wslBackendEnabled ||
           settings.wslOnly ||
-          known === null ||
-          known.distro !== settings.wslDistro ||
           (yield* Ref.get(startsNoneRef)) ||
           Option.isSome(yield* Ref.get(preflightErrorRef))
         ) {
           return Option.none();
         }
+        const starting = Option.getOrUndefined(
+          Option.filter(
+            yield* Ref.get(startingRef),
+            ({ configured }) => configured === settings.wslDistro,
+          ),
+        );
+        const name = starting?.name ?? settings.wslDistro;
+        const known = settings.wslEnvironment;
+        const environmentId =
+          starting?.environmentId !== undefined
+            ? starting.environmentId
+            : name !== null && known !== null && isSameDistro(known.distro, name)
+              ? known.environmentId
+              : null;
+        if (name === null || environmentId === null) return Option.none();
         return Option.some({
           id: resolveTargetInstanceId(settings.wslDistro),
-          label: buildLabel(settings.wslDistro),
+          label: buildLabel(name),
           runningDistro: null,
           httpBaseUrl: null,
           wsBaseUrl: null,
-          expectedEnvironmentId: known.environmentId,
+          expectedEnvironmentId: environmentId,
         });
       }),
     });

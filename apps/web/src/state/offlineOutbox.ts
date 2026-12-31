@@ -43,13 +43,16 @@ const drafts = new Map<
 >();
 
 /**
- * Whether a thread takes a message now or once its machine is connected. The grants of a machine
- * that still starts are unknown; the server checks them when the waiting message goes out.
+ * Whether a thread takes a message now or once its machine is connected. The grants of a local
+ * machine that has not answered yet are unknown; the server checks them when the waiting message
+ * goes out. Once it has answered, only what it granted counts.
  */
 export const canSendOrQueueAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (sessionHasScope(session, AuthOrchestrationOperateScope)) return true;
+    const { generation } = get(environmentShell.stateValueAtom(environmentId));
+    if (session._tag !== "Initial" || generation > 0) return false;
     const environment = get(environmentPresentations.presentationsAtom).get(environmentId);
     return (
       environment !== undefined &&

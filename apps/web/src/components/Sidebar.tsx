@@ -6549,7 +6549,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           />
         </SidebarGroup>
       </SidebarContent>
-      <SavedListNote />
+      <SavedListNote rows={threadByKey} />
     </>
   );
   return (

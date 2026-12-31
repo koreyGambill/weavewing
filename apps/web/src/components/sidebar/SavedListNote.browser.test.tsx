@@ -50,6 +50,13 @@ const WSL = EnvironmentId.make("environment-wsl");
 const PROFILES: ProfileList = [
   { id: ProfileId.make("work"), name: "Work", symbol: "briefcase", color: "indigo", first: true },
   { id: ProfileId.make("home"), name: "Home", symbol: "home", color: "emerald", first: false },
+  {
+    id: ProfileId.make("windows"),
+    name: "Windows only",
+    symbol: "star",
+    color: "amber",
+    first: false,
+  },
 ];
 
 const primary: DesktopEnvironmentBootstrap = {
@@ -132,6 +139,14 @@ async function showsTheSavedList() {
   // It takes no room, so no row moves when it comes or goes.
   expect(note.element().closest<HTMLElement>("[role=status]")?.offsetHeight).toBe(0);
 
+  // A profile that shows none of the machine's threads has nothing to say about it.
+  const profiles = page.getByRole("group", { name: "Profiles" });
+  await profiles.getByRole("button", { name: "Windows only" }).click();
+  await expect.element(list.getByRole("button", { name: /^Thread windows/ }).first()).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  await profiles.getByRole("button", { name: "Work" }).click();
+  await expect.element(note).toBeVisible();
+
   await saved.click();
   await expect.element(page.getByText("WSL (Ubuntu) is starting")).toBeVisible();
   await expect.element(page.getByText("saved: question 0")).toBeVisible();
@@ -159,7 +174,10 @@ it.live("shows a starting machine's saved threads of the open profile, and says 
     yield* saveList;
     yield* Effect.acquireDisposable(
       Effect.sync(() =>
-        installFakeEnvironment([threadWithHistory("windows", 1)], { profiles: PROFILES }),
+        installFakeEnvironment(
+          [{ ...threadWithHistory("windows", 1), shell: { homeProfileId: PROFILES[2]!.id } }],
+          { profiles: PROFILES },
+        ),
       ),
     );
     yield* Effect.promise(showsTheSavedList);
