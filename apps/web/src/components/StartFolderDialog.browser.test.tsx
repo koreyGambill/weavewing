@@ -210,6 +210,8 @@ it("asks before the first message goes to a folder nobody chose, then sends it",
     },
     { timeout: 8_000 },
   );
+  await expect.element(question()).not.toBeInTheDocument();
+  await expect.element(editor).toHaveFocus();
 });
 
 it("opens the thread without a question where the folder exists", async () => {
