@@ -446,6 +446,24 @@ export function findCursorEndIndex(
   return byPosition === -1 ? items.length : byPosition;
 }
 
+/** The row of an entry older than the cursor, and the user turns from it up to the cursor. */
+export function findEntryBeforeCursor<Row extends HistoryRow>(input: {
+  readonly items: ReadonlyArray<Row>;
+  readonly cursor: string;
+  readonly entryId: string;
+}): { readonly row: Row; readonly turnsAway: number } | null {
+  const end = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
+  const index = input.items.findIndex(
+    (row) => (row.item.messageId ?? row.item.id) === input.entryId,
+  );
+  const row = input.items[index];
+  if (row === undefined || index >= end) return null;
+  const turnsAway = input.items
+    .slice(index, end)
+    .filter((between) => isThreadHistoryUserTurn(between.item)).length;
+  return { row, turnsAway };
+}
+
 /**
  * Older pages allow twice the turns, and a targeted page widens further so it
  * reaches `throughEntryId`. Callers that re-bound a page must reuse this policy
@@ -456,31 +474,31 @@ export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   readonly cursor: string;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly throughEntryId?: string | undefined;
+  readonly wide?: boolean | undefined;
 }): ThreadHistoryPagePolicy {
   const policy = input.policy ?? {
     ...THREAD_HISTORY_PAGE_POLICY,
     maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
   };
-  if (input.throughEntryId === undefined) return policy;
-  const anchorIndex = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
-  const targetIndex = input.items.findIndex(
-    (row) => (row.item.messageId ?? row.item.id) === input.throughEntryId,
-  );
-  if (targetIndex < 0 || targetIndex >= anchorIndex) return policy;
-  const turns = input.items
-    .slice(targetIndex, anchorIndex)
-    .filter((row) => isThreadHistoryUserTurn(row.item)).length;
-  return {
+  const larger = {
     ...policy,
-    maxUserTurns: Math.min(
-      OLDER_THREAD_USER_TURN_LIMIT * 2,
-      Math.max(
-        OLDER_THREAD_USER_TURN_LIMIT,
-        turns + (isThreadHistoryUserTurn(input.items[targetIndex]!.item) ? 0 : 1),
-      ),
-    ),
+    maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT * 2,
     maxItems: policy.maxItems * 2,
     maxTurnItems: (policy.maxTurnItems ?? policy.maxItems) * 2,
+  };
+  if (input.wide) return larger;
+  if (input.throughEntryId === undefined) return policy;
+  const target = findEntryBeforeCursor({ ...input, entryId: input.throughEntryId });
+  if (target === null) return policy;
+  return {
+    ...larger,
+    maxUserTurns: Math.min(
+      larger.maxUserTurns,
+      Math.max(
+        OLDER_THREAD_USER_TURN_LIMIT,
+        target.turnsAway + (isThreadHistoryUserTurn(target.row.item) ? 0 : 1),
+      ),
+    ),
   };
 }
 

@@ -52,6 +52,7 @@ const reactTests = [
   "src/features/threads/ComposerLocationControl.test.tsx",
   "src/features/threads/ThreadFollowUps.test.tsx",
   "src/features/threads/ThreadFindBar.test.tsx",
+  "src/features/threads/useMessageJumpHistory.test.tsx",
   "src/features/threads/useQuestionJump.test.tsx",
   "src/lib/steady.test.tsx",
   "src/features/layout/workspace/ChatEdgeSwipe.ios.test.tsx",

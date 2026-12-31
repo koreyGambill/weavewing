@@ -1,4 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
+import type { ThreadHistoryJump } from "@weave/client-runtime/state/threads";
 import {
   useEffectEvent,
   useLayoutEffect,
@@ -10,6 +11,7 @@ import {
 import {
   ThreadHistoryPrefetchController,
   threadHistoryPrefetchStatus,
+  type ThreadHistoryJumpOutcome,
   type ThreadHistoryLoadOutcome,
 } from "./threadHistoryPrefetch";
 
@@ -18,13 +20,17 @@ export interface ThreadHistoryControls {
   readonly historyCursor: string | null;
   readonly loading: boolean;
   readonly error: string | null;
+  /** How far the entry of `onLoadThrough` lies back, while it loads. */
+  readonly jump?: ThreadHistoryJump | undefined;
   /** Whether the thread's environment is reachable now. */
   readonly connected: boolean;
   /** Loads the next earlier page; the feed calls it ahead of the reader's scroll. */
   readonly onLoadEarlier: (throughEntryId?: string) => Promise<ThreadHistoryLoadOutcome>;
   readonly onCancelJump?: () => void;
-  /** Loads earlier history down to the entry, in one request. */
-  readonly onLoadThrough: (entryId: string) => void;
+  /** Loads earlier history down to the entry; the chat gets all of it at once. */
+  readonly onLoadThrough: (entryId: string) => Promise<ThreadHistoryJumpOutcome>;
+  /** Stops `onLoadThrough` for that entry, and leaves the chat as it is. */
+  readonly onStopLoad: (entryId: string) => void;
 }
 
 const skipLoad = () => Promise.resolve<ThreadHistoryLoadOutcome>("skipped");

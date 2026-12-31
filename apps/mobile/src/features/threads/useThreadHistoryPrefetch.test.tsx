@@ -89,7 +89,8 @@ function Host(props: {
           ...history,
           connected: props.connected,
           onLoadEarlier: store.onLoadEarlier,
-          onLoadThrough: () => {},
+          onLoadThrough: async () => "skipped",
+          onStopLoad: () => {},
         }
       : undefined;
   const prefetch = useThreadHistoryPrefetch({

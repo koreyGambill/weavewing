@@ -183,6 +183,10 @@ function wholeMessageRange(root: HTMLElement) {
   return range;
 }
 
+// A longer way crosses rows with no measured height yet, and the glide would swing past its goal
+// and back.
+const GLIDE_SCREENS = 3;
+
 function observeAssistantCitationSource({
   root,
   itemKey,
@@ -275,7 +279,10 @@ function observeAssistantCitationSource({
         );
         if (Math.abs(offset - state.scroll) > 1) {
           scrolling = true;
-          void list.scrollToOffset({ offset, animated: !reducedMotion }).then(
+          const glides =
+            !reducedMotion &&
+            Math.abs(offset - state.scroll) <= GLIDE_SCREENS * scrollNode.clientHeight;
+          void list.scrollToOffset({ offset, animated: glides }).then(
             () => {
               scrolling = false;
               if (!stopped && !activation.dismissed) schedule();

@@ -29,6 +29,8 @@ export interface CitedThreadSnapshot {
 export type CitedHistoryOutcome =
   | { readonly _tag: "found" }
   | { readonly _tag: "failed"; readonly title: string; readonly description: string }
+  /** The reader stopped it, which needs no word. */
+  | { readonly _tag: "stopped" }
   | { readonly _tag: "aborted" };
 
 type HistoryPageResult = AtomCommandSuccess<
@@ -79,6 +81,8 @@ export async function loadCitedHistory(input: {
     const result = await input.loadThrough();
     if (input.signal.aborted) return { _tag: "aborted" };
     if (result._tag === "error") return COULD_NOT_LOAD;
+    if (result._tag === "stopped") return { _tag: "stopped" };
+    if (result._tag === "notFound") return UNAVAILABLE;
     // A noop page means the store has nothing older to load (no cursor, or the
     // thread is gone), so re-reading would only spin on the same snapshot.
     if (result._tag === "noop") return UNAVAILABLE;
@@ -205,17 +209,27 @@ const citedHistoryAtom = Atom.family(
     );
     return Atom.make((get): CitedHistory => {
       const controller = new AbortController();
-      get.addFinalizer(() => controller.abort());
+      let loads = false;
+      get.addFinalizer(() => {
+        controller.abort();
+        if (loads)
+          void threadEnvironment.stopHistoryJump.run(get.registry, {
+            environmentId,
+            input: { threadId, throughEntryId: messageId },
+          });
+      });
       void loadCitedHistory({
         signal: controller.signal,
         readThread: () => waitForSettledThread(get.registry, settledThreadAtom, controller.signal),
         loadThrough: async () => {
+          loads = true;
           const result = await runAtomCommand(
             get.registry,
             threadEnvironment.loadEarlierHistory,
             { environmentId, input: { threadId, throughEntryId: messageId } },
             { label: "load cited thread history", reportFailure: false },
           );
+          loads = false;
           return result._tag === "Success"
             ? result.value
             : { _tag: "error", message: "Could not load history." };
@@ -233,7 +247,7 @@ const citedHistoryAtom = Atom.family(
               : { title: outcome.title, description: outcome.description }),
           });
         }
-        get.setSelf({ _tag: outcome._tag });
+        get.setSelf({ _tag: outcome._tag === "stopped" ? "failed" : outcome._tag });
       });
       return { _tag: "loading" };
     }).pipe(Atom.withLabel(`assistant-citation:history:${key}`));
