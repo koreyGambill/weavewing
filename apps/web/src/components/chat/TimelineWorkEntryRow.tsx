@@ -346,13 +346,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <WorkEntryIconTooltip label={warning ? "Usage limit" : "Error"}>
             <CircleAlertIcon
               aria-hidden
-              className={cn("size-4", warning ? "text-warning" : "text-destructive")}
+              className={cn("size-4", warning ? "text-warning-foreground" : "text-destructive")}
             />
           </WorkEntryIconTooltip>
         }
         label={
           <span
-            className={cn("text-sm font-medium", warning ? "text-warning" : "text-destructive")}
+            className={cn(
+              "text-sm font-medium",
+              warning ? "text-warning-foreground" : "text-destructive",
+            )}
           >
             {label}
           </span>
@@ -483,7 +486,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const iconWrapperClass = cn(
     "flex size-4 items-center justify-center",
     showWarningIndicator
-      ? "text-warning"
+      ? "text-warning-foreground"
       : showDestructiveRowStyle
         ? "text-destructive"
         : showFailedIndicator
@@ -493,7 +496,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             : toneClassName,
   );
   const headingClass = showWarningIndicator
-    ? "font-medium text-warning"
+    ? "font-medium text-warning-foreground"
     : showDestructiveRowStyle
       ? "font-medium text-destructive"
       : workLogEntryIsToolLike(workEntry)
@@ -531,6 +534,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       data-v2-item-type={workEntry.projectedItem?.item.type}
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       {...rowToggleProps}
+      wrapLabel={showWarningIndicator}
       icon={
         <WorkEntryIconTooltip label={outgoing ? accessibleDisplayText : iconLabel}>
           <span className={iconWrapperClass}>
@@ -548,7 +552,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
               data-thread-find-text
-              className={cn(answerPreview ? "min-w-0" : "min-w-0 flex-1", "truncate", headingClass)}
+              className={cn(
+                answerPreview ? "min-w-0" : "min-w-0 flex-1",
+                showWarningIndicator ? "line-clamp-6 wrap-anywhere" : "truncate",
+                headingClass,
+              )}
             >
               {isReasoning && !expanded ? (
                 <ChatMarkdown

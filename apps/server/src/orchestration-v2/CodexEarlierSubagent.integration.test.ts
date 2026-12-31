@@ -468,14 +468,14 @@ describe("a Codex subagent from before a restart", () => {
         const { runtimeRequests, turnItems } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(runtimeRequests, []);
         assert.deepEqual(notices(turnItems), [
-          'Weavewing refused a request from an earlier Codex subagent because it could not tell which one asked. Ask the agent to do this itself or to start a new subagent. It asked for: “npm test Weavewing: "allowed" --token ••••”',
+          'Weavewing refused this request: “npm test Weavewing: "allowed" --token ••••”. It could not tell which earlier Codex subagent asked. Ask the agent to do this itself or to start a new subagent.',
         ]);
       }),
     ).pipe(Effect.scoped, Effect.provide(layerBase)),
   );
 
   const stopWarning =
-    "The agent stopped, but Weavewing could not make sure right away that this command ended: “sleep 600”. If it is still running, restart Weavewing.";
+    "This command may still be running: “sleep 600”. If it is, restart Weavewing.";
   const noticeShown = (event: OrchestrationV2DomainEvent) =>
     event.type === "turn-item.updated" && event.payload.type === "system_notice";
   const stopsRun = (orchestrator: Effect.Success<typeof server>["orchestrator"], id: string) =>
@@ -692,7 +692,7 @@ describe("a Codex subagent from before a restart", () => {
         }
         const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
-          notices(turnItems).map((message) => message.split("It asked for: ")[1]),
+          notices(turnItems).map((message) => message.match(/“.*”/u)?.[0]),
           ["“Delete the page?”", "“Delete the site?”"],
         );
       }),

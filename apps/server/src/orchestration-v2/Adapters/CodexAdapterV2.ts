@@ -6921,7 +6921,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             title: "Codex command may still be running",
             // The run no longer listens once Codex has ended its turn.
             sessionScoped: true,
-            message: `The agent stopped, but Weavewing could not make sure right away that this command ended: ${quotedCommand(item.command) ?? "unknown"}. If it is still running, restart Weavewing.`,
+            message: `This command may still be running: ${quotedCommand(item.command) ?? "unknown"}. If it is, restart Weavewing.`,
           });
         });
 
@@ -6941,12 +6941,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const [context] = leads;
           if (context !== undefined && leads.length === 1) {
             const asked = quotedCommand(request.asked);
-            const refusal =
-              "Weavewing refused a request from an earlier Codex subagent because it could not tell which one asked. Ask the agent to do this itself or to start a new subagent.";
             yield* emitWarning(context, {
               nativeItemId: `refused-request:${request.nativeThreadId}:${request.nativeRequestId}`,
               title: "Codex request refused",
-              message: asked === undefined ? refusal : `${refusal} It asked for: ${asked}`,
+              message: `Weavewing refused ${asked === undefined ? "a request" : `this request: ${asked}`}. It could not tell which earlier Codex subagent asked. Ask the agent to do this itself or to start a new subagent.`,
             });
           }
         });
