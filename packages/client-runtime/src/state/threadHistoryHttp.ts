@@ -18,6 +18,8 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   readonly cursor: string;
   readonly throughEntryId?: string | undefined;
   readonly view?: "conversation" | "activity" | "work" | undefined;
+  /** A page as large as one toward an entry, for the way to an entry the server has found. */
+  readonly wide?: boolean | undefined;
   readonly timeoutMs?: number;
 }) {
   const endpoint = {
@@ -26,7 +28,11 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
       cursor: input.cursor,
       compactIds: "1",
       clientCapabilities: CLIENT_WIRE_CAPABILITIES,
-      ...(input.throughEntryId === undefined ? { deferWork: "1" } : {}),
+      ...(input.wide
+        ? { wide: "1" }
+        : input.throughEntryId === undefined
+          ? { deferWork: "1" }
+          : {}),
       ...(input.view === undefined ? {} : { view: input.view }),
       ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),
     },

@@ -6,6 +6,7 @@ import {
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   RuntimeRequestId,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -334,6 +335,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       historyController.loadEarlier(TARGET.environmentId, THREAD_ID, undefined, anchorId),
     loadEarlier: (throughEntryId?: string) =>
       historyController.loadEarlier(TARGET.environmentId, THREAD_ID, throughEntryId),
+    stopHistoryJump: (throughEntryId: string) =>
+      historyController.stopHistoryJump(TARGET.environmentId, THREAD_ID, throughEntryId),
     reconcilePendingWork: historyController.reconcilePendingWork(TARGET.environmentId, THREAD_ID),
     inputs,
     observed,
@@ -1434,7 +1437,7 @@ describe("EnvironmentThreads", () => {
             (row) => row.sourceItemId === message.id,
           ),
         ).toBe(true);
-        expect(views).toEqual(["conversation", null]);
+        expect(views).toEqual([null]);
       }),
     );
 
@@ -1937,168 +1940,461 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect.each(["complete", "replacement snapshot", "retry", "targeted retry"] as const)(
-    "progressively reveals conversation history before activity, then handles %s",
-    (mode) =>
-      Effect.gen(function* () {
-        const common = {
-          threadId: THREAD_ID,
-          runId: null,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          status: "completed",
-          title: null,
-          startedAt: "2026-06-20T00:00:00.000Z",
-          completedAt: "2026-06-20T00:00:00.000Z",
-          updatedAt: "2026-06-20T00:00:00.000Z",
+  describe("a jump to an entry", () => {
+    const common = {
+      threadId: THREAD_ID,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      status: "completed",
+      title: null,
+      startedAt: "2026-06-20T00:00:00.000Z",
+      completedAt: "2026-06-20T00:00:00.000Z",
+      updatedAt: "2026-06-20T00:00:00.000Z",
+    };
+    const row = (ordinal: number, text = `Message ${ordinal}`, runId: string | null = null) => ({
+      position: 0,
+      visibility: "local",
+      sourceThreadId: THREAD_ID,
+      sourceItemId: `item:${ordinal}`,
+      item: {
+        ...common,
+        id: `item:${ordinal}`,
+        runId,
+        ordinal,
+        type: "user_message",
+        inputIntent: "turn_start",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: `message:${ordinal}`,
+        text,
+        attachments: [],
+      },
+    });
+    type Page =
+      | "unavailable"
+      | {
+          /** Null when the history lacks the entry; an older server says nothing. */
+          readonly turnsAway?: number | null;
+          readonly last?: boolean;
+          readonly runId?: string;
+          /** The page that follows, where it is not the one before. */
+          readonly next?: number;
         };
-        const message = {
-          ...common,
-          id: "item:older-message",
-          ordinal: 1,
-          type: "assistant_message",
-          messageId: "message:older",
-          text: "COD4 result",
-          streaming: false,
-        };
-        const prompt = {
-          ...message,
-          id: "item:older-prompt",
-          messageId: "message:older-prompt",
-          ordinal: 0,
-          type: "user_message",
-          inputIntent: "turn_start",
-          createdBy: "user",
-          creationSource: "web",
-          attachments: [],
-        };
-        const activity = {
-          ...common,
-          id: "item:older-command",
-          ordinal: 2,
-          type: "command_execution",
-          input: "pwd",
-          output: "",
-          exitCode: 0,
-        };
-        const projected = (item: typeof message | typeof activity, position: number) => ({
-          position,
-          visibility: "local",
-          sourceThreadId: THREAD_ID,
-          sourceItemId: item.id,
-          item,
-        });
-        const activityStarted = yield* Deferred.make<void>();
-        const releaseActivity = yield* Deferred.make<void>();
-        let activityRequests = 0;
-        const targetedViews: Array<string | null> = [];
-        const harness = yield* makeHarness({
-          historyHttpClient: HttpClient.make((request, url) =>
-            Effect.gen(function* () {
-              if (url.searchParams.get("cursor") === "next-cursor")
-                return HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    snapshotSequence: 14,
-                    items: [projected(prompt, 0)],
-                    nextCursor: "before-prompt",
-                    hasMoreHistory: true,
+
+    /** Page `n` holds message `n`. The third one waits for `release`. */
+    const makeJump = Effect.fnUntraced(function* (
+      answer: (page: number, attempt: number) => Page = (page) => ({ turnsAway: page }),
+    ) {
+      const thirdAsked = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const windDown = yield* Ref.make(false);
+      const woundDown = yield* Deferred.make<void>();
+      const asked: Array<string> = [];
+      const attempts = new Map<number, number>();
+      const harness = yield* makeHarness({
+        historyHttpClient: HttpClient.make((request, url) =>
+          Effect.gen(function* () {
+            const page = Number(url.searchParams.get("cursor")!.slice("before:".length));
+            const target = url.searchParams.get("throughEntryId");
+            asked.push(
+              `${page}${target === null ? "" : ` to ${target}`}${url.searchParams.has("wide") ? " wide" : ""}${url.searchParams.has("view") ? " part" : ""}`,
+            );
+            attempts.set(page, (attempts.get(page) ?? 0) + 1);
+            if (page === 3) {
+              yield* Deferred.succeed(thirdAsked, undefined);
+              yield* Deferred.await(release).pipe(
+                Effect.onInterrupt(() =>
+                  Effect.gen(function* () {
+                    if (yield* Ref.get(windDown)) yield* Deferred.await(woundDown);
                   }),
-                );
-              expect(url.searchParams.get("cursor")).toBe("progressive-cursor");
-              const view = url.searchParams.get("view");
-              if (url.searchParams.get("throughEntryId") === message.messageId)
-                targetedViews.push(view);
-              const conversationOnly = view === "conversation";
-              if (!conversationOnly && activityRequests++ === 0) {
-                yield* Deferred.succeed(activityStarted, undefined);
-                yield* Deferred.await(releaseActivity);
-                if (mode === "retry" || mode === "targeted retry")
-                  return HttpClientResponse.fromWeb(
-                    request,
-                    new Response("Activity unavailable", { status: 503 }),
-                  );
-              }
-              return HttpClientResponse.fromWeb(
-                request,
-                Response.json({
-                  snapshotSequence: 14,
-                  items: conversationOnly
-                    ? [projected(message, 0)]
-                    : [projected(message, 0), projected(activity, 1)],
-                  nextCursor: "next-cursor",
-                  hasMoreHistory: true,
-                }),
+                ),
               );
-            }),
+            }
+            const given = answer(page, attempts.get(page)!);
+            if (given === "unavailable")
+              return HttpClientResponse.fromWeb(request, new Response("", { status: 503 }));
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                snapshotSequence: 14,
+                items: [row(page, undefined, given.runId)],
+                nextCursor: given.last === true ? null : `before:${given.next ?? page - 1}`,
+                hasMoreHistory: given.last !== true,
+                ...(target === null || given.turnsAway === undefined
+                  ? {}
+                  : { throughEntry: given.turnsAway && { turnsAway: given.turnsAway } }),
+              }),
+            );
+          }),
+        ),
+      });
+      yield* Queue.offer(harness.inputs, {
+        ...snapshot(BASE_PROJECTION, 14),
+        historyCursor: "before:5",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 47,
+      });
+      yield* awaitThreadState(
+        harness.observed,
+        (state) => state.history.historyCursor === "before:5",
+      );
+      const shown = SubscriptionRef.get(harness.threadState).pipe(
+        Effect.map((state) =>
+          Option.getOrThrow(state.data).visibleTurnItems.map(({ item }) =>
+            item.type === "user_message" ? item.text : item.type,
           ),
+        ),
+      );
+      const history = SubscriptionRef.get(harness.threadState).pipe(
+        Effect.map((state) => state.history),
+      );
+      return { ...harness, asked, thirdAsked, release, windDown, woundDown, shown, history };
+    });
+
+    const rollBack = (
+      jump: Effect.Success<ReturnType<typeof makeJump>>,
+      runId: RunId,
+      ordinal: number,
+    ) =>
+      Queue.offer(jump.inputs, {
+        kind: "event",
+        sequence: 15,
+        event: {
+          id: EventId.make("event-rolled-back"),
+          type: "run.updated",
+          threadId: THREAD_ID,
+          occurredAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+          payload: {
+            id: runId,
+            threadId: THREAD_ID,
+            ordinal,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            modelSelection: BASE_PROJECTION.thread.modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:${ordinal}`),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "rolled_back",
+            requestedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+            startedAt: null,
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+      });
+
+    it.effect("asks for each page once and shows them together at the entry", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const loading = yield* jump.loadEarlier("message:2").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        expect(yield* jump.shown).toEqual([]);
+        expect(yield* jump.history).toMatchObject({
+          loading: true,
+          historyCursor: "before:5",
+          jump: { throughEntryId: "message:2", turnsAway: 5, turnsLeft: 3 },
         });
-        yield* Queue.offer(harness.inputs, {
-          ...snapshot(BASE_PROJECTION, 14),
-          historyCursor: "progressive-cursor",
+        yield* Deferred.succeed(jump.release, undefined);
+        expect(yield* Fiber.join(loading)).toEqual({ _tag: "loaded" });
+        expect(yield* jump.shown).toEqual(["Message 2", "Message 3", "Message 4", "Message 5"]);
+        // Only the first page looks for the entry, which costs the server the whole thread.
+        expect(jump.asked).toEqual(["5 to message:2", "4 wide", "3 wide", "2 wide"]);
+        const history = yield* jump.history;
+        expect(history).toMatchObject({
+          loading: false,
+          historyCursor: "before:1",
+          expanded: true,
+        });
+        expect(history.jump).toBeUndefined();
+      }),
+    );
+
+    it.effect("leaves the chat as it was when the reader stops it", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const loading = yield* jump.loadEarlier("message:2").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        yield* jump.stopHistoryJump("message:1");
+        expect((yield* jump.history).loading).toBe(true);
+        yield* jump.stopHistoryJump("message:2");
+        expect(yield* Fiber.join(loading)).toEqual({ _tag: "stopped" });
+        expect(yield* jump.shown).toEqual([]);
+        const history = yield* jump.history;
+        expect(history).toMatchObject({ loading: false, error: null, historyCursor: "before:5" });
+        expect(history.jump).toBeUndefined();
+      }),
+    );
+
+    it.effect("ends at once when the server lacks the entry", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump(() => ({ turnsAway: null }));
+        expect(yield* jump.loadEarlier("message:gone")).toEqual({ _tag: "notFound" });
+        expect(jump.asked).toEqual(["5 to message:gone"]);
+        expect(yield* jump.shown).toEqual([]);
+        expect(yield* jump.history).toMatchObject({ loading: false, error: null });
+      }),
+    );
+
+    it.effect("ends where the entry should be when it went away meanwhile", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump(() => ({ turnsAway: 1 }));
+        expect(yield* jump.loadEarlier("message:gone")).toEqual({ _tag: "notFound" });
+        expect(jump.asked).toEqual(["5 to message:gone", "4 wide"]);
+        expect(yield* jump.shown).toEqual([]);
+      }),
+    );
+
+    it.effect("reaches the entry on an older server, which does not say how far it is", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump((page) => ({ last: page === 3 }));
+        const loading = yield* jump.loadEarlier("message:4").pipe(Effect.forkScoped);
+        expect(yield* Fiber.join(loading)).toEqual({ _tag: "loaded" });
+        expect(yield* jump.shown).toEqual(["Message 4", "Message 5"]);
+        expect(jump.asked).toEqual(["5 to message:4", "4 to message:4"]);
+        yield* Deferred.succeed(jump.release, undefined);
+        expect(yield* jump.loadEarlier("message:gone")).toEqual({ _tag: "notFound" });
+        expect(yield* jump.shown).toEqual(["Message 4", "Message 5"]);
+      }),
+    );
+
+    it.effect("leaves the chat alone when a page fails, and goes on from that page", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump((page, attempt) =>
+          page === 3 && attempt === 1 ? "unavailable" : { turnsAway: page },
+        );
+        yield* Deferred.succeed(jump.release, undefined);
+        expect((yield* jump.loadEarlier("message:2"))._tag).toBe("error");
+        expect(yield* jump.shown).toEqual([]);
+        const failed = yield* jump.history;
+        expect(failed).toMatchObject({ loading: false, historyCursor: "before:5" });
+        expect(failed.error).not.toBeNull();
+        expect(yield* jump.loadEarlier("message:2")).toEqual({ _tag: "loaded" });
+        expect(yield* jump.shown).toEqual(["Message 2", "Message 3", "Message 4", "Message 5"]);
+        expect(jump.asked).toEqual(["5 to message:2", "4 wide", "3 wide", "3 wide", "2 wide"]);
+      }),
+    );
+
+    it.effect("keeps what arrives while it loads", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const loading = yield* jump.loadEarlier("message:2").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        const updates = [row(5, "Changed since"), row(48, "New reply")];
+        for (const [index, { item }] of updates.entries())
+          yield* Queue.offer(jump.inputs, {
+            kind: "event",
+            sequence: 15 + index,
+            event: {
+              id: EventId.make(`event-${item.id}`),
+              type: "turn-item.updated",
+              threadId: THREAD_ID,
+              occurredAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+              payload: {
+                ...item,
+                id: TurnItemId.make(item.id),
+                messageId: MessageId.make(item.messageId),
+                runId: null,
+                type: "user_message",
+                inputIntent: "turn_start",
+                createdBy: "user",
+                creationSource: "web",
+                attachments: [],
+                status: "completed",
+                startedAt: DateTime.makeUnsafe(item.startedAt),
+                completedAt: DateTime.makeUnsafe(item.completedAt),
+                updatedAt: DateTime.makeUnsafe(item.updatedAt),
+              },
+            },
+          });
+        yield* awaitThreadState(jump.observed, (state) => state.sequence === 16);
+        expect(yield* jump.shown).toEqual(["New reply"]);
+        yield* Deferred.succeed(jump.release, undefined);
+        expect(yield* Fiber.join(loading)).toEqual({ _tag: "loaded" });
+        expect(yield* jump.shown).toEqual([
+          "Message 2",
+          "Message 3",
+          "Message 4",
+          "Changed since",
+          "New reply",
+        ]);
+      }),
+    );
+
+    it.effect("leaves out a turn that is rolled back while it loads", () =>
+      Effect.gen(function* () {
+        const runId = RunId.make("run:rolled-back");
+        const jump = yield* makeJump((page) => ({
+          turnsAway: page,
+          ...(page === 4 ? { runId } : {}),
+        }));
+        const loading = yield* jump.loadEarlier("message:2").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        yield* rollBack(jump, runId, 4);
+        yield* awaitThreadState(jump.observed, (state) => state.sequence === 15);
+        yield* Deferred.succeed(jump.release, undefined);
+        expect(yield* Fiber.join(loading)).toEqual({ _tag: "loaded" });
+        expect(yield* jump.shown).toEqual(["Message 2", "Message 3", "Message 5"]);
+      }),
+    );
+
+    it.effect(
+      "says that the entry is gone when its own turn is rolled back at the last moment",
+      () =>
+        Effect.gen(function* () {
+          const runId = RunId.make("run:rolled-back");
+          const jump = yield* makeJump((page) => ({
+            turnsAway: page,
+            ...(page === 3 ? { runId } : {}),
+          }));
+          const loading = yield* jump.loadEarlier("message:3").pipe(Effect.forkScoped);
+          yield* Deferred.await(jump.thirdAsked);
+          yield* rollBack(jump, runId, 3);
+          yield* awaitThreadState(jump.observed, (state) => state.sequence === 15);
+          yield* Deferred.succeed(jump.release, undefined);
+          expect(yield* Fiber.join(loading)).toEqual({ _tag: "notFound" });
+          expect(yield* jump.shown).toEqual([]);
+          expect(yield* jump.history).toMatchObject({
+            loading: false,
+            error: null,
+            historyCursor: "before:5",
+          });
+        }),
+    );
+
+    it.effect("leaves a newer jump alone when an older one, stopped, ends after it", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const old = yield* jump.loadEarlier("message:2").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        // Its request takes a while to end.
+        yield* Ref.set(jump.windDown, true);
+        yield* jump.stopHistoryJump("message:2");
+        yield* Queue.offer(jump.inputs, {
+          ...snapshot(BASE_PROJECTION, 15),
+          historyCursor: "before:5",
           hasMoreHistory: true,
           latestLocalTurnOrdinal: 47,
         });
+        yield* awaitThreadState(jump.observed, (state) => state.sequence === 15);
+        const newer = yield* jump.loadEarlier("message:3").pipe(Effect.forkScoped);
         yield* awaitThreadState(
-          harness.observed,
-          (state) => state.history.historyCursor === "progressive-cursor",
+          jump.observed,
+          (state) => state.history.jump?.throughEntryId === "message:3",
         );
-        const loading = yield* harness.loadEarlier(message.messageId).pipe(Effect.forkScoped);
-        yield* Deferred.await(activityStarted);
-        expect(targetedViews).toEqual(["conversation", null]);
-        const preview = yield* SubscriptionRef.get(harness.threadState);
-        expect(preview.history).toMatchObject({
+        yield* Deferred.succeed(jump.woundDown, undefined);
+        expect(yield* Fiber.join(old)).toEqual({ _tag: "stopped" });
+        expect(yield* jump.history).toMatchObject({
           loading: true,
-          historyCursor: "progressive-cursor",
-          expanded: true,
+          jump: { throughEntryId: "message:3" },
         });
-        expect(
-          Option.getOrThrow(preview.data).visibleTurnItems.map((row) => row.sourceItemId),
-        ).toEqual([message.id]);
-        if (mode === "replacement snapshot") {
-          yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION, 15));
-          yield* awaitThreadState(
-            harness.observed,
-            (state) => state.history.historyCursor === null,
-          );
-        }
-        yield* Deferred.succeed(releaseActivity, undefined);
-        const result = yield* Fiber.join(loading);
-        if (mode === "replacement snapshot") {
-          expect(result).toEqual({ _tag: "noop" });
-          const state = yield* SubscriptionRef.get(harness.threadState);
-          expect(Option.getOrThrow(state.data).visibleTurnItems).toEqual(
-            BASE_PROJECTION.visibleTurnItems,
-          );
-          expect(state.history.historyCursor).toBeNull();
-          return;
-        }
-        if (mode === "retry") {
-          expect(result._tag).toBe("error");
-          expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
-        } else if (mode === "targeted retry") {
-          expect(result._tag).toBe("error");
-          expect(yield* harness.loadEarlier(message.messageId)).toEqual({ _tag: "loaded" });
-          expect(targetedViews).toEqual(["conversation", null, "conversation", null]);
-        } else expect(result).toEqual({ _tag: "loaded" });
-        const complete = yield* SubscriptionRef.get(harness.threadState);
-        expect(complete.history).toMatchObject({
-          loading: false,
-          historyCursor: mode === "retry" ? "before-prompt" : "next-cursor",
-          error: null,
+        yield* Deferred.succeed(jump.release, undefined);
+        expect(yield* Fiber.join(newer)).toEqual({ _tag: "loaded" });
+        expect(yield* jump.shown).toEqual(["Message 3", "Message 4", "Message 5"]);
+      }),
+    );
+
+    it.effect("ends when the pages go round in a circle", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump((page) => ({
+          turnsAway: 40,
+          ...(page === 3 ? { next: 5 } : {}),
+        }));
+        yield* Deferred.succeed(jump.release, undefined);
+        expect((yield* jump.loadEarlier("message:0"))._tag).toBe("error");
+        expect(jump.asked).toHaveLength(3);
+      }),
+    );
+
+    it.effect("still stops when the last page is there but not shown yet", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const held = yield* Deferred.make<void>();
+        const letGo = yield* Deferred.make<void>();
+        const loading = yield* jump.loadEarlier("message:3").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        // A live update is being written when the last page arrives.
+        const update = yield* SubscriptionRef.updateEffect(jump.threadState, (latest) =>
+          Deferred.succeed(held, undefined).pipe(
+            Effect.andThen(Deferred.await(letGo)),
+            Effect.as(latest),
+          ),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(held);
+        yield* Deferred.succeed(jump.release, undefined);
+        yield* TestClock.adjust("1 millis");
+        yield* jump.stopHistoryJump("message:3");
+        yield* Deferred.succeed(letGo, undefined);
+        yield* Fiber.join(update);
+        expect(yield* Fiber.join(loading)).toEqual({ _tag: "stopped" });
+        expect(yield* jump.shown).toEqual([]);
+        expect(yield* jump.history).toMatchObject({ loading: false, historyCursor: "before:5" });
+      }),
+    );
+
+    it.effect("ends when the thread is deleted", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const loading = yield* jump.loadEarlier("message:2").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        yield* Queue.offer(jump.inputs, {
+          kind: "event",
+          sequence: 15,
+          event: {
+            id: EventId.make("event-deleted"),
+            type: "thread.deleted",
+            threadId: THREAD_ID,
+            occurredAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+            payload: BASE_PROJECTION.thread,
+          },
+        });
+        expect((yield* Fiber.join(loading))._tag).toBe("error");
+        const state = yield* SubscriptionRef.get(jump.threadState);
+        expect(state.status).toBe("deleted");
+        expect(state.history).toEqual(EMPTY_THREAD_HISTORY_META);
+      }),
+    );
+
+    it.effect("ends when a new copy of the chat comes with the same place in the history", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const old = yield* jump.loadEarlier("message:2").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        yield* Queue.offer(jump.inputs, {
+          ...snapshot(BASE_PROJECTION, 15),
+          historyCursor: "before:5",
+          hasMoreHistory: true,
           latestLocalTurnOrdinal: 47,
         });
-        expect(
-          Option.getOrThrow(complete.data).visibleTurnItems.map((row) => row.sourceItemId),
-        ).toEqual(
-          mode === "retry" ? [prompt.id, message.id, activity.id] : [message.id, activity.id],
-        );
-        expect(Option.getOrThrow(complete.data).turnItems).toHaveLength(mode === "retry" ? 3 : 2);
+        yield* awaitThreadState(jump.observed, (state) => state.sequence === 15);
+        // It ends without waiting for the server.
+        expect((yield* Fiber.join(old))._tag).toBe("error");
+        expect(yield* jump.shown).toEqual([]);
+        expect(yield* jump.history).toMatchObject({ loading: false, error: null });
+        yield* Deferred.succeed(jump.release, undefined);
+        expect(yield* jump.loadEarlier("message:4")).toEqual({ _tag: "loaded" });
+        expect(yield* jump.shown).toEqual(["Message 4", "Message 5"]);
       }),
-  );
+    );
+
+    it.effect("says so when a new copy of the chat replaces the one it loads for", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const loading = yield* jump.loadEarlier("message:2").pipe(Effect.forkScoped);
+        yield* Deferred.await(jump.thirdAsked);
+        yield* Queue.offer(jump.inputs, snapshot(BASE_PROJECTION, 15));
+        yield* awaitThreadState(jump.observed, (state) => state.history.historyCursor === null);
+        yield* Deferred.succeed(jump.release, undefined);
+        expect((yield* Fiber.join(loading))._tag).toBe("error");
+        expect(yield* jump.shown).toEqual([]);
+        expect(yield* jump.history).toMatchObject({ loading: false, error: null });
+      }),
+    );
+  });
 
   it.effect("restores compact socket snapshot turnItems before reducing and caching", () =>
     Effect.gen(function* () {

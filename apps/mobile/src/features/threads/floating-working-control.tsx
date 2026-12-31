@@ -104,7 +104,8 @@ export function FloatingWorkingControl(props: {
   const action =
     props.status?.kind === "background" ||
     props.status?.kind === "lifecycle" ||
-    props.status?.kind === "stop"
+    props.status?.kind === "stop" ||
+    props.status?.kind === "jump"
       ? props.status.action
       : null;
   const [agentsWidth, setAgentsWidth] = useState(0);

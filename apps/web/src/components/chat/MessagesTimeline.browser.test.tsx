@@ -1259,6 +1259,7 @@ function historyScrollFixture() {
         historyCursor: "first",
         loading: false,
         error: null,
+        onStopJump: () => {},
         onLoadEarlier,
         ...history,
       }}
@@ -1291,6 +1292,166 @@ async function waitForHistoryListLoaded(viewport: HTMLElement) {
 function historyWheelUp(viewport: HTMLElement, deltaY = -10) {
   viewport.dispatchEvent(new WheelEvent("wheel", { deltaY }));
 }
+
+describe("the way to a marked message", () => {
+  it.each([
+    { distance: "near", row: 18, animated: true },
+    // Rows far away have no measured heights, so a glide would swing past the message and back.
+    { distance: "far", row: 2, animated: false },
+  ])("glides only to a $distance message", async ({ row, animated }) => {
+    const { props, entries } = historyScrollFixture();
+    const messageId = MessageId.make(`history-${row}`);
+    const view = (marked: boolean) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries}
+        {...(marked
+          ? {
+              citationRequest: {
+                key: `mark-${row}`,
+                citation: {
+                  environmentId: CITATION_REQUEST.citation.environmentId,
+                  threadId: CITATION_REQUEST.citation.threadId,
+                  messageId,
+                },
+              },
+              citationHistory: { _tag: "found" as const },
+            }
+          : {})}
+      />
+    );
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+    });
+    try {
+      await using screen = await renderElement(view(false));
+      const list = props.listRef.current!;
+      const viewport = list.getScrollableNode()!;
+      await waitForHistoryListLoaded(viewport);
+      using scroll = vi.spyOn(list, "scrollToOffset");
+      await screen.rerender(view(true));
+      await vi.waitFor(() => {
+        const box = screen.container
+          .querySelector(`[data-message-id="${messageId}"]`)
+          ?.getBoundingClientRect();
+        expect((box?.top ?? Infinity) - viewport.getBoundingClientRect().top).toBeCloseTo(120, -1);
+      });
+      expect(scroll.mock.calls[0]?.[0].animated).toBe(animated);
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
+  });
+});
+
+describe("a jump into history that is not loaded", () => {
+  const jump = { throughEntryId: "far", turnsAway: 1430, turnsLeft: 1430 };
+
+  it("ends by Escape, Stop or a scroll, and not by a click into the text", async () => {
+    const { props, timeline } = historyScrollFixture();
+    const onStopJump = vi.fn();
+    await using screen = await renderElement(
+      timeline({ history: { loading: true, jump, onStopJump } }),
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await waitForHistoryListLoaded(viewport);
+    await expect.element(screen.getByText("Going 1,430 turns back…")).toBeVisible();
+    viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(onStopJump).not.toHaveBeenCalled();
+    historyWheelUp(viewport);
+    expect(onStopJump.mock.calls).toEqual([["far"]]);
+    await screen.getByRole("button", { name: "Stop" }).click();
+    expect(onStopJump).toHaveBeenCalledTimes(2);
+    const elsewhere = vi.fn();
+    window.addEventListener("keydown", elsewhere);
+    await userEvent.keyboard("{Escape}");
+    window.removeEventListener("keydown", elsewhere);
+    expect(onStopJump).toHaveBeenCalledTimes(3);
+    // Escape does nothing else then, such as closing find.
+    expect(elsewhere).not.toHaveBeenCalled();
+    await screen.rerender(timeline());
+    expect(screen.text()).not.toContain("turns back");
+  });
+
+  it.each([
+    { threads: "two threads", pane: (name: string) => name },
+    { threads: "the same thread twice", pane: () => "same" },
+  ])("ends by Escape only in the tile that has the keyboard, with $threads", async ({ pane }) => {
+    const tiles = ["first", "second"].map((name) => ({ name, onStopJump: vi.fn() }));
+    await using _screen = await renderElement(
+      <>
+        {tiles.map(({ name, onStopJump }) => {
+          const { timeline, props } = historyScrollFixture();
+          return (
+            <div key={name} data-tile-content={name}>
+              <div data-related-thread-pane={pane(name)} style={{ height: 400 }}>
+                <input aria-label={name} />
+                {timeline({
+                  threadKey: `${props.routeThreadKey}-${name}`,
+                  history: { loading: true, jump, onStopJump },
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </>,
+    );
+    page.getByRole("textbox", { name: "second" }).element().focus();
+    await userEvent.keyboard("{Escape}");
+    expect(tiles.map(({ onStopJump }) => onStopJump.mock.calls.length)).toEqual([0, 1]);
+    page.getByRole("textbox", { name: "first" }).element().focus();
+    await userEvent.keyboard("{Escape}");
+    expect(tiles.map(({ onStopJump }) => onStopJump.mock.calls.length)).toEqual([1, 1]);
+  });
+
+  it("gives up an older search once the reader picks a message that is already there", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const page = pendingHistoryLoad();
+    onLoadEarlier.mockReturnValue(page.promise);
+    using toast = vi.spyOn(toastManager, "add");
+    await using screen = await renderElement(timeline());
+    const list = props.listRef.current!;
+    await waitForHistoryListLoaded(list.getScrollableNode()!);
+    revealTrackedMessageInChat(props.routeThreadKey, "far");
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalled());
+    using scroll = vi.spyOn(list, "scrollToIndex");
+    revealTrackedMessageInChat(props.routeThreadKey, "history-20");
+    await vi.waitFor(() => expect(scroll).toHaveBeenCalledOnce());
+    // The page the older search asked for still arrives, with its message.
+    await screen.rerender(
+      timeline({
+        items: [message("Far back", {}, "far"), ...entries],
+        history: { hasMoreHistory: false },
+      }),
+    );
+    await act(() => page.finish());
+    await screen.rerender(
+      timeline({
+        items: [message("Far back", {}, "far"), ...entries],
+        history: { hasMoreHistory: false },
+      }),
+    );
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(toast.mock.calls.filter(([one]) => one.type === "info")).toEqual([]);
+  });
+
+  it.each([
+    { ending: "notFound", told: 1 },
+    { ending: "stopped", told: 0 },
+  ])("asks no more after $ending", async ({ ending, told }) => {
+    const { props, timeline, onLoadEarlier } = historyScrollFixture();
+    onLoadEarlier.mockResolvedValue({ _tag: "Success", value: { _tag: ending } } as never);
+    using toast = vi.spyOn(toastManager, "add");
+    await using screen = await renderElement(timeline());
+    await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+    revealTrackedMessageInChat(props.routeThreadKey, "far");
+    await vi.waitFor(() => expect(onLoadEarlier.mock.calls).toEqual([["far"]]));
+    await screen.rerender(timeline({ history: { loading: true } }));
+    await screen.rerender(timeline());
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledTimes(told);
+  });
+});
 
 function setHistoryScrollTop(viewport: HTMLElement, top: number) {
   viewport.scrollTop = top;
@@ -5293,6 +5454,7 @@ describe("question cards of a turn", () => {
           historyCursor: loaded ? null : "earlier",
           loading: false,
           error: null,
+          onStopJump: () => {},
           onLoadEarlier,
         }}
       />

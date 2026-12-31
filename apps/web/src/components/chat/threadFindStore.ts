@@ -207,6 +207,13 @@ export function followThreadFindView(threadKey: string): void {
   useThreadFindStore.setState({ place, end: null });
 }
 
+/** Goes to no match any more: the reader stopped on the way, and stays where they are. */
+export function leaveThreadFindMatch(threadKey: string): void {
+  const { threadKey: openIn, query } = useThreadFindStore.getState();
+  if (openIn !== threadKey) return;
+  useThreadFindStore.setState({ place: viewPlace(threadKey, query), queuedSteps: [], end: null });
+}
+
 function isOnScreen(
   timeline: ThreadFindTimeline,
   query: string,
