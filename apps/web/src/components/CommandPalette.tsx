@@ -1,5 +1,6 @@
+import { usePickableThreadShells } from "../profiles/pickableThreads";
 import { otherHitsGroup, useOpenedHits } from "../profiles/otherHits";
-import { useProfiles } from "../profiles/profiles";
+import { livesElsewhere, profileElsewhere, useProfiles } from "../profiles/profiles";
 import { groupsIn } from "../profiles/profiles.logic";
 import { useOnlyProfileOn } from "../profiles/otherComputers";
 import { profilePaletteItems } from "../profiles/paletteItems";
@@ -211,7 +212,6 @@ import {
   useEnvironmentThreadRefs,
   useProjects,
   useServerConfigs,
-  useVisibleThreadShells,
   waitForProject,
   readThreadShells,
 } from "../state/entities";
@@ -759,7 +759,7 @@ function OpenCommandPaletteDialog(props: {
   };
   // Threads the sidebar shows under their parent open there, so opening a project never lands on one.
   const delegatedUnderParent = useDelegatedUnderParent();
-  const threads = useVisibleThreadShells().filter(
+  const threads = usePickableThreadShells().filter(
     (thread) =>
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
@@ -2854,6 +2854,27 @@ function OpenCommandPaletteDialog(props: {
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
+  const linkedItems =
+    isLinkedThreadSearch && linkedThreadSearch?.linkedThreads
+      ? buildLinkedThreadActionItems({
+          ...linkedThreadSearch.linkedThreads,
+          threads: visibleLinkedThreads(
+            linkedThreadSearch.linkedThreads.threads,
+            linkedThreadSearch.linkedThreads.environmentId,
+            linkedThreadRefs,
+            hiddenKeys,
+            hidingAnywhere,
+          ),
+          query: linkedThreadSearch.query,
+          icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+          runThread: async (thread) => {
+            await navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+            });
+          },
+        })
+      : [];
   const filteredGroups = filterCommandPaletteGroups({
     activeGroups,
     query: deferredQuery,
@@ -2868,29 +2889,11 @@ function OpenCommandPaletteDialog(props: {
       : {}),
     projectSearchItems: [],
     settingsSearchItems,
-    threadSearchItems:
-      isLinkedThreadSearch && linkedThreadSearch?.linkedThreads
-        ? buildLinkedThreadActionItems({
-            ...linkedThreadSearch.linkedThreads,
-            threads: visibleLinkedThreads(
-              linkedThreadSearch.linkedThreads.threads,
-              linkedThreadSearch.linkedThreads.environmentId,
-              linkedThreadRefs,
-              hiddenKeys,
-              hidingAnywhere,
-            ),
-            query: linkedThreadSearch.query,
-            icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
-            runThread: async (thread) => {
-              await navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-              });
-            },
-          })
-        : isLinkedSearch
-          ? allThreadItems
-          : [],
+    threadSearchItems: isLinkedThreadSearch
+      ? linkedItems.filter(({ threadRef }) => !threadRef || !livesElsewhere(threadRef))
+      : isLinkedSearch
+        ? allThreadItems
+        : [],
     threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
     now: searchNow,
   });
@@ -2901,7 +2904,6 @@ function OpenCommandPaletteDialog(props: {
   const otherHitsGroups =
     currentView !== null ||
     !isLinkedSearch ||
-    isLinkedThreadSearch ||
     deferredQuery.trim().length === 0 ||
     deferredQuery.startsWith(">")
       ? []
@@ -2913,8 +2915,12 @@ function OpenCommandPaletteDialog(props: {
               query: deferredQuery,
               isInSubmenu: false,
               projectSearchItems: [],
-              threadSearchItems: threadItems,
-              threadMessageItems,
+              threadSearchItems: isLinkedThreadSearch
+                ? linkedItems.filter(
+                    ({ threadRef }) => threadRef && profileElsewhere(threadRef)?.id === profile.id,
+                  )
+                : threadItems,
+              threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
               now: searchNow,
             }).flatMap(({ items }) => items),
             opened: openedHits,

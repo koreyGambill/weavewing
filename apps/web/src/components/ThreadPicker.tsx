@@ -1,7 +1,8 @@
+import { usePickableThreadShells } from "../profiles/pickableThreads";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { useState } from "react";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { useProjects } from "~/state/entities";
 import { useThreadSearch } from "~/state/queries";
 import { ThreadGlyph } from "./ThreadGlyph";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
@@ -19,7 +20,7 @@ export function ThreadPicker({
   pending?: boolean;
   onSelect: (threadId: ThreadId) => void;
 }) {
-  const threads = useVisibleThreadShells();
+  const threads = usePickableThreadShells();
   const projects = useProjects();
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.

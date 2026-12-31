@@ -26,6 +26,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { AppRoot } from "~/AppRoot";
 import { EnvironmentNotes } from "~/components/notes/EnvironmentNotes";
+import { ThreadPicker } from "~/components/ThreadPicker";
 import { GroupNameDialog } from "~/components/sidebar/GroupNameDialog";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { groupEnvironment } from "~/state/groups";
@@ -574,6 +575,58 @@ it("keeps the hits of another profile closed in the thread list's search", async
   const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
   await dialog.getByRole("button", { name: "Switch to Personal" }).click();
   await expect.poll(at).toBe("trip");
+});
+
+it("offers only the open profile's threads and visitors to pick from", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { row } = await mount(stack);
+  stack.use(
+    await render(
+      <AppAtomRegistryProvider>
+        <section aria-label="Picker">
+          <ThreadPicker environmentId={ENVIRONMENT_ID} onSelect={() => {}} />
+        </section>
+      </AppAtomRegistryProvider>,
+      { router: false },
+    ),
+  );
+  const picker = page.getByRole("region", { name: "Picker" });
+  await expect.element(picker.getByText("Shorten the checkout")).toBeVisible();
+  expect(picker.getByText("Plan the train trip").query()).toBeNull();
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.element(picker.getByText("Plan the train trip")).toBeVisible();
+  await expect.element(picker.getByText("Photo frame repeats")).toBeVisible();
+  expect(picker.getByText("Shorten the checkout").query()).toBeNull();
+});
+
+it("keeps a pull request's threads of another profile closed", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mount(stack);
+  const projectId = ProjectId.make("render");
+  await act(() =>
+    openCommandPalette({
+      query: "#12",
+      linkedThreads: {
+        environmentId: ENVIRONMENT_ID,
+        threads: [
+          {
+            projectId,
+            id: ThreadId.make("delivery"),
+            title: "Show delivery dates",
+            archivedAt: null,
+          },
+          { projectId, id: ThreadId.make("trip"), title: "Plan the train trip", archivedAt: null },
+        ],
+      },
+    }),
+  );
+  const palette = page.getByTestId("command-palette");
+  await expect.element(palette.getByText("Show delivery dates")).toBeVisible();
+  const line = palette.getByRole("option", { name: "1 in Personal" });
+  await expect.element(line).toBeVisible();
+  expect(palette.getByText("Plan the train trip").query()).toBeNull();
+  await line.click();
+  await expect.element(palette.getByText("Plan the train trip")).toBeVisible();
 });
 
 it("marks no hits in the search while there is one profile", async () => {
