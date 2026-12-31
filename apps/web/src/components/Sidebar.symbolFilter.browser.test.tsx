@@ -185,11 +185,15 @@ it("closes up a second after the press, though the pointer stays in the list", a
   const top = await press(pressed);
   await expect.poll(shown).toEqual(of("claudeAgent"));
   await userEvent.hover(symbolOf(pressed), { position: { x: 3, y: 3 } });
+  const hasButtons = () =>
+    rowOf(pressed)!.querySelector("[data-row-actions]:popover-open") !== null;
+  await expect.poll(hasButtons).toBe(true);
   vi.advanceTimersByTime(900);
   expect(topOf(pressed)).toBe(top);
 
   vi.advanceTimersByTime(100);
 
+  expect(hasButtons()).toBe(false);
   await expect.poll(() => topOf(pressed)).toBeLessThan(top);
   const list = rowOf(pressed)!.closest("ul")!;
   await expect.poll(() => list.previousElementSibling!.getBoundingClientRect().height).toBe(0);

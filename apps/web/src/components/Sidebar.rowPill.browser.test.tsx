@@ -82,7 +82,7 @@ async function pointAtRow(stack: AsyncDisposableStack) {
   stack.defer(() => clock.mockRestore());
   await userEvent.hover(rowOf(thread)!);
   await vi.waitFor(() => expect(pills()).toEqual({ open: 1, rowsWithout: 0 }));
-  return { thread, errors };
+  return { thread, threads, errors };
 }
 
 it("lets go of its buttons when the rename field takes their place and the focus", async () => {
@@ -108,6 +108,37 @@ it("lets go of its buttons when the row leaves the list under the pointer", asyn
   await userEvent.hover(page.getByTestId("composer-editor"));
   await vi.waitFor(() => expect(pills()).toEqual({ open: 0, rowsWithout: 0 }));
   expect(errors).toEqual([]);
+});
+
+it("lets go of its buttons when the row moves away from a resting pointer", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads } = await pointAtRow(stack);
+  const topOf = (each: FakeThread) => rowOf(each)!.getBoundingClientRect().top;
+  const [above, pointed, below] = threads.toSorted((a, b) => topOf(a) - topOf(b));
+  const row = rowOf(pointed!)!;
+  const { x, y, width, height } = row.getBoundingClientRect();
+  const at = DateTime.makeUnsafe("2026-03-18T00:00:00.000Z");
+  const withButtons = () =>
+    document
+      .querySelector("[data-row-actions]:popover-open")
+      ?.closest<HTMLElement>("[data-sidebar-row]");
+
+  await userEvent.hover(row);
+  await vi.waitFor(() => expect(withButtons()).toBe(row));
+
+  await act(() =>
+    emitThreadShell({ ...above!, shell: { settledOverride: "settled", settledAt: at } }),
+  );
+
+  await vi.waitFor(() => expect(row.getBoundingClientRect().top).toBeLessThan(y));
+  expect(withButtons()).not.toBe(row);
+  const under = () =>
+    document
+      .elementFromPoint(x + width / 2, y + height / 2)
+      ?.closest<HTMLElement>("[data-sidebar-row]");
+  await vi.waitFor(() => expect(under()).toBe(rowOf(below!)));
+  await userEvent.hover(rowOf(below!)!);
+  await vi.waitFor(() => expect(withButtons()).toBe(rowOf(below!)));
 });
 
 it("lets go of its buttons while the row is dragged", async () => {

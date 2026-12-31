@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 
+import { ROW_MOVED_EVENT } from "../Sidebar.shiftGuard";
+
 /** How far the first button reaches into the row, over the time at its end. */
 const OVER_ROW = 32;
 /** What stays free between it and the edge of the window. */
@@ -74,6 +76,12 @@ export function SidebarRowPill({
       const stays = event.relatedTarget instanceof Node && row.contains(event.relatedTarget);
       if (!stays && !heldRef.current && !row.matches(":hover")) hide();
     };
+    // A resting pointer gets no event when its row leaves it. Its next move shows the right buttons.
+    const onMoved = () => {
+      if (!isOpen()) return;
+      if (heldRef.current || hasKeyboard()) show();
+      else hide();
+    };
     const listening = new AbortController();
     const { signal } = listening;
     row.addEventListener("pointerenter", onPointer, { signal });
@@ -81,6 +89,7 @@ export function SidebarRowPill({
     row.addEventListener("pointerleave", onLeave, { signal });
     row.addEventListener("focusin", onFocus, { signal });
     row.addEventListener("focusout", onBlur, { signal });
+    row.closest("[data-thread-item]")?.addEventListener(ROW_MOVED_EVENT, onMoved, { signal });
     list.addEventListener("scroll", hide, { signal, passive: true });
     if (row.matches(":hover")) show();
     // In a layout effect this runs before the pill leaves the page. The rename field that takes its
