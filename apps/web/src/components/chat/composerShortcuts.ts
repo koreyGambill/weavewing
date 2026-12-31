@@ -1,3 +1,4 @@
+import { openField } from "../../lib/openField";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -16,7 +17,11 @@ export function composerShortcutCommands(
 ): ChatShortcutCommands {
   return {
     "modelPicker.toggle": ({ event }) => {
-      if (!event.repeat) composerRef.current?.toggleModelPicker();
+      if (event.repeat) return;
+      openField(
+        () => composerRef.current?.toggleModelPicker(),
+        '[data-slot="popover-popup"][data-open] [data-model-picker-content] input',
+      );
     },
     "composer.increaseEffort": ({ event }) => {
       if (!event.repeat) composerRef.current?.stepReasoningEffort(1);

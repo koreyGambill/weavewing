@@ -1,0 +1,188 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { isMacPlatform } from "@weave/shared/keybindings";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+// The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
+import "~/components/ChatView";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import "~/index.css";
+import { getRouter } from "~/router";
+import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
+import {
+  ENVIRONMENT_ID,
+  type FakeDriver,
+  installFakeEnvironment,
+  threadWithHistory,
+} from "../../test/fakeEnvironment";
+import { render } from "../../test/render";
+
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+const HALF = "half a message";
+const MOD = isMacPlatform(navigator.platform) ? 4 : 2;
+const SHIFT = 8;
+
+interface Key {
+  readonly key: string;
+  readonly code: string;
+  readonly windowsVirtualKeyCode: number;
+  readonly modifiers?: number;
+  readonly text?: string;
+}
+const letter = (key: string): Key => ({
+  key,
+  code: `Key${key.toUpperCase()}`,
+  windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0),
+  text: key,
+});
+const chord = (key: string, modifiers: number): Key => {
+  const { text: _text, ...rest } = letter(key);
+  return { ...rest, modifiers };
+};
+const BACKSPACE: Key = { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 };
+const ESCAPE: Key = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
+const ENTER: Key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" };
+
+/** Sends real key presses that do not wait for one another, as fast fingers do. */
+const press = (keys: ReadonlyArray<Key>) =>
+  Promise.all(
+    keys.flatMap((key) => [
+      cdp().send("Input.dispatchKeyEvent", { type: key.text ? "keyDown" : "rawKeyDown", ...key }),
+      cdp().send("Input.dispatchKeyEvent", { ...key, type: "keyUp" }),
+    ]),
+  );
+
+/** A thread with a half-written message under the cursor. */
+async function openThread(slowdown: number) {
+  await using stack = new AsyncDisposableStack();
+  const size = { width: window.innerWidth, height: window.innerHeight };
+  stack.defer(() => page.viewport(size.width, size.height));
+  await page.viewport(1280, 800);
+  const drafts = useComposerDraftStore.getState();
+  stack.defer(() => {
+    useComposerDraftStore.setState(drafts, true);
+  });
+  stack.use(
+    installFakeEnvironment([threadWithHistory("keys", 2), threadWithHistory("training", 1)], {
+      threadFind: true,
+    }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/keys`] }));
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  stack.defer(installCommandPaletteCommands(router));
+  const box = page.getByTestId("composer-editor");
+  await expect.element(box).toBeVisible();
+  (box.element() as HTMLElement).focus();
+  await userEvent.keyboard(HALF);
+  await expect.element(box).toHaveTextContent(HALF);
+
+  const reachedPage: string[] = [];
+  let wordAtEnter: string | undefined;
+  const listening = new AbortController();
+  stack.defer(() => listening.abort());
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.ctrlKey || event.metaKey) return;
+      if (event.target instanceof HTMLInputElement) {
+        if (event.key === "Enter") wordAtEnter = event.target.value;
+      } else reachedPage.push(event.key);
+    },
+    { capture: true, signal: listening.signal },
+  );
+  await cdp().send("Emulation.setCPUThrottlingRate", { rate: slowdown });
+  stack.defer(async () => {
+    await cdp().send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  });
+  return {
+    stack: stack.move(),
+    router,
+    box,
+    reachedPage,
+    wordAtEnter: () => wordAtEnter,
+    /** What is written and unsent. Sending empties the message box. */
+    unsent: () =>
+      Object.values(useComposerDraftStore.getState().draftsByThreadKey).map(({ prompt }) => prompt),
+  };
+}
+
+it("sends the message with an Enter that reaches it", async () => {
+  const app = await openThread(1);
+  await using _app = app.stack;
+  await press([ENTER]);
+  await vi.waitFor(() => expect(app.unsent()).not.toContain(HALF));
+  expect(app.reachedPage).toEqual(["Enter"]);
+});
+
+it.each(
+  [
+    { name: "search", open: chord("k", MOD) },
+    { name: "command palette", open: chord("p", MOD) },
+    { name: "project search", open: chord("f", MOD | SHIFT) },
+    { name: "find in the thread", open: chord("f", MOD) },
+    { name: "model picker", open: chord("m", MOD | SHIFT) },
+  ].flatMap((field) => [
+    { ...field, slowdown: 1 },
+    { ...field, slowdown: 4 },
+  ]),
+)(
+  "types a word and Enter into the $name, never into the message, at $slowdown× slowdown",
+  async ({ open, slowdown }) => {
+    const app = await openThread(slowdown);
+    await using _app = app.stack;
+    await press([open, ...[..."trainx"].map(letter), BACKSPACE, ENTER]);
+    await vi.waitFor(() => expect(app.wordAtEnter() ?? app.reachedPage.at(-1)).toBeDefined());
+    expect(app.reachedPage).toEqual([]);
+    expect(app.wordAtEnter()).toBe("train");
+    expect(app.unsent()).toContain(HALF);
+  },
+);
+
+it("opens the thread that a word typed right after the shortcut finds", async () => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  await press([chord("k", MOD), ...[..."training"].map(letter), ENTER]);
+  await vi.waitFor(() =>
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/training`),
+  );
+  expect(app.unsent()).toContain(HALF);
+});
+
+it("closes the search again with Escape right after the shortcut, and writes on", async () => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  await press([chord("k", MOD), ESCAPE]);
+  await expect.element(page.getByRole("dialog", { name: "Search" })).not.toBeInTheDocument();
+  await expect.element(app.box).toHaveFocus();
+  await userEvent.keyboard("!");
+  await expect.element(app.box).toHaveTextContent(`${HALF}!`);
+});
+
+it("takes a word from an input method right after the shortcut", async () => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  await Promise.all([
+    press([chord("k", MOD)]),
+    cdp().send("Input.imeSetComposition", { text: "けん", selectionStart: 2, selectionEnd: 2 }),
+    cdp().send("Input.insertText", { text: "検索" }),
+  ]);
+  await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveValue("検索");
+  await expect.element(app.box).toHaveTextContent(HALF);
+});

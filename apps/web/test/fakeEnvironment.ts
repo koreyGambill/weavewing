@@ -807,6 +807,8 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** Advertise find in a thread. */
+    readonly threadFind?: boolean;
     /** The session's grants; the standard client grants when omitted. */
     readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   },
@@ -819,6 +821,7 @@ export function installFakeEnvironment(
     ...(options?.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
+    ...(options?.threadFind ? { threadFind: true } : {}),
   };
   fakeProfiles = options?.profiles ?? [];
   olderSettled = options?.olderSettled;
