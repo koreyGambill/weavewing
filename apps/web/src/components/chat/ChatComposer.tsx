@@ -147,7 +147,8 @@ import { ComposerSurface } from "./ComposerSurface";
 import { openComposerRowControl } from "./composerRowItems";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
-import { useOfflineOutbox } from "../../state/offlineOutbox";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { canSendOrQueueAtom, useOfflineOutbox } from "../../state/offlineOutbox";
 import { offlineOutboxBannerItem } from "./ComposerOfflineOutbox";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
@@ -2530,7 +2531,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submitAfterDictation(() => submitComposerRef.current(dispatchMode, submissionIntent));
       return false;
     }
-    if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+    if (submissionBlocked || !appAtomRegistry.get(canSendOrQueueAtom(environmentId))) {
       event?.preventDefault();
       return false;
     }

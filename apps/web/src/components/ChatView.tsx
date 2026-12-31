@@ -468,6 +468,7 @@ import { useComposerHandleContext } from "../composerHandleContext";
 import { clampFileAttachmentUploadBytes } from "@weave/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
+import { canSendOrQueueAtom } from "../state/offlineOutbox";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -566,6 +567,7 @@ export default function ChatView(props: ChatViewProps) {
   const inlineSideChat = inlineSideChatDepth > 0;
   const gt = useGT();
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canSendOrQueue = useAtomValue(canSendOrQueueAtom(environmentId));
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -1551,6 +1553,7 @@ export default function ChatView(props: ChatViewProps) {
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     activeThreadEnvironmentId: activeThread?.environmentId ?? null,
+    activeThreadMessagesLoaded: !threadDetailLoading,
     serverConfig,
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
@@ -4461,7 +4464,7 @@ export default function ChatView(props: ChatViewProps) {
                               canResume={canResume}
                               isRevertingCheckpoint={isRevertingCheckpoint}
                               sendDisabledReason={
-                                !canOperateThread
+                                !canSendOrQueue
                                   ? "This connection cannot change threads."
                                   : isEnvironmentChanging
                                     ? "Preparing machine"

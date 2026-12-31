@@ -13,7 +13,7 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
@@ -24,6 +24,8 @@ import { rememberProfiles } from "~/profiles/profiles";
 import { getRouter } from "~/router";
 import {
   installFakeEnvironment,
+  projectionOf,
+  serverConfig,
   shellSnapshot,
   threadWithHistory,
   type FakeDriver,
@@ -68,16 +70,19 @@ const starting: DesktopEnvironmentBootstrap = {
 const saveList = Effect.gen(function* () {
   const cache = yield* Persistence.EnvironmentCacheStore;
   yield* Effect.addFinalizer(() => Effect.ignore(cache.clear(WSL)));
-  using _wsl = installFakeEnvironment(
-    ["saved", "moved"].map((name) => threadWithHistory(name, 1)),
-    { profiles: PROFILES },
-  );
+  const threads = ["saved", "moved"].map((name) => threadWithHistory(name, 1));
+  using _wsl = installFakeEnvironment(threads, { profiles: PROFILES });
   const { snapshot } = shellSnapshot();
   yield* cache.saveShell(WSL, {
     ...snapshot,
     threads: snapshot.threads.map((thread) =>
       thread.id === "moved" ? { ...thread, homeProfileId: PROFILES[1]!.id } : thread,
     ),
+  });
+  yield* cache.saveServerConfig(WSL, serverConfig());
+  yield* cache.saveThread(WSL, {
+    snapshotSequence: snapshot.snapshotSequence,
+    projection: projectionOf(threads[0]!),
   });
 });
 
@@ -128,6 +133,11 @@ async function showsTheSavedList() {
 
   await saved.click();
   await expect.element(page.getByText("WSL (Ubuntu) is starting")).toBeVisible();
+  await expect.element(page.getByText("saved: question 0")).toBeVisible();
+  await page.getByRole("textbox", { name: "Message Thread saved" }).click();
+  await userEvent.keyboard("Written early");
+  await page.getByRole("button", { name: "Queue until connected" }).click();
+  await expect.element(page.getByText("Queued locally; sends when connected")).toBeVisible();
 
   // Gone without another machine in its place, as when WSL cannot start.
   backends = [primary];

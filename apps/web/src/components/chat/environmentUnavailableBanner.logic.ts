@@ -12,13 +12,15 @@ export interface EnvironmentUnavailableBanner {
 export function environmentUnavailableBanner(
   label: string,
   phase: EnvironmentConnectionPhase,
-  starting = false,
+  starting?: { readonly messagesLoaded: boolean },
 ): EnvironmentUnavailableBanner {
   if (starting) {
     return {
       variant: "warning",
       title: `${label} is starting`,
-      description: "Messages wait here until it's ready.",
+      description: starting.messagesLoaded
+        ? "Messages wait here until it's ready."
+        : "This thread loads when it's ready.",
       action: null,
     };
   }

@@ -46,6 +46,7 @@ interface SystemComposerBannersInput {
   readonly activeEnvironmentUnavailable: boolean;
   readonly activeEnvironmentUnavailableState: EnvironmentUnavailableState | null;
   readonly activeThreadEnvironmentId: EnvironmentId | null;
+  readonly activeThreadMessagesLoaded: boolean;
   readonly serverConfig: EnvironmentPresentation["serverConfig"] | null;
   readonly hasMultipleRegisteredEnvironments: boolean;
   readonly automaticEnvironment: boolean;
@@ -62,6 +63,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     activeThreadEnvironmentId,
+    activeThreadMessagesLoaded,
     serverConfig,
     hasMultipleRegisteredEnvironments,
     automaticEnvironment,
@@ -188,7 +190,9 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       const banner = environmentUnavailableBanner(
         activeEnvironmentUnavailableState.label,
         unavailableConnection.phase,
-        activeEnvironment?.entry.starting === true,
+        activeEnvironment?.entry.starting
+          ? { messagesLoaded: activeThreadMessagesLoaded }
+          : undefined,
       );
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,

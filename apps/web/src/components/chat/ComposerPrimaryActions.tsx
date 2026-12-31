@@ -255,7 +255,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
-  const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
+  // A machine that still starts has not said what it grants; `sendDisabledReason` holds a refusal.
+  const isSendDisabled =
+    (!canOperateThread && !(isEnvironmentUnavailable && canQueueOffline)) ||
+    sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (

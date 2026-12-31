@@ -38,10 +38,18 @@ describe("environmentUnavailableBanner", () => {
     expect(environmentUnavailableBanner("Laptop", phase)).toEqual(expected);
   });
 
-  it("offers nothing to retry while a machine starts", () => {
-    expect(environmentUnavailableBanner("WSL", "connecting", true)).toMatchObject({
-      title: "WSL is starting",
-      action: null,
-    });
-  });
+  it.each([
+    [true, "Messages wait here until it's ready."],
+    [false, "This thread loads when it's ready."],
+  ])(
+    "says what a starting machine's thread can do, messages loaded: %s",
+    (messagesLoaded, description) => {
+      expect(environmentUnavailableBanner("WSL", "connecting", { messagesLoaded })).toEqual({
+        variant: "warning",
+        title: "WSL is starting",
+        description,
+        action: null,
+      });
+    },
+  );
 });

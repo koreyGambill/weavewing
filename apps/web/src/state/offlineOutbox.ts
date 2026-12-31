@@ -8,14 +8,20 @@ import { environmentServerConfigsAtom } from "./server";
 import { createOfflineOutbox, type OfflineSubmission } from "@weave/client-runtime/state/threads";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "@weave/client-runtime/rpc";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
-import type { CommandId, EnvironmentId } from "@weave/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type CommandId,
+  type EnvironmentId,
+} from "@weave/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { environmentCatalog } from "../connection/catalog";
+import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentSession } from "./session";
+import { environmentPresentations } from "./presentation";
+import { environmentSession, sessionHasScope } from "./session";
 import { environmentShell } from "./shell";
 import { threadEnvironment } from "./threads";
 import { markAnswersSent } from "../components/questions/sentAnswers";
@@ -34,6 +40,23 @@ const drafts = new Map<
     snapshot: ReturnType<ReturnType<typeof useComposerDraftStore.getState>["getComposerDraft"]>;
   }
 >();
+
+/**
+ * Whether a thread takes a message now or once its machine is connected. The grants of a machine
+ * that still starts are unknown; the server checks them when the waiting message goes out.
+ */
+export const canSendOrQueueAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (sessionHasScope(session, AuthOrchestrationOperateScope)) return true;
+    const environment = get(environmentPresentations.presentationsAtom).get(environmentId);
+    return (
+      environment !== undefined &&
+      environment.connection.phase !== "connected" &&
+      isDesktopLocalConnectionTarget(environment.entry.target)
+    );
+  }).pipe(Atom.withLabel(`web-can-send-or-queue:${environmentId}`)),
+);
 
 export function enqueueOfflineSubmission(
   submission: OfflineSubmission,
