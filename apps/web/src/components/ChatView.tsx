@@ -1,3 +1,4 @@
+import { connectionIsDown } from "@weave/client-runtime/connection";
 import { useGT } from "gt-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { downloadSignedAsset } from "./media/mediaContent";
@@ -4174,6 +4175,9 @@ export default function ChatView(props: ChatViewProps) {
                   activeThreadKey={activeThreadKey}
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
+                  unreachable={
+                    activeEnvironment !== null && connectionIsDown(activeEnvironment.connection)
+                  }
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}

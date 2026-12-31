@@ -129,6 +129,7 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
+import { toastManager } from "../ui/toast";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./ThreadFindBar";
 import { leaveThreadFindMatch } from "./threadFindStore";
 import { TimelineHistoryJump } from "./TimelineHistoryJump";
@@ -507,6 +508,10 @@ interface MessagesTimelineProps {
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
+  /** The entries are the end of what the thread last showed, until it has loaded again. */
+  entriesFromMemory?: boolean;
+  /** The thread's computer cannot be reached now. */
+  unreachable?: boolean;
   /** The user's own turns from the server, so the turn rail reaches past the loaded rows. */
   userTurns?: ReadonlyArray<ThreadUserTurn>;
   onRevealMessage?: (messageId: MessageId) => void;
@@ -634,6 +639,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  entriesFromMemory = false,
+  unreachable = false,
   userTurns,
   onRevealMessage,
   onRevealBookmark,
@@ -1296,21 +1303,34 @@ const ConversationTimeline = memo(function ConversationTimeline({
     history: inFlow ? undefined : historyControls,
     reveal: revealRow,
   });
+  const awaitsEntries = entriesFromMemory || (rows.length === 0 && hideEmptyPlaceholder);
+  const cannotLoad = awaitsEntries && unreachable;
   const revealOrSearch = (
     request: TimelineHistorySearchRequest<MessagesTimelineRow>,
     search = true,
   ) => {
     const index = request.locate(rows);
-    if (index < 0) return search && historySearch.start(request);
-    historySearch.cancel();
-    return revealRow(index, request);
+    if (index >= 0) {
+      historySearch.cancel();
+      return revealRow(index, request);
+    }
+    if (!search || !cannotLoad) return search && historySearch.start(request);
+    toastManager.add({
+      type: "warning",
+      title: "This can't be loaded right now",
+      description: "The computer this chat runs on can't be reached. Try again once it is back.",
+    });
+    return true;
   };
   const revealReady =
-    !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);
+    !questionsLoading && (!awaitsEntries || cannotLoad) && !historyControls?.loading;
   const revealCount = revealReady ? rows.length + pendingApprovals.length : null;
   const revealListReady =
     inFlow === true ||
-    (showsEmptyState ? !hideEmptyPlaceholder : findListReady && !restoringThreadPosition);
+    cannotLoad ||
+    (showsEmptyState
+      ? !hideEmptyPlaceholder
+      : findListReady && !restoringThreadPosition && !entriesFromMemory);
   useQuestionReveal(routeThreadKey, revealCount, revealListReady, (target, notFound, search) => {
     const approvalId = approvalRevealId(target);
     if (approvalId !== null) {
@@ -1428,7 +1448,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       search,
     );
   });
-  useQuestionReferenceReveal(routeThreadKey, rows.length, (target, notFound) => {
+  const loadedRowCount = awaitsEntries && !cannotLoad ? null : rows.length;
+  useQuestionReferenceReveal(routeThreadKey, loadedRowCount, (target, notFound) => {
     const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
       list.findIndex((row) => row.kind === "message" && row.message.id === target.messageId);
     if (inFlow) {
@@ -1499,12 +1520,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
       rememberedPosition,
       citationPending: citationRequest !== null,
       releaseForFind: findOpenAtOpening,
-      onPositioned: setPositionedThreadKey,
+      onPositioned: (identity) => {
+        // The row may be missing here, or go again with the loaded entries.
+        if (entriesFromMemory && rememberedPosition?.atEnd === false) return;
+        setPositionedThreadKey(identity);
+      },
       onAbandoned: abandonPosition,
     });
   }, [
     abandonPosition,
     citationRequest,
+    entriesFromMemory,
     findOpenAtOpening,
     listIdentityKey,
     listOpenedOn,

@@ -345,6 +345,8 @@ export type HeldThreadTimeline<T extends readonly unknown[]> = {
 };
 
 const MAX_REMEMBERED_THREAD_TIMELINES = 16;
+/** Far more than a pane shows while the thread loads again, and little to keep of a long thread. */
+const MAX_REMEMBERED_ENTRIES = 500;
 
 let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
 let rememberedThreadTimelineOrder: string[] = [];
@@ -353,7 +355,13 @@ function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown
   if (held.threadKey === null) {
     return;
   }
-  rememberedThreadTimelines.set(held.threadKey, held);
+  rememberedThreadTimelines.set(held.threadKey, {
+    ...held,
+    entries:
+      held.entries.length > MAX_REMEMBERED_ENTRIES
+        ? held.entries.slice(-MAX_REMEMBERED_ENTRIES)
+        : held.entries,
+  });
   rememberedThreadTimelineOrder = [
     ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
     held.threadKey,
