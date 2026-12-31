@@ -17,6 +17,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";
+import { isRefusedAtom } from "./localSignIns";
 import { environmentSession, sessionHasScope } from "./session";
 import { environmentShell } from "./shell";
 
@@ -93,7 +94,8 @@ export const sidebarGroupProjectionsAtom = Atom.make((get) => {
   const now = [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].map((id) => {
     const session = get(environmentSession.sessionStateAtom(id));
     const saved = get(savedGroupsAtom(id));
-    if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return [id, "refused"] as const;
+    if (sessionDeniesScope(session, AuthOrchestrationReadScope) || get(isRefusedAtom(id)))
+      return [id, "refused"] as const;
     if (saved !== null && saved !== "refused" && !before.has(id)) before.set(id, saved);
     const state = connected.includes(id) ? get(groupReadStateAtom(id)) : null;
     const answer = state?.kind === "readable" ? state.result : null;

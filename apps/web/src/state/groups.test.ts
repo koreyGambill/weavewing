@@ -20,6 +20,7 @@ const atoms = vi.hoisted(() => ({
   session: null as unknown,
   shell: null as unknown,
   connection: null as unknown,
+  refused: null as unknown,
 }));
 type SessionAtom = Atom.Writable<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
 
@@ -57,6 +58,12 @@ vi.mock(import("../connection/catalog"), async (original) => {
       stateAtom: () => atoms.connection as never,
     },
   };
+});
+vi.mock(import("./localSignIns"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  atoms.refused = Atom.make(false);
+  return { ...actual, isRefusedAtom: (() => atoms.refused) as never };
 });
 vi.mock(import("./presentation"), async (original) => {
   const actual = await original();
@@ -123,4 +130,25 @@ it("starts with the saved folders, last known once a try fails, and drops them f
   );
   expect(shown()).toBeUndefined();
   registry.dispose();
+});
+
+it("drops the saved folders when a machine of the app has refused this device", () => {
+  const registry = AtomRegistry.make();
+  registry.set(atoms.shell as Atom.Writable<EnvironmentShellState>, {
+    ...EMPTY_SHELL_STATE,
+    savedGroups: {
+      sequence: 1,
+      groups: [{ name: "Planning", status: null }],
+      memberships: [],
+    } as unknown as GroupProjection,
+  });
+  registry.mount(sidebarGroupProjectionsAtom);
+  const names = () =>
+    registry
+      .get(sidebarGroupProjectionsAtom)
+      .get(environmentId)
+      ?.groups.map(({ name }) => name);
+  expect(names()).toEqual(["Planning"]);
+  registry.set(atoms.refused as Atom.Writable<boolean>, true);
+  expect(names()).toBeUndefined();
 });

@@ -22,14 +22,16 @@ export function environmentMissingBanner(label: string, messagesLoaded: boolean)
 export function environmentUnavailableBanner(
   label: string,
   phase: EnvironmentConnectionPhase,
-  starting?: { readonly messagesLoaded: boolean },
+  starting?: { readonly messagesLoaded: boolean; readonly confirmingSignIn?: boolean },
 ): EnvironmentUnavailableBanner {
   if (starting) {
     return {
       variant: "warning",
       title: `${label} is starting`,
       description: starting.messagesLoaded
-        ? "Keep the app open, and messages go out once it's ready."
+        ? starting.confirmingSignIn === true
+          ? "You can send once it's ready."
+          : "Keep the app open, and messages go out once it's ready."
         : "This thread loads when it's ready.",
       action: null,
     };

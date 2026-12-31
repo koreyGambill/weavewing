@@ -49,6 +49,7 @@ interface SystemComposerBannersInput {
   readonly activeEnvironmentUnavailable: boolean;
   readonly activeEnvironmentUnavailableState: EnvironmentUnavailableState | null;
   readonly missingEnvironmentLabel: string | null;
+  readonly confirmingSignIn: boolean;
   readonly activeThreadEnvironmentId: EnvironmentId | null;
   readonly activeThreadMessagesLoaded: boolean;
   readonly serverConfig: EnvironmentPresentation["serverConfig"] | null;
@@ -67,6 +68,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
     missingEnvironmentLabel,
+    confirmingSignIn,
     activeThreadEnvironmentId,
     activeThreadMessagesLoaded,
     serverConfig,
@@ -214,7 +216,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         activeEnvironmentUnavailableState.label,
         unavailableConnection.phase,
         activeEnvironment?.entry.starting
-          ? { messagesLoaded: activeThreadMessagesLoaded }
+          ? { messagesLoaded: activeThreadMessagesLoaded, confirmingSignIn }
           : undefined,
       );
       items.push({

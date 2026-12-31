@@ -10,7 +10,7 @@ import { PAIRING_CODE_REJECTED_MESSAGE } from "@weave/shared/remote";
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { HttpClientError, HttpClientRequest } from "effect/http";
+import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { installEnvironmentHttpTest } from "../test/environmentHttpTest";
@@ -248,6 +248,79 @@ describe("resolveInitialServerAuthGateState", () => {
       expect(testApi.calls.browserSession).toEqual([]);
     },
   );
+
+  it.each([
+    [401, true],
+    [403, true],
+    [429, false],
+    [500, false],
+  ])("tells a refused sign-in from one that failed, for the answer %s", async (status, refused) => {
+    const testApi = await installAuthApi({ session: () => unauthenticatedSession(DESKTOP_AUTH) });
+    const testWindow = installTestBrowser("http://localhost/");
+    testWindow.desktopBridge = {
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [
+        {
+          id: "primary",
+          label: "This computer",
+          httpBaseUrl: "http://localhost",
+          wsBaseUrl: "ws://localhost",
+          bootstrapToken: "token",
+        },
+      ],
+    } as unknown as DesktopBridge;
+    let asked = 0;
+    __setPrimaryHttpRunnerForTests((effect) => {
+      asked += 1;
+      if (asked === 1) return testApi.run(effect);
+      const request = HttpClientRequest.post("http://localhost/api/auth/browser-session");
+      return Promise.reject(
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.StatusCodeError({
+            request,
+            response: HttpClientResponse.fromWeb(request, new Response(null, { status })),
+          }),
+        }),
+      );
+    });
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+    const gate = await resolveInitialServerAuthGateState();
+    expect(gate).toMatchObject({ status: "requires-auth" });
+    expect("refused" in gate).toBe(refused);
+  });
+
+  it.each([
+    ["says that it is still signed out", true],
+    ["no longer answers", false],
+  ])("after the exchange the server %s", async (_, refused) => {
+    const testApi = await installAuthApi({
+      session: () => unauthenticatedSession(DESKTOP_AUTH),
+      browserSession: () => Effect.succeed(browserSession(["orchestration:read"])),
+    });
+    const testWindow = installTestBrowser("http://localhost/");
+    testWindow.desktopBridge = {
+      getLocalEnvironmentBootstraps: () => [{ id: "primary", bootstrapToken: "token" }],
+    } as unknown as DesktopBridge;
+    let asked = 0;
+    __setPrimaryHttpRunnerForTests((effect) => {
+      asked += 1;
+      if (refused || asked <= 2) return testApi.run(effect);
+      const request = HttpClientRequest.get("http://localhost/api/auth/session");
+      return Promise.reject(
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, cause: new TypeError("Failed") }),
+        }),
+      );
+    });
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const [gate] = await Promise.all([
+      resolveInitialServerAuthGateState(),
+      vi.advanceTimersByTimeAsync(20_000),
+    ]);
+    expect(gate).toMatchObject({ status: "requires-auth" });
+    expect("refused" in gate).toBe(refused);
+  });
 
   it("strips a pairing token from the location hash", async () => {
     const testWindow = installTestBrowser("http://localhost/#token=pairing-token");

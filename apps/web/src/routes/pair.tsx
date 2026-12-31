@@ -30,12 +30,12 @@ function PairRouteView() {
   const router = useRouter();
   const { authGateState } = Route.useRouteContext();
 
-  if (!authGateState) {
-    return null;
+  if (authGateState?.status === "hosted-pairing") {
+    return <HostedPairingRouteSurface />;
   }
 
-  if (authGateState.status === "hosted-pairing") {
-    return <HostedPairingRouteSurface />;
+  if (authGateState?.status !== "requires-auth") {
+    return null;
   }
 
   return (

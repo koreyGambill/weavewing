@@ -14,7 +14,7 @@ export function useEnvironmentDisconnectDelay(unavailableEnvironmentId: Environm
  * Whether `environmentId` has stayed the same non-null value for `delayMs`. Every change starts a
  * new delay, so leaving and returning to an id restarts it.
  */
-export function useEnvironmentStateHeldFor(environmentId: EnvironmentId | null, delayMs: number) {
+export function useEnvironmentStateHeldFor(environmentId: string | null, delayMs: number) {
   const [held, setHeld] = useState(() => ({
     environmentId,
     deadline: deadlineAfter(delayMs),
