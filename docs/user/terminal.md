@@ -72,7 +72,8 @@ Notes is one page for the computer the session runs on, the same from every sess
 computer, so you can use it to carry text between two of them. It saves as you type, and a change made
 elsewhere shows within about two seconds. The page is `Notes.md` in the notes directory, and a file you
 already have there shows as it is. The gear on the page sets that directory, for the notes of threads too.
-Weavewing sends the page to no agent.
+Weavewing sends the page to no agent. An agent that may run commands on that computer can still read the
+files in the notes directory, like any other file there.
 
 If the page changes elsewhere while you have unsaved text, Weavewing keeps yours. One button then copies
 your text and loads the saved page, so you can paste it where it belongs. While the computer is disconnected, an open page stays readable, and text it had not saved yet is
