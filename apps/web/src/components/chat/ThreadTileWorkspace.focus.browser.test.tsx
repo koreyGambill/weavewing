@@ -40,6 +40,7 @@ async function renderWorkspace(
   props: {
     readonly panels: Partial<WorkspaceProps["panels"]>;
     readonly renderSurface: WorkspaceProps["renderSurface"];
+    readonly runningTerminalIds?: WorkspaceProps["runningTerminalIds"];
   },
 ) {
   await using stack = new AsyncDisposableStack();
@@ -64,8 +65,10 @@ async function renderWorkspace(
         projectId={null}
         newThread={false}
         header={null}
-        runningTerminalIds={[]}
-        onCloseTileSurfaces={noop}
+        runningTerminalIds={props.runningTerminalIds ?? []}
+        onCloseTileSurfaces={(surfaces) => {
+          for (const surface of surfaces) store.closeSurface(threadRef, surface.id);
+        }}
         conversation={
           <div {...workspaceAreaProps("composer", 2)}>
             <textarea aria-label="Chat composer" />
@@ -211,4 +214,134 @@ it("activates a clicked terminal once when activating it moves focus into it", a
 
   expect(document.activeElement?.getAttribute("aria-label")).toBe(`Input ${terminal}`);
   expect(activated).toEqual([terminal]);
+});
+
+const labelOf = (surface: { readonly kind: string; readonly resourceId?: string | null }) =>
+  surface.resourceId === "term-2" ? "build" : surface.kind;
+
+/**
+ * A chat whose Files tile stands beside the terminal, with the keyboard in `inUse`. The Files tile
+ * can also hold a terminal that is running something.
+ */
+async function chatWithTiles(inUse: "chat" | "terminal" | "files", withBuild = false) {
+  const threadRef = {
+    environmentId: EnvironmentId.make("tiles"),
+    threadId: ThreadId.make("neighbor-focus"),
+  };
+  const store = useRightPanelStore.getState();
+  const workspace = await renderWorkspace(
+    threadRef,
+    () => {
+      store.openTerminal(threadRef, "term-1");
+      store.open(threadRef, "files");
+      store.applyTileAction(threadRef, {
+        type: "split",
+        tabId: "files",
+        targetGroupId: getTileGroups(
+          selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, threadRef),
+        ).find(({ tabs }) => tabs.includes("files"))!.id,
+        axis: "vertical",
+        side: "after",
+        groupId: "files-tile",
+        splitId: "files-split",
+      });
+      if (!withBuild) return;
+      store.openTerminal(threadRef, "term-2");
+      const build = selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        threadRef,
+      ).surfaces.find((surface) => labelOf(surface) === "build")!.id;
+      store.applyTileAction(threadRef, { type: "move", tabId: build, targetGroupId: "files-tile" });
+      store.activateSurface(threadRef, "files");
+    },
+    {
+      panels: {
+        onActivate: (surface) => {
+          store.activateSurface(threadRef, surface.id);
+          if (surface.kind === "terminal")
+            document
+              .querySelector<HTMLElement>(`textarea[aria-label="${labelOf(surface)}"]`)
+              ?.focus();
+        },
+      },
+      renderSurface: (surface) => <textarea aria-label={labelOf(surface)} className="size-full" />,
+      runningTerminalIds: withBuild ? ["term-2"] : [],
+    },
+  );
+  const field = (name: string) => page.getByRole("textbox", { name });
+  await field(inUse === "chat" ? "Chat composer" : inUse).click();
+  return {
+    workspace,
+    filesBar: page.getByRole("toolbar", { name: "Move tile: files" }),
+    typed: async () => {
+      await vi.waitFor(() => expect(document.activeElement).toBeInstanceOf(HTMLTextAreaElement));
+      await userEvent.keyboard("ls");
+      return Object.fromEntries(
+        [...document.querySelectorAll("textarea")]
+          .filter((box) => box.value !== "")
+          .map((box) => [box.getAttribute("aria-label"), box.value]),
+      );
+    },
+  };
+}
+type Tiles = Awaited<ReturnType<typeof chatWithTiles>>;
+
+const press = (name: string) => async (tiles: Tiles) => {
+  await tiles.filesBar.hover();
+  await tiles.filesBar.getByRole("button", { name, exact: true }).click();
+};
+const fromMenu = (name: RegExp) => async (tiles: Tiles) => {
+  await tiles.filesBar.click({ button: "right" });
+  await page.getByRole("menuitem", { name }).click();
+};
+
+it.each<[string, (tiles: Tiles) => Promise<unknown>]>([
+  ["its X", press("Close tile")],
+  ["Minimize", press("Minimize tile")],
+  [
+    "a middle click on its only tab",
+    (tiles) => tiles.filesBar.getByRole("tab").click({ button: "middle" }),
+  ],
+  ["Close tab in its menu", fromMenu(/^Close tab/)],
+  ["Close all tabs in its menu", fromMenu(/^Close all tabs in tile/)],
+  ["Minimize in its menu", fromMenu(/^Minimize tile/)],
+])("types on in the terminal after %s beside it", async (_way, close) => {
+  const tiles = await chatWithTiles("terminal");
+  await using _workspace = tiles.workspace;
+  await close(tiles);
+  expect(await tiles.typed()).toEqual({ terminal: "ls" });
+});
+
+it("types on in the terminal after the question about a running program beside it", async () => {
+  const tiles = await chatWithTiles("terminal", true);
+  await using _workspace = tiles.workspace;
+  await press("Close tile")(tiles);
+  const question = page.getByRole("alertdialog");
+  await question.getByRole("button", { name: "Close tile" }).click();
+  await expect.element(question).not.toBeInTheDocument();
+  expect(await tiles.typed()).toEqual({ terminal: "ls" });
+});
+
+it("goes on in the tile in use now, not in one from before the closed tile was used", async () => {
+  const tiles = await chatWithTiles("terminal");
+  await using _workspace = tiles.workspace;
+  await tiles.filesBar.click({ button: "right" });
+  await userEvent.keyboard("{Escape}");
+  await page.getByRole("textbox", { name: "files" }).click();
+  await press("Close tile")(tiles);
+  expect(await tiles.typed()).toEqual({ "Chat composer": "ls" });
+});
+
+it("types on in the message box after a tile closes beside it", async () => {
+  const tiles = await chatWithTiles("chat");
+  await using _workspace = tiles.workspace;
+  await press("Close tile")(tiles);
+  expect(await tiles.typed()).toEqual({ "Chat composer": "ls" });
+});
+
+it("goes to the message box when the closed tile was itself in use", async () => {
+  const tiles = await chatWithTiles("files");
+  await using _workspace = tiles.workspace;
+  await press("Close tile")(tiles);
+  expect(await tiles.typed()).toEqual({ "Chat composer": "ls" });
 });

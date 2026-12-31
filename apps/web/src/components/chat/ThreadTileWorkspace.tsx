@@ -526,6 +526,8 @@ export function ThreadTileWorkspace(props: {
       ids: [focusedGroupId, ...previous.filter((id) => id !== focusedGroupId && groups.has(id))],
     };
   }, [savedLayout, workspaceKey]);
+  /** The tile whose bar was pressed, and the one in use until then. */
+  const pressedBar = useRef<{ readonly groupId: string; readonly usedBefore: string } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
   const [titlebarBounds, setTitlebarBounds] = useState({
@@ -1275,12 +1277,28 @@ export function ThreadTileWorkspace(props: {
     props.onCloseLastTile();
     return true;
   };
+  /** The tile to go on in once this one is gone: the one in use before its bar was pressed. */
+  const usedBeside = (groupId: string) => {
+    const { groupId: pressed, usedBefore } = pressedBar.current ?? {};
+    return pressed === groupId &&
+      getTileGroups(currentLayout()).some((entry) => entry.id === usedBefore && !entry.minimized)
+      ? usedBefore
+      : undefined;
+  };
+  /** Focuses a tile after another went. A menu item or dialog that asked for it lets go only later. */
+  const goOnIn = (groupId: string) => {
+    if (document.activeElement?.closest('[role="menu"], [role="alertdialog"]'))
+      requestAnimationFrame(() => focus(groupId));
+    else focus(groupId);
+  };
   const closeTileNow = (groupId: string) => {
     const group = getTileGroups(currentLayout()).find((entry) => entry.id === groupId);
     if (!group || (group.tabs.length === 1 && closeLastChooser(group.activeTabId))) return;
     const surfaces = props.panels.surfaces.filter((surface) => group.tabs.includes(surface.id));
+    const next = usedBeside(groupId);
     if (surfaces.length) props.onCloseTileSurfaces(surfaces);
     apply({ type: "close-group", groupId });
+    if (next) goOnIn(next);
   };
   const closeTile = (groupId: string) => {
     const group = getTileGroups(currentLayout()).find((entry) => entry.id === groupId);
@@ -1307,6 +1325,7 @@ export function ThreadTileWorkspace(props: {
           null ||
         (owner?.tabs.length === 1 &&
           active.closest(`[data-tile-group="${CSS.escape(owner.id)}"]`) !== null));
+    const next = owner && usedBeside(owner.id);
     if (owner && holdsFocus) parkFocus(owner.id);
     if (tabThemes[tabId]) {
       setTabThemes((previous) => {
@@ -1327,13 +1346,11 @@ export function ThreadTileWorkspace(props: {
     const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
     if (surface) props.panels.onCloseSurface(surface);
     else if (!closeLastChooser(tabId)) apply({ type: "close-tab", tabId });
-    if (!holdsFocus) return;
     const after = currentLayout();
-    focus(
-      owner && getTileGroups(after).some((group) => group.id === owner.id)
-        ? owner.id
-        : after.focusedGroupId,
-    );
+    const stays = owner && getTileGroups(after).some((group) => group.id === owner.id);
+    if (holdsFocus) focus(stays ? owner.id : (next ?? after.focusedGroupId));
+    // The tile's menu had the keyboard, and goes with the tile.
+    else if (!stays && next && active?.closest('[role="menu"]')) goOnIn(next);
   };
   const offerConversationBack = (before: ThreadTileLayout) => {
     const { threadRef } = props;
@@ -1412,8 +1429,9 @@ export function ThreadTileWorkspace(props: {
     });
   };
   const minimize = (groupId: string) => {
+    const next = usedBeside(groupId);
     apply({ type: "minimize-group", groupId });
-    focus(currentLayout().focusedGroupId);
+    goOnIn(next ?? currentLayout().focusedGroupId);
   };
   const restoreMinimized = (groupId: string | null) => {
     apply({ type: "restore-minimized", groupId });
@@ -2586,6 +2604,9 @@ export function ThreadTileWorkspace(props: {
                           if (button) flashPress(button);
                         }}
                         onPointerDownCapture={(event) => {
+                          const usedBefore = currentLayout().focusedGroupId;
+                          // A press in the bar's own menu arrives here too, after the bar's.
+                          if (usedBefore !== id) pressedBar.current = { groupId: id, usedBefore };
                           headerDragBlocked.current =
                             event.target instanceof Element &&
                             !event.target.closest("[data-tile-move-handle]") &&
@@ -3482,6 +3503,7 @@ export function ThreadTileWorkspace(props: {
                   });
                 }}
                 onFocusCapture={() => {
+                  pressedBar.current = null;
                   // The live layout stops a loop: activating a terminal focuses it, which lands here
                   // again before the next render. The rendered one keeps this tile from covering a
                   // tile just opened, when a closing sheet hands its focus back.
