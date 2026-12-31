@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,11 +7,13 @@ import {
   type ThreadActionMenuState,
 } from "./threadActionMenu.logic";
 
+const labelsOf = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread") };
+
 const baseState: ThreadActionMenuState = {
   canOperate: true,
   branch: null,
   filters: [],
-  canEditLabels: true,
+  labelsOf,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -52,27 +55,27 @@ describe("buildThreadActionMenuItems", () => {
       });
       const expected = reversed
         ? [
-            "unpin",
+            "edit-labels",
             "unsettle",
             "unsnooze",
             "rename",
             "delete",
-            "edit-labels",
             "regenerate-title",
             "reroll-glyph",
             "auto-settle",
+            "unpin",
             "archive",
           ]
         : [
-            "pin",
+            "edit-labels",
             "settle",
             "snooze",
             "rename",
             "delete",
-            "edit-labels",
             "regenerate-title",
             "reroll-glyph",
             "auto-settle",
+            "pin",
             "archive",
           ];
       expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(expected);
@@ -104,7 +107,7 @@ describe("buildThreadActionMenuItems", () => {
       },
     );
     expect(items.filter((item) => item.inRow).map((item) => item.id)).toEqual([
-      "pin",
+      "edit-labels",
       "settle",
       "snooze",
       "mark-unread",
@@ -118,9 +121,9 @@ describe("buildThreadActionMenuItems", () => {
     }
     expect(groups).toEqual([
       ["new-thread-on-branch", "open-in-workmap", "filter"],
-      ["edit-labels", "group-add", "regenerate-title", "reroll-glyph", "move-up", "move-down"],
+      ["group-add", "regenerate-title", "reroll-glyph", "move-up", "move-down"],
       ["change-folder", "handoff-thread", "settle-delegates", "auto-settle", "remove-environment"],
-      ["copy", "project-settings", "archive"],
+      ["copy", "project-settings", "pin", "archive"],
     ]);
     expect(items.every((item) => item.icon !== undefined)).toBe(true);
     expect(items.find((item) => item.id === "filter")?.children).toMatchObject([
