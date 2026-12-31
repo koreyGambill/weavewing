@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Random from "effect/Random";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -44,6 +45,8 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const notes = yield* ThreadNotes.ThreadNotes;
   const changes = yield* PubSub.unbounded<ProfileList>();
+  /** Lists go out in the order they were stored, or a window would keep an older one. */
+  const oneAtATime = yield* Semaphore.make(1);
   const failed = (cause: unknown) => new ProfilesError({ cause });
   const refuse = (reason: ProfilesRefusedError["reason"]) =>
     Effect.fail(new ProfilesRefusedError({ reason }));
@@ -156,7 +159,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(failed(cause)) }));
       yield* PubSub.publish(changes, now);
       return now;
-    }),
+    }, oneAtATime.withPermit),
   });
 });
 

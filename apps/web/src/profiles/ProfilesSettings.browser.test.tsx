@@ -5,6 +5,7 @@ import {
   type ChannelDispatchInput,
   type Profile,
   ProfileId,
+  ProfilesError,
   type ProfilesUpdateInput,
   ProfilesRefusedError,
   WS_METHODS,
@@ -206,6 +207,25 @@ it("shares the channel Progress only when that is ticked", async () => {
         belongsTo: { kind: "profiles", ids: [work.id, ProfileId.make("made-4")] },
       },
     ]);
+});
+
+it("keeps what was typed when creating fails, and says so", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mount(stack, []);
+  // As with a notes folder that cannot be read.
+  stack.use(
+    answerRpc(WS_METHODS.profilesUpdate, () => Effect.fail(new ProfilesError({ cause: "folder" }))),
+  );
+  await page.getByRole("button", { name: "Create a profile" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a profile" });
+  const name = dialog.getByRole("textbox", { name: "The new profile" });
+  await name.fill("Garden");
+  await dialog.getByRole("button", { name: "Create Garden" }).click();
+  await expect
+    .element(dialog.getByRole("alert"))
+    .toHaveTextContent("Could not read or change the profiles.");
+  await expect.element(name).toHaveValue("Garden");
+  await expect.element(dialog.getByRole("button", { name: "Create Garden" })).toBeEnabled();
 });
 
 it("renames in place, says why it can't, and keeps the old name on Escape", async () => {

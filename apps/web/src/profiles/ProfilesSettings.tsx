@@ -214,7 +214,7 @@ function ProfileRow(props: {
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(isDragging && "relative z-10 rounded-lg bg-background shadow-md")}
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
+      <div className="group/profile flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
         <span
           ref={setActivatorNodeRef}
           {...(canEdit ? listeners : {})}
@@ -246,7 +246,7 @@ function ProfileRow(props: {
             >
               Rename
             </Button>
-            <span className="flex">
+            <span className="flex opacity-0 group-hover/profile:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
