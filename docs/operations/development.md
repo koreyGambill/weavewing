@@ -272,6 +272,8 @@ the tests in `apps/server` and names the run it relies on; `xwing app test` alwa
 It uses a Sparkwing home of its own, so it never waits for free cores, and one landing is checked at a
 time. It runs four test files at once, or two when the load is twice the number of cores. Its runs are not
 in the usual queue; read them with `SPARKWING_HOME=~/.sparkwing-land sparkwing runs list`.
+A change's own check, `xwing app test`, does wait in the usual queue. It asks for three cores and runs two
+test files at once.
 
 Sparkwing pipelines in `.sparkwing/` run these checks under the machine's admission control, so
 checks started from several checkouts queue instead of overloading the machine.
