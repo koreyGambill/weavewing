@@ -76,11 +76,12 @@ export const agentHome = (sql: SqlClient.SqlClient) =>
     hasProfiles(sql),
   );
 
-/** A thread's stored home. One unreadable thread must not end every read across the others. */
-const readableHome = (sql: SqlClient.SqlClient, payload: string) =>
-  sql.literal(
-    `CASE WHEN json_valid(${payload}) THEN json_extract(${payload}, '$.homeProfileId') END`,
-  );
+// A thread's stored home and visits, word for word as migration 169 indexes them. One unreadable
+// thread must not end every read across the others.
+const READABLE_HOME =
+  "CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.homeProfileId') END";
+const READABLE_VISITS =
+  "CASE WHEN json_valid(payload_json) THEN payload_json -> '$.shownInProfileIds' END";
 
 /** The profile of an arc, goal or folder, which is the one its outermost container belongs to. */
 export const groupHome = Effect.fn("profiles.groupHome")(function* (
@@ -120,6 +121,13 @@ export const groupsElsewhere = Effect.fn("profiles.groupsElsewhere")(function* (
   return new Set(rows.map(({ group_id }) => group_id));
 });
 
+/** @internal The threads that belong to another profile than `home`. */
+export const threadsElsewhereQuery = (sql: SqlClient.SqlClient, home: ProfileId | undefined) =>
+  sql<{ readonly thread_id: ThreadId }>`
+    SELECT thread_id FROM orchestration_v2_projection_threads
+    WHERE EXISTS (SELECT 1 FROM profiles) AND ${sql.literal(READABLE_HOME)} IS NOT ${home ?? null}
+  `;
+
 /** The threads, among these or among all, that belong to another profile than `home`. */
 export const threadsElsewhere = Effect.fn("profiles.threadsElsewhere")(function* (
   sql: SqlClient.SqlClient,
@@ -127,18 +135,26 @@ export const threadsElsewhere = Effect.fn("profiles.threadsElsewhere")(function*
   threadIds?: ReadonlyArray<ThreadId>,
 ) {
   if (threadIds?.length === 0) return new Set<ThreadId>();
-  const rows = yield* sql<{ readonly thread_id: ThreadId }>`
-    SELECT thread_id FROM orchestration_v2_projection_threads
-    WHERE EXISTS (SELECT 1 FROM profiles)
-      AND ${
-        threadIds === undefined
-          ? sql`1 = 1`
-          : sql`thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))`
-      }
-      AND ${readableHome(sql, "payload_json")} IS NOT ${home ?? null}
-  `;
+  const all = threadsElsewhereQuery(sql, home);
+  const rows = yield* threadIds === undefined
+    ? all
+    : sql<{ readonly thread_id: ThreadId }>`
+        ${all} AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
+      `;
   return new Set(rows.map(({ thread_id }) => thread_id));
 });
+
+/** @internal The query of `threadsNotListed`, for a profile and the home it is stored as. */
+export const threadsNotListedQuery = (
+  sql: SqlClient.SqlClient,
+  home: ProfileId | undefined,
+  profileId: ProfileId,
+) => sql<{ readonly thread_id: ThreadId }>`
+  ${threadsElsewhereQuery(sql, home)}
+    AND NOT EXISTS (
+      SELECT 1 FROM json_each(${sql.literal(READABLE_VISITS)}) WHERE value = ${profileId}
+    )
+`;
 
 /** The threads that a profile does not list for the user: at home elsewhere, and not visiting. */
 export const threadsNotListed = Effect.fn("profiles.threadsNotListed")(function* (
@@ -146,14 +162,7 @@ export const threadsNotListed = Effect.fn("profiles.threadsNotListed")(function*
   profileId: ProfileId,
 ) {
   const home = yield* storedHome(sql, profileId);
-  const rows = yield* sql<{ readonly thread_id: ThreadId }>`
-    SELECT thread_id FROM orchestration_v2_projection_threads
-    WHERE EXISTS (SELECT 1 FROM profiles) AND json_valid(payload_json)
-      AND json_extract(payload_json, '$.homeProfileId') IS NOT ${home ?? null}
-      AND NOT EXISTS (
-        SELECT 1 FROM json_each(payload_json, '$.shownInProfileIds') WHERE value = ${profileId}
-      )
-  `;
+  const rows = yield* threadsNotListedQuery(sql, home, profileId);
   return new Set(rows.map(({ thread_id }) => thread_id));
 });
 

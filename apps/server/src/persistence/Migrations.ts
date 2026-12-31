@@ -178,6 +178,7 @@ import Migration0165 from "./Migrations/165_KeptPosts.ts";
 import Migration0166 from "./Migrations/166_StorageCleanupRemovals.ts";
 import Migration0167 from "./Migrations/167_ChannelPostSeen.ts";
 import Migration0168 from "./Migrations/168_Profiles.ts";
+import Migration0169 from "./Migrations/169_ThreadHomeIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001, true],
@@ -349,6 +350,7 @@ const migrationEntries = [
   [166, "StorageCleanupRemovals", Migration0166, false],
   [167, "ChannelPostSeen", Migration0167, false],
   [168, "Profiles", Migration0168, false],
+  [169, "ThreadHomeIndex", Migration0169, false],
 ] as const;
 
 // Destructive includes incompatible schema changes and rewrites of existing data.
