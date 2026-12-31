@@ -101,3 +101,36 @@ it("chooses labels with the keyboard, and has Pin above Archive", async () => {
   await expectSent("+support");
   await expect.element(label("support")).toHaveFocus();
 });
+
+it("scrolls a long list of labels, and leaves the menu's own lines reachable", async () => {
+  const many = Array.from(
+    { length: 40 },
+    (_, index) => `label-${String(index + 1).padStart(2, "0")}`,
+  );
+  const { stack } = await mountApp(
+    [thread, { ...threadWithHistory("other", 1), shell: { tags: many } }],
+    1280,
+  );
+  await using _app = stack;
+  await page
+    .getByRole("navigation", { name: "Threads" })
+    .getByText("Thread gift-cards")
+    .first()
+    .click({ button: "right" });
+  const labels = page.getByRole("menuitem", { name: "Labels", exact: true });
+  await labels.click();
+  await expect.element(label("label-01")).toBeInViewport();
+  await expect.element(label("label-40")).not.toBeInViewport();
+
+  await userEvent.wheel(label("label-01"), { delta: { y: 5_000 } });
+  await expect.element(label("label-40")).toBeInViewport({ ratio: 1 });
+  await label("label-40").click();
+  await expectSent("+label-40");
+  await expect.element(label("label-40")).toBeInViewport({ ratio: 1 });
+
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(label("label-40")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Archive" }))
+    .toBeInViewport({ ratio: 1 });
+});
