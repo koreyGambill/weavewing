@@ -83,7 +83,7 @@ export function CreateProfileDialog(props: {
     {
       value: "copy",
       label: `Copy all settings from ${nameOfFirst}`,
-      help: "Except which files outside your projects you may edit. To allow one again, open it and click “Read-only”.",
+      help: "Except your permissions to edit files outside your projects. To allow one again, open the file and click “Read-only”.",
     },
   ] as const;
   const name = profile.name.trim();
@@ -199,13 +199,18 @@ export function CreateProfileDialog(props: {
                 >
                   {starts.map(({ value, label, help }) => (
                     <div key={value} className="flex gap-2.5 py-1.5">
-                      <Radio
-                        id={`${settingsId}-${value}`}
-                        value={value}
-                        aria-describedby={`${settingsId}-${value}-help`}
-                      />
+                      <span className="flex pt-0.5">
+                        <Radio
+                          id={`${settingsId}-${value}`}
+                          value={value}
+                          aria-describedby={`${settingsId}-${value}-help`}
+                        />
+                      </span>
                       <div>
-                        <label htmlFor={`${settingsId}-${value}`} className="text-sm font-medium">
+                        <label
+                          htmlFor={`${settingsId}-${value}`}
+                          className="block text-sm font-medium"
+                        >
                           {label}
                         </label>
                         <p
