@@ -339,6 +339,7 @@ import {
   useEnvironment,
   useEnvironmentProviders,
   useEnvironments,
+  useMissingEnvironmentLabel,
   usePrimaryEnvironment,
 } from "../state/environments";
 import {
@@ -1412,9 +1413,12 @@ export default function ChatView(props: ChatViewProps) {
 
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
+  const missingEnvironmentLabel = useMissingEnvironmentLabel(environmentId);
   const activeEnvironmentUnavailable =
-    activeEnvironment !== null && activeEnvironment.connection.phase !== "connected";
-  const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? null;
+    activeEnvironment === null
+      ? missingEnvironmentLabel !== null
+      : activeEnvironment.connection.phase !== "connected";
+  const activeEnvironmentUnavailableLabel = activeEnvironment?.label ?? missingEnvironmentLabel;
   const activeEnvironmentUnavailableState = (() => {
     if (!activeEnvironmentUnavailable || !activeEnvironmentUnavailableLabel || !activeEnvironment) {
       return null;
@@ -1552,6 +1556,7 @@ export default function ChatView(props: ChatViewProps) {
     activeEnvironment,
     activeEnvironmentUnavailable,
     activeEnvironmentUnavailableState,
+    missingEnvironmentLabel,
     activeThreadEnvironmentId: activeThread?.environmentId ?? null,
     activeThreadMessagesLoaded: !threadDetailLoading,
     serverConfig,
@@ -2815,8 +2820,8 @@ export default function ChatView(props: ChatViewProps) {
     setComposerContextCarry(composerDraftTarget, carry);
   const onContextCarryChangeStable = useStableCallback(onContextCarryChange);
   const compactDisabledReason = (() => {
-    if (!canOperateThread) return "You don’t have permission to compact this thread.";
     if (activeEnvironmentUnavailable) return "Reconnect the thread’s environment to compact.";
+    if (!canOperateThread) return "You don’t have permission to compact this thread.";
     if (pendingApprovals.length > 0 || pendingUserInputs.length > 0)
       return "Respond to the pending request before compacting.";
     if (isWorking || feedbackUploading) return "Wait for the current work to finish.";
@@ -4464,19 +4469,21 @@ export default function ChatView(props: ChatViewProps) {
                               canResume={canResume}
                               isRevertingCheckpoint={isRevertingCheckpoint}
                               sendDisabledReason={
-                                !canSendOrQueue
-                                  ? "This connection cannot change threads."
-                                  : isEnvironmentChanging
-                                    ? "Preparing machine"
-                                    : isRevertingCheckpoint
-                                      ? "Rewinding conversation"
-                                      : feedbackUploading
-                                        ? "Sending feedback"
-                                        : threadDetailLoading
-                                          ? "Messages loading"
-                                          : worktreeSetupBlocksSend
-                                            ? "Preparing worktree"
-                                            : projectCloneSendBlockReason
+                                missingEnvironmentLabel !== null
+                                  ? `${missingEnvironmentLabel} is not available`
+                                  : !canSendOrQueue
+                                    ? "This connection cannot change threads."
+                                    : isEnvironmentChanging
+                                      ? "Preparing machine"
+                                      : isRevertingCheckpoint
+                                        ? "Rewinding conversation"
+                                        : feedbackUploading
+                                          ? "Sending feedback"
+                                          : threadDetailLoading
+                                            ? "Messages loading"
+                                            : worktreeSetupBlocksSend
+                                              ? "Preparing worktree"
+                                              : projectCloneSendBlockReason
                               }
                               isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                               bannerItems={

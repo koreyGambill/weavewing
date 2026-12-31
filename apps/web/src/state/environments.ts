@@ -58,6 +58,30 @@ export function useCatalogEnvironmentIds() {
   return { ids: [...catalog.entries.keys()], ready: catalog.isReady };
 }
 
+const lastSeenAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): { readonly label: string; readonly missing: boolean } | null => {
+    const { entries, isReady } = get(environmentCatalog.catalogValueAtom);
+    const entry = entries.get(environmentId);
+    if (entry !== undefined) return { label: entry.target.label, missing: false };
+    const seen = Option.flatten(
+      get
+        .self<{ readonly label: string; readonly missing: boolean } | null>()
+        .pipe(Option.map(Option.fromNullishOr)),
+    );
+    return Option.isNone(seen) ? null : { label: seen.value.label, missing: isReady };
+  }).pipe(Atom.keepAlive, Atom.withLabel(`web-environment-last-seen:${environmentId}`)),
+);
+
+/**
+ * The name of an environment that has left the list since a thread of it was opened, as WSL does
+ * when it cannot start. Null for one that is listed, or that this page has not seen yet.
+ */
+export function useMissingEnvironmentLabel(environmentId: EnvironmentId): string | null {
+  return useAtomValue(lastSeenAtom(environmentId), (seen) =>
+    seen?.missing === true ? seen.label : null,
+  );
+}
+
 /** Provider statuses change on every push, so they live apart from the presentations. */
 export function useEnvironmentProviders() {
   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);

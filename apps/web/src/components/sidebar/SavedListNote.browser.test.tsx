@@ -166,6 +166,13 @@ async function showsTheSavedList() {
   backends = [primary];
   await expect.element(note).not.toBeInTheDocument();
   await expect.element(saved).not.toBeInTheDocument();
+  await expect.element(page.getByText("WSL (Ubuntu) is not available")).toBeVisible();
+  await expect.element(page.getByText("saved: question 0")).toBeVisible();
+  await expect.element(page.getByText("Syncing messages...")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Cancel queued message" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "WSL (Ubuntu) is not available" }))
+    .toBeDisabled();
 }
 
 // Live, as the saved list carries the time.

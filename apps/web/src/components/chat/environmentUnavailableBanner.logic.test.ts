@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { environmentUnavailableBanner } from "./environmentUnavailableBanner.logic";
+import {
+  environmentMissingBanner,
+  environmentUnavailableBanner,
+} from "./environmentUnavailableBanner.logic";
 
 describe("environmentUnavailableBanner", () => {
   it.each([
@@ -51,5 +54,12 @@ describe("environmentUnavailableBanner", () => {
         action: null,
       });
     },
+  );
+});
+
+it("does not speak of a saved copy that a missing machine's thread does not have", () => {
+  expect(environmentMissingBanner("WSL", true).description).toMatch(/saved copy/);
+  expect(environmentMissingBanner("WSL", false).description).toBe(
+    "This thread loads when it's back.",
   );
 });
