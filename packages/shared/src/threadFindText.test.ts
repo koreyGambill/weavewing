@@ -2,7 +2,12 @@ import { EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 import { serializeAssistantCitation } from "./assistantCitations.ts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "./composerContextReferences.ts";
-import { searchableMessageSegments, searchablePlanSegments } from "./threadFindText.ts";
+import {
+  searchableMessageSegments,
+  searchablePlanSegments,
+  threadFindRuleOut,
+} from "./threadFindText.ts";
+import { countThreadSearchOccurrences } from "./threadSearch.ts";
 
 it("excludes review attachments rendered as context chips", () => {
   const text = [
@@ -192,4 +197,108 @@ it("indexes insight bodies without hidden fences and keeps user and plan text li
   );
   expect(searchablePlanSegments(text).join("\n")).toContain("★ Insight");
   expect(assistantSegments(`\`\`\`text\n${text}\n\`\`\``)?.join("\n")).toContain("★ Insight");
+});
+
+const skills = [
+  { name: "test-app", displayName: "Harbour Testing" },
+  { name: "brief", displayName: null },
+];
+const cwd = "/work/lantern/repo";
+const citation = serializeAssistantCitation({
+  version: 1,
+  environmentId: EnvironmentId.make("environment"),
+  threadId: ThreadId.make("thread"),
+  messageId: MessageId.make("message"),
+  text: "cited",
+  start: 0,
+  end: 5,
+  prefix: "",
+  suffix: "",
+  comment: "a remark of my own",
+});
+/** Pieces that show words in another way than they are written, or join them. */
+const PIECES = [
+  "The pier was **walked** from _end_ to end.",
+  "un**believ**able, half*way*, a~~b~~c and snake_case_name",
+  "back\\_slash \\*stars\\* `inline code` in`side`word",
+  "see[the](https://example.com/a)link and [plain](https://example.com/b%20c) text",
+  "[guide](docs/guide.md#L12C3) [other](/elsewhere/docs/guide.md) `src/main.ts:42`",
+  "[a](/repo/app/%28a%29/page.tsx) and [b](/repo/app/(b)/page.tsx)",
+  "word`src/main.ts:42`word, (docs/a.ts:3)word and /work/lantern/repo/b.ts:9word",
+  "C:\\repo\\.a\\page.tsx and /work/lantern/repo/src/a.ts:7",
+  "fish &amp; chips, caf&eacute;, &#65;&#x42;C, soft&shy;hyphen",
+  "> [!WARNING]\n> Mind the step.",
+  "> [!TIP]\n> Sit down.",
+  "| Night | Before |\n|---|---|\n| Monday | 3 cents |",
+  "```ts\nconst total = `${count}_${name}`; // Ünïcode\n```",
+  "Use $test-app now, then $brief please",
+  "before[hidden label](weave-context://v1/terminal/terminal_1)after",
+  `fix ${citation} thanks`,
+  "A note[^1] here.\n\n[^1]: The foot of it.",
+  "<details><summary>Outer</summary><p>in<b>ner</b></p></details>",
+  "wo<!-- nothing -->rd and Map<string, number>",
+  "![picture of a boat](https://example.com/boat.png)si![x](y.png)de",
+  "\u{1F389} party \u{1F468}\u200D\u{1F469}\u200D\u{1F467} family :tada:",
+  "Straße STRASSE ΟΔΟΣ οδός İstanbul ISPARTA ılık Éclair e\u0301clair",
+  "it’s and it's, naïve, Привет МИР, 東京タワー の**夜景**です, مرحبا بالعالم",
+  "1. first\n2. second\n   - [x] done\n   - [ ] open",
+  "hard\\\nbreak and soft\nbreak",
+  "# Heading\n\nText under\n===\n\n---",
+  '[reference][ref] and [ref]\n\n[ref]: https://example.com/ref "Title"',
+  "www.example.com, mail@example.com and <https://example.com/x_y>",
+  ":codex-file-citation[label]{path=src/a.ts line_range_start=3}",
+  "★ Insight ─────\nVisible body.\n─────",
+  "<terminal_context>\n- Terminal 1 line 12:\n  12 | visible output\n</terminal_context>",
+  "[react 1:ack]\nA decision.",
+  "",
+];
+
+/** The same numbers in every run, so that a failure can be repeated. */
+function numbers(seed: number) {
+  let at = seed;
+  return (below: number) => {
+    at = (at * 48_271) % 2_147_483_647;
+    return at % below;
+  };
+}
+
+it("never rules out a message that shows the query, whatever piece of it that is", () => {
+  const next = numbers(20_261_230);
+  const wrong: string[] = [];
+  let shown = 0;
+  for (let round = 0; round < 900; round += 1) {
+    const joint = ["\n\n", " ", "\n", ""][next(4)]!;
+    const text =
+      round < PIECES.length
+        ? PIECES[round]!
+        : Array.from({ length: 1 + next(4) }, () => PIECES[next(PIECES.length)]!).join(joint);
+    for (const role of ["assistant", "user"] as const)
+      for (const segment of searchableMessageSegments(
+        { role, text, streaming: false },
+        cwd,
+        skills,
+      ) ?? [])
+        for (let piece = 0; piece < 6; piece += 1) {
+          const from = piece === 0 ? 0 : next(segment.length);
+          const cut = segment.slice(from, piece === 0 ? undefined : from + 1 + next(24)).trim();
+          const query = [cut, cut.toUpperCase(), cut.toLowerCase()][next(3)]!;
+          if (countThreadSearchOccurrences(segment, query) === 0) continue;
+          shown += 1;
+          if (threadFindRuleOut(query, cwd, skills)(text))
+            wrong.push(`${role}: ${JSON.stringify(query)} in ${JSON.stringify(text)}`);
+        }
+  }
+  expect(shown).toBeGreaterThan(5_000);
+  expect(wrong).toEqual([]);
+});
+
+it("rules out plain messages without the words, and keeps those in doubt", () => {
+  const without = threadFindRuleOut("late order", cwd, skills);
+  expect(without("The **pier** was walked, see `notes`.\n\n- An order came.")).toBe(true);
+  expect(without("An order, too late.")).toBe(false);
+  expect(without("An or**der**, too l_a_te.")).toBe(false);
+  expect(without("Fish &amp; chips")).toBe(false);
+  expect(without("")).toBe(false);
+  // Nothing but marks to go by: any message can show them.
+  expect(threadFindRuleOut("->", cwd, skills)("The pier")).toBe(false);
 });

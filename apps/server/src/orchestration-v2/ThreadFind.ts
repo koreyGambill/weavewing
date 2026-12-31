@@ -7,7 +7,11 @@ import {
   ThreadId,
   TurnItemId,
 } from "@weave/contracts";
-import { searchableMessageSegments, searchablePlanSegments } from "@weave/shared/threadFindText";
+import {
+  searchableMessageSegments,
+  searchablePlanSegments,
+  threadFindRuleOut,
+} from "@weave/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@weave/shared/threadSearch";
 import { sentContextSearchSegments } from "@weave/shared/sentContext";
 import {
@@ -16,6 +20,7 @@ import {
   trackedAnswerFromToolItem,
 } from "@weave/shared/toolOutput";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -58,6 +63,8 @@ const NON_TOOL_WORK: ReadonlySet<string> = new Set(["reasoning", "todo_list"]);
  * longest threads hold. Without them each new word reads and renders the whole thread again.
  */
 const KEPT_TEXT_LIMIT = 33_554_432;
+/** Characters looked through without rendering before others get their turn. */
+const LOOK_BATCH = 500_000;
 /** Small enough that other reads on the same connection get their turn in between. */
 const WORK_BATCH = 500;
 interface FindPayload extends FindRow {
@@ -91,7 +98,8 @@ interface RenderedSnapshot {
     | {
         key: string;
         sequence: number;
-        documents: readonly RenderedDocument[];
+        /** A message no word has asked for yet stays as it was read. */
+        documents: readonly (RenderedDocument | FindPayload)[];
         workRows: () => readonly WorkRow[];
         sourceThreadIds: readonly ThreadId[];
       }
@@ -132,6 +140,19 @@ function textKey(
     cwd,
     skills,
   };
+}
+
+const decodeSource = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ text: Schema.String, context: Schema.optional(Schema.Unknown) }),
+  ),
+);
+
+/** The text of a message that shows nothing besides it; undefined for any other item. */
+function plainText({ type, payload }: FindPayload): string | undefined {
+  if (type !== "user_message" && type !== "assistant_message") return undefined;
+  const source = Option.getOrUndefined(decodeSource(payload));
+  return source?.context === undefined ? source?.text : undefined;
 }
 
 function parseText(key: TextKey): readonly string[] {
@@ -198,6 +219,11 @@ function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): Find
     count,
   };
 }
+
+const keptSize = (row: RenderedDocument | FindPayload) =>
+  "segments" in row
+    ? row.segments.reduce((sum, text) => sum + text.length, row.sourceLength)
+    : row.payload.length;
 
 function countSegments(segments: readonly string[], query: string) {
   return segments.reduce((sum, text) => sum + countThreadSearchOccurrences(text, query), 0);
@@ -600,7 +626,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               row.type !== "user_input_request" &&
               !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
           );
-        const documents = new Map<number, FindDocument & RenderedDocument>();
+        const isRuledOut = threadFindRuleOut(input.query, cwd, input.skills ?? []);
+        let looked = 0;
+        const documents = new Map<number, FindDocument>();
+        const kept = new Map<number, RenderedDocument | FindPayload>();
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
           if (cached) return cached;
@@ -608,6 +637,19 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           if ("segments" in row) {
             rendered = row;
           } else {
+            const text = plainText(row);
+            if (text !== undefined && isRuledOut(text)) {
+              const { payload: _payload, type: _type, emptyText: _emptyText, ...place } = row;
+              const document: FindDocument = { ...place, count: 0 };
+              documents.set(row.position, document);
+              kept.set(row.position, row);
+              looked += text.length;
+              if (looked > LOOK_BATCH) {
+                looked = 0;
+                yield* Effect.yieldNow;
+              }
+              return document;
+            }
             const decoded = yield* decode(row);
             const key = textKey(decoded.item, cwd, input.skills ?? []);
             const textSegments =
@@ -623,29 +665,21 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                 : textSegments;
             rendered = { ...documentFor(decoded, 0), segments, sourceLength: key.text.length };
           }
-          const document = {
-            ...rendered,
-            count: countSegments(rendered.segments, input.query),
-          };
+          const { segments, sourceLength: _sourceLength, ...place } = rendered;
+          const document: FindDocument = { ...place, count: countSegments(segments, input.query) };
           documents.set(row.position, document);
+          kept.set(row.position, rendered);
           yield* Effect.yieldNow;
           return document;
         });
         const countMessages = Effect.gen(function* () {
           for (const row of rows) yield* count(row);
-          const ordered = rows.map((row) => documents.get(row.position)!);
+          const ordered = rows.map((row) => kept.get(row.position)!);
           renderedSnapshot.current =
-            ordered.reduce(
-              (size, doc) =>
-                size + doc.sourceLength + doc.segments.reduce((sum, text) => sum + text.length, 0),
-              0,
-            ) <= KEPT_TEXT_LIMIT
+            ordered.reduce((size, row) => size + keptSize(row), 0) <= KEPT_TEXT_LIMIT
               ? { key: documentKey, sequence, documents: ordered, workRows, sourceThreadIds }
               : undefined;
-          return ordered.map(
-            ({ segments: _segments, sourceLength: _sourceLength, ...document }): FindDocument =>
-              document,
-          );
+          return rows.map((row) => documents.get(row.position)!);
         });
         const countWork = Effect.gen(function* () {
           const steps = workRows().filter(

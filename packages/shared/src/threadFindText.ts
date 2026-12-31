@@ -29,6 +29,7 @@ import {
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@weave/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import { foldThreadSearchCase } from "./threadSearch.ts";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
@@ -252,4 +253,50 @@ export function searchableMessageSegments(
     shouldPreserveAssistantLineBreaks(body),
     true,
   );
+}
+
+/**
+ * What can show words a message does not hold as written, or join two of its words into one:
+ * entities and encoded addresses, tags, links and images inside a word, alerts and footnotes with
+ * their headings, directives, references with a scheme of their own, old context markers, and a
+ * file in code right after a word, which shows without its folder.
+ */
+const SHOWS_OTHER_WORDS =
+  /&[#\p{L}]|%[\da-f]{2}|<[\p{L}/!?]|[\p{L}\p{N}]!?\[|[\])>][\p{L}\p{N}]|\[[!^]|:[a-z][\w-]*[[{]|\]\((?!https?:)[a-z][\w+.-]*:|\]:|\uFFFC|[\p{L}\p{N}]`[^`\n]*[/\\]/iu;
+/** Marks that Markdown takes out of the middle of a word. */
+const MARKS = /[*_~`\\]/g;
+
+/**
+ * Tells for a user or assistant message, from its text alone, that nothing it shows can hold
+ * `query`. Rendering costs far more than this look. In doubt the answer is false, as a match that
+ * is never found is worse than a message rendered for nothing.
+ */
+export function threadFindRuleOut(
+  query: string,
+  cwd: string | undefined,
+  skills: readonly InlineSkill[],
+): (text: string) => boolean {
+  // Between words, rendering changes a lot: line breaks, list marks, the dots in a file's label.
+  // "L12" and "C3" name a place in a file, which its link writes in other ways, and a word can
+  // follow them without a space.
+  const words = foldThreadSearchCase(query)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== "" && !/^[lc](\d|$)/.test(word));
+  if (words.length === 0) return () => false;
+  const skillNames = foldThreadSearchCase(
+    skills.map((skill) => ` ${formatProviderSkillDisplayName(skill)}`).join(""),
+  );
+  const folder = foldThreadSearchCase(` ${cwd ?? ""}`);
+  return (text) => {
+    // An empty reply shows a text of its own.
+    if (text.trim() === "") return false;
+    const shown =
+      foldThreadSearchCase(text) +
+      (/\p{Sc}/u.test(text) ? skillNames : "") +
+      (/[/\\]/.test(text) ? folder : "");
+    const missing = words.filter((word) => !shown.includes(word));
+    if (missing.length === 0) return false;
+    const unmarked = shown.replace(MARKS, "");
+    return missing.some((word) => !unmarked.includes(word)) && !SHOWS_OTHER_WORDS.test(text);
+  };
 }
