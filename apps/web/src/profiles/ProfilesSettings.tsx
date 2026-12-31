@@ -48,9 +48,9 @@ export function ProfilesSettings() {
     <SettingsPageContainer>
       {environmentId === null ? null : <Profiles environmentId={environmentId} />}
       <p className="px-3 text-xs leading-relaxed text-muted-foreground sm:px-4">
-        Profiles sort your work and keep agents to their own threads and arcs. They don't protect
-        files: an agent that may run commands can read every file on this computer. The phone shows
-        everything.
+        Profiles sort your work and keep agents to their own threads and arcs. They are not a lock:
+        an agent that may run commands can read every file on this computer, reach your other
+        profiles and change these settings. The phone shows everything.
       </p>
     </SettingsPageContainer>
   );
