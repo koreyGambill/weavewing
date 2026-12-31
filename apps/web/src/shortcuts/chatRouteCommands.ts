@@ -30,7 +30,7 @@ const CHAT_ROUTE_ID = "/_chat";
  */
 export function installChatRouteCommands(router: AnyRouter): () => void {
   const handleNewThread = createNewThreadHandler(router);
-  const scratch = readScratchProjectActions(appAtomRegistry, handleNewThread);
+  const scratch = readScratchProjectActions(appAtomRegistry, handleNewThread, router);
 
   const readRouteTarget = () => resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const readRouteThreadRef = () => {
