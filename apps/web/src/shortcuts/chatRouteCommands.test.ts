@@ -6,6 +6,7 @@ import * as commandPalette from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import * as previewActions from "../components/preview/previewActionBus";
 import * as threadActions from "../lib/chatThreadActions";
+import * as typeAheadModule from "../lib/typeAhead";
 import * as scratchProject from "../hooks/useScratchProject";
 import * as session from "../state/session";
 import { installChatRouteCommands } from "./chatRouteCommands";
@@ -29,6 +30,7 @@ describe("new thread commands", () => {
       using _scratch = vi
         .spyOn(scratchProject, "readScratchProjectActions")
         .mockReturnValue({ startDefaultPlace } as never);
+      using _keyboard = vi.spyOn(typeAheadModule, "typeAhead").mockImplementation(() => {});
       using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
       const router = { state: { matches: [] } } as unknown as AnyRouter;
       using stack = new DisposableStack();
