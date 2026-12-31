@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+import { releaseDropdownFocus } from "./dropdownFocus";
 
 export type TerminalFocusOwner = "drawer" | "right-panel";
 
@@ -47,6 +48,7 @@ let pendingFocus: { readonly threadKey: string; readonly terminalId: string } | 
 // thread's viewports mount and consume the handler's request in the commit's
 // layout phase, before ChatView's thread-enter effect runs.
 let enteredThreadKey: string | null = null;
+let lastEnteredThreadKey: string | null = null;
 // Drawer visibility reruns reuse the root; a remounted chat must not inherit parked requests.
 const lastEnteredThreadByRoot = new WeakMap<HTMLElement, string>();
 let navigationRequestThreadKey: string | null = null;
@@ -138,6 +140,9 @@ export function restoreFocusOnThreadEnter(
     (lastEnteredThreadByRoot.get(content.root) === threadKey &&
       pendingFocus?.threadKey === threadKey);
   if (!requestedByHandler) pendingFocus = null;
+  // Another thread was opened, so the keyboard follows it. The same one only mounted again.
+  if (lastEnteredThreadKey !== null && lastEnteredThreadKey !== threadKey) releaseDropdownFocus();
+  lastEnteredThreadKey = threadKey;
   lastEnteredThreadByRoot.set(content.root, threadKey);
   navigationRequestThreadKey = null;
   enteredThreadKey = threadKey;

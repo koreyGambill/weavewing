@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { downloadSignedAsset } from "./media/mediaContent";
 import { getClientSettings } from "~/hooks/useSettings";
+import { refocusComposerOnWindowReturn } from "./chat/composerWindowReturn";
 import { desktopNamesThreadInTile } from "./chat/tileSpacing";
 import { ChatHeaderBar } from "./chat/ChatHeaderBar";
 import { useWorkspaceVisit } from "./reviews/WorkspaceHistoryButton";
@@ -461,7 +462,6 @@ import {
   resolveSendEnvMode,
   startNewThreadForProject,
   codexArtifactTemplatePromptToAppend,
-  shouldRefocusComposerOnWindowFocus,
   hasCompactableConversation,
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -2475,28 +2475,7 @@ export default function ChatView(props: ChatViewProps) {
     ) {
       return;
     }
-    let frame: number | null = null;
-    const onWindowFocus = () => {
-      if (frame !== null) window.cancelAnimationFrame(frame);
-      // Wait an extra frame after window focus so the composer treats focus as an expansion request.
-      frame = window.requestAnimationFrame(() => {
-        frame = window.requestAnimationFrame(() => {
-          frame = null;
-          if (document.querySelector("[data-mcp-app-fullscreen]") !== null) return;
-          if (
-            !isInSideChatPane(document.activeElement) &&
-            shouldRefocusComposerOnWindowFocus(document.activeElement)
-          ) {
-            focusComposerStable();
-          }
-        });
-      });
-    };
-    window.addEventListener("focus", onWindowFocus);
-    return () => {
-      window.removeEventListener("focus", onWindowFocus);
-      if (frame !== null) window.cancelAnimationFrame(frame);
-    };
+    return refocusComposerOnWindowReturn(focusComposerStable);
   }, [
     activeThread?.id,
     embedded,
