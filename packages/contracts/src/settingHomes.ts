@@ -2,7 +2,7 @@ import type { ClientSettings, ServerSettings } from "./settings.ts";
 
 /**
  * Whose each server setting is. `profile`: every profile has its own value. `computer`: one value
- * for the whole computer. `retired`: read only to carry an old value over. A new setting doesn't
+ * for the whole computer. `retired`: kept only for old files and older versions. A new setting doesn't
  * compile until it is listed. Choose `profile` unless two values can't exist side by side, or one
  * profile's value would break another's work.
  */
