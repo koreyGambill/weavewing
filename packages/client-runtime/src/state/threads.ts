@@ -188,6 +188,8 @@ interface RunningHistoryJump {
   readonly jump: HistoryJump;
   /** Set at once, so that a jump about to be shown still sees it. `ended` ends its requests. */
   end?: keyof typeof JUMP_ENDS;
+  /** The chat it loads for is gone, also when the reader had stopped it before. */
+  replaced?: true;
   readonly ended: Deferred.Deferred<void>;
 }
 
@@ -348,6 +350,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   let failedJump: HistoryJump | undefined;
   const endJump = (running: RunningHistoryJump, end: keyof typeof JUMP_ENDS) => {
     running.end ??= end;
+    if (end === "replaced") running.replaced = true;
     return Effect.asVoid(Deferred.succeed(running.ended, undefined));
   };
   let committed: ThreadResumeSnapshot = {
@@ -816,8 +819,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const { pages } = jump;
     const running: RunningHistoryJump = { jump, ended: yield* Deferred.make<void>() };
     runningJump = running;
+    // Another jump can have begun on the new copy of the chat by the time this one ends.
+    const ownsHistory = () => runningJump === running && running.replaced !== true;
     const patchJump = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>
-      patchHistoryMeta((latest) => (running.end === "replaced" ? latest : patch(latest)));
+      patchHistoryMeta((latest) => (ownsHistory() ? patch(latest) : latest));
     /** Said with the first page. An older server does not say it. */
     const turnsAway = () => pages[0]?.throughEntry?.turnsAway ?? null;
     const turnsLeft = () => {
@@ -834,6 +839,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     yield* patchJump((latest) => ({ ...latest, loading: true, jump: progress(), error: null }));
     const load = Effect.gen(function* () {
       let cursor = pages.at(-1)?.nextCursor ?? startCursor;
+      const seen = new Set([startCursor, ...pages.map(({ nextCursor }) => nextCursor)]);
       while (true) {
         const prepared = yield* SubscriptionRef.get(supervisor.prepared);
         if (Option.isNone(prepared) || Option.isNone(httpClient))
@@ -856,8 +862,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         // Past its place, the entry is gone by now.
         if (!page.hasMoreHistory || page.nextCursor === null || (left !== null && left < 0))
           return { _tag: "notFound" } as const;
-        if (page.nextCursor === cursor)
+        if (seen.has(page.nextCursor))
           return { _tag: "error", message: "History did not advance." } as const;
+        seen.add(page.nextCursor);
         cursor = page.nextCursor;
         yield* patchJump((latest) => ({ ...latest, jump: progress() }));
       }
@@ -876,32 +883,29 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ] => {
           // Read here, where nothing can come in between, and not when the last page arrived.
           const outcome = running.end === undefined ? loaded : JUMP_ENDS[running.end];
-          if (running.end === "replaced") return [outcome, latest];
+          if (!ownsHistory()) return [outcome, latest];
           if (Option.isNone(latest.data) || latest.status === "deleted")
             return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
           if (outcome._tag === "error") failedJump = jump;
+          const settled = (error: string | null) => ({
+            ...latest,
+            history: { ...settledHistory(latest.history), error },
+          });
           const oldest = outcome._tag === "loaded" ? pages.at(-1) : undefined;
           if (oldest === undefined)
-            return [
-              outcome,
-              {
-                ...latest,
-                history: {
-                  ...settledHistory(latest.history),
-                  error: outcome._tag === "error" ? outcome.message : null,
-                },
-              },
-            ];
+            return [outcome, settled(outcome._tag === "error" ? outcome.message : null)];
+          const merged = mergeOlderHistoryIntoProjection(
+            latest.data.value,
+            [...pages].reverse().flatMap((page) => currentRows(page, jump.changedItems)),
+          );
+          // Its own turn can have been rolled back since the server read the page.
+          if (!merged.visibleTurnItems.some(({ item }) => historyEntryId(item) === throughEntryId))
+            return [{ _tag: "notFound" }, settled(null)];
           return [
             outcome,
             {
               ...latest,
-              data: Option.some(
-                mergeOlderHistoryIntoProjection(
-                  latest.data.value,
-                  [...pages].reverse().flatMap((page) => currentRows(page, jump.changedItems)),
-                ),
-              ),
+              data: Option.some(merged),
               status: waiting ? "synchronizing" : latest.status,
               history: applyHistoryPageMeta(latest.history, oldest),
             },

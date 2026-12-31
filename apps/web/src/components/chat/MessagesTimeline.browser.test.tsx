@@ -1316,19 +1316,24 @@ describe("a jump into history that is not loaded", () => {
     expect(screen.text()).not.toContain("turns back");
   });
 
-  it("ends by Escape only in the tile that has the keyboard", async () => {
+  it.each([
+    { threads: "two threads", pane: (name: string) => name },
+    { threads: "the same thread twice", pane: () => "same" },
+  ])("ends by Escape only in the tile that has the keyboard, with $threads", async ({ pane }) => {
     const tiles = ["first", "second"].map((name) => ({ name, onStopJump: vi.fn() }));
     await using _screen = await renderElement(
       <>
         {tiles.map(({ name, onStopJump }) => {
           const { timeline, props } = historyScrollFixture();
           return (
-            <div key={name} data-related-thread-pane={name} style={{ height: 400 }}>
-              <input aria-label={name} />
-              {timeline({
-                threadKey: `${props.routeThreadKey}-${name}`,
-                history: { loading: true, jump, onStopJump },
-              })}
+            <div key={name} data-tile-content={name}>
+              <div data-related-thread-pane={pane(name)} style={{ height: 400 }}>
+                <input aria-label={name} />
+                {timeline({
+                  threadKey: `${props.routeThreadKey}-${name}`,
+                  history: { loading: true, jump, onStopJump },
+                })}
+              </div>
             </div>
           );
         })}

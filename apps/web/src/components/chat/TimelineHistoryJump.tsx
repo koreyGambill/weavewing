@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { messageBoxPaneKey, relatedPaneKeyOf } from "../../lib/sideChatPane";
+import { isInTileInUse, messageBoxPaneKey, relatedPaneKeyOf } from "../../lib/sideChatPane";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -41,6 +41,7 @@ export function TimelineHistoryJump(props: {
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       if (
         // Several tiles can each go somewhere at once.
+        !isInTileInUse(rootRef.current, event.target) ||
         messageBoxPaneKey(event.target) !== relatedPaneKeyOf(rootRef.current) ||
         isCommandPaletteOpen() ||
         isTerminalFocused() ||
