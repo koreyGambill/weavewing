@@ -17,6 +17,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";
 import { environmentSession, sessionHasScope } from "./session";
+import { environmentShell } from "./shell";
 
 export const groupEnvironment = createGroupEnvironmentAtoms(connectionAtomRuntime);
 
@@ -53,24 +54,37 @@ export const groupProjectionsAtom = Atom.make((get) => {
   return result;
 });
 
+/** What an earlier run saved of a computer's folders and arcs, until that computer refuses once. */
+const savedGroupsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get): GroupProjection | "refused" | null => {
+    if (Option.contains(get.self<GroupProjection | "refused" | null>(), "refused"))
+      return "refused";
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return "refused";
+    return get(environmentShell.stateValueAtom(environmentId)).savedGroups ?? null;
+  }),
+);
+
 /**
  * Those of the sidebar, which keeps the last known groups of a computer that stops answering, so its
- * rows stay where they are over a short interruption. Only in memory, and until access is refused.
+ * rows stay where they are over a short interruption, and starts with those of the earlier run, so
+ * no row moves when the first answer says the same. Until access is refused.
  */
 export const sidebarGroupProjectionsAtom = Atom.make((get) => {
-  const before = get.self<ReadonlyMap<EnvironmentId, GroupProjection>>();
+  const before = new Map(
+    Option.getOrElse(get.self<ReadonlyMap<EnvironmentId, GroupProjection>>(), () => new Map()),
+  );
   const connected = get(environmentSummaries.connectedEnvironmentIdsAtom);
   const now = [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].map((id) => {
     const session = get(environmentSession.sessionStateAtom(id));
+    const saved = get(savedGroupsAtom(id));
     if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return [id, "refused"] as const;
+    if (saved !== null && saved !== "refused" && !before.has(id)) before.set(id, saved);
     const state = connected.includes(id) ? get(groupReadStateAtom(id)) : null;
     const answer = state?.kind === "readable" ? state.result : null;
     return [id, answer?._tag === "Success" ? answer.value : null] as const;
   });
-  return keepLastKnownGroups(
-    Option.getOrElse(before, () => new Map()),
-    now,
-  );
+  return keepLastKnownGroups(before, now);
 });
 
 export const connectedGroupReadStatesAtom = Atom.make((get) =>
