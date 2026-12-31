@@ -282,6 +282,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       completeWhen: (result) => result.complete !== false,
       idleTtlMs: 0,
     }),
+    /** Ends with the nearest match each way, before the server counts. One that cannot tell counts. */
+    threadFindNearest: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-find-nearest",
+      tag: ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
+      completeWhen: ({ complete, nearest }) =>
+        complete !== false || (nearest?.above !== undefined && nearest.below !== undefined),
+      idleTtlMs: 0,
+    }),
     threadSearch: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-search",
       tag: ORCHESTRATION_V2_WS_METHODS.searchThreads,
