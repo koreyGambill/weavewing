@@ -1,6 +1,8 @@
 import { HOST } from "../../test/earlyStartDesktop";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { Persistence } from "@weave/client-runtime/platform";
 import { ThreadId } from "@weave/contracts";
+import { compileResolvedKeybindingsConfig } from "@weave/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
@@ -15,6 +17,7 @@ import { saveList, startBeforeSignIn } from "../../test/earlyStart";
 import {
   dispatchedCommands,
   installFakeEnvironment,
+  serverConfig,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
@@ -45,6 +48,14 @@ async function keepsWhatIsTypedFromTheFirstClick() {
     .getByRole("button", { name: /^Thread saved/ })
     .first();
   await expect.element(saved).toBeVisible();
+  // The user's own shortcut, which this device saved at the last start.
+  const list = () => document.querySelector('[data-slot="sidebar-wrapper"]');
+  const shown = list()?.getAttribute("data-sidebar-state");
+  await userEvent.keyboard("{Control>}{Alt>}y{/Alt}{/Control}");
+  await vi.waitFor(() => expect(list()?.getAttribute("data-sidebar-state")).not.toBe(shown));
+  await userEvent.keyboard("{Control>}{Alt>}y{/Alt}{/Control}");
+  await vi.waitFor(() => expect(list()?.getAttribute("data-sidebar-state")).toBe(shown));
+
   const row = saved.element() as HTMLElement;
   row.focus();
   const press = (key: string) =>
@@ -83,6 +94,13 @@ async function keepsWhatIsTypedFromTheFirstClick() {
 it.live("keeps what is typed after a click in the early list, once and in order", () =>
   Effect.gen(function* () {
     yield* saveList(HOST, ["saved", "second"]);
+    const cache = yield* Persistence.EnvironmentCacheStore;
+    yield* cache.saveServerConfig(HOST, {
+      ...serverConfig(),
+      keybindings: compileResolvedKeybindingsConfig([
+        { key: "ctrl+alt+y", command: "sidebar.toggle" },
+      ]),
+    });
     yield* Effect.acquireDisposable(
       Effect.sync(() => installFakeEnvironment([threadWithHistory("saved", 1)])),
     );
