@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type RuntimeMode,
   ThreadId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
@@ -96,6 +97,47 @@ it.layer(layerTest)("DispatchModeLimit", (it) => {
         .pipe(Effect.provideService(DispatchModeLimit, supervised));
       assert.equal((yield* projections.getThreadShell(threadId))?.title, "After");
     }),
+  );
+
+  it.effect(
+    "changes an unused thread's runtime mode, and leaves one alone that has a message",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const [unused, used] = [ThreadId.make("thread:unused"), ThreadId.make("thread:used")];
+        const set = (threadId: ThreadId, runtimeMode: RuntimeMode, onlyIfUnused?: true) =>
+          orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`${runtimeMode}:${threadId}`),
+            threadId,
+            runtimeMode,
+            onlyIfUnused,
+          });
+        for (const threadId of [unused, used]) {
+          yield* createThread(threadId);
+          yield* set(threadId, "full-access");
+        }
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          commandId: CommandId.make("first-message"),
+          threadId: used,
+          messageId: MessageId.make("message:first"),
+          text: "From another device",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "mobile",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const { runs } = yield* orchestrator.getThreadProjection(used);
+
+        yield* set(unused, "approval-required", true);
+        yield* set(used, "approval-required", true);
+        assert.equal((yield* projections.getThreadShell(unused))?.runtimeMode, "approval-required");
+        assert.equal((yield* projections.getThreadShell(used))?.runtimeMode, "full-access");
+        assert.deepEqual((yield* orchestrator.getThreadProjection(used)).runs, runs);
+      }),
   );
 
   it.effect("refuses a limited caller from raising a thread's runtime mode", () =>

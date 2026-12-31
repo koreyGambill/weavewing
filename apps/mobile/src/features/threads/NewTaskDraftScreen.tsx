@@ -575,7 +575,8 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
-  const fullAccess = useFullAccessNotice({
+  const fullAccessNotice = useFullAccessNotice({
+    environmentId: selectedProject?.environmentId ?? null,
     projectId: selectedProject?.id ?? null,
     runtimeMode: flow.runtimeMode,
     provider: flow.selectedProviderStatus,
@@ -671,7 +672,6 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
-    fullAccess.onSent();
     const strandedGoal = goalContextsOutsideEnvironment({
       text: draft.text,
       records: draft.context?.records ?? [],
@@ -974,9 +974,19 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number) => (
-    <View className="pb-1">
-      {fullAccess.notice === null ? null : <View className="px-1 pb-2">{fullAccess.notice}</View>}
+  const draftControls = (viewportHeight: number, composerHeight: number | null) => (
+    <View
+      className="pb-1"
+      // Large text would push the notice over the header, so there it shrinks to the room left.
+      style={
+        fullAccessNotice === null || composerHeight === null
+          ? undefined
+          : { maxHeight: Math.max(viewportHeight - composerHeight, 0) }
+      }
+    >
+      {fullAccessNotice === null || composerHeight === null ? null : (
+        <View className="shrink px-1 pb-2">{fullAccessNotice}</View>
+      )}
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner

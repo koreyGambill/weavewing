@@ -3389,15 +3389,15 @@ export default function ChatView(props: ChatViewProps) {
     />
   );
   const fullAccessNotice = useFullAccessNotice({
+    environmentId,
+    storedThreadId: serverThread?.id ?? null,
     projectId: activeThread?.projectId ?? null,
     runtimeMode,
     provider: activeProviderStatus,
     onRuntimeModeChange: handleRuntimeModeChangeStable,
   });
   const shownBannerItems =
-    fullAccessNotice.item === null
-      ? composerBannerItems
-      : [fullAccessNotice.item, ...composerBannerItems];
+    fullAccessNotice === null ? composerBannerItems : [fullAccessNotice, ...composerBannerItems];
   const { onSend: sendNow, onSendLater } = useComposerSend({
     waitingCardsEnabled: settings.waitingCardsEnabled,
     interruptSubmittedTurn,
@@ -3483,10 +3483,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     isScratch: activeProjectIsScratch,
     serverConfig: serverConfig ?? null,
-    onSend: (...args: Parameters<typeof sendNow>) => {
-      fullAccessNotice.onSent();
-      return sendNow(...args);
-    },
+    onSend: sendNow,
   });
 
   const onWorktreeSetupWorkLocally = () => {

@@ -235,6 +235,8 @@ export const ServerProvider = Schema.Struct({
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
+  /** False when no permission mode makes the agent ask first: it cannot, or its own rules decide. */
+  asksForApproval: Schema.optionalKey(Schema.Boolean),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   supportsTrackedAnswers: Schema.optionalKey(Schema.Boolean),

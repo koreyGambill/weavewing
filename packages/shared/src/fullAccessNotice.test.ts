@@ -1,7 +1,7 @@
 import { DEFAULT_SERVER_SETTINGS, ProjectId, type ServerSettings } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { explainsFullAccess } from "./fullAccessNotice.ts";
+import { explainsFullAccess, fullAccessNoticeText } from "./fullAccessNotice.ts";
 
 const projectId = ProjectId.make("project");
 const computer = (settings: Partial<ServerSettings> = {}, config: object = {}) => ({
@@ -11,11 +11,10 @@ const computer = (settings: Partial<ServerSettings> = {}, config: object = {}) =
 });
 const newcomer = {
   configs: [computer()],
-  hasStartedThread: false,
   projectId,
   runtimeMode: "full-access",
   provider: {},
-  canSave: true,
+  isRetry: false,
 } as const;
 
 describe("explainsFullAccess", () => {
@@ -27,9 +26,8 @@ describe("explainsFullAccess", () => {
     const { awaitsFirstMessage: _absent, ...older } = computer();
     expect(explainsFullAccess({ ...newcomer, configs: [older] })).toBe(false);
     expect(explainsFullAccess({ ...newcomer, configs: [computer(), older] })).toBe(false);
-    expect(explainsFullAccess({ ...newcomer, configs: [computer(), null] })).toBe(false);
+    expect(explainsFullAccess({ ...newcomer, configs: null })).toBe(false);
     expect(explainsFullAccess({ ...newcomer, configs: [] })).toBe(false);
-    expect(explainsFullAccess({ ...newcomer, hasStartedThread: true })).toBe(false);
   });
 
   it("stays away once it is answered", () => {
@@ -55,11 +53,34 @@ describe("explainsFullAccess", () => {
     expect(explainsFullAccess({ ...newcomer, runtimeMode: "auto" })).toBe(false);
   });
 
-  it("offers nothing that cannot be done", () => {
-    expect(explainsFullAccess({ ...newcomer, canSave: false })).toBe(false);
-    expect(explainsFullAccess({ ...newcomer, provider: null })).toBe(false);
-    expect(
-      explainsFullAccess({ ...newcomer, provider: { supportedRuntimeModes: ["full-access"] } }),
-    ).toBe(false);
+  it("stays away from an agent that runs such a thread in Supervised", () => {
+    const provider = { supportedRuntimeModes: ["approval-required", "auto"] as const };
+    expect(explainsFullAccess({ ...newcomer, provider })).toBe(false);
+  });
+
+  it("comes back while an answer reached only some threads", () => {
+    const configs = [computer({ defaultRuntimeMode: "approval-required" })];
+    const answered = { ...newcomer, configs, runtimeMode: "approval-required" } as const;
+    expect(explainsFullAccess(answered)).toBe(false);
+    expect(explainsFullAccess({ ...answered, isRetry: true })).toBe(true);
+  });
+});
+
+describe("fullAccessNoticeText", () => {
+  it("names a computer that is not in front of the user", () => {
+    expect(fullAccessNoticeText({}, null).body).toContain("on this computer.");
+    expect(fullAccessNoticeText({}, "Studio").body).toContain("on Studio.");
+  });
+
+  it("offers to ask only for an agent that can", () => {
+    expect(fullAccessNoticeText({}, null).ask).toBe("Ask me first");
+    for (const agent of [
+      { displayName: "Cursor", asksForApproval: false },
+      { displayName: "Cursor", supportedRuntimeModes: ["auto", "full-access"] as const },
+    ])
+      expect(fullAccessNoticeText(agent, null)).toMatchObject({
+        body: expect.stringContaining("Cursor decides by itself when to ask."),
+        ask: null,
+      });
   });
 });
