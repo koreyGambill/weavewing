@@ -43,6 +43,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSessionId,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
@@ -1136,6 +1137,7 @@ const serveWsRoute = (session: {
     | ServerRuntimeStartup.ServerRuntimeStartup
     | ThreadManagement.ThreadManagementService
   >;
+  readonly settings?: Layer.Layer<ServerSettings.ServerSettingsService>;
 }) =>
   Effect.gen(function* () {
     const fixture = Layer.mergeAll(
@@ -1225,8 +1227,10 @@ const serveWsRoute = (session: {
       ProviderInstallationGate.layer,
       FetchHttpClient.layer,
     );
+    const served =
+      session.settings === undefined ? fixture : Layer.merge(fixture, session.settings);
     const services =
-      session.services === undefined ? fixture : Layer.merge(fixture, session.services);
+      session.services === undefined ? served : Layer.merge(served, session.services);
     const context = yield* Layer.build(
       HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -3751,3 +3755,40 @@ describe("provider switch consent over RPC", () => {
       ).pipe(Effect.provide(rpcLayers)),
   );
 });
+
+it.live.each(["create", "upsert"] as const)(
+  "leaves an account that %s adds to the profile that asked, before it is there",
+  (operation) =>
+    Effect.gen(function* () {
+      const offered: unknown[] = [];
+      const settings = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.map(ServerSettings.ServerSettingsService, (settings) => ({
+          ...settings,
+          offerOnlyToCaller: (ids: ReadonlyArray<ProviderInstanceId>) =>
+            Effect.map(settings.getSettings, ({ providerInstances }) => {
+              offered.push(ids, Object.keys(providerInstances).includes("codex_own"));
+            }).pipe(Effect.orDie),
+        })),
+      ).pipe(Layer.provide(ServerSettings.layerTest()), Layer.orDie);
+      const origin = yield* serveWsRoute({
+        subject: "one-time-token",
+        scopes: [AuthOrchestrationReadScope, AuthSettingsWriteScope, AuthProvidersManageScope],
+        settings,
+      });
+      const socket = yield* openWebSocket(
+        `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+      );
+      // What "Add provider" and "Turn on" send: the account is in the second part alone.
+      const saved = yield* rawRequest(socket, "1", WS_METHODS.serverUpdateSettings, {
+        patch: {},
+        providerInstanceMutation: {
+          operation,
+          instanceId: "codex_own",
+          instance: { driver: "codex", enabled: true },
+        },
+      });
+      assert.equal(saved.exit?._tag, "Success");
+      assert.deepEqual(offered, [["codex_own"], false]);
+    }).pipe(Effect.scoped),
+);

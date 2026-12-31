@@ -34,6 +34,7 @@ import {
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { AskedIn, openProfileAtom } from "../rpc/askedIn.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
@@ -451,11 +452,12 @@ export function createRuntimeCommand<R, ER, W, A, E>(
   const concurrency = options.concurrency ?? { mode: "parallel" as const };
   return {
     label: options.label,
-    run: (registry, input, signal) =>
-      settleAtomCommandResult(() =>
+    run: (registry, input, signal) => {
+      const askedIn = registry.get(openProfileAtom);
+      return settleAtomCommandResult(() =>
         scheduler.schedule(registry, concurrency, input, () => {
           const atom = runtime
-            .atom(options.execute(input, registry))
+            .atom(options.execute(input, registry).pipe(Effect.provideService(AskedIn, askedIn)))
             .pipe(Atom.withLabel(options.label));
           return executeAtomQuery(registry, atom, {
             reportDefect: false,
@@ -463,7 +465,8 @@ export function createRuntimeCommand<R, ER, W, A, E>(
             ...(signal === undefined ? {} : { signal }),
           });
         }),
-      ),
+      );
+    },
   };
 }
 

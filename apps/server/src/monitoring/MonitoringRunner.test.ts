@@ -109,6 +109,31 @@ const baseLayers = Layer.mergeAll(
   ),
 );
 
+it.effect("reviews nothing on an account that the profile doesn't offer", () =>
+  Effect.gen(function* () {
+    const layer = Runner.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ServerSettings.layerTest({
+            withheldProviderInstances: [profile.modelSelection.instanceId],
+          }),
+          Layer.mock(Store.MonitoringStore)({}),
+          // The threads aren't even read.
+          Layer.mock(Snapshot.MonitoringSnapshot)({ capture: () => Effect.die("read") }),
+          Layer.mock(Delivery.MonitoringDelivery)({}),
+          Layer.mock(Registry.ProviderInstanceRegistry)({ getInstance: () => Effect.die("used") }),
+          notificationsLayer(),
+          ServerConfig.layerTest("/workspace", { prefix: "weave-monitor-withheld-" }),
+        ),
+      ),
+      Layer.provide(baseLayers),
+    );
+    const result = yield* run(profile).pipe(Effect.provide(layer));
+    assert.equal(result.status, "failed");
+    assert.include(result.error, "doesn't offer this account");
+  }),
+);
+
 it.effect(
   "records failed runs for an unavailable explicit model without choosing another provider",
   () =>

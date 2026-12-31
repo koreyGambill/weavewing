@@ -330,6 +330,7 @@ const cleanupFixture = (
     yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
     const marker = yield* markMade(worktree);
     let mergedPullRequest: object | null = null;
+    let canReadProfiles = true;
     let settings: import("@weave/contracts").ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       storageCleanup,
@@ -384,6 +385,7 @@ const cleanupFixture = (
       }),
       Effect.provideService(Settings.ServerSettingsService, {
         ...oneProfileSettings(Effect.sync(() => settings)),
+        canReadEveryProfile: Effect.sync(() => canReadProfiles),
         getSettings: Effect.sync(() => settings),
         subscribeChanges: Effect.succeed(Stream.empty),
       } as unknown as Settings.ServerSettingsService["Service"]),
@@ -584,6 +586,7 @@ const cleanupFixture = (
           },
         };
       },
+      setUnreadable: () => void (canReadProfiles = false),
       setSettings: (next: Partial<typeof settings>) => {
         settings = { ...settings, ...next };
       },
@@ -2744,8 +2747,8 @@ describe("storage cleanup reports and local file policies", () => {
 });
 
 describe("settled worktree rechecks", () => {
-  it.effect.each(["autoResumeLimitedThreads", "snoozeLimitedThreads"] as const)(
-    "keeps a usage-limited checkout when %s is enabled during measurement",
+  it.effect.each(["autoResumeLimitedThreads", "snoozeLimitedThreads", "unreadable"] as const)(
+    "keeps a usage-limited checkout when a profile's settings change to %s during measurement",
     (preference) =>
       runCleanupTest(
         Effect.gen(function* () {
@@ -2764,7 +2767,8 @@ describe("settled worktree rechecks", () => {
           ]);
           const run = yield* fixture.service.runNow.pipe(Effect.forkChild);
           yield* Deferred.await(fixture.measuring);
-          fixture.setSettings({ [preference]: true });
+          if (preference === "unreadable") fixture.setUnreadable();
+          else fixture.setSettings({ [preference]: true });
           yield* Deferred.succeed(fixture.resume, undefined);
           const report = yield* Fiber.join(run);
           expect(report.entries[0]).toMatchObject({

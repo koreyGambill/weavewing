@@ -22,20 +22,23 @@ export function storedKeys(): ReadonlyArray<string> {
   }
 }
 
-export function writeStored(storage: () => Storage, key: string, value: string | null) {
+/** False when the browser didn't keep it, as with a full storage. Then only memory has it. */
+export function writeStored(storage: () => Storage, key: string, value: string | null): boolean {
   try {
     if (value === null) storage().removeItem(key);
     else storage().setItem(key, value);
+    return true;
   } catch {
-    // Kept in memory.
+    return false;
   }
 }
 
 export const clientSettingsKeyOf = (id: string) => `weave:client-settings:profile:${id}:v1`;
 
 /**
- * Where a profile keeps something on this device. The first profile keeps today's names, and so
- * does one this device has given no settings yet. `index.html` does the same for the theme.
+ * Where a profile keeps something on this device: `further` is null for the first one, which keeps
+ * today's names. It depends on nothing else, or one profile could read and change what another
+ * keeps, for example while the storage is full. `index.html` does the same for the theme.
  */
-export const profileKeyOf = (key: string, id: string | null) =>
-  id !== null && readStored(ofBrowser, clientSettingsKeyOf(id)) !== null ? `${key}@${id}` : key;
+export const profileKeyOf = (key: string, further: string | null) =>
+  further === null ? key : `${key}@${further}`;

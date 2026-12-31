@@ -1,3 +1,4 @@
+import { resolveProjectDefaults } from "@weave/shared/projectSettings";
 import * as HttpObservability from "@weave/shared/httpObservability";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
@@ -985,7 +986,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
         Effect.map((enrichment) => ({
           project: {
             ...project,
-            ...ProjectService.resolveProjectDefaults(settings, project),
+            ...resolveProjectDefaults(settings, project),
             repositoryIdentity: enrichment.repositoryIdentity,
           },
           repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
@@ -1424,7 +1425,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             workspaceRoots: [...identities.keys()],
           })).map((project) => ({
             ...project,
-            ...ProjectService.resolveProjectDefaults(settings, project),
+            ...resolveProjectDefaults(settings, project),
             repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
           }));
           return shellStreamItemFromEnrichmentRefresh({

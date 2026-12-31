@@ -840,7 +840,10 @@ it.effect(
             }),
         },
       } satisfies ProviderInstance;
-      const serviceWith = (instances: ReadonlyArray<ProviderInstance>) =>
+      const serviceWith = (
+        instances: ReadonlyArray<ProviderInstance>,
+        withheldProviderInstances: ReadonlyArray<ProviderInstanceId> = [],
+      ) =>
         TextGeneration.make.pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -849,7 +852,7 @@ it.effect(
                 getInstance: (id) =>
                   Effect.succeed(instances.find((candidate) => candidate.instanceId === id)),
               }),
-              ServerSettings.layerTest({}),
+              ServerSettings.layerTest({ withheldProviderInstances }),
               Layer.mock(TextGenerators.TextGenerators)({
                 runner: (id) =>
                   Effect.succeed(
@@ -882,6 +885,15 @@ it.effect(
       expect(failure.detail).toMatch(
         /^Review guides need a coding agent that can read the checkout/,
       );
+      // An account the profile leaves out is refused, whatever chose it, and nothing steps in.
+      const modelSelection = { instanceId: claude, model: "claude-opus" };
+      const withheld = yield* Effect.flip(
+        (yield* serviceWith([instance], [claude])).generateReviewGuide({
+          ...input,
+          modelSelection,
+        }),
+      );
+      expect(withheld.detail).toMatch(/doesn't offer this account/);
       expect(calls).toEqual([]);
     }),
 );

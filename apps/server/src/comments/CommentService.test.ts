@@ -232,7 +232,10 @@ const withService = <A, E>(
       } as never),
       Layer.succeed(ServerSettingsService, {
         ...oneProfileSettings(
-          Effect.succeed((input.settings ?? { commentChecks: "on-request" }) as never),
+          Effect.succeed({
+            withheldProviderInstances: [],
+            ...(input.settings ?? { commentChecks: "on-request" }),
+          } as never),
         ),
         getSettings: Effect.succeed(input.settings ?? { commentChecks: "on-request" }),
       } as never),
@@ -1179,6 +1182,26 @@ it.effect("does not claim a rebuild without a capable provider and explains manu
         }),
     );
   }),
+);
+
+it.effect("rebuilds nothing on an account that the thread's profile doesn't offer", () =>
+  withService(
+    {
+      runs: [],
+      state: settled,
+      todayCount: 0,
+      settings: {
+        commentChecks: "always",
+        commentRebuildAfter: 5,
+        withheldProviderInstances: [owner.modelSelection.instanceId],
+      },
+    },
+    ({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.rebuild({ threadId: ownerId, requested: true });
+        assert.isFalse(startedRebuild(dispatched));
+      }),
+  ),
 );
 
 it.effect("creates a rebuild projection without columns or indexes for forks", () =>

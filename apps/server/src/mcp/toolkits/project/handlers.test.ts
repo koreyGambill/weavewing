@@ -4,6 +4,7 @@ import {
   CommandId,
   EnvironmentId,
   GitCommandError,
+  ProfileId,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -1140,3 +1141,33 @@ it.effect("an update the project refuses tells the agent why", () =>
     expect(refused.at(-1)?.result).toMatchObject({ code: "invalid_request", message: detail });
   }),
 );
+
+it.effect("measures an agent's new thread by the accounts of the agent's own profile", () => {
+  const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+  const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched });
+  const personal = ProfileId.make("personal");
+  const settings = Layer.effect(
+    ServerSettings.ServerSettingsService,
+    Effect.map(ServerSettings.ServerSettingsService, (service) => ({
+      ...service,
+      homeOfCaller: Effect.succeed(personal),
+    })),
+  );
+  return Effect.gen(function* () {
+    const toolkit = yield* ProjectToolkit;
+    yield* toolkit
+      .handle("weave_thread_launch", {
+        projectId: harness.projectId,
+        title: "Trip",
+        message: "Go",
+      })
+      .pipe(Stream.unwrap, Stream.runDrain);
+    expect(launched[0]?.homeProfileId).toBe(personal);
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+        Layer.provideMerge(settings.pipe(Layer.provideMerge(harness.dependencies))),
+      ),
+    ),
+  );
+});

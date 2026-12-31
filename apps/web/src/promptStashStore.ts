@@ -13,7 +13,7 @@ import {
   TrackedAnswerDraft,
 } from "./composerDraftStore";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
-import { openProfileIdAtom } from "./profiles/openProfileOfWindow";
+import { furtherProfileAtom } from "./profiles/openProfileOfWindow";
 import { profileKeyOf } from "./profiles/profileStorage";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -100,7 +100,7 @@ const unpersistedFinalizedEntryIds = new Set<string>();
 
 /** Each profile stashes its own prompts. `entries` holds the open one's. */
 const openStashKey = () =>
-  profileKeyOf(PROMPT_STASH_STORAGE_KEY, appAtomRegistry.get(openProfileIdAtom));
+  profileKeyOf(PROMPT_STASH_STORAGE_KEY, appAtomRegistry.get(furtherProfileAtom));
 /** Where this window stashed an entry whose images are still being encoded. */
 const stashKeyByEntryId = new Map<string, string>();
 
@@ -279,7 +279,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   }
 }
 
-appAtomRegistry.subscribe(openProfileIdAtom, () =>
+appAtomRegistry.subscribe(furtherProfileAtom, () =>
   usePromptStashStore.setState({ entries: readPersistedEntries() ?? [] }),
 );
 

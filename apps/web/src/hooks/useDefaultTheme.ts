@@ -1,6 +1,6 @@
 import { defaultThemeToApply, themeSetsOwnMode } from "@weave/shared/environmentThemes";
 
-import { openProfileIdAtom } from "../profiles/openProfileOfWindow";
+import { furtherProfileAtom } from "../profiles/openProfileOfWindow";
 import { profileKeyOf } from "../profiles/profileStorage";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { themeEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -15,7 +15,7 @@ import {
 import { setAppearanceMode, setTheme } from "./useTheme";
 
 /** Each profile has a default theme of its own, and so its own record of the applied one. */
-const ofProfile = (key: string) => profileKeyOf(key, appAtomRegistry.get(openProfileIdAtom));
+const ofProfile = (key: string) => profileKeyOf(key, appAtomRegistry.get(furtherProfileAtom));
 
 function readAppliedGeneration(storageKey: string): string | null {
   if (typeof window === "undefined") return null;

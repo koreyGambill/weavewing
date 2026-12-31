@@ -1089,7 +1089,14 @@ function DeviceIntegrationControls({
         }
         control={
           <>
-            {pending === "agent" ? <AgentDeviceSetupStatus state={state} pending compact /> : null}
+            {pending === "agent" ? (
+              <AgentDeviceSetupStatus
+                agentAccessEnabled={agentAccessEnabled}
+                state={state}
+                pending
+                compact
+              />
+            ) : null}
             <ScopedSwitch
               settingKeys={["enableAgentDeviceAccess"]}
               checked={agentAccessEnabled}

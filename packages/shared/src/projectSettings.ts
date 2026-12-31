@@ -6,6 +6,7 @@ import {
   type McpServers,
   type ThreadToolOverrides,
   type ModelSelection,
+  type OrchestrationProjectShell,
   PROJECT_FILE_BACKED_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectFileBackedSettingKey,
@@ -66,6 +67,21 @@ export const continuesAfterServerUpdate = (
 ) =>
   settings.projectSettingsOverrides[projectId]?.continueThreadsAfterServerUpdate ??
   settings.continueThreadsAfterServerUpdate;
+
+/** Report folded defaults using the same settings resolution as thread launches and handoffs. */
+export function resolveProjectDefaults(
+  settings: ServerSettings,
+  project: Pick<OrchestrationProjectShell, "id" | "defaultModelSelection" | "defaultThreadEnvMode">,
+) {
+  if (!settings.projectSettingsFolded) return {};
+  const resolved = resolveProjectSettings(settings, project.id, project).settings;
+  return {
+    defaultModelSelection: resolved.defaultModelSelection,
+    defaultThreadEnvMode: resolved.defaultThreadEnvMode,
+    autoPull: resolved.defaultAutoPull,
+    scripts: resolved.defaultProjectScripts,
+  };
+}
 
 export function resolveProjectSettings(
   settings: ServerSettings,

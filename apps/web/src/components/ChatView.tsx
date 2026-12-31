@@ -1576,10 +1576,12 @@ export default function ChatView(props: ChatViewProps) {
     automaticEnvironment,
     autoUpdateEnvironments,
   });
+  // One source for the sentence, the message box and what Send asks for.
   const homeSettings = useSettingsOfHome(environmentId, serverThread);
+  const accountSettings = homeSettings ?? settings;
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
-    homeSettings ?? settings,
+    accountSettings,
     activeProject?.id ?? null,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
@@ -4562,6 +4564,7 @@ export default function ChatView(props: ChatViewProps) {
                               threadCost={activeThreadApiCost}
                               resolvedTheme={resolvedTheme}
                               settings={settings}
+                              accountSettings={accountSettings}
                               keybindings={keybindings}
                               getShortcutContext={getShortcutContextStable}
                               terminalOpen={Boolean(terminalUiState.terminalOpen)}

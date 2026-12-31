@@ -1,26 +1,35 @@
-import type { EnvironmentId, ProfileId, SignInSettings } from "@weave/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type EnvironmentId,
+  type ProfileId,
+  type SignInSettings,
+} from "@weave/contracts";
+import type { UnifiedSettings } from "@weave/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { UserRoundXIcon } from "lucide-react";
 
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
 import { Button } from "../components/ui/button";
+import { useMergedSettings } from "../hooks/useSettings";
 import type { ProviderInstanceEntry } from "../providerInstances";
 import { serverEnvironment } from "../state/server";
 import { useProfiles } from "./profiles";
 import { homeOf } from "./profiles.logic";
 
-/** The settings of the profile a thread lives in, which decide its sign-ins wherever it is shown. */
+/**
+ * The settings of the profile a thread lives in, which decide its accounts wherever it is shown.
+ * Null without profiles, or where the open one's count.
+ */
 export function useSettingsOfHome(
   environmentId: EnvironmentId,
   thread: { readonly homeProfileId?: ProfileId | undefined } | null,
-): SignInSettings | null {
+): UnifiedSettings | null {
   const all = useAtomValue(serverEnvironment.settingsByProfileAtom(environmentId));
-  if (thread === null || all === null) return null;
-  const { homeProfileId } = thread;
-  return (
-    (homeProfileId === undefined ? undefined : all.profileSettings?.[homeProfileId]) ?? all.settings
-  );
+  const home = thread?.homeProfileId;
+  const further = home === undefined ? undefined : all?.profileSettings?.[home];
+  const settings = useMergedSettings(further ?? all?.settings ?? DEFAULT_SERVER_SETTINGS);
+  return thread === null || all?.profileSettings === undefined ? null : settings;
 }
 
 /**

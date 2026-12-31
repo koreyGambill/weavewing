@@ -25,7 +25,12 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { serverEnvironment } from "../state/server";
-import { setOpenProfileOfWindow } from "./openProfileOfWindow";
+import {
+  encodeWindow,
+  readWindow,
+  setOpenProfileOfWindow,
+  type WindowProfiles,
+} from "./openProfileOfWindow";
 import { ofBrowser, ofWindow, readStored, WINDOW_KEY, writeStored } from "./profileStorage";
 import { firstProfile, homeOf, isShownIn } from "./profiles.logic";
 
@@ -40,7 +45,7 @@ const rememberedList = () =>
   Option.getOrElse(decodeList(readStored(ofBrowser, LIST_KEY)), () => NO_PROFILES);
 
 export const rememberProfiles = (profiles: ReadonlyArray<Profile>) =>
-  writeStored(ofBrowser, LIST_KEY, profiles.length > 0 ? encodeList(profiles) : null);
+  void writeStored(ofBrowser, LIST_KEY, profiles.length > 0 ? encodeList(profiles) : null);
 
 const profilesSubscription = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "profiles:subscribe",
@@ -69,27 +74,8 @@ const Place = Schema.Union([
   Schema.Struct({ environmentId: Schema.String, threadId: Schema.String }),
   Schema.Struct({ draftId: Schema.String }),
 ]);
-/** The profile open in this window, and what was last open in each. */
-const WindowProfiles = Schema.Struct({
-  open: Schema.NullOr(Schema.String),
-  last: Schema.Record(Schema.String, Place),
-});
-type WindowProfiles = typeof WindowProfiles.Type;
-
+const isPlace = Schema.is(Place);
 export type ProfilePlace = ScopedThreadRef | { readonly draftId: DraftId };
-const windowJson = Schema.fromJsonString(WindowProfiles);
-const decodeWindow = Schema.decodeUnknownOption(windowJson);
-const encodeWindow = Schema.encodeSync(windowJson);
-
-/** A reload keeps the window's own; a new window starts as the one last used, which opened it. */
-const readWindow = (): WindowProfiles =>
-  Option.getOrElse(
-    Option.orElse(decodeWindow(readStored(ofWindow, WINDOW_KEY)), () =>
-      decodeWindow(readStored(ofBrowser, WINDOW_KEY)),
-    ),
-    () => ({ open: null, last: {} }),
-  );
-
 const useWindowProfiles = create<WindowProfiles>(readWindow);
 
 /** Hands this window's profile to the next one that opens. */
@@ -118,17 +104,20 @@ export function readProfiles() {
 export function tellRequestsOpenProfile() {
   const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
   const { open } = readProfiles();
-  setOpenProfileOfWindow(environmentId && open ? { environmentId, id: open.id } : null);
+  setOpenProfileOfWindow(environmentId && open ? { environmentId, ...open } : null);
 }
 
-export const readLastPlace = (profile: Profile) =>
-  useWindowProfiles.getState().last[profile.id] as ProfilePlace | undefined;
+export function readLastPlace(profile: Profile) {
+  const place = useWindowProfiles.getState().last[profile.id];
+  return isPlace(place) ? (place as ProfilePlace) : undefined;
+}
 
 /** Opens a profile in this window, and keeps what was open in the one it leaves. */
 export function openProfile(profile: Profile, leaving: ProfilePlace | null) {
   const { open } = readProfiles();
   useWindowProfiles.setState(({ last }) => ({
     open: profile.id,
+    further: profile.first ? null : profile.id,
     last:
       open === null || leaving === null || livesElsewhere(leaving)
         ? last
@@ -177,7 +166,7 @@ export function profileElsewhere(place: ProfilePlace): Profile | null {
 }
 export const livesElsewhere = (place: ProfilePlace) => profileElsewhere(place) !== null;
 
-/** The open profile, as the home of what the user starts. The first one is never named. */
+/** The open profile, as the home of what the user starts. What is kept leaves out the first one. */
 export function openHome(): Profile["id"] | undefined {
   const { open } = readProfiles();
   return open === null || open.first ? undefined : open.id;
@@ -187,10 +176,12 @@ export function openHome(): Profile["id"] | undefined {
 export const homeOn = (
   environmentId: EnvironmentId,
   homeProfileId: Profile["id"] | undefined,
-): { readonly homeProfileId?: Profile["id"] } =>
-  homeProfileId === undefined || environmentId !== appAtomRegistry.get(primaryEnvironmentIdAtom)
-    ? {}
-    : { homeProfileId };
+): { readonly homeProfileId?: Profile["id"] } => {
+  if (environmentId !== appAtomRegistry.get(primaryEnvironmentIdAtom)) return {};
+  // The first one is named too: the user may have switched before the request leaves.
+  const id = homeProfileId ?? firstProfile(readProfiles().profiles)?.id;
+  return id === undefined ? {} : { homeProfileId: id };
+};
 
 /** For what the user starts right now, in the open profile. */
 export const homeForNew = (environmentId: EnvironmentId) => homeOn(environmentId, openHome());

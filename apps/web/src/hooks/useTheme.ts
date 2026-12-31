@@ -3,7 +3,7 @@ import type { DesktopBridge } from "@weave/contracts";
 import { safeErrorLogAttributes } from "@weave/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { use, useSyncExternalStore } from "react";
-import { openProfileIdAtom } from "../profiles/openProfileOfWindow";
+import { furtherProfileAtom } from "../profiles/openProfileOfWindow";
 import { profileKeyOf } from "../profiles/profileStorage";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { TileAppearanceContext } from "./tileAppearance";
@@ -46,7 +46,7 @@ type ThemeSnapshot = {
 type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 
 /** The theme is each profile's own. */
-const ofProfile = (key: string) => profileKeyOf(key, appAtomRegistry.get(openProfileIdAtom));
+const ofProfile = (key: string) => profileKeyOf(key, appAtomRegistry.get(furtherProfileAtom));
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   theme: "system",
@@ -429,7 +429,7 @@ function syncDesktopTheme(
 if (typeof document !== "undefined" && typeof window !== "undefined") {
   applyTheme(getStored());
   // In the same step as the rest of a switch, so no frame shows the other profile's colors.
-  appAtomRegistry.subscribe(openProfileIdAtom, () => {
+  appAtomRegistry.subscribe(furtherProfileAtom, () => {
     themeStorageReadFailure = null;
     applyTheme(getStored(), { suppressTransitions: true });
     emitChange();

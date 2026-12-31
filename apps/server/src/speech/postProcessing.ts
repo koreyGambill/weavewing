@@ -17,6 +17,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../textGeneration/TranscriptionPostProcessing.ts";
+import { OpenProfile } from "../profiles/openProfile.ts";
 import { applySpeechAliases } from "./customWords.ts";
 import { SpeechOperationError } from "./SpeechService.ts";
 
@@ -55,7 +56,9 @@ const make = Effect.gen(function* () {
                 ),
               );
         const homeProfileId = yield* thread === null
-          ? settingsService.namedHomeOfCaller
+          ? settingsService.namedHomeOfCaller.pipe(
+              Effect.provideService(OpenProfile, input.homeProfileId),
+            )
           : Effect.succeed(thread.homeProfileId);
         const environmentSettings = yield* settingsService.settingsOfHome({ homeProfileId });
         const settings = settingsForThread(

@@ -20,7 +20,7 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-import { resolveProjectDefaults } from "../project/ProjectService.ts";
+import { resolveProjectDefaults } from "@weave/shared/projectSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   buildBoundedThreadProjection,

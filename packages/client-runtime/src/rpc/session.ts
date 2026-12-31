@@ -12,6 +12,7 @@ import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@weave/shared/socketFrameParts";
+import { AskedIn } from "./askedIn.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -284,11 +285,17 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             } else if (Deferred.isDoneUnsafe(disconnected)) {
               return;
             }
-            // Read for each request, as the user can switch while the socket stays open.
+            // What the user asked for keeps the profile they asked in. All else, such as a
+            // subscription, is for the one that is open now, while the socket stays open.
+            const askedIn = yield* AskedIn;
             const open =
-              request._tag === "Request"
-                ? (options.openProfile?.(connection.environmentId) ?? null)
-                : null;
+              request._tag !== "Request"
+                ? null
+                : askedIn === undefined
+                  ? (options.openProfile?.(connection.environmentId) ?? null)
+                  : askedIn?.environmentId === connection.environmentId
+                    ? askedIn.id
+                    : null;
             yield* request._tag !== "Request" || open === null
               ? protocol.send(...args)
               : protocol.send(

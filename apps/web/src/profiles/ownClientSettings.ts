@@ -27,51 +27,62 @@ type OwnSettings = Pick<ClientSettings, (typeof PROFILE_CLIENT_SETTING_KEYS)[num
 const ownPartOf = (settings: ClientSettings): OwnSettings =>
   Struct.pick(settings, PROFILE_CLIENT_SETTING_KEYS);
 
-const known = new Map<string, OwnSettings | null>();
+const known = new Map<string, OwnSettings>();
 const joined = new Map<string, { stored: ClientSettings; own: OwnSettings; all: ClientSettings }>();
 
-function readOwn(id: string): OwnSettings | null {
-  const before = known.get(id);
-  if (before !== undefined) return before;
+/** What the storage holds, null for nothing. Damaged, it is the defaults, never another profile's. */
+function readSaved(id: string): OwnSettings | null {
   const text = readStored(ofBrowser, keyOf(id));
-  // Damaged, it starts with the defaults: another profile's settings would be worse.
-  const own =
-    text === null ? null : ownPartOf(decodeClientSettings(text) ?? DEFAULT_CLIENT_SETTINGS);
+  return text === null ? null : ownPartOf(decodeClientSettings(text) ?? DEFAULT_CLIENT_SETTINGS);
+}
+
+/** Whether this device has given the profile its settings, and they were kept. */
+export const hasStartedClientSettings = (id: string) => readStored(ofBrowser, keyOf(id)) !== null;
+
+function readOwn(id: string): OwnSettings {
+  const own = known.get(id) ?? readSaved(id) ?? ownPartOf(DEFAULT_CLIENT_SETTINGS);
   known.set(id, own);
   return own;
 }
 
-export const hasOwnClientSettings = (id: string) => readOwn(id) !== null;
-
 /** The settings of a profile on this device. `stored` holds the device's and the first profile's. */
-export function clientSettingsOf(id: string | null, stored: ClientSettings): ClientSettings {
-  const own = id === null ? null : readOwn(id);
-  if (id === null || own === null) return stored;
-  const last = joined.get(id);
+export function clientSettingsOf(further: string | null, stored: ClientSettings): ClientSettings {
+  if (further === null) return stored;
+  const own = readOwn(further);
+  const last = joined.get(further);
   if (last?.stored === stored && last.own === own) return last.all;
   const all = { ...stored, ...own };
-  joined.set(id, { stored, own, all });
+  joined.set(further, { stored, own, all });
   return all;
 }
 
-/** What of a profile's settings belongs into `stored`: the same object if nothing changed there. */
-export function storedPartOf(
-  id: string | null,
-  settings: ClientSettings,
-  stored: ClientSettings,
-): ClientSettings {
-  if (id === null || !hasOwnClientSettings(id)) return settings;
+/** The same with what another tab may have saved meanwhile. */
+export const savedClientSettingsOf = (id: string, stored: ClientSettings): ClientSettings => ({
+  ...stored,
+  ...(readSaved(id) ?? readOwn(id)),
+});
+
+/** What of a further profile's settings belongs into `stored`: the same object if nothing changed. */
+export function storedPartOf(settings: ClientSettings, stored: ClientSettings): ClientSettings {
   const next = { ...settings, ...ownPartOf(stored) };
   return Struct.keys(next).every((key) => next[key] === stored[key]) ? stored : next;
 }
 
-export function keepOwnClientSettings(id: string | null, settings: ClientSettings) {
-  if (id !== null && hasOwnClientSettings(id)) known.set(id, ownPartOf(settings));
-}
+export const keepOwnClientSettings = (id: string, settings: ClientSettings) =>
+  void known.set(id, ownPartOf(settings));
 
 export function writeOwnClientSettings(id: string, settings: ClientSettings) {
   const own = { ...DEFAULT_CLIENT_SETTINGS, ...ownPartOf(settings) };
-  writeStored(ofBrowser, keyOf(id), encodeClientSettings(own));
+  if (!writeStored(ofBrowser, keyOf(id), encodeClientSettings(own)))
+    console.error("[CLIENT_SETTINGS] The browser did not keep a profile's settings.", {
+      operation: "write",
+    });
+}
+
+/** One tab at a time, from reading to writing. Without locks, as over plain http, it just runs. */
+export function withOwnClientSettings<A>(id: string, change: () => Promise<A>): Promise<A> {
+  const { locks } = globalThis.navigator as Partial<Navigator>;
+  return locks === undefined ? change() : locks.request(keyOf(id), change);
 }
 
 /** The first profile's theme, and which default themes it has already taken over. */

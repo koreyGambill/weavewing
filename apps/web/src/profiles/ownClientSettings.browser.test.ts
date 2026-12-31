@@ -17,7 +17,11 @@ import { setOpenProfileOfWindow } from "./openProfileOfWindow";
 
 const personal = ProfileId.make("personal");
 const open = (id: string) =>
-  setOpenProfileOfWindow({ environmentId: EnvironmentId.make("local"), id: ProfileId.make(id) });
+  setOpenProfileOfWindow({
+    environmentId: EnvironmentId.make("local"),
+    id: ProfileId.make(id),
+    first: id === "work",
+  });
 const reload = () => {
   __resetClientSettingsPersistenceForTests();
   return ensureClientSettingsHydrated();

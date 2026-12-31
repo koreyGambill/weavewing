@@ -4,13 +4,17 @@ import {
   DEFAULT_SERVER_SETTINGS,
   OPEN_PROFILE_HEADER,
   ProfileId,
+  ProviderInstanceId,
   type ServerSettings,
-  type ServerSettingsError,
+  ServerSettingsError,
   ThreadId,
 } from "@weave/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Headers from "effect/http/Headers";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
@@ -29,7 +33,8 @@ const makeSettings = Effect.gen(function* () {
   yield* setUp;
   const settings = yield* makeProfileSettings({
     getSettings: Effect.succeed(WORK),
-    updateSettings: () => Effect.die("Nothing changes Work here."),
+    updateSettings: () =>
+      Effect.fail(new ServerSettingsError({ settingsPath: "work", operation: "write-file" })),
     changed: Effect.void,
   });
   yield* settings.createProfileSettings(personal, "fresh");
@@ -127,4 +132,80 @@ it.effect("refuses a profile or thread that does not exist instead of taking the
     const store = yield* ProjectionStoreV2;
     yield* Effect.flip(store.getThread(ThreadId.make("lost")));
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("asks the thread's profile about an account, and says why it refuses", () =>
+  Effect.gen(function* () {
+    const settings = yield* makeSettings;
+    const codex = ProviderInstanceId.make("codex");
+    yield* settings.updateProfileSettings(personal, { withheldProviderInstances: [codex] });
+    const id = yield* start("trip", { homeProfileId: personal });
+    assert.equal(yield* settings.signInRefusal({ threadId: id }, codex), "not-offered");
+    assert.equal(yield* settings.signInRefusal({ homeProfileId: personal }, codex), "not-offered");
+    assert.isNull(yield* settings.signInRefusal({ homeProfileId: undefined }, codex));
+    assert.equal(
+      yield* settings.signInRefusal({ homeProfileId: ProfileId.make("gone") }, codex),
+      "unreadable",
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends private words only with a named profile, and refuses a name it can't read", () =>
+  Effect.gen(function* () {
+    const settings = yield* makeSettings;
+    const named = (window: ProfileId | undefined) =>
+      settings.namedHomeOfCaller.pipe(actingFor(theUser), from(window));
+    assert.equal(yield* named(personal), personal);
+    assert.isUndefined(yield* named(work));
+    assert.equal((yield* Effect.flip(named(undefined))).operation, "find-profile");
+    const broken = settings.settingsOfCaller.pipe(
+      actingFor(theUser),
+      Effect.provideService(
+        OpenProfile,
+        openProfileOf(Headers.fromInput({ [OPEN_PROFILE_HEADER]: " " })),
+      ),
+    );
+    assert.equal((yield* Effect.flip(broken)).operation, "find-profile");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("saves a change with a part for the computer as a whole, or not at all", () =>
+  Effect.gen(function* () {
+    const settings = yield* makeSettings;
+    // As a full disk would: the computer's part can't be saved.
+    yield* settings
+      .updateProfileSettings(personal, { enableDeviceSupport: true, enableAgentDeviceAccess: true })
+      .pipe(Effect.flip);
+    const { enableAgentDeviceAccess } = yield* settings.settingsOfHome({ homeProfileId: personal });
+    assert.isFalse(enableAgentDeviceAccess);
+    yield* settings.updateProfileSettings(personal, { enableAgentDeviceAccess: true });
+    assert.isTrue(
+      (yield* settings.settingsOfHome({ homeProfileId: personal })).enableAgentDeviceAccess,
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.live("creates a profile while another window saves settings, without a standstill", () =>
+  Effect.gen(function* () {
+    const settings = yield* makeSettings;
+    const sql = yield* SqlClient.SqlClient;
+    const holdsWriter = yield* Deferred.make<void>();
+    const saveWaits = yield* Deferred.make<void>();
+    const creating = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE profiles SET sort_order = sort_order`;
+          yield* Deferred.succeed(holdsWriter, undefined);
+          yield* Deferred.await(saveWaits);
+          yield* settings.createProfileSettings(ProfileId.make("garden"), "fresh");
+        }),
+      )
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(holdsWriter);
+    const saving = yield* settings
+      .updateProfileSettings(personal, { branchNamePrefix: "me/" })
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.succeed(saveWaits, undefined);
+    yield* Effect.all([Fiber.join(creating), Fiber.join(saving)]).pipe(Effect.timeout("5 seconds"));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
