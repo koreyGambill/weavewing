@@ -514,7 +514,7 @@ it("tells the chat when the note takes the keyboard, and closes the keyboard onc
   expect(harness.dismissKeyboard).toHaveBeenCalledOnce();
 });
 
-it("puts Cancel and Send in place of the other actions once the answer is in the message", async () => {
+it("puts Take out and Send in place of the other actions once the answer is in the message", async () => {
   const onSend = vi.fn();
   const send = { label: "Send 2 answers", sending: false, onSend };
   const answered = {
@@ -531,12 +531,12 @@ it("puts Cancel and Send in place of the other actions once the answer is in the
   expect(before.button("Send 2 answers")).toBeUndefined();
   setup({ ...answered, inComposer: true });
   await using card = await framed({ send });
-  expect(footer(card).map((button) => button.textContent)).toEqual(["Cancel", "Send 2 answers"]);
+  expect(footer(card).map((button) => button.textContent)).toEqual(["Take out", "Send 2 answers"]);
   expect(card.container.querySelector("textarea")?.disabled).toBe(false);
   await act(async () => card.button("Send 2 answers")?.click());
   expect(onSend).toHaveBeenCalledOnce();
   expect(harness.removeResponse).not.toHaveBeenCalled();
-  await act(async () => card.button("Cancel")?.click());
+  await act(async () => card.button("Take out")?.click());
   expect(harness.removeResponse).toHaveBeenCalledWith(threadRef, "Q1");
   // On its way, neither the answer nor its note can change.
   await using sending = await framed({ send: { ...send, sending: true } });

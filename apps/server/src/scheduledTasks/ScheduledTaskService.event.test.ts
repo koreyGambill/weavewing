@@ -2,11 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   type ChannelList,
+  type ChannelProfiles,
   type FeedMessageOrigin,
+  ProfileId,
   ProjectId,
   EventId,
   MessageId,
   ProviderInstanceId,
+  ScheduledTaskId,
   RunId,
   ScheduledTaskUpsertInput,
   THREAD_BRIEF_TEMPLATE_PROMPT,
@@ -38,11 +41,15 @@ import * as NotificationService from "../notifications/NotificationService.ts";
 import { OrchestratorThreadBusyError } from "../orchestration-v2/Orchestrator.ts";
 import { StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as EventTriggers from "./EventTriggers.ts";
+import { setHearsOutside } from "./FeedListeners.ts";
 import * as AutomationLimits from "./AutomationLimits.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { ActsFor, actingFor } from "../profiles/callerHome.ts";
+import { moveCount } from "../profiles/moves.ts";
+import { wakeReason } from "./WakeState.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -93,6 +100,9 @@ const makeFixture = (options: FixtureOptions = {}) =>
     const tick = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
     const outsideLaunches = yield* Ref.make<ReadonlyArray<boolean>>([]);
+    const launchHomes = yield* Ref.make<ReadonlyArray<string | null>>([]);
+    /** Whom each run acts for, as everything it reads and sends is checked. */
+    const actors = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const reviews = yield* Ref.make<ReadonlyArray<string | null>>([]);
     const scheduler: Scheduler.Scheduler["Service"] = {
       register: <E, R>(name: string, run: Effect.Effect<void, E, R>) =>
@@ -112,6 +122,10 @@ const makeFixture = (options: FixtureOptions = {}) =>
         launch: (request) =>
           StartedOutside.pipe(
             Effect.flatMap((outside) => Ref.update(outsideLaunches, (all) => [...all, outside])),
+            Effect.andThen(
+              Ref.update(launchHomes, (all) => [...all, request.homeProfileId ?? null]),
+            ),
+            Effect.andThen(noteActor(actors, request.wordsOf)),
             Effect.andThen(Ref.getAndUpdate(attempts, (n) => n + 1)),
             Effect.flatMap((attempt) =>
               attempt < (options.failLaunches ?? 0)
@@ -142,10 +156,12 @@ const makeFixture = (options: FixtureOptions = {}) =>
             archivedAt: null,
             deletedAt: null,
             ...(id === "thread:marked" ? { startedOutside: true } : {}),
+            ...(id === "thread:personal" ? { homeProfileId: "personal" } : {}),
           } as never),
         commandAccepted: () => Effect.succeed(options.arrived ?? false),
         sendToThread: (send) =>
           Ref.update(sends, (all) => [...all, send]).pipe(
+            Effect.andThen(noteActor(actors, send.wordsOf)),
             Effect.andThen(
               (options.onSend?.(send, publish) ?? Effect.void).pipe(
                 Effect.catchTags({ SqlError: (cause) => Effect.die(cause) }),
@@ -180,12 +196,19 @@ const makeFixture = (options: FixtureOptions = {}) =>
       tick: Ref.get(tick).pipe(Effect.flatten),
       launches,
       outsideLaunches,
+      launchHomes,
+      actors,
       reviews,
       sends,
       layer,
       /** The feeds without a scheduler: what is stored when the server stops right after a commit. */
       feedsOnly: NotificationService.layer.pipe(Layer.provide(dependencies)),
     };
+  });
+const noteActor = (actors: Ref.Ref<ReadonlyArray<unknown>>, wordsOf: unknown) =>
+  Effect.gen(function* () {
+    const noted = { for: yield* ActsFor, wordsOf };
+    yield* Ref.update(actors, (all) => [...all, noted]);
   });
 const fixture = makeFixture();
 
@@ -2119,10 +2142,10 @@ it.effect("a listener pauses after ten messages without a person and loses none"
         const counted = (messages: number) =>
           notifications.subscribeChannels().pipe(
             Stream.mapEffect(
-              () => sql<{ listener_messages: number }>`
-                SELECT listener_messages FROM channels WHERE id = ${reports}`,
+              () => sql<{ messages: number }>`
+                SELECT messages FROM channel_listeners WHERE channel_id = ${reports}`,
             ),
-            Stream.filter(([row]) => row?.listener_messages === messages),
+            Stream.filter(([row]) => row?.messages === messages),
             Stream.runHead,
           );
         for (let n = 1; n <= 10; n++) {
@@ -2781,10 +2804,10 @@ it.effect("messages from outside never push out what was written here", () =>
       Effect.gen(function* () {
         const notifications = yield* NotificationService.NotificationService;
         const reports = yield* createChannel("reports");
-        yield* sql`UPDATE channels SET posts_per_hour = 1000, listener_messages = 10`;
+        yield* sql`UPDATE channels SET posts_per_hour = 1000`;
         yield* service.upsert(yield* listenerTask(reports));
-        yield* sql`UPDATE channels SET listener_messages = 10,
-          listener_outside_thread_id = 'thread:desk'`;
+        yield* sql`INSERT INTO channel_listeners (channel_id, thread_id, messages, hears_outside)
+          VALUES (${reports}, 'thread:desk', 10, 1)`;
         const subject = `channel:${reports}`;
         yield* queued(subject, yield* postTo("reports", "@sam from here", alex));
         for (let n = 1; n <= 105; n++) {
@@ -3027,7 +3050,7 @@ it.effect("a run checks again right before it sends what it took", () =>
       Effect.gen(function* () {
         const reports = yield* createChannel("reports");
         const { task } = yield* service.upsert(yield* listenerTask(reports));
-        yield* sql`UPDATE channels SET listener_outside_thread_id = 'thread:desk'`;
+        yield* setHearsOutside(reports, "thread:desk");
         yield* queued(`channel:${reports}`, yield* postAs("@sam outside", { client: grant }));
         yield* TestClock.adjust("2 minutes");
         const { fire } = yield* EventTriggers.peekDueEvent(
@@ -3040,10 +3063,10 @@ it.effect("a run checks again right before it sends what it took", () =>
         expect(yield* EventTriggers.mayStillSend(reports, "thread:desk", fire!)).toBe(true);
         // Another thread listens since: what the run took is for that one now.
         yield* sql`UPDATE scheduled_tasks SET thread_id = 'thread:other'`;
-        yield* sql`UPDATE channels SET listener_outside_thread_id = 'thread:other'`;
+        yield* setHearsOutside(reports, "thread:other");
         expect(yield* EventTriggers.mayStillSend(reports, "thread:desk", fire!)).toBe(false);
         expect(yield* EventTriggers.mayStillSend(reports, "thread:other", fire!)).toBe(true);
-        yield* sql`UPDATE channels SET listener_outside_thread_id = NULL`;
+        yield* setHearsOutside(reports, null);
         expect(yield* EventTriggers.mayStillSend(reports, "thread:desk", fire!)).toBe(false);
       }),
     );
@@ -3104,6 +3127,522 @@ it.effect("a task that outside work wrote or changed runs as outside work", () =
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a task's threads start in the profile it was made in", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        for (const [id, first] of [
+          ["work", 1],
+          ["personal", 0],
+        ] as const)
+          yield* sql`INSERT INTO profiles (profile_id, name, symbol, color, sort_order, is_first,
+              created_at, updated_at)
+            VALUES (${id}, ${id}, 'briefcase', 'blue', 0, ${first}, '2026-01-01', '2026-01-01')`;
+        const base = yield* channelPostTask(yield* createChannel("reports"));
+        const personal = ProfileId.make("personal");
+        yield* insertThread("thread:personal");
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')`;
+        const by = (thread: string) =>
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            thread: { threadId: thread },
+          } as never);
+        const { task } = yield* service.upsert({ ...base, homeProfileId: personal });
+        yield* service.runNow({ id: task.id });
+        // An edit from another profile leaves the task where it is.
+        yield* service.upsert({ ...base, id: task.id, homeProfileId: ProfileId.make("work") });
+        yield* service.runNow({ id: task.id });
+        // An agent's task stays with the agent, whatever it asks for.
+        const agents = yield* service.upsert(base).pipe(by("thread:personal"));
+        yield* service.runNow({ id: agents.task.id });
+        const others = yield* service
+          .upsert({ ...base, homeProfileId: personal })
+          .pipe(by("thread:alex"));
+        yield* service.runNow({ id: others.task.id });
+        expect(yield* Ref.get(f.launchHomes)).toEqual(["personal", "personal", "personal", null]);
+        // Bound to a thread of another profile it goes there, which counts as a move.
+        const { task: bound } = yield* service.upsert(base);
+        const before = yield* moveCount(sql);
+        yield* service.upsert({ ...base, id: bound.id, title: "Renamed" });
+        expect(yield* moveCount(sql)).toBe(before);
+        yield* service.upsert({
+          ...base,
+          id: bound.id,
+          threadId: ThreadId.make("thread:personal"),
+        });
+        expect(yield* moveCount(sql)).toBe(before + 1);
+        yield* service.delete({ id: bound.id });
+
+        // An agent lists, changes, runs and deletes only what belongs to its profile.
+        const listed = Effect.map(service.list(), ({ tasks }) =>
+          tasks.map(({ id }) => id).toSorted(),
+        );
+        const [mine, alexs] = [[task.id, agents.task.id].toSorted(), [others.task.id]];
+        expect(yield* listed).toEqual([...mine!, ...alexs!].toSorted());
+        expect(yield* listed.pipe(by("thread:personal"))).toEqual(mine);
+        expect(yield* listed.pipe(by("thread:alex"))).toEqual(alexs);
+        const changes = yield* Effect.all([
+          Effect.exit(service.upsert({ ...base, id: task.id, title: "Taken over" })),
+          Effect.exit(service.runNow({ id: task.id })),
+          Effect.exit(service.delete({ id: task.id })),
+        ]).pipe(by("thread:alex"));
+        expect(changes.map(({ _tag }) => _tag)).toEqual(["Failure", "Failure", "Failure"]);
+        expect((yield* service.list()).tasks.find(({ id }) => id === task.id)?.title).toBe(
+          base.title,
+        );
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task hears of threads in its own profile only, and its runs act for that one", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* insertThread("thread:work");
+    yield* insertThread("thread:private");
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = 'thread:private'`;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const task = yield* decode({ ...input, schedule: { type: "event", event: "run_ended" } });
+        const { task: work } = yield* service.upsert(task);
+        const { task: mine } = yield* service.upsert(task);
+        yield* sql`UPDATE scheduled_tasks SET home_profile_id = 'personal'
+          WHERE task_id = ${mine.id}`;
+        yield* f.publish(yield* runEnded("run:private", "thread:private"));
+        yield* f.publish(yield* runEnded("run:work", "thread:work"));
+        yield* queued("thread:private", "run:run:private");
+        yield* queued("thread:work", "run:run:work");
+        expect(
+          yield* sql`SELECT task_id AS task, subject FROM scheduled_task_event_subjects
+            ORDER BY subject`,
+        ).toEqual([
+          { task: mine.id, subject: "thread:private" },
+          { task: work.id, subject: "thread:work" },
+        ]);
+        yield* f.tick;
+        const actors = yield* Ref.get(f.actors);
+        expect(actors).toHaveLength(2);
+        expect(actors).toContainEqual({
+          for: { homeProfileId: "personal" },
+          wordsOf: { by: "automation", homeProfileId: "personal", begunAt: expect.any(Number) },
+        });
+        expect(actors).toContainEqual({
+          for: { homeProfileId: undefined },
+          wordsOf: { by: "automation", homeProfileId: undefined, begunAt: expect.any(Number) },
+        });
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "a task hears an agent's post only in its own profile, and a person's in any it reads",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* withService(f, (service, queued) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+          ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+          const personal = ProfileId.make("personal");
+          const [shared, own] = [yield* createChannel("shared"), yield* createChannel("own")];
+          const { dispatchChannel } = yield* NotificationService.NotificationService;
+          for (const [channelId, belongsTo] of [
+            [shared, { kind: "all" }],
+            [own, { kind: "profiles", ids: [personal] }],
+          ] as const)
+            yield* dispatchChannel(
+              { type: "channel.set-profiles", channelId, belongsTo },
+              { kind: "user", id: "user" },
+            );
+          const tasks = new Map<string, string>();
+          for (const [name, channel, home] of [
+            ["work shared", shared, undefined],
+            ["personal shared", shared, personal],
+            ["work own", own, undefined],
+            ["personal own", own, personal],
+          ] as const) {
+            const { task } = yield* service.upsert({
+              ...(yield* channelPostTask(channel)),
+              ...(home === undefined ? {} : { homeProfileId: home }),
+            });
+            tasks.set(task.id, name);
+          }
+          const heard = Effect.map(
+            sql<{ task: string }>`SELECT task_id AS task FROM scheduled_task_event_subjects`,
+            (rows) => rows.map(({ task }) => tasks.get(task)).toSorted(),
+          );
+          const agents = { kind: "agent", id: "thread:private" } as const;
+          const byAgent = yield* postTo("shared", "Rent", agents).pipe(
+            Effect.provideService(ActsFor, { homeProfileId: personal }),
+          );
+          yield* queued(`channel:${shared}`, byAgent);
+          expect(yield* heard).toEqual(["personal shared"]);
+          for (const [name, channel] of [
+            ["shared", shared],
+            ["own", own],
+          ] as const)
+            yield* queued(
+              `channel:${channel}`,
+              yield* postTo(name, "Look here", { kind: "user", id: "user" }),
+            );
+          expect(yield* heard).toEqual(["personal own", "personal shared", "work shared"]);
+
+          // What waits is not handed out once the channel has left the profile.
+          yield* dispatchChannel(
+            {
+              type: "channel.set-profiles",
+              channelId: shared,
+              belongsTo: { kind: "profiles", ids: [ProfileId.make("work")] },
+            },
+            { kind: "user", id: "user" },
+          );
+          const fires: Array<string | undefined> = [];
+          for (const [id, name] of tasks) {
+            const { fire } = yield* EventTriggers.peekDueEvent(
+              ScheduledTaskId.make(id),
+              10,
+              "1970-01-02T00:00:00.000Z",
+              [],
+            );
+            if (fire !== null) fires.push(name);
+          }
+          expect(fires.toSorted()).toEqual(["personal own", "work shared"]);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+/** A feed that Work and Personal share, with a listening thread in each. */
+const sharedFeed = Effect.fnUntraced(function* (
+  service: ScheduledTaskService.ScheduledTaskService["Service"],
+  belongsTo: ChannelProfiles = { kind: "all" },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const notifications = yield* NotificationService.NotificationService;
+  yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+    ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+  for (const id of ["desk", "office", "home", "garden"]) yield* insertThread(`thread:${id}`);
+  yield* sql`UPDATE orchestration_v2_projection_threads
+    SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal'), title = 'Garden plan'
+    WHERE thread_id IN ('thread:home', 'thread:garden')`;
+  const shared = yield* createChannel("shared");
+  const share = (parties: ChannelProfiles) =>
+    notifications.dispatchChannel(
+      { type: "channel.set-profiles", channelId: shared, belongsTo: parties },
+      person,
+    );
+  yield* share(belongsTo);
+  const listen = (threadId: string) =>
+    Effect.flatMap(listenerTask(shared, { listen: "every" }), (task) =>
+      service.upsert({ ...task, threadId: ThreadId.make(threadId) }),
+    );
+  const desk = (yield* listen("thread:desk")).task;
+  const home = (yield* listen("thread:home")).task;
+  /** An agent of Personal, or of Work, writes there. */
+  const write = (
+    thread: "garden" | "home" | "office" | "desk",
+    title: string,
+    origin: FeedMessageOrigin = FULL_ACCESS,
+    post: Record<string, unknown> = {},
+  ) =>
+    postTo("shared", title, { kind: "agent", id: `thread:${thread}` }, post, { origin }).pipe(
+      Effect.provideService(ActsFor, { threadId: ThreadId.make(`thread:${thread}`) }),
+    );
+  /** What waits for each of the two, a paused one's messages included. */
+  const waiting = Effect.map(
+    sql<{ task_id: string; event_json: string }>`SELECT task_id, event_json
+      FROM scheduled_task_event_subjects WHERE event_json IS NOT NULL ORDER BY subject`,
+    (rows) => {
+      const of = (id: string) =>
+        rows
+          .filter((row) => row.task_id === id)
+          .flatMap((row) =>
+            (JSON.parse(row.event_json).posts as ReadonlyArray<{ title?: string }>).map(
+              ({ title }) => title,
+            ),
+          );
+      return { desk: of(desk.id), home: of(home.id) };
+    },
+  );
+  return { sql, notifications, shared, share, listen, desk, home, write, waiting };
+});
+
+it.effect(
+  "a shared feed has a listening thread in each profile, which hear each other's posts",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* withService(f, (service, queued) =>
+        Effect.gen(function* () {
+          const { shared, listen, write, waiting, notifications } = yield* sharedFeed(service);
+          const second = yield* Effect.flip(listen("thread:office"));
+          expect(second.message).toContain("Another thread already listens to this feed.");
+          const subject = `channel:${shared}`;
+          // Its thread may do less than either listener, which would refuse it within one profile.
+          const post = yield* write(
+            "garden",
+            "Rent is due",
+            { runtimeMode: "approval-required", interactionMode: "default" },
+            { link: "https://example.com/private" },
+          );
+          yield* queued(subject, post);
+          expect(yield* waiting).toEqual({ desk: ["Rent is due"], home: [] });
+          yield* f.tick;
+          const [send] = yield* Ref.get(f.sends);
+          expect(send?.threadId).toBe("thread:desk");
+          expect(listedIn(send!)).toEqual([
+            expect.objectContaining({
+              title: "Rent is due",
+              sender: "other-profile:Garden plan · Personal",
+              link: null,
+            }),
+          ]);
+          expect(send?.text).not.toContain("thread:garden");
+
+          // Both hear the user, and each is noted as a thread the post reached.
+          const asked = yield* postTo("shared", "Who can help?", person);
+          yield* queued(subject, asked);
+          expect(yield* waiting).toEqual({ desk: ["Who can help?"], home: ["Who can help?"] });
+          yield* later(f);
+          const postId = Number(asked.split(":")[2]);
+          const page = notifications.pageChannel({ channelId: shared, postId });
+          const taken = (yield* page).posts[0]!.taken!;
+          expect(
+            [taken.threadId, ...(taken.alsoBy ?? []).map((also) => also.threadId)].toSorted(),
+          ).toEqual(["thread:desk", "thread:home"]);
+          // Each may say where it passed the post, and reads nothing of the other.
+          const answered = yield* notifications
+            .answerPost(
+              {
+                channelId: shared,
+                postId,
+                passedTo: ThreadId.make("thread:garden"),
+                origin: FULL_ACCESS,
+              },
+              ThreadId.make("thread:home"),
+            )
+            .pipe(Effect.provideService(ActsFor, { threadId: ThreadId.make("thread:home") }));
+          expect(answered.taken).toEqual({ threadId: "thread:home", passedTo: "thread:garden" });
+          expect(JSON.stringify((yield* page).posts[0]!.taken)).toContain("thread:desk");
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("two listening threads that keep each other going stop after ten messages each", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { sql, shared, write, waiting, notifications } = yield* sharedFeed(service);
+        const heard = Effect.map(
+          sql<{ thread_id: string; messages: number }>`
+            SELECT thread_id, messages FROM channel_listeners ORDER BY thread_id`,
+          (rows) => rows.map(({ messages }) => messages),
+        );
+        for (let n = 1; n <= 11; n++) {
+          yield* queued(`channel:${shared}`, yield* write("desk", `Work ${n}`));
+          yield* queued(`channel:${shared}`, yield* write("home", `Personal ${n}`));
+          yield* later(f);
+        }
+        expect(yield* heard).toEqual([10, 10]);
+        expect(yield* Ref.get(f.sends)).toHaveLength(20);
+        expect(yield* waiting).toEqual({ desk: ["Personal 11"], home: ["Work 11"] });
+        const paused = Effect.map(
+          notifications.listChannels(),
+          (all) => all.find(({ id }) => id === shared)?.listenerPausedAfter,
+        );
+        expect(yield* paused).toBe(10);
+        yield* notifications.dispatchChannel(
+          { type: "channel.resume-listener", channelId: shared },
+          person,
+        );
+        expect(yield* paused).toBeUndefined();
+        yield* later(f);
+        expect((yield* Ref.get(f.sends)).slice(20).map(titlesIn).toSorted()).toEqual([
+          ["Personal 11"],
+          ["Work 11"],
+        ]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("the user's word in one feed leaves another profile's paused thread as it is", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { sql, shared, write, waiting } = yield* sharedFeed(service);
+        const own = yield* createChannel("own");
+        yield* service.upsert(yield* listenerTask(own, { listen: "every" }));
+        // Work's thread has heard too much over all of its feeds, Personal's in this one.
+        yield* sql`INSERT INTO channel_listeners (channel_id, thread_id, messages, thread_messages)
+          VALUES (${shared}, 'thread:desk', 5, 20), (${shared}, 'thread:home', 10, 10)`;
+        const subject = `held:channel:${shared}`;
+        yield* queued(subject, yield* write("garden", "Both keep it"));
+        expect(yield* waiting).toEqual({ desk: ["Both keep it"], home: ["Both keep it"] });
+        yield* queued(`channel:${own}`, yield* postTo("own", "Go on", person));
+        expect(
+          yield* sql`SELECT t.thread_id AS thread FROM scheduled_task_event_subjects s
+            JOIN scheduled_tasks t ON t.task_id = s.task_id
+            WHERE s.subject = ${subject} AND s.event_json IS NOT NULL`,
+        ).toEqual([{ thread: "thread:home" }]);
+        yield* later(f);
+        expect(
+          (yield* Ref.get(f.sends)).map((send) => [send.threadId, titlesIn(send)]),
+        ).toContainEqual(["thread:desk", ["Both keep it"]]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("the switch of a feed, and taking it from a profile, end what may wake a listener", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const personal = ProfileId.make("personal");
+    const work = ProfileId.make("work");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { shared, share, write, waiting, notifications, home, desk } = yield* sharedFeed(
+          service,
+          { kind: "profiles", ids: [work, personal] },
+        );
+        const subject = `channel:${shared}`;
+        const wake = (on: boolean) =>
+          notifications.dispatchChannel(
+            { type: "channel.set-other-profiles-wake", channelId: shared, wake: on },
+            person,
+          );
+        const switched = Effect.map(
+          notifications.listChannels(),
+          (all) => all.find(({ id }) => id === shared)?.ownProfileWakesOnly,
+        );
+        yield* queued(subject, yield* write("garden", "Before"));
+        expect(yield* waiting).toEqual({ desk: ["Before"], home: ["Before"] });
+        // Off, it also forgets what waits; the user's posts and its own profile's still come.
+        yield* wake(false);
+        expect(yield* switched).toBe(true);
+        expect(yield* waiting).toEqual({ desk: [], home: ["Before"] });
+        yield* write("garden", "Private");
+        yield* queued(subject, yield* write("office", "From work"));
+        yield* queued(subject, yield* postTo("shared", "From the user", person));
+        expect(yield* waiting).toEqual({
+          desk: ["From work", "From the user"],
+          home: ["Before", "Private", "From the user"],
+        });
+        // A profile that comes to it gets the same switch.
+        yield* share({ kind: "all" });
+        expect(yield* switched).toBe(true);
+        yield* wake(true);
+        expect(yield* switched).toBeUndefined();
+
+        yield* share({ kind: "profiles", ids: [work] });
+        const listener = (id: string) =>
+          Effect.map(service.list(), ({ tasks }) => tasks.find((task) => task.id === id)!);
+        expect((yield* listener(desk.id)).enabled).toBe(true);
+        expect(yield* listener(home.id)).toMatchObject({
+          enabled: false,
+          nextRunAt: null,
+          lastRunError: "Off, because # shared no longer belongs to Personal",
+        });
+        const early = yield* Effect.flip(service.setEnabled({ id: home.id, enabled: true }));
+        expect(early.message).toContain("This feed does not belong to the thread's profile.");
+        yield* later(f);
+        expect((yield* Ref.get(f.sends)).map(({ threadId }) => threadId)).toEqual(["thread:desk"]);
+        // Back again, it stays off until the user switches it on, and starts with nothing waiting.
+        yield* share({ kind: "all" });
+        yield* queued(subject, yield* postTo("shared", "While it is off", person));
+        expect((yield* listener(home.id)).enabled).toBe(false);
+        expect((yield* waiting).home).toEqual([]);
+        yield* service.setEnabled({ id: home.id, enabled: true });
+        expect(yield* listener(home.id)).toMatchObject({ enabled: true, lastRunError: null });
+        yield* queued(subject, yield* postTo("shared", "On again", person));
+        expect((yield* waiting).home).toEqual(["On again"]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a limited automation of another profile and anyone outside wake no listener there", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const { shared, write, waiting, notifications } = yield* sharedFeed(service);
+        const allow = (threadId: string) =>
+          Effect.exit(
+            notifications.dispatchChannel(
+              { type: "channel.set-listener-outside", channelId: shared, threadId },
+              person,
+            ),
+          );
+        expect((yield* allow("thread:home"))._tag).toBe("Failure");
+        expect((yield* allow("thread:desk"))._tag).toBe("Success");
+        yield* write("garden", "Limited", { ...FULL_ACCESS, limited: true });
+        yield* queued(
+          `channel:${shared}`,
+          yield* postTo("shared", "Outside", alex, {}, { origin: "outside" }),
+        );
+        expect(yield* waiting).toEqual({ desk: ["Outside"], home: [] });
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a thread listens only to a feed of its own profile", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const { listen, share, home } = yield* sharedFeed(service);
+        yield* service.delete({ id: home.id });
+        yield* share({ kind: "profiles", ids: [ProfileId.make("work")] });
+        const refused = yield* Effect.flip(listen("thread:home"));
+        expect(refused.message).toContain("This feed does not belong to the thread's profile.");
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a wake says nothing about a thread that moved to another profile", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO profiles VALUES ('work', 'Work', 's', 'c', 0, 1, 'x', 'x'),
+      ('personal', 'Personal', 's', 'c', 1, 0, 'x', 'x')`;
+    yield* insertThread("thread:waiting");
+    yield* insertThread("thread:awaited");
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('run:awaited', 'thread:awaited', 1, 'codex', 'completed', '2026-01-01', '{}')`;
+    const reason = wakeReason({
+      threadId: ThreadId.make("thread:waiting"),
+      schedule: {
+        type: "interval",
+        everyMs: 60_000,
+        wakeWhen: { type: "thread_finished", threadId: ThreadId.make("thread:awaited") },
+      },
+    });
+    expect((yield* reason)?.text).toContain("“Thread” finished");
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.homeProfileId', 'personal')
+      WHERE thread_id = 'thread:awaited'`;
+    expect(yield* reason).toEqual({
+      text: "the thread you waited for is out of reach",
+      threadId: undefined,
+    });
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a project whose thread listens to a feed is known by it", () =>
   Effect.gen(function* () {
     const f = yield* makeFixture({ feedName: "sam" });
@@ -3112,12 +3651,16 @@ it.effect("a project whose thread listens to a feed is known by it", () =>
       Effect.gen(function* () {
         const reports = yield* createChannel("reports");
         yield* service.upsert(yield* channelPostTask(reports));
-        const has = (id: string) => service.hasFeedListener(ProjectId.make(id));
-        expect(yield* has("project:test")).toBe(false);
+        const keeps = (id: string) => service.keepsProject(ProjectId.make(id));
+        expect(yield* keeps("project:test")).toBeNull();
         yield* service.upsert(yield* listenerTask(reports));
-        expect(yield* has("project:test")).toBe(true);
-        expect(yield* has("project:moved")).toBe(true);
-        expect(yield* has("project:other")).toBe(false);
+        expect(yield* keeps("project:test")).toBe("listens");
+        expect(yield* keeps("project:moved")).toBe("listens");
+        expect(yield* keeps("project:other")).toBeNull();
+        // An agent of another profile hears only that somebody else uses it.
+        const elsewhere = actingFor({ homeProfileId: ProfileId.make("personal") });
+        expect(yield* keeps("project:moved").pipe(elsewhere)).toBe("used-elsewhere");
+        expect(yield* keeps("project:other").pipe(elsewhere)).toBeNull();
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),

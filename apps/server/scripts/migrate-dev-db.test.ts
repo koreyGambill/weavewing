@@ -443,6 +443,20 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-src-" });
       const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-dest-" });
       const source = yield* createFixtureSource(sourceDir);
+      yield* withDatabase(
+        source,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          for (const [threadId, messageId] of [
+            ["stopped-thread", "message-kept"],
+            ["archived-thread", "message-dropped"],
+            ["channel:deploys", "channel-post:deploys:1"],
+          ] as const)
+            yield* sql`INSERT INTO message_bookmarks
+              (bookmark_id, thread_id, message_id, passage_key, role, excerpt, todo, flagged_at)
+              VALUES (${messageId}, ${threadId}, ${messageId}, '', 'assistant', '', 0, '2026-08-01')`;
+        }),
+      );
 
       const result = yield* runMigrateDevDb(
         { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
@@ -450,6 +464,18 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       );
 
       assert.equal(result.databasePath, path.join(destDir, "userdata", "statev2.sqlite"));
+      assert.deepStrictEqual(
+        yield* withDatabase(
+          result.databasePath,
+          Effect.flatMap(
+            SqlClient.SqlClient,
+            (sql) => sql<{ thread_id: string }>`
+              SELECT thread_id FROM message_bookmarks ORDER BY thread_id`,
+          ),
+        ),
+        [{ thread_id: "channel:deploys" }, { thread_id: "stopped-thread" }],
+        "marks on channel messages belong to no thread and are copied with the channels",
+      );
       const kept = yield* withDatabase(
         result.databasePath,
         Effect.gen(function* () {

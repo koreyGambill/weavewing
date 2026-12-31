@@ -1,3 +1,4 @@
+import { useProfiles } from "../../profiles/profiles";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { readableMessageText } from "@weave/shared/composerContextReferences";
 import { SquarePenIcon, XIcon } from "lucide-react";
@@ -165,6 +166,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     frozen: frozenActive,
     scopedProjectKeys: props.scopedProjectKeys,
     environmentScope: props.environmentScope,
+    inProfile: useProfiles(),
   });
   if (drafts.length === 0) {
     return null;

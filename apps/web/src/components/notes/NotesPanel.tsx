@@ -4,11 +4,12 @@ import {
   AuthOrchestrationReadScope,
   type EditorId,
   type EnvironmentId,
+  type ProfileId,
   type ResolvedKeybindingsConfig,
   type ThreadId,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type RefCallback } from "react";
 import { CircleHelpIcon, EyeIcon, PencilIcon, SendIcon, SettingsIcon } from "lucide-react";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentScope } from "../../state/session";
@@ -25,16 +26,23 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import ChatMarkdown from "../ChatMarkdown";
 import { PinnedFileActions } from "../files/PinnedFileActions";
+import { subscribeDocumentReturn } from "../../lib/documentActivity";
 import { randomUUID } from "../../lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { toastManager } from "../ui/toast";
 import {
+  copyAndLoadNote,
   editNote,
   flushNote,
   insertNoteText,
+  movedCursor,
+  noteInput,
   receiveNote,
+  resendNote,
   retryNote,
   saveImageLink,
   useNoteDraft,
+  type NoteOwner,
 } from "./noteDraft";
 
 // Keeps the separator for a root (/ or C:\) so relative links still resolve there.
@@ -43,30 +51,56 @@ function noteDirectory(notePath: string) {
   const directory = notePath.slice(0, separator);
   return directory === "" || directory.endsWith(":") ? notePath.slice(0, separator + 1) : directory;
 }
+/** How soon a change made on the page in another window or on another computer shows. */
+const PAGE_FOLLOW_MS = 2_000;
+
+/** Shows text from elsewhere in the field without moving the cursor, which React would do. */
+function showKeepingCursor(field: HTMLTextAreaElement, text: string) {
+  if (field.value === text) return;
+  const { value, selectionStart, selectionEnd, scrollTop } = field;
+  field.value = text;
+  field.setSelectionRange(
+    movedCursor(value, text, selectionStart),
+    movedCursor(value, text, selectionEnd),
+  );
+  field.scrollTop = scrollTop;
+}
+
 const imageFiles = (files: FileList) => [...files].filter((file) => file.type.startsWith("image/"));
+
+const ownerOf = (threadId: ThreadId | null, profileId: ProfileId | undefined): NoteOwner =>
+  threadId ?? (profileId === undefined ? null : { profileId });
 
 export function NotesPanel({
   environmentId,
   threadId,
+  profile,
   fileActions,
+  editorRef,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  /** The thread, or null for the computer's own page. */
+  readonly threadId: ThreadId | null;
+  /** Whose page it is, once there are several profiles. The first one's has no id. */
+  readonly profile?: { readonly id: ProfileId | undefined; readonly name: string } | undefined;
   /** Shows the core file actions for the note file; Notes stays bound to that one file. */
   readonly fileActions?: {
     readonly projectName: string | null;
     readonly keybindings: ResolvedKeybindingsConfig;
     readonly availableEditors: ReadonlyArray<EditorId>;
   };
+  readonly editorRef?: RefCallback<HTMLTextAreaElement>;
 }) {
+  const profileId = profile?.id;
+  const owner = ownerOf(threadId, profileId);
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const query = useEnvironmentQuery(
-    canRead ? threadNoteGet({ environmentId, input: { threadId } }) : null,
+    canRead ? threadNoteGet({ environmentId, input: noteInput(owner) }) : null,
   );
   const settings = useEnvironmentQuery(
     canRead ? threadNotesSettings({ environmentId, input: {} }) : null,
   );
-  const draft = useNoteDraft(environmentId, threadId);
+  const draft = useNoteDraft(environmentId, owner);
   const canWrite = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canConfigure = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   const updateSettings = useAtomCommand(updateThreadNotesSettings);
@@ -76,11 +110,41 @@ export function NotesPanel({
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const [replacing, setReplacing] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const attachField = (editor: HTMLTextAreaElement | null) => {
+    field.current = editor;
+    const detach = editorRef?.(editor);
+    return () => {
+      field.current = null;
+      detach?.();
+    };
+  };
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Server refreshes reconcile only clean drafts; unsaved edits survive panel navigation.
   useEffect(() => {
-    if (query.data) receiveNote(environmentId, query.data);
+    if (query.data && receiveNote(environmentId, query.data) && field.current)
+      showKeepingCursor(field.current, query.data.text);
   }, [environmentId, query.data]);
+  // An answer with the same text still says that the server can be reached again.
+  const answeredAt = query.dataUpdatedAt;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Sends a save again that never reached the server, once the server answers.
+  useEffect(() => {
+    if (answeredAt > 0) resendNote(environmentId, ownerOf(threadId, profileId));
+  }, [answeredAt, environmentId, threadId, profileId]);
+  const ask = useEffectEvent(() => {
+    // Asking again would cancel a request that a slow connection still answers.
+    if (document.visibilityState === "visible" && !query.isPending) query.refresh();
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Follows a page that other windows and computers edit, with a timer and window focus.
+  useEffect(() => {
+    if (threadId !== null) return;
+    const timer = setInterval(ask, PAGE_FOLLOW_MS);
+    const stopReturn = subscribeDocumentReturn(ask);
+    return () => {
+      clearInterval(timer);
+      stopReturn();
+    };
+  }, [threadId]);
   async function insertImages(files: ReadonlyArray<File>, cursor: number) {
     if (!draft) return;
     setError(null);
@@ -89,18 +153,33 @@ export function NotesPanel({
     const failures: string[] = [];
     for (const file of files) {
       try {
-        links.push(await saveImageLink(environmentId, threadId, anchor.notePath, file));
+        links.push(await saveImageLink(environmentId, owner, anchor.notePath, file));
       } catch (cause) {
         failures.push(
           `${file.name}: ${cause instanceof Error ? cause.message : "Could not save the image."}`,
         );
       }
     }
-    if (links.length > 0 && !insertNoteText(environmentId, threadId, anchor, links.join("\n")))
+    if (links.length > 0 && !insertNoteText(environmentId, owner, anchor, links.join("\n")))
       failures.push("The notes directory changed while the image was saving.");
     if (failures.length > 0) setError(failures.join(" "));
   }
-  async function shareSelection() {
+  async function copyAndLoad() {
+    setError(null);
+    setReplacing(true);
+    try {
+      if (await copyAndLoadNote(environmentId, owner))
+        toastManager.add({ type: "success", title: "Your text is on the clipboard" });
+      field.current?.focus();
+      query.refresh();
+    } catch (cause) {
+      setError(
+        `${cause instanceof Error ? cause.message : "Could not load the saved note."} Your text is still here.`,
+      );
+    }
+    setReplacing(false);
+  }
+  async function shareSelection(threadId: ThreadId) {
     const selectedText = draft?.text.slice(selection.start, selection.end);
     setSending(true);
     setError(null);
@@ -144,7 +223,7 @@ export function NotesPanel({
           {draft ? (draft.saving ? "Saving…" : draft.dirty ? "Unsaved" : "Saved") : ""}
         </span>
         <div className="flex items-center gap-0.5">
-          {fileActions && draft ? (
+          {fileActions && draft && threadId !== null ? (
             <>
               <PinnedFileActions
                 environmentId={environmentId}
@@ -189,7 +268,11 @@ export function NotesPanel({
             </Tooltip>
             <PopoverPopup align="end" width="md">
               <div className="space-y-3 text-xs text-muted-foreground">
-                <p>Notes stay private until you add selected text to chat.</p>
+                <p>
+                  {threadId === null
+                    ? `${profile ? `The page of ${profile.name} on this computer` : "One page for this computer"}, not for a thread. Weavewing sends it to no agent.`
+                    : "Notes stay private until you add selected text to chat."}
+                </p>
                 {draft && (
                   <>
                     <p className="break-all select-text">{draft.note.path}</p>
@@ -198,13 +281,13 @@ export function NotesPanel({
                         {draft.note.resumeCommand}
                       </code>
                     )}
-                    <p>{draft.note.resumeExplanation}</p>
+                    {threadId !== null && <p>{draft.note.resumeExplanation}</p>}
                   </>
                 )}
               </div>
             </PopoverPopup>
           </Popover>
-          {!viewing && (
+          {!viewing && threadId !== null && (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -219,7 +302,7 @@ export function NotesPanel({
                       !draft ||
                       !!draft.error
                     }
-                    onClick={() => void shareSelection()}
+                    onClick={() => void shareSelection(threadId)}
                   >
                     <SendIcon />
                   </Button>
@@ -251,7 +334,7 @@ export function NotesPanel({
       </div>
       {showSettings && (
         <div className="flex shrink-0 flex-col gap-2 border-b p-2">
-          {draft && (
+          {draft && threadId !== null && (
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -263,6 +346,12 @@ export function NotesPanel({
               />
               Include thread ID in file
             </label>
+          )}
+          {draft && profile && (
+            <div className="text-xs">
+              File of this page
+              <p className="break-all text-muted-foreground select-text">{draft.note.path}</p>
+            </div>
           )}
           <label className="text-xs" htmlFor="notes-directory">
             Notes directory on this environment
@@ -309,29 +398,44 @@ export function NotesPanel({
       {(query.error || error || draft?.error) && (
         <div role="alert" className="rounded-lg border border-destructive p-3 text-sm">
           <p>{draft?.error ?? error ?? query.error}</p>
-          {draft?.error && (
+          {draft?.error && error && <p>{error}</p>}
+          {draft?.conflict && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={replacing}
+              onClick={() => void copyAndLoad()}
+            >
+              Copy my text and load the saved note
+            </Button>
+          )}
+          {draft?.error && !draft.conflict && (
             <Button
               variant="outline"
               size="sm"
               onClick={() => {
-                void retryNote(environmentId, threadId).catch(() => {});
+                void retryNote(environmentId, owner).catch(() => {});
               }}
             >
               Retry save
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setError(null);
-              if (query.data) receiveNote(environmentId, query.data, true);
-              query.refresh();
-            }}
-          >
-            Reload saved note
-          </Button>
-          <p className="mt-2 text-xs">Copy your unsaved text before reloading.</p>
+          {!draft?.unsent && !draft?.conflict && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setError(null);
+                  if (query.data) receiveNote(environmentId, query.data, true);
+                  query.refresh();
+                }}
+              >
+                Reload saved note
+              </Button>
+              <p className="mt-2 text-xs">Copy your unsaved text before reloading.</p>
+            </>
+          )}
         </div>
       )}
       {draft ? (
@@ -344,7 +448,7 @@ export function NotesPanel({
                     text={draft.text}
                     cwd={undefined}
                     environmentId={environmentId}
-                    threadRef={{ environmentId, threadId }}
+                    threadRef={threadId === null ? undefined : { environmentId, threadId }}
                     imageBaseDir={noteDirectory(draft.note.path)}
                   />
                 ) : (
@@ -354,15 +458,14 @@ export function NotesPanel({
             ) : (
               <Textarea
                 size="document"
-                ref={editor}
-                aria-label="Personal thread notes"
+                ref={attachField}
+                aria-label={threadId === null ? "Notes" : "Personal thread notes"}
                 value={draft.text}
                 disabled={!canWrite || sending}
+                readOnly={replacing}
                 className="min-h-0 flex-1 overflow-auto"
                 placeholder="Write your own notes in Markdown…"
-                onChange={(event) =>
-                  editNote(environmentId, threadId, { text: event.target.value })
-                }
+                onChange={(event) => editNote(environmentId, owner, { text: event.target.value })}
                 onSelect={(event) =>
                   setSelection({
                     start: event.currentTarget.selectionStart,
@@ -370,7 +473,7 @@ export function NotesPanel({
                   })
                 }
                 onBlur={() => {
-                  void flushNote(environmentId, threadId).catch(() => {});
+                  void flushNote(environmentId, owner).catch(() => {});
                 }}
                 onPaste={(event) => {
                   const files = imageFiles(event.clipboardData.files);

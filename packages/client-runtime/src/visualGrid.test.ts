@@ -71,6 +71,19 @@ it("gives black-only drawings a light surface on dark tiles", () => {
   expect(gridDrawingBackground(undefined, `<svg>${drawing}</svg>`, "dark")).toBe("#f3f4f6");
 });
 
+it.each([
+  ["#111827", "#f3f4f6"],
+  ["#1e293b", "#f3f4f6"],
+  ["#123", "#f3f4f6"],
+  ["#333", "#f3f4f6"],
+  ["#1d4ed8", undefined],
+  ["#555", undefined],
+])("judges ink of %s on a dark tile by its brightest channel", (ink, background) => {
+  expect(gridDrawingBackground(`<svg stroke="${ink}">{{mock}}</svg>`, "<path/>", "dark")).toBe(
+    background,
+  );
+});
+
 it("leaves multicolor, theme-aware, and stylesheet-painted drawings on their tile backgrounds", () => {
   for (const drawing of [
     '<path fill="black" stroke="#e11d48"/>',

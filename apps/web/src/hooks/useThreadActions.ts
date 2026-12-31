@@ -4,7 +4,11 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@weave/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@weave/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@weave/client-runtime/state/models";
 import {
@@ -205,12 +209,22 @@ function useMarkThreadUnread() {
     reportFailure: false,
   });
   const markThreadUnreadLocal = useUiStateStore((state) => state.markThreadUnread);
-  return (target: ScopedThreadRef) => {
+  return async (target: ScopedThreadRef) => {
     if (readEnvironmentServerConfigLoaded(target.environmentId)) {
-      void markThreadUnreadMutation({
+      const result = await markThreadUnreadMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: "Failed to mark thread unread",
+            description: error instanceof Error ? error.message : "An error occurred.",
+          }),
+        );
+      }
       return;
     }
     const thread = readThreadShell(target);

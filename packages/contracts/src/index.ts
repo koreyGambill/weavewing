@@ -106,6 +106,7 @@ export * from "./waitingItems.ts";
 export * from "./userTurnAges.ts";
 export * from "./messageFollowUp.ts";
 export * from "./calendar.ts";
+export * from "./profiles.ts";
 export * from "./mcpSignIn.ts";
 export * from "./mcpServerTest.ts";
 export * from "./bitwing.ts";

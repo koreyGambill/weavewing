@@ -18,6 +18,7 @@ import {
 } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SIDEBAR_FIELDS, type SidebarFieldId } from "./sidebarFields";
 import { SidebarLabelHeadings } from "./SidebarLabelHeadings";
 import {
@@ -30,10 +31,24 @@ import {
   usePanelPin,
 } from "./SidebarPanelParts";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
+import type { SidebarSortScope } from "./sortSidebar.logic";
 
 const MORE_GROUPS = SidebarGroupBy.literals.filter(
   (id): id is Exclude<SidebarGroupBy, "none" | "named"> => id !== "none" && id !== "named",
 );
+const ORDERS = [
+  { id: "recency", label: "Recency", says: "The latest activity comes first, folders too." },
+  {
+    id: "folders",
+    label: "Fixed folders",
+    says: "Folders and arcs stay put. Threads follow activity.",
+  },
+  { id: "fixed", label: "Fixed", says: "Everything stays where you put it." },
+] as const;
+const SORTS = [
+  { scope: "threads", label: "Threads", hint: "Sort once. Folders and arcs stay in place." },
+  { scope: "everything", label: "All", hint: "Sort once. Folders and arcs move too." },
+] as const;
 const PARTS = ["Row", "Details", "When closed"] as const;
 
 /** How the thread list looks, beside the list it changes. */
@@ -43,6 +58,8 @@ export function SidebarCustomize(props: {
   onChooseFixed: () => void;
   /** Keeps every thread where it is as the rule for new threads is chosen. */
   onKeepOrder: () => void;
+  /** Sorts the list once, which Fixed then keeps. */
+  onSort: (scope: SidebarSortScope) => void;
   /** Absent where the user may not create one. */
   onNewFolder: (() => void) | undefined;
   /** Every label a thread has. */
@@ -53,7 +70,17 @@ export function SidebarCustomize(props: {
   const { triggerRef, onNewFolder, open, onOpenChange: setOpen } = props;
   const { pinned, togglePin, onOpenChange, onPointerDownCapture } = usePanelPin("options", setOpen);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const { list, fields, choose, applyView, isChanged, setField, resetFields } = useSidebarList();
+  const {
+    list,
+    fields,
+    choose,
+    applyView,
+    isChanged,
+    setField,
+    titleSize,
+    setTitleSize,
+    resetFields,
+  } = useSidebarList();
   const saved = useSavedSidebarViews({
     list,
     onApply: (content) => {
@@ -63,6 +90,7 @@ export function SidebarCustomize(props: {
   });
   // The view being renamed, or null while a new one is being named.
   const [naming, setNaming] = useState<Naming>(null);
+  const order = list.order === "fixed" && list.threadsByRecency === true ? "folders" : list.order;
   const more = list.group === "arcs" || list.group === "none" ? null : list.group;
   const changed = SIDEBAR_FIELDS.some(({ id }) => isChanged(id));
   return (
@@ -77,7 +105,7 @@ export function SidebarCustomize(props: {
         side="right"
         align="start"
         sideOffset={12}
-        width="md"
+        width="lg"
         padding="none"
         aria-label="Thread list options"
         onPointerDownCapture={onPointerDownCapture}
@@ -176,17 +204,20 @@ export function SidebarCustomize(props: {
             />
             <PanelChoice
               label="Order"
-              value={list.order}
-              options={[
-                { id: "recency", label: "Recency" },
-                { id: "fixed", label: "Fixed" },
-              ]}
-              onChange={(order) => {
-                if (order === "fixed") props.onChooseFixed();
-                choose({ order });
+              value={order}
+              options={ORDERS}
+              onChange={(id) => {
+                if (id !== "recency") props.onChooseFixed();
+                choose({
+                  order: id === "recency" ? "recency" : "fixed",
+                  threadsByRecency: id === "folders",
+                });
               }}
             />
-            {list.order === "fixed" ? (
+            <p className="text-xs text-muted-foreground">
+              {ORDERS.find(({ id }) => id === order)?.says}
+            </p>
+            {order === "fixed" ? (
               <PanelChoice
                 label="New threads"
                 value={list.newThreads}
@@ -199,6 +230,30 @@ export function SidebarCustomize(props: {
                   choose({ newThreads });
                 }}
               />
+            ) : null}
+            {order === "fixed" ? (
+              <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
+                Sort by recency
+                <span className="flex items-center gap-1">
+                  {SORTS.map(({ scope, label, hint }) => (
+                    <Tooltip key={scope}>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            aria-label={`Sort ${scope} by recency`}
+                            onClick={() => props.onSort(scope)}
+                          />
+                        }
+                      >
+                        {label}
+                      </TooltipTrigger>
+                      <TooltipPopup>{hint}</TooltipPopup>
+                    </Tooltip>
+                  ))}
+                </span>
+              </div>
             ) : null}
           </div>
           <PanelControls
@@ -219,6 +274,16 @@ export function SidebarCustomize(props: {
               </Button>
             ) : null}
           </div>
+          <PanelChoice
+            label="Titles"
+            value={titleSize}
+            options={[
+              { id: "normal", label: "Normal" },
+              { id: "small", label: "Small" },
+              { id: "extraSmall", label: "Extra small" },
+            ]}
+            onChange={setTitleSize}
+          />
           {PARTS.filter((part) => part !== "When closed" || list.group === "arcs").map((part) => (
             <section key={part} aria-label={part} className="flex flex-wrap gap-1">
               <h3 className="w-full text-xs text-muted-foreground">{part}</h3>

@@ -29,7 +29,7 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 
-import { resolveBrowserDefaults } from "./browserDefaults";
+import { newTabProfileId, resolveBrowserDefaults } from "./browserDefaults";
 
 export const isBrowserPreviewFile = (path: string): boolean =>
   /\.(?:html?|pdf)$/i.test(path.split(/[?#]/, 1)[0] ?? "");
@@ -99,7 +99,7 @@ export async function openUrlInPreview<E>(input: {
   if (isBrowserSettingsReadError(defaults)) {
     return AsyncResult.failure(Cause.fail(defaults));
   }
-  const profileId = input.profileId ?? defaults.profileId;
+  const profileId = input.profileId ?? newTabProfileId(threadRef.threadId, defaults);
   if (!input.background && !input.newTab && showOpenPreviewTab(threadRef, input.url, profileId)) {
     rememberPreviewUrl(threadRef, input.url);
     return AsyncResult.success(undefined);

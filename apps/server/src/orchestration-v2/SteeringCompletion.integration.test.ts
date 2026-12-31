@@ -48,6 +48,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
 
 const driver = ProviderDriverKind.make("codex");
@@ -293,47 +294,49 @@ it.effect.each(
           ],
         });
       }
-      const dispatchSteer = orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make("steer"),
-        threadId,
-        messageId,
-        text: "fix the popover",
-        attachments: [
-          {
-            type: "image",
-            id: "steering-screenshot",
-            name: "image.png",
-            mimeType: "image/png",
-            sizeBytes: 10,
-          },
-        ],
-        dispatchMode:
-          mailbox || question
-            ? { type: "queue_after_active" }
-            : { type: "steer_active", targetRunId: first.runId },
-        createdBy: mailbox || question ? "agent" : "user",
-        creationSource: mailbox || question ? "server" : "web",
-        ...(question
-          ? {
-              notification: {
-                source: { kind: "delegated_task", taskIds: [taskId] },
-                outcome: "updated",
-                summary: "Delegated task has a question",
-              },
-            }
-          : {}),
-        ...(mailbox
-          ? {
-              delegatedCompletion: {
-                parentRunId: first.runId,
-                generation: 1,
-                taskIds: [taskId],
-              },
-            }
-          : {}),
-      });
+      const dispatchSteer = orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make("steer"),
+          threadId,
+          messageId,
+          text: "fix the popover",
+          attachments: [
+            {
+              type: "image",
+              id: "steering-screenshot",
+              name: "image.png",
+              mimeType: "image/png",
+              sizeBytes: 10,
+            },
+          ],
+          dispatchMode:
+            mailbox || question
+              ? { type: "queue_after_active" }
+              : { type: "steer_active", targetRunId: first.runId },
+          createdBy: mailbox || question ? "agent" : "user",
+          creationSource: mailbox || question ? "server" : "web",
+          ...(question
+            ? {
+                notification: {
+                  source: { kind: "delegated_task", taskIds: [taskId] },
+                  outcome: "updated",
+                  summary: "Delegated task has a question",
+                },
+              }
+            : {}),
+          ...(mailbox
+            ? {
+                delegatedCompletion: {
+                  parentRunId: first.runId,
+                  generation: 1,
+                  taskIds: [taskId],
+                },
+              }
+            : {}),
+        }),
+      );
       if (timing !== "before dispatch") yield* dispatchSteer;
       if (timing === "during continuation") {
         const projection = yield* orchestrator.getThreadProjection(threadId);
@@ -1283,19 +1286,21 @@ it.effect.each([
                 outcome: "completed" as const,
                 summary: "Background command finished",
               };
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          origin: { kind: "user" as const },
-          commandId: CommandId.make("notice-wake"),
-          threadId,
-          messageId,
-          text: `${notification.summary}\nexit 0: built 12 files`,
-          notification,
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "agent",
-          creationSource: "server",
-        });
+        yield* orchestrator.dispatch(
+          unattributed({
+            type: "message.dispatch",
+            origin: { kind: "user" as const },
+            commandId: CommandId.make("notice-wake"),
+            threadId,
+            messageId,
+            text: `${notification.summary}\nexit 0: built 12 files`,
+            notification,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          }),
+        );
         yield* worker.drain();
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
@@ -1506,12 +1511,14 @@ it.effect.each([
         } as const;
         const exit = yield* Effect.exit(
           orchestrator.dispatch(
-            by === "user"
-              ? ThreadManagementService.withCreationProvenance(command, {
-                  createdBy: "user",
-                  creationSource: "web",
-                })
-              : command,
+            unattributed(
+              by === "user"
+                ? ThreadManagementService.withCreationProvenance(command, {
+                    createdBy: "user",
+                    creationSource: "web",
+                  })
+                : command,
+            ),
           ),
         );
         assert.equal(Exit.isSuccess(exit), edits);
@@ -1610,12 +1617,14 @@ it.effect.each([
         } as const;
         // The user's client goes through the stamp the server puts on its commands.
         const promote = orchestrator.dispatch(
-          by === "user"
-            ? ThreadManagementService.withCreationProvenance(command, {
-                createdBy: "user",
-                creationSource: "web",
-              })
-            : command,
+          unattributed(
+            by === "user"
+              ? ThreadManagementService.withCreationProvenance(command, {
+                  createdBy: "user",
+                  creationSource: "web",
+                })
+              : command,
+          ),
         );
         if (when === "running") {
           assert.equal(Exit.isSuccess(yield* Effect.exit(promote)), steers);
@@ -3085,38 +3094,42 @@ const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (
   }
 
   const completeTask = (taskId: NodeId) =>
-    orchestrator.dispatch({
-      type: "delegated_task.remote.complete",
-      commandId: CommandId.make(`command:remote-complete:${taskId}`),
-      parentThreadId: threadId,
-      taskId,
-      status: "completed",
-      result: `${taskId} finished`,
-      stoppedThere: "ran-out",
-    });
+    orchestrator.dispatch(
+      unattributed({
+        type: "delegated_task.remote.complete",
+        commandId: CommandId.make(`command:remote-complete:${taskId}`),
+        parentThreadId: threadId,
+        taskId,
+        status: "completed",
+        result: `${taskId} finished`,
+        stoppedThere: "ran-out",
+      }),
+    );
   yield* completeTask(firstTaskId);
   const firstDelivery = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
     (run) => run.id === origin.runId,
   )!.delegatedCompletion!.delivery!;
   assert.deepEqual(firstDelivery.taskIds, [firstTaskId]);
-  yield* orchestrator.dispatch({
-    type: "message.dispatch",
-    origin: { kind: "user" as const },
-    commandId: CommandId.make("command:first-wake"),
-    threadId,
-    messageId: firstDelivery.messageId,
-    text: "Delegated task completed",
-    attachments: [],
-    modelSelection: runSelection,
-    dispatchMode: { type: "queue_after_active" },
-    delegatedCompletion: {
-      parentRunId: origin.runId,
-      generation: firstDelivery.generation,
-      taskIds: firstDelivery.taskIds,
-    },
-    createdBy: "agent",
-    creationSource: "server",
-  });
+  yield* orchestrator.dispatch(
+    unattributed({
+      type: "message.dispatch",
+      origin: { kind: "user" as const },
+      commandId: CommandId.make("command:first-wake"),
+      threadId,
+      messageId: firstDelivery.messageId,
+      text: "Delegated task completed",
+      attachments: [],
+      modelSelection: runSelection,
+      dispatchMode: { type: "queue_after_active" },
+      delegatedCompletion: {
+        parentRunId: origin.runId,
+        generation: firstDelivery.generation,
+        taskIds: firstDelivery.taskIds,
+      },
+      createdBy: "agent",
+      creationSource: "server",
+    }),
+  );
   const wakeOrdinal = userRunBeforeWake ? 3 : 2;
   const wakeRunning = yield* watchTurnRunning(wakeOrdinal);
   if (userRunBeforeWake) yield* finishTurn(harness.started[1]!);
@@ -4221,19 +4234,21 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const threadId = yield* startFirstTurn;
       yield* send("queued", "queued", "queue");
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" as const },
-        commandId: CommandId.make("restart"),
-        threadId,
-        messageId: MessageId.make("message:restart"),
-        text: "do this instead",
-        attachments: [],
-        modelSelection: runSelection,
-        dispatchMode: { type: "restart_active", targetRunId: started[0]!.runId },
-        createdBy: "agent",
-        creationSource: "server",
-      });
+      yield* orchestrator.dispatch(
+        unattributed({
+          type: "message.dispatch",
+          origin: { kind: "user" as const },
+          commandId: CommandId.make("restart"),
+          threadId,
+          messageId: MessageId.make("message:restart"),
+          text: "do this instead",
+          attachments: [],
+          modelSelection: runSelection,
+          dispatchMode: { type: "restart_active", targetRunId: started[0]!.runId },
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      );
       yield* worker.drain();
 
       assert.deepEqual(steered, []);

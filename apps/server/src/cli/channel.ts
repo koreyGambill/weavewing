@@ -58,12 +58,12 @@ const list = Command.make("list", { ...projectLocationFlags, output: outputFlag 
           ),
         );
         for (const channel of channels) {
-          const { slug, name, unreadCount, unacknowledgedCount } = channel;
+          const { slug, name, unacknowledgedCount } = channel;
           const needsAcknowledgement = channel.settings.mustAcknowledge;
           yield* print(
             currentOutput(flags.output),
-            { slug, name, unreadCount, ...(needsAcknowledgement ? { unacknowledgedCount } : {}) },
-            `${slug}\t${name}\t${unreadCount} unread${needsAcknowledgement ? `\t${unacknowledgedCount} unacknowledged` : ""}`,
+            { slug, name, ...(needsAcknowledgement ? { unacknowledgedCount } : {}) },
+            `${slug}\t${name}${needsAcknowledgement ? `\t${unacknowledgedCount} unacknowledged` : ""}`,
             slug,
           );
         }
@@ -92,10 +92,6 @@ const read = Command.make("read", {
     Flag.withDescription("Show unacknowledged posts only."),
     Flag.withDefault(false),
   ),
-  flagged: Flag.Boolean("flagged").pipe(
-    Flag.withDescription("Show flagged posts only."),
-    Flag.withDefault(false),
-  ),
 }).pipe(
   Command.withDescription(
     "Read up to 10 posts, newest first. For example, weavewing channel read builds --limit 5.",
@@ -112,7 +108,6 @@ const read = Command.make("read", {
             ...(Option.isSome(flags.before) ? { before: flags.before.value } : {}),
             ...(Option.isSome(flags.postId) ? { postId: flags.postId.value } : {}),
             unacknowledged: flags.unacknowledged,
-            flagged: flags.flagged,
           },
           Schema.Struct({ reports: Schema.String }),
         );

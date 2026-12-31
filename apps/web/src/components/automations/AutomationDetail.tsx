@@ -27,7 +27,11 @@ import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/men
 import { Switch } from "../ui/switch";
 import { AutomationRunList } from "./AutomationRunList";
 import { automationScopeLabel } from "./automationsTool.logic";
-import { automationHomeThread, THREAD_MODE_LABELS } from "./automationsView.logic";
+import {
+  automationHomeThread,
+  automationPermissionLabel,
+  THREAD_MODE_LABELS,
+} from "./automationsView.logic";
 import { useAutomationActions, useOpenThread } from "./useAutomations";
 
 export function AutomationDetail({
@@ -249,6 +253,8 @@ function AutomationDetailBody({
             <dd>{formatModelSlugName(task.modelSelection.model)}</dd>
             <dt>Runs in</dt>
             <dd>{THREAD_MODE_LABELS[scheduledTaskThreadMode(task)]}</dd>
+            <dt>Permissions</dt>
+            <dd>{automationPermissionLabel(task, boundShell)}</dd>
           </>
         )}
         {!task.enabled || offHere || task.blockedByPolicy !== undefined ? (

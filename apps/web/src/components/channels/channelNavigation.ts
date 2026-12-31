@@ -48,3 +48,7 @@ export function openChannels(
   });
   useToolSidebarStore.getState().dispatch({ type: "show", view: "inbox" });
 }
+
+/** Opens Channels on one message, where a mark or a reminder leads. */
+export const openChannelPost = (environmentId: string, channelId: string, postId: number) =>
+  openChannels(`${environmentId}:${channelId}`, null, null, postId);

@@ -79,6 +79,7 @@ import * as ProviderEventLoggers from "@weave/provider-core/server/ProviderEvent
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { isNetworkPath } from "@weave/shared/path";
+import { actingFor, theServer } from "./profiles/callerHome.ts";
 
 const decodeCleanupSession = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderSessionJson),
@@ -1835,6 +1836,7 @@ const make = Effect.gen(function* () {
               )
             : Deferred.done(completion, exit).pipe(Effect.asVoid),
         ),
+        actingFor(theServer("a folder is removed only when no thread uses it")),
       ),
   );
   const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(

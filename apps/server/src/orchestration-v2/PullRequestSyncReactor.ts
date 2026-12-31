@@ -38,6 +38,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 const SLOW_SYNC_INTERVAL_MS = 15 * 60 * 1_000;
 // Every server polls every open linked pull request, and most of them sit untouched for days.
@@ -705,7 +706,9 @@ export const make = Effect.gen(function* () {
   const worker = yield* makeDrainableWorker((scope: "all" | "requested") =>
     Effect.suspend(() => {
       if (scope === "requested") requestedSweepQueued = false;
-      return pullRequests.withSharedProjectReads(sweep(scope));
+      return pullRequests
+        .withSharedProjectReads(sweep(scope))
+        .pipe(actingFor(theServer("refreshes the pull requests of every thread")));
     }).pipe(Effect.catchCause(logSkipped("pull request sync sweep failed", {}))),
   );
 
@@ -813,7 +816,7 @@ export const make = Effect.gen(function* () {
       threadReactions.run(
         threadId,
         // The reactions log their own failures, so this sees only defects and shutdown.
-        Effect.catchCause(reaction, (cause) =>
+        Effect.catchCause(reaction.pipe(actingFor({ threadId })), (cause) =>
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
             : Effect.logWarning("pull request sync reaction failed", { threadId, cause }),

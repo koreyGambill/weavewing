@@ -61,7 +61,6 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DomainEvent,
-  OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderThread,
@@ -111,6 +110,7 @@ import {
   ThreadId,
   TurnItemId,
   NodeId,
+  ProfileId,
   ProjectId,
   ProviderInstanceId,
 } from "@weave/contracts";
@@ -151,6 +151,16 @@ import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
 import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { type OlderSettledCounts, sumOlderSettled } from "./olderSettledCounts.ts";
+import {
+  decodeHomes,
+  homesIn,
+  readThreadHome,
+  storedHome,
+  threadsElsewhere,
+} from "../profiles/homes.ts";
+import { type DeclaredReads, makeReads } from "../profiles/declaredReads.ts";
+import { moveCount } from "../profiles/moves.ts";
 import { EarlierRequests, earlierRequestsAfter } from "../usage/turnRequests.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { REPLY_LINE_SOURCE_CHARS, replyLine } from "./replyLine.ts";
@@ -579,6 +589,8 @@ export interface ActiveShellIndexEntry extends Pick<
   | "pinOrderKey"
   | "snoozedUntil"
   | "waitingCounts"
+  | "homeProfileId"
+  | "shownInProfileIds"
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
@@ -598,18 +610,20 @@ export type ActiveThreadListEntry = Pick<
   | "settledAt"
   | "snoozedUntil"
   | "updatedAt"
+  | "homeProfileId"
 >;
 
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  /** Only the threads this profile lists. */
+  readonly profileId?: ProfileId | undefined;
   readonly limit: number;
 }
 
-export interface OlderSettledThreadsListing {
+/** The counts only for `limit: 0`. */
+export interface OlderSettledThreadsListing extends OlderSettledCounts {
   readonly threadIds: ReadonlyArray<ThreadId>;
-  /** Only for `limit: 0`. */
-  readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
 /** Rows of a thread's own that a replay leaves out. */
@@ -618,6 +632,18 @@ export interface ReplayExclusions {
   /** Imported chat, which has no run. */
   readonly withoutRun: boolean;
 }
+
+const keepKnown = <Row extends { readonly id: ThreadId }>(
+  rows: ReadonlyArray<Row>,
+  isKnown: (threadId: ThreadId) => boolean,
+) => rows.filter(({ id }) => isKnown(id));
+const keepKnownKeys = <Value>(
+  byThread: Record<ThreadId, Value>,
+  isKnown: (threadId: ThreadId) => boolean,
+) =>
+  Object.fromEntries(
+    Object.entries(byThread).filter(([id]) => isKnown(ThreadId.make(id))),
+  ) as Record<ThreadId, Value>;
 
 export interface ProjectionStoreV2Shape {
   readonly searchThreadStream: (
@@ -777,6 +803,7 @@ export interface ProjectionStoreV2Shape {
     sourceThreadId: ThreadId,
     targetThreadId: ThreadId,
   ) => Effect.Effect<number | undefined, ProjectionStoreV2Error>;
+  /** Excerpts of the thread's related chats that share its profile, one JSON line each. */
   readonly getSideChatRefresh: (
     threadId: ThreadId,
     window?: {
@@ -875,6 +902,17 @@ export interface ProjectionStoreV2Shape {
   readonly getThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread, ProjectionStoreV2Error>;
+  /** Only a thread's id and profile, or null when it is unknown. */
+  readonly getThreadHome: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    Pick<OrchestrationV2AppThread, "id" | "homeProfileId"> | null,
+    ProjectionStoreV2Error
+  >;
+  /** See `moveCount`. */
+  readonly getMoveCount: Effect.Effect<number, ProjectionStoreV2Error>;
+  /** Whether there is a second profile, so that anything can be out of reach. */
+  readonly hasProfiles: Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getLimitRecoveryCandidates: (options: {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
@@ -898,7 +936,10 @@ export interface ProjectionStoreV2Shape {
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
   /** The labels on threads that are not archived, the most used first. */
-  readonly listThreadLabels: Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
+  readonly listThreadLabels: () => Effect.Effect<
+    ReadonlyArray<{ readonly label: string; readonly threadIds: ReadonlyArray<ThreadId> }>,
+    ProjectionStoreV2Error
+  >;
   readonly getThreadWorktreePaths: (options?: {
     readonly includeArchived?: boolean;
     readonly includeProjectRoots?: boolean;
@@ -1541,6 +1582,8 @@ type ShellThreadRow = {
   readonly prior_cache_model: string | null;
   readonly cache_compacted: number;
   readonly latest_run_reply_text: string | null;
+  readonly earlier_run_completed_at: string | null;
+  readonly earlier_run_reply_text: string | null;
   readonly latest_run_stop_requested: string | null;
   readonly latest_run_helpers_stopped: string | null;
   readonly latest_run_background_wake: number;
@@ -2247,6 +2290,24 @@ function unreadReplyLineField(
   return unreadReplyLine === null ? {} : { unreadReplyLine };
 }
 
+/** The same for the newest completed run behind a latest run that has not completed. */
+function unreadEarlierReplyField(
+  thread: OrchestrationV2ThreadProjection["thread"],
+  completedAt: DateTime.Utc | null,
+  reply: string,
+): Pick<OrchestrationV2ThreadShell, "unreadEarlierReply"> {
+  if (
+    completedAt === null ||
+    thread.lastVisitedAt == null ||
+    DateTime.toEpochMillis(completedAt) <= DateTime.toEpochMillis(thread.lastVisitedAt) ||
+    thread.settledOverride === "settled" ||
+    thread.lineage.relationshipToParent === "subagent" ||
+    isReactionOnlyAssistantText(reply)
+  )
+    return {};
+  return { unreadEarlierReply: replyLine(reply.slice(0, REPLY_LINE_SOURCE_CHARS)) ?? "" };
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2362,28 +2423,29 @@ export function threadShellFromProjection(
     runs,
     pullRequests: projection.thread.pullRequests,
   });
-  const rootReplyNodes =
-    latestRun?.status === "completed"
-      ? new Set(
-          projection.nodes
-            .filter((node) => node.rootNodeId === latestRun.rootNodeId)
-            .map((node) => node.id),
+  const rootReply = (run: OrchestrationV2Run) => {
+    const nodes = new Set(
+      projection.nodes.filter((node) => node.rootNodeId === run.rootNodeId).map((node) => node.id),
+    );
+    return (
+      projection.turnItems
+        .filter(
+          (item) =>
+            item.runId === run.id &&
+            item.type === "assistant_message" &&
+            (item.nodeId === run.rootNodeId || item.nodeId === null || nodes.has(item.nodeId)),
         )
-      : undefined;
-  const latestReply =
-    latestRun?.status === "completed"
-      ? (projection.turnItems
-          .filter(
-            (item) =>
-              item.runId === latestRun.id &&
-              item.type === "assistant_message" &&
-              (item.nodeId === latestRun.rootNodeId ||
-                item.nodeId === null ||
-                rootReplyNodes?.has(item.nodeId)),
-          )
-          .toSorted((left, right) => right.ordinal - left.ordinal)
-          .map((item) => (item.type === "assistant_message" ? item.text : ""))[0] ?? "")
-      : "";
+        .toSorted((left, right) => right.ordinal - left.ordinal)
+        .map((item) => (item.type === "assistant_message" ? item.text : ""))[0] ?? ""
+    );
+  };
+  const latestReply = latestRun?.status === "completed" ? rootReply(latestRun) : "";
+  const earlierRun =
+    latestRun == null || latestRun.status === "completed"
+      ? undefined
+      : runs
+          .filter((run) => run.status === "completed" && run.id !== latestRun.id)
+          .toSorted((left, right) => right.ordinal - left.ordinal)[0];
   return {
     ...(projection.thread.continuedFrom && { continuedFrom: projection.thread.continuedFrom }),
     ...(projection.thread.continuedOn && { continuedOn: projection.thread.continuedOn }),
@@ -2439,6 +2501,8 @@ export function threadShellFromProjection(
     ...(cacheOutcome === undefined ? {} : { cacheOutcome }),
     latestRunReactionOnly: isReactionOnlyAssistantText(latestReply),
     ...unreadReplyLineField(projection.thread, latestRun?.completedAt ?? null, latestReply),
+    ...(earlierRun &&
+      unreadEarlierReplyField(projection.thread, earlierRun.completedAt, rootReply(earlierRun))),
     latestRunStopRequested:
       latestRun != null &&
       projection.turnItems.some(
@@ -2519,6 +2583,12 @@ export function threadShellFromProjection(
     ...(projection.thread.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: projection.thread.sidebarGroup }),
+    ...(projection.thread.homeProfileId === undefined
+      ? {}
+      : { homeProfileId: projection.thread.homeProfileId }),
+    ...(projection.thread.shownInProfileIds === undefined
+      ? {}
+      : { shownInProfileIds: projection.thread.shownInProfileIds }),
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
@@ -2621,6 +2691,7 @@ type ShellThreadState = {
   readonly cacheOutcome: OrchestrationV2ThreadShell["cacheOutcome"];
   readonly latestRunReactionOnly: boolean;
   readonly unreadReplyLine: string | undefined;
+  readonly unreadEarlierReply: string | undefined;
   readonly latestRunStopRequested: boolean;
   readonly latestRunStoppedByUserAt: DateTime.Utc | undefined;
   readonly latestRunHelpersStoppedByUserAt: DateTime.Utc | undefined;
@@ -2834,6 +2905,9 @@ function shellFromState(input: {
     ...(input.state.unreadReplyLine === undefined
       ? {}
       : { unreadReplyLine: input.state.unreadReplyLine }),
+    ...(input.state.unreadEarlierReply === undefined
+      ? {}
+      : { unreadEarlierReply: input.state.unreadEarlierReply }),
     latestRunStopRequested: input.state.latestRunStopRequested,
     ...(input.state.latestRunStoppedByUserAt === undefined
       ? {}
@@ -2886,6 +2960,12 @@ function shellFromState(input: {
     ...(input.state.thread.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: input.state.thread.sidebarGroup }),
+    ...(input.state.thread.homeProfileId === undefined
+      ? {}
+      : { homeProfileId: input.state.thread.homeProfileId }),
+    ...(input.state.thread.shownInProfileIds === undefined
+      ? {}
+      : { shownInProfileIds: input.state.thread.shownInProfileIds }),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
@@ -6742,6 +6822,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ),
     );
 
+    const getThreadHome: ProjectionStoreV2Shape["getThreadHome"] = Effect.fnUntraced(
+      function* (threadId) {
+        return yield* readThreadHome(sql, threadId);
+      },
+      (effect, threadId) =>
+        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+    );
+
+    const getMoveCount: ProjectionStoreV2Shape["getMoveCount"] = moveCount(sql).pipe(
+      Effect.mapError(
+        (cause) => new ProjectionStoreReadError({ threadId: ThreadId.make("*"), cause }),
+      ),
+    );
+    const hasProfiles: ProjectionStoreV2Shape["hasProfiles"] = sql`
+      SELECT 1 FROM profiles LIMIT 1
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(
+        (cause) => new ProjectionStoreReadError({ threadId: ThreadId.make("*"), cause }),
+      ),
+    );
+
     const requireThread = Effect.fn("ProjectionStore.requireThread")(function* (
       threadId: ThreadId,
     ) {
@@ -8190,6 +8292,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               )
             )
             AND trim(json_extract(message.payload_json, '$.text')) <> ''
+            -- A related chat can move to another profile alone.
+            AND (NOT EXISTS (SELECT 1 FROM profiles) OR (
+              SELECT json_extract(source.payload_json, '$.homeProfileId')
+                IS json_extract(reader.payload_json, '$.homeProfileId')
+              FROM orchestration_v2_projection_threads source,
+                orchestration_v2_projection_threads reader
+              WHERE source.thread_id = tree.thread_id AND reader.thread_id = ${threadId}
+            ))
           ORDER BY ${window === undefined ? sql`` : sql`run.completed_at DESC,`}
             message.created_at DESC, message.message_id DESC
           LIMIT ${window?.kind === "automatic" ? 4 : 8}
@@ -9844,6 +9954,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const isIdleCompactionMessage = (alias: string) => isIdleCompactionMessageSql(sql, alias);
     const isSilentShellRun = (alias: string) => isSilentShellRunSql(sql, alias);
+    /** The rest of a SELECT over the last answer a run gave itself, as `reply`. */
+    const fromRootReply = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`
+        FROM orchestration_v2_projection_turn_items reply
+        WHERE reply.run_id = ${run}.run_id AND reply.type = 'assistant_message'
+          AND (reply.node_id = json_extract(${run}.payload_json, '$.rootNodeId') OR reply.node_id IS NULL
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_nodes node
+              WHERE node.node_id = reply.node_id
+                AND node.root_node_id = json_extract(${run}.payload_json, '$.rootNodeId')
+            ))
+        ORDER BY reply.ordinal DESC, reply.turn_item_id DESC
+        LIMIT 1
+      `;
+    };
     const messageHeldByRestart = (threadId: Statement.Fragment) =>
       messageHeldByRestartSql(sql, threadId);
     const presentedShellRunId = (threadId: Statement.Fragment) =>
@@ -9951,17 +10077,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
                   THEN json_quote(substr(json_extract(reply.payload_json, '$.text'), 1, ${REPLY_LINE_SOURCE_CHARS}))
                   END
-                FROM orchestration_v2_projection_turn_items reply
-                WHERE reply.run_id = presented.run_id AND reply.type = 'assistant_message'
-                  AND (reply.node_id = json_extract(presented.payload_json, '$.rootNodeId') OR reply.node_id IS NULL
-                    OR EXISTS (
-                      SELECT 1 FROM orchestration_v2_projection_nodes node
-                      WHERE node.node_id = reply.node_id
-                        AND node.root_node_id = json_extract(presented.payload_json, '$.rootNodeId')
-                    ))
-                ORDER BY reply.ordinal DESC, reply.turn_item_id DESC
-                LIMIT 1
+                ${fromRootReply("presented")}
               ) END AS latest_run_reply_text,
+              earlier.completed_at AS earlier_run_completed_at,
+              CASE WHEN earlier.run_id IS NOT NULL THEN (
+                SELECT json_quote(substr(json_extract(reply.payload_json, '$.text'), 1, ${REPLY_LINE_SOURCE_CHARS}))
+                ${fromRootReply("earlier")}
+              ) END AS earlier_run_reply_text,
               ${userStopTime(sql, "presented")} AS latest_run_stop_requested,
               ${userHelperStopTime(sql, "presented")} AS latest_run_helpers_stopped,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
@@ -10189,6 +10311,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             )
             LEFT JOIN orchestration_v2_projection_runs presented
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
+            -- Mirrors unreadEarlierReplyField, read only where a later run has not completed.
+            LEFT JOIN orchestration_v2_projection_runs earlier
+              ON earlier.run_id = CASE
+                WHEN presented.status <> 'completed'
+                  AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+                  AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+                THEN (
+                  SELECT completed.run_id FROM orchestration_v2_projection_runs completed
+                    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                  WHERE completed.thread_id = t.thread_id AND completed.status = 'completed'
+                    AND completed.completed_at > json_extract(t.payload_json, '$.lastVisitedAt')
+                    AND NOT ${isSilentShellRun("completed")}
+                  ORDER BY completed.ordinal DESC
+                  LIMIT 1
+                ) END
             LEFT JOIN orchestration_v2_projection_provider_turns cache_turn
               ON cache_turn.provider_turn_id = (
                 SELECT first_turn.provider_turn_id
@@ -10955,6 +11092,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           latestRunReactionOnly: isReactionOnlyAssistantText(latestReply),
           unreadReplyLine: unreadReplyLineField(thread, latestRunCompletedAt, latestReply)
             .unreadReplyLine,
+          unreadEarlierReply: unreadEarlierReplyField(
+            thread,
+            row.earlier_run_completed_at === null
+              ? null
+              : DateTime.makeUnsafe(row.earlier_run_completed_at),
+            row.earlier_run_reply_text === null
+              ? ""
+              : yield* decodeReplyText(row.earlier_run_reply_text),
+          ).unreadEarlierReply,
           latestRunStopRequested,
           latestRunStoppedByUserAt:
             row.latest_run_stop_requested && latestRunId === row.latest_run_id
@@ -11427,10 +11573,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly waiting_answers: number | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
+        readonly home: ProfileId | null;
+        readonly shown: string | null;
       }>`
         SELECT
           t.thread_id,
           t.project_id,
+          ${homesIn(sql, "t.payload_json")},
           json_extract(t.payload_json, '$.lineage.relationshipToParent') AS relationship_to_parent,
           json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
           json_extract(t.payload_json, '$.lineage.rootThreadId') AS root_thread_id,
@@ -11502,7 +11651,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           AND t.archived_at IS NULL
         ORDER BY t.updated_at ASC, t.thread_id ASC
       `;
-      return rows.map((row): ActiveShellIndexEntry => ({
+      const homes = yield* Effect.forEach(rows, (row) => decodeHomes(row.home, row.shown));
+      return rows.map((row, index): ActiveShellIndexEntry => ({
+        ...homes[index],
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         lineage: shellIndexLineage(row),
@@ -11542,6 +11693,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly settled_override: string | null;
         readonly settled_at: string | null;
         readonly snoozed_until: string | null;
+        readonly home_profile_id: string | null;
       }>`
         SELECT
           t.thread_id,
@@ -11557,7 +11709,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           json_extract(t.payload_json, '$.delegatedFrom.title') AS delegated_from_title,
           json_extract(t.payload_json, '$.settledOverride') AS settled_override,
           json_extract(t.payload_json, '$.settledAt') AS settled_at,
-          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
+          json_extract(t.payload_json, '$.homeProfileId') AS home_profile_id
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL${projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`}
@@ -11583,6 +11736,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
+        ...(row.home_profile_id === null
+          ? {}
+          : { homeProfileId: ProfileId.make(row.home_profile_id) }),
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
@@ -11594,11 +11750,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly thread_id: ThreadId;
         readonly title: string;
         readonly project_id: ProjectId;
+        readonly home_profile_id: ProfileId | null;
+        readonly shown_in: string | null;
         readonly parent_thread_id: ThreadId | null;
         readonly parent_environment_id: EnvironmentId | null;
         readonly parent_title: string | null;
       }>`
         SELECT thread_id, title, project_id,
+          json_extract(payload_json, '$.homeProfileId') AS home_profile_id,
+          json_extract(payload_json, '$.shownInProfileIds') AS shown_in,
           COALESCE(
             json_extract(payload_json, '$.delegatedFrom.threadId'),
             CASE WHEN json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
@@ -11616,6 +11776,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           {
             title: row.title,
             projectId: row.project_id,
+            ...(row.home_profile_id === null ? {} : { homeProfileId: row.home_profile_id }),
+            ...(row.shown_in === null
+              ? {}
+              : { shownInProfileIds: JSON.parse(row.shown_in) as ReadonlyArray<ProfileId> }),
             ...(row.parent_thread_id === null
               ? {}
               : {
@@ -11644,24 +11808,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return Object.fromEntries(rows.map((row) => [row.thread_id, row.title]));
     }, Effect.mapError(shellSnapshotReadError));
 
-    const listThreadLabels = sql<{ readonly label: string }>`
-      SELECT tag.value AS label
+    const listThreadLabels = Effect.fn("ProjectionStore.listThreadLabels")(function* () {
+      const rows = yield* sql<{ readonly label: string; readonly thread_id: ThreadId }>`
+      SELECT tag.value AS label, t.thread_id
       FROM orchestration_v2_projection_threads t, json_each(t.payload_json, '$.tags') tag
       WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND tag.type = 'text'
-      GROUP BY tag.value
-      ORDER BY COUNT(*) DESC, tag.value
-    `.pipe(
-      Effect.map((rows) => rows.map(({ label }) => label)),
-      Effect.mapError(shellSnapshotReadError),
-      Effect.withSpan("ProjectionStore.listThreadLabels"),
-    );
+      ORDER BY tag.value
+    `;
+      return [...Map.groupBy(rows, ({ label }) => label)].map(([label, uses]) => ({
+        label,
+        threadIds: uses.map(({ thread_id }) => thread_id),
+      }));
+    }, Effect.mapError(shellSnapshotReadError));
 
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
-    )(function* ({ before, projectIds, limit }) {
+    )(function* ({ before, projectIds, profileId, limit }) {
+      const home = (yield* storedHome(sql, profileId)) ?? null;
+      const listedThere =
+        profileId === undefined
+          ? sql``
+          : sql` AND (json_extract(t.payload_json, '$.homeProfileId') IS ${home} OR EXISTS (
+              SELECT 1 FROM json_each(t.payload_json, '$.shownInProfileIds') shown
+              WHERE shown.value = ${profileId}))`;
       // ISO strings in one format, so string order is time order.
       const older = sql`
         SELECT t.thread_id, t.project_id,
+          ${homesIn(sql, "t.payload_json")},
           json_extract(t.payload_json, '$.settledAt') AS settled_at
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
@@ -11671,7 +11844,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
           AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
             projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
-          }
+          }${listedThere}
       `;
       const belowCursor =
         before.threadId === undefined
@@ -11691,18 +11864,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       const countRows =
         limit !== 0
           ? []
-          : yield* sql<{ readonly project_id: string; readonly count: number }>`
+          : yield* sql<{
+              readonly project_id: string;
+              readonly home: ProfileId | null;
+              readonly shown: string | null;
+              readonly count: number;
+            }>`
               WITH older AS (${older})
-              SELECT older.project_id, COUNT(*) AS count FROM older
+              SELECT older.project_id, older.home, older.shown, COUNT(*) AS count FROM older
               WHERE ${belowCursor}
-              GROUP BY older.project_id
+              GROUP BY older.project_id, older.home, older.shown
             `;
       return {
         threadIds: pageRows.map((row) => ThreadId.make(row.thread_id)),
-        counts: countRows.map((row) => ({
-          projectId: ProjectId.make(row.project_id),
-          count: row.count,
-        })),
+        ...sumOlderSettled(
+          yield* Effect.forEach(countRows, (row) =>
+            Effect.map(decodeHomes(row.home, row.shown), (homes) => ({
+              projectId: ProjectId.make(row.project_id),
+              ...homes,
+              count: row.count,
+            })),
+          ),
+        ),
       };
     }, Effect.mapError(shellSnapshotReadError));
 
@@ -11797,96 +11980,128 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       (...args: Args): Effect.Effect<A, E, R> =>
         method(...args).pipe(NodeSqliteClient.readOnly);
 
+    const { ofThread, ofOwner, ofThreads, forServer, ofNobody } = makeReads({
+      getHome: getThreadHome,
+      hasProfiles,
+      elsewhere: (home) =>
+        threadsElsewhere(sql, home).pipe(
+          Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+        ),
+      notFound: (threadId) => new ProjectionStoreThreadNotFoundError({ threadId }),
+    });
+
     return {
-      apply,
-      getAgentAwarenessSnapshot: readOnReader(getAgentAwarenessSnapshot),
-      getShellSnapshot: readOnReader(getShellSnapshot),
-      getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
-      listThreadIds: readOnReader(listThreadIds),
-      listThreadWaiting: readOnReader(listThreadWaiting),
-      listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
-      countThreads: readOnReader(countThreads),
-      listActiveShellIndex: readOnReader(listActiveShellIndex),
-      listActiveThreads: readOnReader(listActiveThreads),
-      readShellSnapshot: readOnReader(readShellSnapshot),
-      listOlderSettledThreads: readOnReader(listOlderSettledThreads),
-      getThreadShell: readOnReader(getThreadShell),
-      getThread: readOnReader(getThread),
-      getSettlementCandidates: readOnReader(getSettlementCandidates),
-      getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
-      getThreadTitles: readOnReader(getThreadTitles),
-      listThreadLabels: listThreadLabels.pipe(NodeSqliteClient.readOnly),
-      getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
-      getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
-      getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
-      getThreadProjection: readOnReader(getThreadProjection),
-      getTurnStartContext: readOnReader(getTurnStartContext),
-      getTurnStartHistory: readOnReader(getTurnStartHistory),
-      getHandoffSourceItems: readOnReader(getHandoffSourceItems),
-      getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
-      getRunningTurnContext: readOnReader(getRunningTurnContext),
-      getProviderThreadSession: readOnReader(getProviderThreadSession),
-      getThreadProviderContext: readOnReader(getThreadProviderContext),
-      getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
-      getCheckpointContext: readOnReader(getCheckpointContext),
-      getCheckpointCaptureContext: readOnReader(getCheckpointCaptureContext),
-      getRootCheckpointScopeContext: readOnReader(getRootCheckpointScopeContext),
-      listDevelopmentEnvironmentUsage: readOnReader(listDevelopmentEnvironmentUsage),
-      listDevelopmentEnvironmentHoldBindings: readOnReader(listDevelopmentEnvironmentHoldBindings),
-      getCheckpointRollbackContext: readOnReader(getCheckpointRollbackContext),
-      getRunInputMessages: readOnReader(getRunInputMessages),
-      getRun: readOnReader(getRun),
-      canStartQueuedRun: readOnReader(canStartQueuedRun),
-      getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
-      getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),
-      hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
-      hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
-      getRunProviderRecords: readOnReader(getRunProviderRecords),
-      isNodeStored: readOnReader(isNodeStored),
-      getMessageCount: readOnReader(getMessageCount),
-      getCurrentUserMessageId: readOnReader(getCurrentUserMessageId),
-      getCurrentCorrectionPrompt: readOnReader(getCurrentCorrectionPrompt),
-      countUserPromptsAfter: readOnReader(countUserPromptsAfter),
-      getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
-      getSubagentCount: readOnReader(getSubagentCount),
-      hasToolUse: readOnReader(hasToolUse),
-      hasAgentOutput: readOnReader(hasAgentOutput),
-      listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
-      getParentThreadIds: readOnReader(getParentThreadIds),
-      getAppOwnedChildThreadIds: readOnReader(getAppOwnedChildThreadIds),
-      listNativeThreads: readOnReader(listNativeThreads),
-      hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
-      listDelegatedCompletionDeliveryRunIds: readOnReader(listDelegatedCompletionDeliveryRunIds),
-      getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
-      getTurnItem: readOnReader(getTurnItem),
-      getScheduledMessageIds: readOnReader(getScheduledMessageIds),
-      getNonUserPromptMessageIds: readOnReader(getNonUserPromptMessageIds),
-      getMessagesById: readOnReader(getMessagesById),
-      getForkSourceRewindOrdinal: readOnReader(getForkSourceRewindOrdinal),
-      getSideChatRefresh: readOnReader(getSideChatRefresh),
-      getRunOutlines: readOnReader(getRunOutlines),
-      getThreadRecords: (threadId, fields, filter) =>
-        getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
-      getThreadComments: readOnReader(getThreadComments),
-      getCommentByForkThread: readOnReader(getCommentByForkThread),
-      getRuntimeRequest: readOnReader(getRuntimeRequest),
-      getPlan: readOnReader(getPlan),
-      getProviderControlContext: readOnReader(getProviderControlContext),
-      getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
-      getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
-      getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
-      getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
-      getThreadSnapshot: readOnReader(getThreadSnapshot),
-      getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
-      getTimelinePage: readOnReader(getTimelinePage),
-      getNewestReplayRows: readOnReader(getNewestReplayRows),
-      getUserReplayRows: readOnReader(getUserReplayRows),
-      getRepliesBefore: readOnReader(getRepliesBefore),
-      getThreadHistoryPage: readOnReader(getThreadHistoryPage),
-      searchThread: readOnReader(searchThread),
-      searchThreadStream,
-      getThreadAttachmentIds: readOnReader(getThreadAttachmentIds),
-      getRemovableAttachmentIds: readOnReader(getRemovableAttachmentIds),
-    } satisfies ProjectionStoreV2Shape;
+      apply: ofNobody(apply),
+      getAgentAwarenessSnapshot: forServer(readOnReader(getAgentAwarenessSnapshot)),
+      getShellSnapshot: forServer(readOnReader(getShellSnapshot)),
+      getPullRequestSnapshot: forServer(readOnReader(getPullRequestSnapshot)),
+      listThreadIds: forServer(readOnReader(listThreadIds)),
+      listThreadWaiting: forServer(readOnReader(listThreadWaiting)),
+      listActiveSubagentThreadIds: forServer(readOnReader(listActiveSubagentThreadIds)),
+      countThreads: forServer(readOnReader(countThreads)),
+      listActiveShellIndex: ofThreads(readOnReader(listActiveShellIndex), keepKnown),
+      listActiveThreads: ofThreads(readOnReader(listActiveThreads), keepKnown),
+      readShellSnapshot: forServer(readOnReader(readShellSnapshot)),
+      listOlderSettledThreads: forServer(readOnReader(listOlderSettledThreads)),
+      getThreadShell: ofThread(readOnReader(getThreadShell), null),
+      getThread: ofThread(readOnReader(getThread)),
+      getThreadHome: ofNobody(readOnReader(getThreadHome)),
+      getMoveCount: ofNobody(getMoveCount.pipe(NodeSqliteClient.readOnly)),
+      hasProfiles: ofNobody(hasProfiles.pipe(NodeSqliteClient.readOnly)),
+      getSettlementCandidates: forServer(readOnReader(getSettlementCandidates)),
+      getThreadsWithPullRequests: ofThreads(readOnReader(getThreadsWithPullRequests), keepKnown),
+      getThreadTitles: ofThreads(readOnReader(getThreadTitles), keepKnownKeys),
+      listThreadLabels: ofThreads(readOnReader(listThreadLabels), (labels, isKnown) =>
+        labels.flatMap(({ label, threadIds }) => {
+          const known = threadIds.filter(isKnown);
+          return known.length === 0 ? [] : [{ label, threadIds: known }];
+        }),
+      ),
+      getThreadLinkMetadata: ofThreads(readOnReader(getThreadLinkMetadata), keepKnownKeys),
+      getThreadWorktreePaths: forServer(readOnReader(getThreadWorktreePaths)),
+      getOpenRemoteDelegatedTasks: forServer(
+        getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
+      ),
+      getThreadProjection: ofThread(readOnReader(getThreadProjection)),
+      getTurnStartContext: ofThread(readOnReader(getTurnStartContext)),
+      getTurnStartHistory: ofThread(readOnReader(getTurnStartHistory)),
+      getHandoffSourceItems: ofThread(readOnReader(getHandoffSourceItems)),
+      getRuntimeRecoveryProjection: ofThread(readOnReader(getRuntimeRecoveryProjection)),
+      getRunningTurnContext: ofThread(readOnReader(getRunningTurnContext)),
+      getProviderThreadSession: ofThread(readOnReader(getProviderThreadSession)),
+      getThreadProviderContext: ofThread(readOnReader(getThreadProviderContext)),
+      getRuntimeResponseContext: ofThread(readOnReader(getRuntimeResponseContext)),
+      getCheckpointContext: ofThread(readOnReader(getCheckpointContext)),
+      getCheckpointCaptureContext: ofThread(readOnReader(getCheckpointCaptureContext)),
+      getRootCheckpointScopeContext: ofThread(readOnReader(getRootCheckpointScopeContext)),
+      listDevelopmentEnvironmentUsage: ofThreads(
+        readOnReader(listDevelopmentEnvironmentUsage),
+        (rows, isKnown) => rows.filter(({ threadId }) => isKnown(threadId)),
+      ),
+      listDevelopmentEnvironmentHoldBindings: forServer(
+        readOnReader(listDevelopmentEnvironmentHoldBindings),
+      ),
+      getCheckpointRollbackContext: ofThread(readOnReader(getCheckpointRollbackContext)),
+      getRunInputMessages: ofThread(readOnReader(getRunInputMessages)),
+      getRun: ofThread(readOnReader(getRun)),
+      canStartQueuedRun: ofThread(readOnReader(canStartQueuedRun)),
+      getHeldQueuedRuns: ofThread(readOnReader(getHeldQueuedRuns)),
+      getPendingNativeUserInputs: ofThread(readOnReader(getPendingNativeUserInputs)),
+      hasUnpairedRunInterruptRequest: ofThread(readOnReader(hasUnpairedRunInterruptRequest)),
+      hasRunInterruptRequest: ofThread(readOnReader(hasRunInterruptRequest)),
+      getRunProviderRecords: ofThread(readOnReader(getRunProviderRecords)),
+      isNodeStored: ofThread(readOnReader(isNodeStored)),
+      getMessageCount: ofThread(readOnReader(getMessageCount)),
+      getCurrentUserMessageId: ofThread(readOnReader(getCurrentUserMessageId)),
+      getCurrentCorrectionPrompt: ofThread(readOnReader(getCurrentCorrectionPrompt)),
+      countUserPromptsAfter: ofThread(readOnReader(countUserPromptsAfter)),
+      getTranscriptByteFloor: ofThread(readOnReader(getTranscriptByteFloor)),
+      getSubagentCount: ofThread(readOnReader(getSubagentCount)),
+      hasToolUse: ofThread(readOnReader(hasToolUse)),
+      hasAgentOutput: ofThread(readOnReader(hasAgentOutput)),
+      listAppOwnedChildThreadIds: ofThread(readOnReader(listAppOwnedChildThreadIds)),
+      getParentThreadIds: forServer(readOnReader(getParentThreadIds)),
+      getAppOwnedChildThreadIds: forServer(readOnReader(getAppOwnedChildThreadIds)),
+      listNativeThreads: forServer(readOnReader(listNativeThreads)),
+      hasPendingDelegatedCompletion: ofThread(readOnReader(hasPendingDelegatedCompletion)),
+      listDelegatedCompletionDeliveryRunIds: ofThread(
+        readOnReader(listDelegatedCompletionDeliveryRunIds),
+      ),
+      getNextTurnItemOrdinal: ofThread(readOnReader(getNextTurnItemOrdinal)),
+      getTurnItem: ofThread(readOnReader(getTurnItem)),
+      getScheduledMessageIds: ofThread(readOnReader(getScheduledMessageIds)),
+      getNonUserPromptMessageIds: ofThread(readOnReader(getNonUserPromptMessageIds)),
+      getMessagesById: ofThread(readOnReader(getMessagesById)),
+      getForkSourceRewindOrdinal: ofThread(readOnReader(getForkSourceRewindOrdinal)),
+      getSideChatRefresh: ofThread(readOnReader(getSideChatRefresh)),
+      getRunOutlines: ofThread(readOnReader(getRunOutlines)),
+      getThreadRecords: ofThread<ProjectionStoreV2Shape["getThreadRecords"]>(
+        (threadId, fields, filter) =>
+          getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
+      ),
+      getThreadComments: ofThread(readOnReader(getThreadComments)),
+      getCommentByForkThread: ofOwner(
+        readOnReader(getCommentByForkThread),
+        ({ threadId }) => threadId,
+      ),
+      getRuntimeRequest: ofThread(readOnReader(getRuntimeRequest)),
+      getPlan: ofThread(readOnReader(getPlan)),
+      getProviderControlContext: ofThread(readOnReader(getProviderControlContext)),
+      getLimitRecoveryCandidates: forServer(readOnReader(getLimitRecoveryCandidates)),
+      getLimitRecoveryWakeAt: forServer(readOnReader(getLimitRecoveryWakeAt)),
+      getRecoveryThreadIds: forServer(readOnReader(getRecoveryThreadIds)),
+      getUnreadableThreadIds: forServer(readOnReader(getUnreadableThreadIds)),
+      getThreadSnapshot: ofThread(readOnReader(getThreadSnapshot)),
+      getThreadSnapshotWindow: ofThread(readOnReader(getThreadSnapshotWindow)),
+      getTimelinePage: ofThread(readOnReader(getTimelinePage)),
+      getNewestReplayRows: ofThread(readOnReader(getNewestReplayRows)),
+      getUserReplayRows: ofThread(readOnReader(getUserReplayRows)),
+      getRepliesBefore: ofThread(readOnReader(getRepliesBefore)),
+      getThreadHistoryPage: ofThread(readOnReader(getThreadHistoryPage)),
+      searchThread: ofThread(readOnReader(searchThread)),
+      searchThreadStream: ofThread(searchThreadStream),
+      getThreadAttachmentIds: ofThread(readOnReader(getThreadAttachmentIds)),
+      getRemovableAttachmentIds: ofThread(readOnReader(getRemovableAttachmentIds)),
+    } satisfies DeclaredReads<ProjectionStoreV2Shape>;
   }),
 );

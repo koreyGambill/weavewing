@@ -16,6 +16,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 /** Discovers agent-owned environments without changing a thread's execution directory. */
 export class DevelopmentEnvironmentDiscovery extends Context.Service<
@@ -252,6 +253,7 @@ export const make = Effect.fn("DevelopmentEnvironmentDiscovery.make")(function* 
       }
     },
     Effect.catch((cause) => Effect.logWarning("Could not discover Xwing environment links", cause)),
+    actingFor(theServer("links each environment to whichever helper or lead made it")),
   );
 
   const writableRoots = Effect.fn("DevelopmentEnvironmentDiscovery.writableRoots")(

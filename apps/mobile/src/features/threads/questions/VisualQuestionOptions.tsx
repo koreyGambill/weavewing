@@ -436,7 +436,9 @@ function GridDrawing(props: {
   readonly svg: string | null;
   readonly ink: string | undefined;
   readonly backgroundColor: string | undefined;
+  readonly large?: boolean;
 }) {
+  const size = props.large ? "aspect-square w-full max-w-[480px]" : "h-10 w-10";
   const ast = useMemo(() => {
     if (props.svg === null) return null;
     try {
@@ -445,9 +447,9 @@ function GridDrawing(props: {
       return null;
     }
   }, [props.svg]);
-  if (ast === null) return <View className="h-10 w-10 rounded-md bg-subtle" />;
+  if (ast === null) return <View className={cn(size, "rounded-md bg-subtle")} />;
   return (
-    <View className="h-10 w-10" style={{ backgroundColor: props.backgroundColor }}>
+    <View className={size} style={{ backgroundColor: props.backgroundColor }}>
       <SvgAst
         ast={ast}
         override={{ width: "100%", height: "100%", color: props.ink, accessible: false }}
@@ -476,6 +478,13 @@ export function VisualGridOptions(props: VisualOptionsProps) {
   const picked = options.filter((option) => props.chosenOptionIds.includes(option.id));
   const recommended = options.filter((option) => option.recommended);
   const template = question.visual?.template;
+  const [enlarged, setEnlarged] = useState<DesignOptionView | null>(null);
+  const drawingOf = ({ drawing }: DesignOptionView) => ({
+    svg: drawing === null ? null : gridDrawingSvg(template, drawing, variables),
+    ink: variables["--foreground"],
+    backgroundColor:
+      drawing === null ? undefined : gridDrawingBackground(template, drawing, appearance),
+  });
   return (
     <View className="gap-2">
       {question.multiSelect ? (
@@ -505,6 +514,9 @@ export function VisualGridOptions(props: VisualOptionsProps) {
                     setAnchor(index);
                     props.onToggle(option.id);
                   }}
+                  onLongPress={() => setEnlarged(option)}
+                  accessibilityActions={[{ name: "enlarge", label: "Enlarge the drawing" }]}
+                  onAccessibilityAction={() => setEnlarged(option)}
                   className={cn(
                     "min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-1.5 py-2 active:opacity-70",
                     chosen
@@ -512,19 +524,7 @@ export function VisualGridOptions(props: VisualOptionsProps) {
                       : "border border-border bg-input",
                   )}
                 >
-                  <GridDrawing
-                    svg={
-                      option.drawing === null
-                        ? null
-                        : gridDrawingSvg(template, option.drawing, variables)
-                    }
-                    ink={variables["--foreground"]}
-                    backgroundColor={
-                      option.drawing === null
-                        ? undefined
-                        : gridDrawingBackground(template, option.drawing, appearance)
-                    }
-                  />
+                  <GridDrawing {...drawingOf(option)} />
                   <Text
                     numberOfLines={2}
                     className={cn(
@@ -575,6 +575,34 @@ export function VisualGridOptions(props: VisualOptionsProps) {
           ? ` · Recommended: ${recommended.map((option) => option.title).join(", ")}`
           : ""}
       </Text>
+      <Text className="font-sans text-xs text-foreground-muted">
+        Touch and hold a drawing to enlarge it.
+      </Text>
+      {enlarged === null ? null : (
+        <Modal
+          visible
+          animationType="slide"
+          presentationStyle="fullScreen"
+          onRequestClose={() => setEnlarged(null)}
+        >
+          {/* A Modal is its own native hierarchy, so it measures its own safe area. */}
+          <SafeAreaProvider style={{ flex: 1 }}>
+            <View className="flex-1 bg-screen">
+              <SafeAreaView style={{ flex: 1 }}>
+                <SheetHeader
+                  presentation="inline"
+                  title={enlarged.title}
+                  accessibilityLabel="Close drawing"
+                  onClose={() => setEnlarged(null)}
+                />
+                <View className="flex-1 items-center justify-center p-6">
+                  <GridDrawing {...drawingOf(enlarged)} large />
+                </View>
+              </SafeAreaView>
+            </View>
+          </SafeAreaProvider>
+        </Modal>
+      )}
     </View>
   );
 }

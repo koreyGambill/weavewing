@@ -72,6 +72,10 @@ import {
   relatedPaneHasMessageBox,
   RelatedThreadWorkspaceContext,
 } from "../../lib/sideChatPane";
+import {
+  eventPathContainsSelector,
+  TYPE_TO_FOCUS_EDITABLE_SELECTOR,
+} from "./composerFocusRedirect";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 /** How long an entry waits for its thread to open; a later visit is no longer about it. */
@@ -699,6 +703,12 @@ export function useComposerStash(input: {
     event.preventDefault();
     event.stopPropagation();
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
+    // A file saves by itself, but its editor's save key is not meant for the message box.
+    if (
+      eventPathContainsSelector(event, "[data-file-find-scope]") &&
+      eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)
+    )
+      return;
     if (messageBoxPaneKey(event.target) !== paneKey) return;
     if (pendingUserInputs.length > 0) {
       toggleMenu();

@@ -11,12 +11,17 @@ export function scheduleTimeZoneLabel(
   if (timeZone === undefined) return undefined;
   if (timeZone === "Etc/UTC" || timeZone === "UTC" || timeZone === "GMT") return "UTC";
   try {
-    return new Intl.DateTimeFormat("en-US", {
+    const parts = new Intl.DateTimeFormat("en-US", {
       timeZone,
       timeZoneName: runAt ? "short" : "shortGeneric",
-    })
-      .formatToParts(runAt ? DateTime.toEpochMillis(DateTime.makeUnsafe(runAt)) : undefined)
-      .find((part) => part.type === "timeZoneName")?.value;
+    }).formatToParts(runAt ? DateTime.toEpochMillis(DateTime.makeUnsafe(runAt)) : undefined);
+    const start = parts.findIndex((part) => part.type === "timeZoneName");
+    if (start === -1) return undefined;
+    // The name ends the text. The iPhone's engine cuts it up: "GMT", then "+" and "9" as literals.
+    return parts
+      .slice(start)
+      .map((part) => part.value)
+      .join("");
   } catch {
     return undefined;
   }

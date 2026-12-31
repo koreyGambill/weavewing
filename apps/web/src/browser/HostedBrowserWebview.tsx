@@ -17,6 +17,7 @@ import { cn, isMacPlatform } from "~/lib/utils";
 
 import {
   BROWSER_SURFACE_Z_INDEX,
+  DROPDOWN_BROWSER_SURFACE_Z_INDEX,
   resolveBrowserSurfacePanelRect,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
@@ -366,6 +367,9 @@ export function HostedBrowserWebview(props: {
       onScroll={syncContentPresentation}
       onMouseDown={preventThumbButtonFocus}
       onMouseUp={(event) => takeThumbButtonNavigation(event, navigateThumb)}
+      data-preview-over-dropdown={
+        presentation.zIndex === DROPDOWN_BROWSER_SURFACE_Z_INDEX || undefined
+      }
       data-preview-rendering={renderingActive ? "active" : "suspended"}
       data-preview-viewport={runtimeTabId}
     >

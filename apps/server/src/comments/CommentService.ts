@@ -1,5 +1,6 @@
 import { toJsonSchemaObject } from "@weave/provider-core/server/textGenerationUtils";
 import type { SentMessage } from "@weave/provider-core/server/turnOriginText";
+import { makeStoreReads } from "../profiles/homes.ts";
 import { CommentRebuildOutput } from "./commentRebuildOutput.ts";
 import {
   COMMENT_CHECK_MESSAGE_PREFIX,
@@ -87,6 +88,7 @@ import {
   type RebuildGuide,
 } from "./commentPrompts.ts";
 import { makeCommentAnswerPool, makeWarmGate, type PoolSlot } from "./commentAnswerPool.ts";
+import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 /** Checks one thread runs at once; the rest wait in comment order. */
 const CHECKS_PER_THREAD = 2;
@@ -233,6 +235,20 @@ const make = Effect.gen(function* () {
       .getThreadComments(threadId)
       .pipe(Effect.catchCause(() => Effect.succeed<ThreadComments>({ comments: [], entries: [] })));
 
+  /** A comment's check can move to another profile, and then neither reads nor answers it. */
+  const requireSameHome = Effect.fn("CommentService.requireSameHome")(function* (
+    checkThreadId: ThreadId,
+    ownerThreadId: ThreadId,
+  ) {
+    if (checkThreadId === ownerThreadId) return;
+    const [check, owner] = yield* Effect.all([
+      projections.getThreadHome(checkThreadId),
+      projections.getThreadHome(ownerThreadId),
+    ]).pipe(Effect.orElseSucceed(() => [null, null] as const));
+    if (check === null || owner === null || check.homeProfileId !== owner.homeProfileId)
+      return yield* new CommentServiceError({ reason: "The commented thread is out of reach." });
+  });
+
   const answererInstance = Effect.gen(function* () {
     const instances = yield* providers.listInstances;
     return (
@@ -295,6 +311,7 @@ const make = Effect.gen(function* () {
       mode: "queue",
       createdBy: "system",
       creationSource: "server",
+      wordsOf: { by: "comment answer", threadId: input.owner.id },
     });
     const runId = sent.run.id;
     let text = "";
@@ -348,6 +365,7 @@ const make = Effect.gen(function* () {
         commandId: CommandId.make(yield* newId(`server:comment-answerer:${owner.id}`)),
         threadId,
         projectId: owner.projectId,
+        ...(owner.homeProfileId === undefined ? {} : { homeProfileId: owner.homeProfileId }),
         title: `Comment answers for ${owner.title}`,
         modelSelection: answererSelection(instanceId),
         runtimeMode: "approval-required",
@@ -756,6 +774,7 @@ const make = Effect.gen(function* () {
         mode: "queue",
         createdBy: "system",
         creationSource: "server",
+        wordsOf: { by: "comment check", threadId: owner.id },
       })
       .pipe(Effect.tapCause(() => settle(comment, messageId, "failed")));
   });
@@ -846,6 +865,7 @@ const make = Effect.gen(function* () {
       return yield* new CommentServiceError({
         reason: `Only the check started for comment ${input.commentId} can answer it, and this thread is not that check.`,
       });
+    yield* requireSameHome(input.callerThreadId, comment.threadId);
     const running = yield* projections
       .getRunningTurnContext(input.callerThreadId)
       .pipe(Effect.orElseSucceed(() => ({ run: undefined })));
@@ -904,6 +924,7 @@ const make = Effect.gen(function* () {
         caller.thread.lineage.comment !== undefined && caller.thread.lineage.parentThreadId !== null
           ? caller.thread.lineage.parentThreadId
           : caller.thread.id;
+      yield* requireSameHome(input.callerThreadId, ownerThreadId);
       const state = yield* commentsOf(ownerThreadId);
       const wanted = input.ids === undefined ? null : new Set<string>(input.ids);
       const missing = input.ids?.filter(
@@ -929,13 +950,9 @@ const make = Effect.gen(function* () {
   // A check turn's run ending frees its slot, keeping a verdict it gave and settling one that gave
   // none. Only the run the claim names counts; an earlier turn of the same fork changes nothing.
   const settleCheck = Effect.fn("CommentService.settleCheck")(function* (
-    forkThreadId: ThreadId,
+    comment: Comment,
     run: { readonly status: string; readonly userMessageId: MessageId | null },
   ) {
-    const comment = yield* projections
-      .getCommentByForkThread(forkThreadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (comment === null) return;
     const claim = comment.check.messageId;
     if (claim === undefined || run.userMessageId !== claim) return;
     yield* settle(comment, claim, run.status === "completed" ? "no-verdict" : "failed");
@@ -944,14 +961,11 @@ const make = Effect.gen(function* () {
 
   // A running check that asks for an approval waits on the person; its card says so.
   const noteWaiting = Effect.fn("CommentService.noteWaiting")(function* (
-    forkThreadId: ThreadId,
+    comment: Comment,
     pending: boolean,
   ) {
-    const comment = yield* projections
-      .getCommentByForkThread(forkThreadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    const claim = comment?.check.messageId;
-    if (comment === null || claim === undefined || comment.check.state !== "running") return;
+    const claim = comment.check.messageId;
+    if (claim === undefined || comment.check.state !== "running") return;
     if ((comment.check.waiting === true) === pending) return;
     yield* settle(comment, claim, pending ? "waiting" : "resumed");
   });
@@ -1670,17 +1684,25 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const recovers = theServer("a restart ends the checks it cut off, and hands on no words");
   const start: CommentService["Service"]["start"] = Effect.fn("CommentService.start")(function* () {
     yield* forkInService(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
         const reaction =
           event.type === "run.updated" && isTerminalRunStatus(event.payload.status)
-            ? settleCheck(event.threadId, event.payload)
+            ? (comment: Comment) => settleCheck(comment, event.payload)
             : event.type === "runtime-request.updated"
-              ? noteWaiting(event.threadId, event.payload.status === "pending")
+              ? (comment: Comment) => noteWaiting(comment, event.payload.status === "pending")
               : null;
         if (reaction === null) return Effect.void;
-        return reaction.pipe(
+        return projections.getCommentByForkThread(event.threadId).pipe(
+          actingFor(theServer("finds the thread of a comment, for which all else is read")),
+          Effect.orElseSucceed(() => null),
+          Effect.flatMap((comment) =>
+            comment === null
+              ? Effect.void
+              : reaction(comment).pipe(actingFor({ threadId: comment.threadId })),
+          ),
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
@@ -1696,12 +1718,13 @@ const make = Effect.gen(function* () {
       ),
     );
     yield* recoverRebuilds().pipe(
+      actingFor(recovers),
       Effect.catch((cause) => Effect.logWarning("comment rebuild recovery failed", { cause })),
     );
-    yield* forkInService(recover);
+    yield* forkInService(recover.pipe(actingFor(recovers)));
   });
 
-  return CommentService.of({
+  const store = CommentService.of({
     answerQuickly,
     startChecks,
     warm,
@@ -1710,6 +1733,19 @@ const make = Effect.gen(function* () {
     rebuild,
     post,
     start,
+  });
+  const failed = () => new CommentServiceError({ reason: "This thread is out of reach." });
+  return makeStoreReads(sql, failed).declareStore(store, {
+    checksItself: {
+      "asks for the calling and the commented thread": ["recordVerdict", "read", "post"],
+    },
+    absent: {
+      answerQuickly: undefined,
+      startChecks: undefined,
+      warm: undefined,
+      rebuild: undefined,
+    },
+    ofNobody: ["start"],
   });
 });
 

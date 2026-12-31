@@ -46,6 +46,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { unattributed } from "../profiles/wordsOf.testkit.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const projectId = ProjectId.make("project:message-summary");
@@ -156,19 +157,21 @@ const savedRecords = (records: {
 const send = (threadId: ThreadId, command: string, text: string, origin: TurnOrigin) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
-    yield* threads.dispatch({
-      type: "message.dispatch",
-      origin,
-      commandId: CommandId.make(command),
-      threadId,
-      messageId: MessageId.make(`${command}:message`),
-      text,
-      attachments: [],
-      modelSelection,
-      dispatchMode: { type: "defer_start" },
-      createdBy: origin.kind === "user" ? "user" : "agent",
-      creationSource: origin.kind === "user" ? "web" : "server",
-    });
+    yield* threads.dispatch(
+      unattributed({
+        type: "message.dispatch",
+        origin,
+        commandId: CommandId.make(command),
+        threadId,
+        messageId: MessageId.make(`${command}:message`),
+        text,
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "defer_start" },
+        createdBy: origin.kind === "user" ? "user" : "agent",
+        creationSource: origin.kind === "user" ? "web" : "server",
+      }),
+    );
     const effects = yield* (yield* EffectOutbox.EffectOutboxV2).listByCommandId(
       CommandId.make(command),
     );
@@ -768,19 +771,21 @@ it.effect("drops a summary whose message was edited while it was generated", () 
       createdBy: "user",
       creationSource: "web",
     });
-    yield* (yield* ThreadManagement.ThreadManagementService).dispatch({
-      type: "message.dispatch",
-      origin: report,
-      commandId: CommandId.make("command:race"),
-      threadId,
-      messageId,
-      text: longReport,
-      attachments: [],
-      modelSelection,
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "agent",
-      creationSource: "server",
-    });
+    yield* (yield* ThreadManagement.ThreadManagementService).dispatch(
+      unattributed({
+        type: "message.dispatch",
+        origin: report,
+        commandId: CommandId.make("command:race"),
+        threadId,
+        messageId,
+        text: longReport,
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      }),
+    );
     yield* (yield* MessageSummary.MessageSummaryService).execute({ threadId, messageId });
     const after = yield* readMessage(threadId, messageId);
     assert.strictEqual(after.text, edited);

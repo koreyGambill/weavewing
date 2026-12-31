@@ -22,7 +22,7 @@ export function DeviceWorkspace(props: {
   hostKind: DeviceHostSummary["kind"] | undefined;
   hostDiagnostics: string | undefined;
   visible: boolean;
-  onFloat: () => void;
+  onFloat: (() => void) | null;
   onClose: () => void;
   onPowerOff: () => void;
 }) {

@@ -22,6 +22,7 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   NodeId,
   PlanId,
+  ProfileId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -2341,6 +2342,36 @@ it.effect("shells carry the start of a finished thread's reply until the user op
     yield* visit(0);
     yield* expectLine(shell!.unreadReplyLine, "marked unread again");
 
+    const expectEarlier = (line: string | undefined, why: string) =>
+      Effect.gen(function* () {
+        const listed = (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId);
+        for (const shell of [
+          yield* store.getThreadShell(threadId),
+          listed,
+          ProjectionStore.threadShellFromProjection(yield* store.getThreadProjection(threadId)),
+        ])
+          assert.equal(shell?.unreadEarlierReply, line, why);
+      });
+    yield* expectEarlier(undefined, "the latest run says it itself");
+    const nextRun = {
+      ...run,
+      id: RunId.make("run:unread-reply-next"),
+      ordinal: run.ordinal + 1,
+      rootNodeId: null,
+      status: "running",
+      completedAt: null,
+    };
+    yield* apply({ type: "run.created", payload: nextRun });
+    yield* expectLine(undefined, "the next run has no reply yet");
+    yield* expectEarlier(shell!.unreadReplyLine, "still unread while the next run goes on");
+    yield* visit(3);
+    yield* expectEarlier(undefined, "the user opened it");
+    yield* visit(0);
+    yield* apply({
+      type: "run.updated",
+      payload: { ...nextRun, status: "rolled_back", completedAt: at(4) },
+    });
+
     yield* visit(0, { settledOverride: "settled" });
     yield* expectLine(undefined, "settled");
     yield* visit(0, {
@@ -2900,6 +2931,11 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       title: "Remote parent",
     },
   });
+  // The app asks where a thread lives that it has not loaded.
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json,
+    '$.homeProfileId', 'personal', '$.shownInProfileIds', json('["work"]'))
+    WHERE thread_id = 'thread:archived'`;
   const deleted = yield* create("thread:deleted", { worktreePath: "/worktrees/deleted" });
   yield* store.apply({
     id: EventId.make("event:thread:deleted:deleted"),
@@ -2932,6 +2968,8 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       [ThreadId.make("thread:archived")]: {
         title: "Title for thread:archived",
         projectId: ProjectId.make("project:worktree-paths"),
+        homeProfileId: ProfileId.make("personal"),
+        shownInProfileIds: [ProfileId.make("work")],
         subagentParent: { threadId: active.id },
       },
       [remoteChild.id]: {
@@ -4188,6 +4226,47 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+
+    // With two profiles each one pages and counts what it lists: "c" lives in the second, and "a"
+    // visits it.
+    const sql = yield* SqlClient.SqlClient;
+    const [work, personal] = [ProfileId.make("work"), ProfileId.make("personal")];
+    for (const [place, profile] of [work, personal].entries())
+      yield* sql`INSERT INTO profiles VALUES (${profile}, ${profile}, 'home', 'indigo', ${place},
+        ${place === 0 ? 1 : 0}, '', '')`;
+    const set = (name: string, path: string, value: string) =>
+      sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, ${path}, json(${value}))
+        WHERE thread_id = ${id(name)}`;
+    yield* set("c", "$.homeProfileId", '"personal"');
+    yield* set("a", "$.shownInProfileIds", '["personal"]');
+    const listed = (profileId: ProfileId) =>
+      Effect.map(
+        store.listOlderSettledThreads({ before, profileId, limit: 25 }),
+        ({ threadIds }) => threadIds,
+      );
+    assert.deepEqual(yield* listed(personal), [id("a"), id("c")]);
+    assert.deepEqual(yield* listed(work), [id("a"), id("b"), id("d"), id("snoozed")]);
+    const { counts, countsByHome } = yield* list(before, 0);
+    assert.sameDeepMembers(
+      [...counts],
+      [
+        { projectId: ProjectId.make("project:a"), count: 4 },
+        { projectId: ProjectId.make("project:b"), count: 1 },
+      ],
+    );
+    assert.sameDeepMembers(
+      [...(countsByHome ?? [])],
+      [
+        { projectId: ProjectId.make("project:a"), count: 2 },
+        { projectId: ProjectId.make("project:a"), shownInProfileIds: [personal], count: 1 },
+        { projectId: ProjectId.make("project:a"), homeProfileId: personal, count: 1 },
+        { projectId: ProjectId.make("project:b"), count: 1 },
+      ],
+    );
+    const index = yield* store.listActiveShellIndex();
+    assert.equal(index.find((entry) => entry.id === id("c"))?.homeProfileId, personal);
+    assert.deepEqual(index.find((entry) => entry.id === id("a"))?.shownInProfileIds, [personal]);
   }).pipe(Effect.provide(layerTest)),
 );
 

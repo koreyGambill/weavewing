@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- compares decoded link records across the handoff.
+import { firstProfileName } from "../profiles/homes.ts";
 import * as NodeUtil from "node:util";
 import {
   CommandId,
@@ -2427,6 +2428,13 @@ const make = Effect.gen(function* () {
           // The destination would start the thread without the mark, and so with writing tools.
           if (projection.thread.looksOnly !== undefined) {
             return yield* refused("This thread may only look, so it stays on this machine.");
+          }
+          // Another computer knows no profiles, so the thread would land in the first one there.
+          if (projection.thread.homeProfileId !== undefined) {
+            const name = yield* firstProfileName(sql).pipe(Effect.mapError(unavailable));
+            return yield* refused(
+              `Only in ${name} for now: threads of other profiles stay on this machine.`,
+            );
           }
           const documentLinks = yield* sourceDocuments(here, input.threadId);
           const carryGroups = !inline && resolved.capabilities.threadHandoffDocuments === true;

@@ -318,7 +318,9 @@ it("marks a closed folder over a message that a restart holds, without opening i
     groupedShell: { heldByRestart: "not-sent" },
   });
   const heading = folder("Demo");
-  await expect.element(page.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("img", { name: "Needs you: Holds a message for you to send" }))
+    .toBeVisible();
   await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${loose.id}` }));
   await act(() => (heading.element() as HTMLElement).click());
   await expect.element(heading).toHaveAttribute("aria-expanded", "false");

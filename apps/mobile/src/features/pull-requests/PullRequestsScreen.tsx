@@ -34,6 +34,7 @@ import { usePullRequestListControls } from "./usePullRequestListControls";
 import { usePullRequestListActions } from "./usePullRequestListActions";
 import {
   filterPullRequestList,
+  mergeFacetNames,
   pullRequestListFacets,
   pullRequestListInput,
   pullRequestListRowsAreEqual,
@@ -196,18 +197,14 @@ export function PullRequestsScreen(
     setKnownFacets((previous) => ({
       source: facets,
       environmentId,
-      authors: [
-        ...new Set([
-          ...(previous.environmentId === environmentId ? previous.authors : []),
-          ...facets.authors,
-        ]),
-      ].sort(),
-      labels: [
-        ...new Set([
-          ...(previous.environmentId === environmentId ? previous.labels : []),
-          ...facets.labels,
-        ]),
-      ].sort(),
+      authors: mergeFacetNames(
+        previous.environmentId === environmentId ? previous.authors : [],
+        facets.authors,
+      ),
+      labels: mergeFacetNames(
+        previous.environmentId === environmentId ? previous.labels : [],
+        facets.labels,
+      ),
       labelColors: {
         ...facets.labelColors,
         ...(previous.environmentId === environmentId ? previous.labelColors : {}),

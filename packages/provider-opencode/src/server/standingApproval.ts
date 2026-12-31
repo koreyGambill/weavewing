@@ -11,9 +11,9 @@ const FOLDER_FIELDS = ["workdir", "cwd", "directory"] as const;
 
 /**
  * What one OpenCode permission could allow beyond itself. OpenCode's own "always" allows a pattern
- * such as `echo *`, and OpenCode 1 keeps it for the whole project, so Weavewing never sends it. Nor
- * is there a choice for everything of a kind: OpenCode never says which requests come from the
- * user's own settings.
+ * such as `echo *`, and OpenCode 1 keeps it for the whole project, so Weavewing never sends it.
+ * OpenCode never says which requests come from the user's own settings, so the choice for all
+ * commands notes that, and file changes and other tools have none.
  */
 export function openCodeStandingApproval(input: {
   readonly permission: string;
@@ -35,8 +35,9 @@ export function openCodeStandingApproval(input: {
   const known =
     others.length === 0 &&
     (asked === undefined || (typeof asked === "string" && !/[~$%]/.test(asked)));
+  const shell = SHELL.has(input.permission.toLowerCase());
   const exact =
-    SHELL.has(input.permission.toLowerCase()) && typeof command === "string" && known
+    shell && typeof command === "string" && known
       ? repeatableCommand({
           command,
           folder: String(asked ?? "."),
@@ -45,8 +46,15 @@ export function openCodeStandingApproval(input: {
         })
       : undefined;
   return {
-    action: exact === undefined ? {} : { exact },
-    options: approvalChoices(),
+    action: { ...(shell ? { kind: "command" } : {}), ...(exact === undefined ? {} : { exact }) },
+    options: approvalChoices(
+      shell
+        ? {
+            kind: "command",
+            lasts: `${STANDING_APPROVAL_LASTS} It can also cover commands your own OpenCode settings ask about, because OpenCode never says when one of them applies.`,
+          }
+        : undefined,
+    ),
     ...(exact === undefined
       ? {}
       : {

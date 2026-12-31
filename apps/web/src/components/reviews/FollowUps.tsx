@@ -3,6 +3,8 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationReadScope,
+  markedChannel,
+  markSource,
   type EnvironmentId,
   type MessageFollowUp,
   type MessageFollowUpUpdateInput,
@@ -13,6 +15,7 @@ import {
 } from "@weave/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { openChannelPost, openChannels } from "../channels/channelNavigation";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import {
   BookmarkIcon,
@@ -65,6 +68,7 @@ import {
   bookmarkUpdate,
   undoMarkUpdate,
   isBookmarkTodo,
+  isLeftOver,
   isOpenBookmarkTodo,
   isSnoozedBookmark,
   shownThreadMarks,
@@ -82,7 +86,7 @@ function useFollowUpsAtom(environmentId: EnvironmentId | null, threadId?: Thread
         environmentId,
         input: {
           ...(threadId === undefined ? {} : { threadId }),
-          ...(bookmarks ? { bookmarks: true as const, sources: ["question"] } : {}),
+          ...(bookmarks ? { bookmarks: true as const, sources: ["question", "channel-post"] } : {}),
         },
       })
     : null;
@@ -549,7 +553,12 @@ function FollowUpRow({
   const elapsed = formatElapsedDurationLabel(item.flaggedAt, minuteTickMs(nowMinute));
   const change = (action: MessageFollowUpUpdateInput["action"]) =>
     void update(environmentId, bookmarkUpdate(item, action));
-  const jump = () => void navigate(bookmarkNavigation(environmentId, item));
+  const source = markSource(item.messageId);
+  const jump = () => {
+    if (source.kind === "channel-post")
+      openChannelPost(environmentId, source.channelId, source.postId);
+    else void navigate(bookmarkNavigation(environmentId, item));
+  };
   return (
     <div
       ref={rowRef}
@@ -561,7 +570,7 @@ function FollowUpRow({
           className="mt-0.5"
           aria-label={done ? `Reopen ${text}` : `Mark done: ${text}`}
           checked={done}
-          disabled={!canWrite}
+          disabled={!canWrite || (done && isLeftOver(item))}
           onCheckedChange={() => {
             if (!done && hidesDone) focusAfterRow(rowRef.current)?.focus();
             change(done ? "reopen" : "done");
@@ -639,7 +648,7 @@ function FollowUpRow({
                 {label}
               </MenuItem>
             ))}
-            {todo && !done && canWrite ? (
+            {todo && !done && canWrite && !isLeftOver(item) ? (
               <MarkSnoozeItems environmentId={environmentId} item={item} separated />
             ) : null}
           </MenuPopup>
@@ -659,7 +668,7 @@ function SourceGone({ text }: { text: string }) {
   );
 }
 
-/** Marks as rows; across threads, grouped under a link to each one. */
+/** Marks as rows; across threads and channels, grouped under a link to each one. */
 function MarkRows({
   environmentId,
   items,
@@ -677,7 +686,15 @@ function MarkRows({
   for (const item of items) groups.set(item.threadId, [...(groups.get(item.threadId) ?? []), item]);
   return [...groups].map(([threadId, group]) => (
     <div key={threadId} className="space-y-0.5">
-      {scoped ? null : (
+      {scoped ? null : markedChannel(threadId) !== null ? (
+        <button
+          type="button"
+          className="block max-w-full cursor-pointer truncate px-0.5 text-xs text-primary hover:underline"
+          onClick={() => openChannels(`${environmentId}:${markedChannel(threadId)}`)}
+        >
+          {group[0]!.threadTitle}
+        </button>
+      ) : (
         <ThreadOpenLink
           thread={scopeThreadRef(environmentId, threadId)}
           className="block truncate px-0.5 text-xs text-primary hover:underline"

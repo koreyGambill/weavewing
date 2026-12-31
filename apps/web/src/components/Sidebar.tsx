@@ -1,3 +1,5 @@
+import { useProfiles } from "../profiles/profiles";
+import { onlyProfileOn, scopeIn, threadsIn } from "../profiles/profiles.logic";
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -164,7 +166,17 @@ import {
   useServerThreadGroups,
 } from "./sidebar/useServerThreadGroups";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { updateSidebarSetting, useSidebarList } from "../hooks/useSidebarList";
+import {
+  claimSidebarSort,
+  forgetSidebarSort,
+  saveSidebarOrders,
+  updateSidebarSetting,
+  useSidebarList,
+} from "../hooks/useSidebarList";
+import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
+import { AsyncResult } from "effect/reactivity";
+import { registerSidebarSort } from "./sidebar/sidebarSort";
+import { type SidebarSortScope, sortSidebarByRecency } from "./sidebar/sortSidebar.logic";
 import {
   layoutSidebarArcs,
   planSidebarFiling,
@@ -194,7 +206,11 @@ import {
   SidebarAreaHeading,
   SidebarHiddenNeeds,
 } from "./sidebar/SidebarArcs";
-import { type SidebarFolderDepth, sidebarFolderEdge } from "./sidebar/sidebarRowStyles";
+import {
+  ROW_HOVER_DELAY_MS,
+  type SidebarFolderDepth,
+  sidebarFolderEdge,
+} from "./sidebar/sidebarRowStyles";
 import { SidebarCustomize } from "./sidebar/SidebarCustomize";
 import { openInitiative } from "./initiative/openInitiative";
 import { sideAreaOpenRequests, takeSideAreaFocusRequest } from "../toolSidebarStore";
@@ -247,8 +263,11 @@ import { SidebarFilteredNeeds, SidebarFilterPills } from "./sidebar/SidebarFilte
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
+  type ThreadFilterValue,
+  threadFilterItemId,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
+import { showThreadMenu } from "./ThreadMenu";
 import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 import {
   applySidebarThreadDrop,
@@ -282,6 +301,7 @@ import {
   sidebarMarkerId,
   sidebarThreadKeyAtY,
   sortPinnedThreadsForSidebar,
+  sortSidebarV2ProjectGroups,
   sortWorkingThreadsBySend,
   useSnoozeWakeClock,
   resolveSidebarRowStatus,
@@ -347,6 +367,7 @@ import {
   NOTHING_HIDDEN,
   OTHER_COMPUTERS,
   passesFilter,
+  pressedFilterMode,
   type SidebarFilterChoices,
   type SidebarFilterKindId,
   sidebarFilterMode,
@@ -505,6 +526,8 @@ interface ValueFilter {
   readonly only: readonly string[];
   readonly hide: readonly string[];
 }
+
+const NO_VALUE_FILTER: ValueFilter = { only: [], hide: [] };
 
 interface SidebarThreadPartitionInput {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -788,10 +811,9 @@ function arcFold(
 
 interface ArcRowMarks {
   readonly projectId: string | null;
-  readonly environmentId: string | null;
 }
 
-/** The project and machine most of the threads share, so only a row that differs names its own. */
+/** The project most of the threads share, so only a row that differs names its own. */
 function commonThreadPlace(threads: readonly EnvironmentThreadShell[]): ArcRowMarks {
   const most = (values: readonly string[]) => {
     const counts = new Map<string, number>();
@@ -800,7 +822,6 @@ function commonThreadPlace(threads: readonly EnvironmentThreadShell[]): ArcRowMa
   };
   return {
     projectId: most(threads.map((thread) => thread.projectId)),
-    environmentId: most(threads.map((thread) => thread.environmentId)),
   };
 }
 
@@ -873,6 +894,8 @@ function useSidebarThreads(input: {
     readonly manualOrder: readonly string[];
     readonly entryOrder: readonly string[];
     readonly placesThreads: boolean;
+    // Fixed holds only the headings, and the threads follow recency around them.
+    readonly threadsByRecency: boolean;
     readonly heldOrder: readonly string[] | null;
     readonly chosenArcs: Readonly<Record<string, string>>;
     readonly runStartsMove: boolean;
@@ -950,6 +973,8 @@ function useSidebarThreads(input: {
   });
 
   const { pinnedThreads, activeThreads, snoozedThreads, settledThreads } = partition;
+  const { open: openProfile } = useProfiles();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes(
@@ -957,7 +982,7 @@ function useSidebarThreads(input: {
         (id) => environmentScope === null || environmentScope.has(id),
       ),
       scopedProjectKeys,
-    ),
+    ).flatMap((scope) => scopeIn(scope, openProfile, primaryEnvironmentId)),
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
@@ -985,12 +1010,25 @@ function useSidebarThreads(input: {
     ? snoozedThreads
     : routeThreadOnly(snoozedThreads, routeRowThreadKey);
   const { closedIds } = input.layout;
-  const layout = layoutSidebarArcs({
+  const byHand = {
     ...input.layout,
     order: threadOrder,
     threads: activeThreads,
     listedElsewhere: [...pinnedThreads, ...snoozedThreads],
-  });
+  };
+  const followed = input.layout.threadsByRecency
+    ? sortSidebarByRecency({
+        layout: byHand,
+        sectionOf,
+        threadOrder: byHand.manualOrder,
+        scope: "threads",
+      })
+    : null;
+  const layout = layoutSidebarArcs(
+    followed === null
+      ? byHand
+      : { ...byHand, manualOrder: followed.threadOrder, entryOrder: followed.entryOrder },
+  );
   // What the list shows under a folder, or outside every folder, that no arc lists.
   const bodyOf = (folderId: string | null, threads: readonly EnvironmentThreadShell[]) => {
     const scope = folderId === null ? "" : `${folderId}/`;
@@ -1147,6 +1185,40 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     layout,
+    /** Whose place in the hand order an entry on screen has. */
+    handPlaceOf: (id: string) => followed?.placeOf.get(id) ?? id,
+    /** The hand orders after sorting once by recency, along with what a filter hides. */
+    sortedByRecency: (
+      scope: SidebarSortScope,
+      showsFolders: boolean,
+      handOrder: readonly string[],
+    ) => {
+      const unfiltered = partitionSidebarThreads({
+        ...input,
+        clockKey: "",
+        optimisticDrop: null,
+        scopedProjectKeys: null,
+        automationFilter: "show",
+        remoteSubagentFilter: remoteSubagentFilter === "only" ? "show" : remoteSubagentFilter,
+        labelFilter: NO_VALUE_FILTER,
+        providerFilter: NO_VALUE_FILTER,
+        hiddenEnvironmentIds: new Set(),
+        initiativeThreadKeys: null,
+        environmentScope: null,
+      });
+      return sortSidebarByRecency({
+        layout: {
+          ...input.layout,
+          folders: showsFolders ? "all" : "hidden",
+          order: "fixed",
+          threads: unfiltered.activeThreads,
+          listedElsewhere: [...unfiltered.pinnedThreads, ...unfiltered.snoozedThreads],
+        },
+        sectionOf,
+        threadOrder: handOrder,
+        scope,
+      });
+    },
     /** Where rows are after a change, with one dragged from a shelf back among the active. */
     placesAfter: (change: SidebarGroupChange | null, draggedKey: string) => {
       const isDragged = (thread: EnvironmentThreadShell) => threadShellKey(thread) === draggedKey;
@@ -1510,6 +1582,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     list.group === "arcs" || list.group === "none" ? "none" : list.group;
   const compactView = list.density === "compact";
   const threadOrder = list.order;
+  const threadsByRecency = threadOrder === "fixed" && list.threadsByRecency === true;
+  const placesThreadsByHand = threadOrder === "fixed" && !threadsByRecency;
   const threadHandOrder = useClientSettings((settings) => settings.sidebarThreadOrder) ?? NO_IDS;
   const arcManualOrder = useClientSettings((settings) => settings.sidebarArcOrder) ?? NO_IDS;
   const collapsedArcIds = useClientSettings((settings) => settings.sidebarClosedArcs) ?? NO_IDS;
@@ -1725,6 +1799,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const computerLocalityById = new Map(
     computerFilterServers.map((server) => [server.environmentId, server.onThisComputer]),
   );
+  // An arrow that is the same in every row says nothing.
+  const localityDiffers = new Set(computerLocalityById.values()).size > 1;
   const [automationFilter, setAutomationFilter] = useLocalStorage(
     AUTOMATION_THREAD_FILTER_KEY,
     "show",
@@ -1767,7 +1843,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragLabelOffsetRef = useRef(0);
   const listMotionRef = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
   const shiftGuardRef = useRef<ReturnType<typeof createSidebarShiftGuard> | null>(null);
-  const [{ attachSpace, hold: holdRow, place: placeHeldRow }] = useState(createSidebarRowPlace);
+  const [{ attachSpace, attachRoom, hold: holdRow, place: placeHeldRow }] =
+    useState(createSidebarRowPlace);
   const [dragState, setDragState] = useState<{
     readonly activeKey: string;
     readonly activeSection: SidebarSection;
@@ -1792,17 +1869,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
 
-  // A selection made under one scope can hold threads the next scope hides.
-  // The viewport outlives the scope and does not anchor, so a new list starts at the top.
-  const setProjectScopeKeys = useStableCallback((keys: readonly string[]) => {
-    clearSelection();
-    setPersistedProjectScopeKeys(keys);
-    scrollSidebarToTop(sidebarContentRef.current);
-  });
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
+  const projectFilterIdByKey = new Map(
+    scopeGroups.flatMap((group) =>
+      group.memberProjectRefs.map(
+        ({ environmentId, projectId }) =>
+          [`${environmentId}:${projectId}`, group.projectKey] as const,
+      ),
+    ),
+  );
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
   );
@@ -1827,7 +1905,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
-  const threads = useQuietThreadShells();
+  const everyThread = useQuietThreadShells();
+  const { profiles, open: openProfile } = useProfiles();
+  const threads = threadsIn(everyThread, openProfile, profiles);
   const hiddenProjectGroups = projectGroups.filter(({ projectKey }) =>
     resolveSidebarProjectScopeKeys({
       groups: projectGroups,
@@ -1972,6 +2052,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           isOpen: draftKey === routeDraftIdForRows,
           scopedProjectKeys,
           environmentScope,
+          inProfile: { profiles, open: openProfile },
         })
       ) {
         continue;
@@ -2190,15 +2271,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         else openProjectSettings(project);
       },
       readValues: () => {
-        const keys = new Map(
-          scopeGroups.flatMap((group) =>
-            group.memberProjectRefs.map(
-              ({ environmentId, projectId }) =>
-                [`${environmentId}:${projectId}`, [group.projectKey]] as const,
-            ),
-          ),
-        );
-        return (thread) => keys.get(`${thread.environmentId}:${thread.projectId}`) ?? NO_IDS;
+        return (thread) => {
+          const id = projectFilterIdByKey.get(`${thread.environmentId}:${thread.projectId}`);
+          return id === undefined ? NO_IDS : [id];
+        };
       },
     },
     {
@@ -2434,6 +2510,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     layout: listLayout,
+    handPlaceOf,
+    sortedByRecency,
     filteredOutThreads,
     placesAfter,
     looseBody,
@@ -2528,6 +2606,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : [...new Set([...threadHandOrder, ...memberOrder])],
       entryOrder: arcManualOrder,
       placesThreads: arcView,
+      threadsByRecency,
       heldOrder: heldArcOrder,
       chosenArcs,
       runStartsMove: list.group !== "arcs",
@@ -2656,7 +2735,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   // Entries are ordered among their neighbours, so each level is placed on its own.
   const placedEntryOrder = (current: readonly string[] = NO_IDS) =>
-    levels.reduce(placeShownEntries, [...current]);
+    levels.map((ids) => ids.map(handPlaceOf)).reduce(placeShownEntries, [...current]);
   // Fixed starts from what is on screen, so choosing it, or where new threads go, moves nothing.
   const keepShownOrder = () => {
     const shown = containers.map(({ hiddenThreads, threads }) =>
@@ -2687,8 +2766,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     beside: SidebarEntryDrop["beside"],
   ) => {
     setHeldArcOrder(null);
+    const { entries, below } = levelIds(folderId);
     updateSidebarSetting("sidebarArcOrder", (current) =>
-      moveSidebarEntries(placedEntryOrder(current), ids, beside, levelIds(folderId)),
+      moveSidebarEntries(
+        placedEntryOrder(current),
+        ids,
+        beside && { ...beside, id: handPlaceOf(beside.id) },
+        { entries: entries.map(handPlaceOf), below: below.map(handPlaceOf) },
+      ),
     );
   };
   /** Puts threads below the arcs of their folder again. */
@@ -2883,6 +2968,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Freezes the order on screen, so switching to Fixed never reshuffles the folders.
   const freezeProjectOrder = () =>
     setProjectOrder(projectGroupMemberKeys(projectGroups.map((group) => group.projectKey)));
+  const sortSidebar = useStableCallback((scope: SidebarSortScope) => {
+    const before = {
+      sidebarThreadOrder: threadHandOrder,
+      sidebarArcOrder: arcManualOrder,
+    };
+    const projectOrder = useUiStateStore.getState().projectOrder;
+    const { threadOrder, entryOrder } = sortedByRecency(scope, list.folders, threadHandOrder);
+    setHeldArcOrder(null);
+    saveSidebarOrders({ sidebarThreadOrder: threadOrder, sidebarArcOrder: entryOrder });
+    if (scope === "everything" && byProject) {
+      const recent = sortSidebarV2ProjectGroups(
+        projectGroups,
+        threads,
+        settingProjectSortOrder,
+        delegatedUnderParent,
+      );
+      setProjectOrder(projectGroupMemberKeys(recent.map((group) => group.projectKey)));
+    }
+    showThreadUndoNotice({
+      action: "Sorted",
+      claim: claimSidebarSort(),
+      failureTitle: "Failed to restore the order",
+      undo: () => {
+        setHeldArcOrder(null);
+        saveSidebarOrders(before);
+        setProjectOrder(projectOrder);
+        return Promise.resolve(AsyncResult.success(undefined));
+      },
+    });
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- offers this list's sort to the command palette while Fixed is on
+  useEffect(
+    () => (placesThreadsByHand ? registerSidebarSort(sortSidebar) : undefined),
+    [sortSidebar, placesThreadsByHand],
+  );
   const selectProjectFolder = useStableCallback(
     (group: SidebarProjectSnapshot, mode: "toggle" | "range" | "clear") => {
       const key = group.projectKey;
@@ -2939,6 +3059,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         side === "after",
       );
       if (next === null) return;
+      forgetSidebarSort();
       setProjectOrder(projectGroupMemberKeys(next));
       setSelectedFolderKeys(new Set());
     },
@@ -2956,7 +3077,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const readSectionByThreadKey = useStableCallback(() => sectionByThreadKey);
   /** Moves a thread one place, among the arcs too; null at either end. */
   const threadStep = (threadKey: string, delta: -1 | 1, containerId?: string) => {
-    if (threadOrder !== "fixed") return null;
+    if (!placesThreadsByHand) return null;
     const container = containers.find(({ id }) => id === containerId);
     const siblings = levelEntries(container?.folderId ?? null).map(({ id }) => id);
     const plain = dragArrangement.groups.find(
@@ -3094,7 +3215,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newFolderProject = [
     routeRowThread && scopeProjectRef(routeRowThread.environmentId, routeRowThread.projectId),
     ...projects.map((project) => scopeProjectRef(project.environmentId, project.id)),
-  ].find((ref) => ref != null && serverGroups.writable.has(ref.environmentId));
+  ].find(
+    (ref) =>
+      ref != null &&
+      serverGroups.writable.has(ref.environmentId) &&
+      onlyProfileOn(ref.environmentId, primaryEnvironmentId, { profiles, open: openProfile }) ===
+        null,
+  );
   const createFolder = () => {
     if (newFolderProject) setGroupCreation({ kind: "group", project: newFolderProject });
   };
@@ -3848,7 +3975,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : activeStart.getBoundingClientRect().top -
             listTop +
             // Fixed takes drops above the first row, so there Pinned keeps to its own space.
-            (threadOrder === "fixed" ? 0 : PIN_REACH_PX),
+            (placesThreadsByHand ? 0 : PIN_REACH_PX),
       settledTop: settled === null ? null : settled.getBoundingClientRect().top - listTop,
     };
   };
@@ -3915,7 +4042,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return takesPlace ? { ...mark, plan: { move: filing.change, save } } : chooseFolder(toId);
     };
     // Recency decides the place, so a drop only chooses the folder.
-    if (threadOrder !== "fixed") {
+    if (!placesThreadsByHand) {
       const folderId = folderAt(places, listY);
       return folderId === undefined ? null : chooseFolder(folderId);
     }
@@ -4900,46 +5027,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const removals = availableGroups.filter((group) => membershipIds.has(group.id));
         const mainArcId = listLayout.homes.get(threadKey);
         const mainArcs = mainArcId === undefined ? [] : mainArcChoices(threadKey);
-        const actions = buildThreadActionMenuItems({
-          canHandoffThread:
-            thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
-          canSettleDelegates:
-            readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
-          canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-          branch: thread.branch ?? null,
-          canOpenInWorkmap: canOpenThreadInWorkmap(thread),
-          // An archived project is not a filter choice.
-          projectFilter:
-            threadProjectGroup && !threadProjectGroup.archived
-              ? {
-                  label: threadProjectGroup.displayName,
-                  isActive: projectScopeKeys.includes(threadProjectGroup.projectKey),
-                }
-              : null,
-          isPinned,
-          isSettled,
-          autoSettleEnabled: thread.autoSettleDisabledAt == null,
-          isSnoozed,
-          canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
-          isRegeneratingTitle,
-          isRunning: !threadRuntimeCanArchive(thread.runtime),
-          canChangeFolder: true,
-          order:
-            sectionByThreadKeyRef.current.get(threadKey) !== "active" || threadOrder !== "fixed"
-              ? null
-              : {
-                  canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
-                  canMoveDown: threadStep(threadKey, 1, groupRow) !== null,
-                },
-          supports: {
-            settlement: configLoaded,
-            autoSettleOptOut: supportsAutoSettleOptOut,
-            snooze: configLoaded,
-            pinning: configLoaded,
-            titleRegeneration: configLoaded,
-          },
-          snoozePresets,
-        });
         const environmentName = environmentLabelById.get(thread.environmentId) ?? "this server";
         const agentLabels = readEnvironmentScope(
           threadRef.environmentId,
@@ -4947,87 +5034,122 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
           ? agentThreadLabels(thread, threads)
           : [];
-        // Archive and Delete stay last.
-        const ending = actions.findIndex(({ id }) => id === "archive");
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            [
-              ...actions.slice(0, ending),
-              ...(mainArcs.length > 1
-                ? ([
-                    {
-                      id: "main-arc",
-                      separatorBefore: true,
-                      label: "Main arc",
-                      children: mainArcs.map((arc) => ({
-                        id: `main-arc:${arc.id}` as const,
-                        label: arc.group.name,
-                        checked: arc.id === mainArcId,
-                      })),
-                    },
-                  ] as const)
-                : []),
-              ...(serverGroups.writable.has(thread.environmentId)
-                ? ([
-                    {
-                      id: "group-add",
-                      separatorBefore: mainArcs.length <= 1,
-                      label: "Add to arc or thread folder…",
-                      children: [
-                        ...additions.map((group) => ({
-                          id: `group-add:${group.id}` as const,
-                          label: group.name,
-                        })),
-                        {
-                          id: "group-new" as const,
-                          label: "New thread folder…",
-                          icon: "folder-plus",
-                          separatorBefore: additions.length > 0,
-                        },
-                      ],
-                    },
-                  ] as const)
-                : []),
-              ...(removals.length > 0
-                ? ([
-                    {
-                      id: "group-remove",
-                      label: "Remove from arc or thread folder…",
-                      children: removals.map((group) => ({
-                        id: `group-remove:${group.id}` as const,
-                        label: group.name,
-                      })),
-                    },
-                  ] as const)
-                : []),
-              ...(agentLabels.length > 0
-                ? ([
-                    {
-                      id: "agent-labels",
-                      label: "Remove an agent's label…",
-                      children: agentLabels.map(({ label, by }) => ({
-                        id: `agent-label:${label}` as const,
-                        label: `${label}, added by ${by}`,
-                      })),
-                    },
-                  ] as const)
-                : []),
-              ...(environmentSilences.has(thread.environmentId)
-                ? ([
-                    {
-                      id: "remove-environment",
-                      separatorBefore: true,
-                      label: `Remove ${environmentName} from this device…`,
-                    },
-                  ] as const)
-                : []),
-              ...actions.slice(ending),
-            ],
-            position,
-          ),
+        const filters: ThreadFilterValue[] = filterKinds.flatMap(
+          ({ id: kind, values, needsChoice, readValues }) => {
+            const ids = readValues()(thread);
+            return values.flatMap(({ id, label }) => {
+              const mode = sidebarFilterMode(filterChoices, kind, id);
+              // As in the panel: filtering by the only computer or provider would change nothing.
+              const offered = mode !== null || values.length > (needsChoice ? 1 : 0);
+              return offered && ids.includes(id) ? [{ kind, id, label, mode }] : [];
+            });
+          },
         );
-        if (clicked._tag === "Failure" || clicked.value === null) return;
-        const choice = clicked.value;
+        const groupItems = [
+          ...(serverGroups.writable.has(thread.environmentId)
+            ? [
+                ...[...removals, ...additions].map((group) => ({
+                  id: `${membershipIds.has(group.id) ? "group-remove" : "group-add"}:${group.id}` as const,
+                  label: group.name,
+                  checked: membershipIds.has(group.id),
+                })),
+                {
+                  id: "group-new" as const,
+                  label: "New thread folder…",
+                  icon: "folder-plus",
+                  separatorBefore: true,
+                },
+              ]
+            : []),
+          ...(mainArcs.length > 1
+            ? [
+                {
+                  id: "main-arc" as const,
+                  label: "Main arc",
+                  header: true,
+                  separatorBefore: true,
+                },
+                ...mainArcs.map((arc) => ({
+                  id: `main-arc:${arc.id}` as const,
+                  label: arc.group.name,
+                  checked: arc.id === mainArcId,
+                })),
+              ]
+            : []),
+        ];
+        const items = buildThreadActionMenuItems(
+          {
+            canHandoffThread:
+              thread.archivedAt === null && readCanHandoffThread(threadRef.environmentId),
+            canSettleDelegates:
+              readCanSettleDelegates(threadRef.environmentId) && canHaveDelegates(thread),
+            canOperate: readEnvironmentScope(
+              threadRef.environmentId,
+              AuthOrchestrationOperateScope,
+            ),
+            branch: thread.branch ?? null,
+            canOpenInWorkmap: canOpenThreadInWorkmap(thread),
+            filters,
+            canEditLabels: true,
+            isPinned,
+            isSettled,
+            autoSettleEnabled: thread.autoSettleDisabledAt == null,
+            isSnoozed,
+            canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
+            isRegeneratingTitle,
+            isRunning: !threadRuntimeCanArchive(thread.runtime),
+            canChangeFolder: true,
+            order:
+              sectionByThreadKeyRef.current.get(threadKey) !== "active" || !placesThreadsByHand
+                ? null
+                : {
+                    canMoveUp: threadStep(threadKey, -1, groupRow) !== null,
+                    canMoveDown: threadStep(threadKey, 1, groupRow) !== null,
+                  },
+            supports: {
+              settlement: configLoaded,
+              autoSettleOptOut: supportsAutoSettleOptOut,
+              snooze: configLoaded,
+              pinning: configLoaded,
+              titleRegeneration: configLoaded,
+            },
+            snoozePresets,
+          },
+          {
+            ...(agentLabels.length > 0
+              ? {
+                  agentLabels: {
+                    id: "agent-labels" as const,
+                    label: "Remove an agent's label",
+                    icon: "tag",
+                    children: agentLabels.map(({ label, by }) => ({
+                      id: `agent-label:${label}` as const,
+                      label: `${label}, added by ${by}`,
+                    })),
+                  },
+                }
+              : {}),
+            ...(groupItems.length > 0 ? { groups: groupItems } : {}),
+            ...(environmentSilences.has(thread.environmentId)
+              ? {
+                  removeEnvironment: {
+                    id: "remove-environment" as const,
+                    label: `Remove ${environmentName} from this device…`,
+                    icon: "monitor-x",
+                  },
+                }
+              : {}),
+          },
+        );
+        const clicked = await showThreadMenu(items, position);
+        if (clicked === null) return;
+        const choice = clicked.id;
+        const filter = filters.find((value) => threadFilterItemId(value) === choice);
+        if (filter) {
+          const row = document.querySelector(`[data-sidebar-row="${CSS.escape(threadKey)}"]`);
+          toggleSidebarFilter(filter.kind, filter.id, pressedFilterMode(clicked.event), row);
+          return;
+        }
         if (choice === "remove-environment") {
           await requestRemoveEnvironment(thread.environmentId, environmentName);
           return;
@@ -5063,7 +5185,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           choice === "main-arc" ||
           choice.startsWith("main-arc:") ||
           choice === "group-add" ||
-          choice === "group-remove" ||
           choice.startsWith("group-add:") ||
           choice.startsWith("group-remove:")
         )
@@ -5075,35 +5196,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread])
         )
           return;
-        if (clicked.value?.startsWith("snooze:")) {
+        if (choice.startsWith("snooze:")) {
           const preset =
-            clicked.value === "snooze:custom"
+            choice === "snooze:custom"
               ? await requestCustomSnooze()
               : pickSnoozePreset(
                   snoozePresets,
-                  clicked.value.slice("snooze:".length),
+                  choice.slice("snooze:".length),
                   timestampFormat,
                   thread.environmentId,
                 );
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
-        switch (clicked.value) {
+        switch (choice) {
           case "open-in-workmap":
             openThreadInWorkmap(threadRef);
-            return;
-          case "filter-by-project":
-            if (threadProjectGroup) {
-              setHiddenFilter((current) => ({
-                ...current,
-                project: hiddenProjects.filter((key) => key !== threadProjectGroup.projectKey),
-              }));
-              setProjectScopeKeys(
-                projectScopeKeys.includes(threadProjectGroup.projectKey)
-                  ? []
-                  : [threadProjectGroup.projectKey],
-              );
-            }
             return;
           case "project-settings":
             if (threadProjectGroup)
@@ -5163,14 +5271,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "move-up":
           case "move-down":
-            threadStep(threadKey, clicked.value === "move-up" ? -1 : 1, groupRow)?.();
+            threadStep(threadKey, choice === "move-up" ? -1 : 1, groupRow)?.();
             return;
           case "auto-settle:enabled":
           case "auto-settle:disabled": {
-            const result = await setThreadAutoSettle(
-              threadRef,
-              clicked.value === "auto-settle:enabled",
-            );
+            const result = await setThreadAutoSettle(threadRef, choice === "auto-settle:enabled");
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
               toastManager.add(
@@ -5274,18 +5379,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "delete": {
-            if (confirmThreadDelete) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(
-                  [
-                    `Delete thread "${thread.title}"?`,
-                    "This permanently clears conversation history for this thread.",
-                  ].join("\n"),
-                  { variant: "destructive" },
-                ),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
+            // Always asked here, whatever the setting says: the symbol is one careless click away.
+            const confirmed = await settlePromise(() =>
+              api.dialogs.confirm(
+                [
+                  `Delete thread "${thread.title}"?`,
+                  "This permanently clears conversation history for this thread.",
+                ].join("\n"),
+                { variant: "destructive" },
+              ),
+            );
+            if (confirmed._tag === "Failure" || !confirmed.value) return;
             const result = await deleteThread(threadRef);
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
@@ -5395,7 +5499,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       {labelEditorThread === null ? null : (
         <ThreadLabelsDialog
           threadRef={labelEditorThread}
-          labels={labels}
           onClose={() => setLabelEditorThread(null)}
         />
       )}
@@ -5452,6 +5555,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   open={openPanel === "options"}
                   onOpenChange={setPanelOpen("options")}
                   onKeepOrder={keepShownOrder}
+                  onSort={sortSidebar}
                   onChooseFixed={() => {
                     if (arcManualOrder.length + threadHandOrder.length === 0) keepShownOrder();
                   }}
@@ -5718,8 +5822,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {!isSearchingThreads ? (
             <TooltipProvider
-              key="sidebar-thread-tooltips-150"
-              delay={150}
+              key="sidebar-thread-tooltips-500"
+              delay={ROW_HOVER_DELAY_MS}
               closeDelay={0}
               timeout={400}
             >
@@ -5813,7 +5917,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onGoToArc={goToArc}
                             namesArc={list.group !== "arcs" || section === "pinned"}
                             marksProject={thread.projectId !== marks.projectId}
-                            marksMachine={thread.environmentId !== marks.environmentId}
+                            showsLocality={localityDiffers}
                             navigationParent={
                               groupRow ??
                               familyParent ??
@@ -5887,6 +5991,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             projectDisplayName={
                               projectDisplayNameByKey.get(
+                                `${thread.environmentId}:${thread.projectId}`,
+                              ) ?? null
+                            }
+                            projectFilterId={
+                              projectFilterIdByKey.get(
                                 `${thread.environmentId}:${thread.projectId}`,
                               ) ?? null
                             }
@@ -6341,6 +6450,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               </DndContext>
             </TooltipProvider>
           ) : null}
+          <div
+            aria-hidden
+            ref={attachRoom}
+            className="h-0 shrink-0 transition-[height] duration-200 ease-out motion-reduce:transition-none"
+          />
         </SidebarGroup>
       </SidebarContent>
     </>

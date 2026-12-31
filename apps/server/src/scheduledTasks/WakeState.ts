@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import { ScheduledTaskError } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { threadHome } from "../profiles/homes.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 
 const encodeFingerprint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -91,6 +92,11 @@ export const wakeReason = Effect.fn("ScheduledTaskService.wakeReason")(function*
         }
       : null;
   }
+  if (
+    task.threadId !== null &&
+    (yield* threadHome(sql, task.threadId)) !== (yield* threadHome(sql, condition.threadId))
+  )
+    return { text: "the thread you waited for is out of reach", threadId: undefined };
   const [run] = yield* sql<{
     status: string;
     checkpointPending: number | null;

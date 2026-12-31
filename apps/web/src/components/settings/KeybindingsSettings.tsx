@@ -1,3 +1,4 @@
+import { useProfiles } from "../../profiles/profiles";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentsWithScope, readEnvironmentScope } from "../../state/session";
@@ -1385,9 +1386,12 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
 function useKeybindingCatalog() {
   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
+  // Those for profiles do nothing while there is only one.
+  const { open } = useProfiles();
+  const isUsed = (command: string) => open !== null || !command.startsWith("profile.");
   return {
-    commandOptions: buildKeybindingCommandOptions(merged),
-    allRows: buildKeybindingRows(merged),
+    commandOptions: buildKeybindingCommandOptions(merged).filter(isUsed),
+    allRows: buildKeybindingRows(merged).filter(({ command }) => isUsed(command)),
     leaderOn: leaderEnabled(merged),
   };
 }

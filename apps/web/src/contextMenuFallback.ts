@@ -240,6 +240,15 @@ export function dismissContextMenu(restoreFocus = true): void {
   activeContextMenuDismiss = null;
 }
 
+/** Closes the open menu and makes room for one drawn elsewhere, as only one is open at a time. */
+export function takeContextMenu(dismiss: (restoreFocus?: boolean) => void): () => void {
+  dismissContextMenu();
+  activeContextMenuDismiss = dismiss;
+  return () => {
+    if (activeContextMenuDismiss === dismiss) activeContextMenuDismiss = null;
+  };
+}
+
 export function showContextMenuFallback<T extends string>(
   items: readonly ContextMenuItem<T>[],
   position?: { x: number; y: number },

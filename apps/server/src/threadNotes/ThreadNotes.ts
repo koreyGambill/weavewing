@@ -4,6 +4,7 @@ import {
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
   CommandId,
   MessageId,
+  type ProfileId,
   type ThreadId,
 } from "@weave/contracts";
 import {
@@ -30,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import { parseBase64DataUrl } from "../imageMime.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -54,6 +56,15 @@ export class ThreadNotes extends Context.Service<
 >()("weave/threadNotes/ThreadNotes") {}
 
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+/**
+ * The file of the environment's page, or of a further profile's. It never changes with the
+ * profile's name, and an id that is no plain name becomes a hash, so it stays in the folder. A
+ * thread's file is `thread-<hash>.md`, so none shares its name.
+ */
+const pageFile = (profileId: ProfileId | undefined) =>
+  profileId === undefined
+    ? "Notes.md"
+    : `Notes-${/^[a-z0-9-]{1,40}$/.test(profileId) ? profileId : `profile-${digest(profileId).slice(0, 12)}`}.md`;
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 // Raster formats only: an SVG can carry script, and the preview serves these files to the browser.
 const IMAGE_EXTENSIONS: Record<string, string> = {
@@ -71,6 +82,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const sql = yield* SqlClient.SqlClient;
   const lock = yield* Semaphore.make(1);
   const settingsPath = path.join(config.stateDir, "thread-notes-settings.json");
   const storage = (cause: unknown) =>
@@ -133,12 +145,9 @@ const make = Effect.gen(function* () {
         : "Terminal resume is unavailable until this provider has a supported native session ID (Codex or Claude Code).",
     };
   });
-  const get = Effect.fn("ThreadNotes.get")(function* ({ threadId }: ThreadNotesGetInput) {
-    const info = yield* owner(threadId);
-    const { directory } = yield* settings();
-    const key = digest(threadId);
-    const filePath = path.join(directory, `thread-${key.slice(0, 20)}.md`);
-    const marker = `<!-- weave-thread-note:${key} -->`;
+  const refuseSymbolicLink = Effect.fn("ThreadNotes.refuseSymbolicLink")(function* (
+    filePath: string,
+  ) {
     const fileInfo = yield* fs.lstat(filePath).pipe(
       Effect.catchIf(
         (cause) => cause.reason._tag === "NotFound",
@@ -152,6 +161,74 @@ const make = Effect.gen(function* () {
         message:
           "Notes files cannot be symbolic links. Choose a directory with regular Markdown files.",
       });
+  });
+  /** The profile, or undefined for the first one, whose page has no name in its file. */
+  const furtherProfile = Effect.fn("ThreadNotes.furtherProfile")(function* (profileId: ProfileId) {
+    const [row] = yield* sql<{ readonly is_first: number }>`
+      SELECT is_first FROM profiles WHERE profile_id = ${profileId}
+    `.pipe(Effect.mapError(storage));
+    // Never another profile's page instead: the text would be saved there.
+    if (row === undefined)
+      return yield* new ThreadNotesError({
+        code: "invalid",
+        message: "This profile no longer exists. Its notes file is still in the notes directory.",
+      });
+    return row.is_first === 1 ? undefined : profileId;
+  });
+  /** The whole file is the page, so one that was there before Weave shows as it is. */
+  const getEnvironmentNote = Effect.fn("ThreadNotes.getEnvironmentNote")(function* (
+    asked: ProfileId | undefined,
+  ) {
+    const profileId = asked === undefined ? undefined : yield* furtherProfile(asked);
+    const { directory } = yield* settings();
+    const file = pageFile(profileId);
+    const filePath = path.join(directory, file);
+    yield* refuseSymbolicLink(filePath);
+    const bytes = yield* fs.readFile(filePath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+      Effect.mapError(storage),
+    );
+    const raw =
+      bytes === null
+        ? null
+        : yield* Effect.try({
+            try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+            // Saving a lossy reading would destroy the original.
+            catch: (cause) =>
+              new ThreadNotesError({
+                code: "storage",
+                message: `${file} is not UTF-8 text. It was not changed.`,
+                cause,
+              }),
+          });
+    return {
+      raw,
+      note: {
+        threadId: null,
+        ...(asked === undefined ? {} : { profileId: asked }),
+        path: filePath,
+        text: raw?.replace(/\r\n/g, "\n") ?? "",
+        revision: raw === null ? null : digest(raw),
+        includeThreadId: false,
+        resumeCommand: null,
+        resumeExplanation: "",
+      } satisfies ThreadNote,
+    };
+  });
+  const get = Effect.fn("ThreadNotes.get")(function* ({
+    threadId,
+    profileId,
+  }: ThreadNotesGetInput) {
+    if (threadId === null) return (yield* getEnvironmentNote(profileId)).note;
+    const info = yield* owner(threadId);
+    const { directory } = yield* settings();
+    const key = digest(threadId);
+    const filePath = path.join(directory, `thread-${key.slice(0, 20)}.md`);
+    const marker = `<!-- weave-thread-note:${key} -->`;
+    yield* refuseSymbolicLink(filePath);
     const raw = yield* readOptional(filePath);
     const normalized = raw?.replace(/\r\n/g, "\n") ?? null;
     if (normalized !== null && !normalized.startsWith(`${marker}\n`))
@@ -191,6 +268,15 @@ const make = Effect.gen(function* () {
             message:
               "This note changed outside this editor. Reload the saved note before saving your changes.",
           });
+        if (input.threadId === null) {
+          const { raw } = yield* getEnvironmentNote(input.profileId);
+          // The editor only knows \n; a file from Windows keeps its line endings.
+          yield* write(
+            note.path,
+            raw?.includes("\r\n") ? input.text.replaceAll("\n", "\r\n") : input.text,
+          );
+          return yield* get(input);
+        }
         const info = yield* owner(input.threadId);
         const header = [
           `<!-- weave-thread-note:${digest(input.threadId)} -->`,

@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { makeStoreReads } from "../profiles/homes.ts";
 
 const isInsightsError = Schema.is(ThreadInsightsError);
 const MAX_DEPTH = 32;
@@ -156,7 +157,7 @@ const make = Effect.gen(function* () {
         ))
     )`;
   };
-  return ThreadTimeline.of({
+  const store = ThreadTimeline.of({
     get: Effect.fn("ThreadTimeline.get")(
       function* ({ threadId }) {
         // The family shares the indexed root expression; JSON is read once there, then the walk keeps this subtree.
@@ -259,6 +260,8 @@ const make = Effect.gen(function* () {
       NodeSqliteClient.readOnly,
     ),
   });
+  const failed = () => new ThreadInsightsError({ message: "This thread is unavailable." });
+  return makeStoreReads(sql, failed).declareStore(store, {});
 });
 
 export const layer = Layer.effect(ThreadTimeline, make);

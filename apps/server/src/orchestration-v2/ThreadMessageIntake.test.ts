@@ -564,7 +564,7 @@ it.effect("marks the items a user's Discuss message is about once it is accepted
       ref: "T1",
     };
     const send = (id: string, createdBy: "user" | "agent") => {
-      const command: Extract<OrchestrationV2Command, { type: "message.dispatch" }> = {
+      const command: Parameters<typeof dispatchCommand>[0] = {
         type: "message.dispatch",
         commandId: CommandId.make(`command-${id}`),
         threadId: ThreadId.make("thread-discuss"),

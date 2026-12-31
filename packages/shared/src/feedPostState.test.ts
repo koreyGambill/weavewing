@@ -1,6 +1,14 @@
 import type { ChannelPost } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { answersReadThrough, alertReadThrough, isChannelPostSnoozed } from "./feedPostState.ts";
+import {
+  answersReadThrough,
+  alertReadThrough,
+  channelReadState,
+  isChannelPostSnoozed,
+  isPostRead,
+  readUpTo,
+  unreadPostCount,
+} from "./feedPostState.ts";
 
 it("compares snoozes by instant across offsets and expires them on the boundary", () => {
   const post: ChannelPost = {
@@ -72,4 +80,37 @@ it("reads answers only up to the first one that was not seen", () => {
   expect(answersReadThrough([3, 5, 7], new Set([3, 7]))).toBe(3);
   expect(answersReadThrough([3, 5, 7], new Set([5, 7]))).toBeUndefined();
   expect(answersReadThrough([], new Set([3]))).toBeUndefined();
+});
+
+it("knows single posts as read or unread on both sides of the position", () => {
+  const channel = {
+    readThroughPostId: 10,
+    unreadCount: 3,
+    seenPosts: [12] as never,
+    unreadPosts: [
+      { postId: 4, mark: -8 },
+      { postId: 14, mark: -9 },
+    ] as never,
+  };
+  const state = channelReadState(channel);
+  expect([3, 4, 10, 11, 12, 14].map((id) => isPostRead(id, state))).toEqual([
+    true,
+    false,
+    true,
+    false,
+    true,
+    false,
+  ]);
+  expect(readUpTo(state)).toBe(3);
+  expect(state.unread.get(4)).toBe(-8);
+  expect(unreadPostCount({ ...channel, newPostCount: 4 })).toBe(4);
+  expect(unreadPostCount(channel)).toBe(3);
+});
+
+it("goes by the position alone on a server that knows nothing else", () => {
+  const state = channelReadState({ readThroughPostId: 10, unreadCount: 3 });
+  expect(state.single).toBe(false);
+  expect([10, 11].map((id) => isPostRead(id, state))).toEqual([true, false]);
+  expect(readUpTo(state)).toBe(10);
+  expect(isPostRead(500, channelReadState({ unreadCount: 0 }))).toBe(true);
 });

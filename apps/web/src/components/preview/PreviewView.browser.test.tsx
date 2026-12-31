@@ -1,5 +1,6 @@
 import {
   BUILT_IN_BROWSER_PROFILES,
+  DROPDOWN_TERMINAL_THREAD_ID,
   DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
@@ -44,6 +45,7 @@ const mocks = vi.hoisted(() => ({
   stopBrowserRecording: vi.fn<() => Promise<DesktopPreviewRecordingArtifact>>(),
   readArtifact: vi.fn(async (_id: string, _maxBytes: number) => new Uint8Array([1, 2, 3])),
   recordVisitForThread: vi.fn(),
+  moveTarget: null as "server" | null,
 }));
 
 const STUB_BROWSER_DEFAULTS = {
@@ -182,6 +184,7 @@ vi.mock(import("~/hooks/useThreadRouteTarget"), async (original) => ({
 vi.mock(import("~/browser/previewRuntime"), async (original) => ({
   ...(await original()),
   useRendersServerTabNatively: () => mocks.nativeServerTab,
+  alternatePreviewRuntime: () => mocks.moveTarget,
 }));
 
 vi.mock(import("~/browser/browserViewportActions"), { spy: true });
@@ -257,6 +260,7 @@ function setup() {
   mocks.servers = [];
   mocks.recordingTabIds = new Set();
   mocks.recordingRuntimeTabId = null;
+  mocks.moveTarget = null;
   useComposerDraftStore.setState({
     addPreviewAnnotation: mocks.addPreviewAnnotation,
     addImage: mocks.addImage,
@@ -452,6 +456,33 @@ describe("PreviewView", () => {
     const rect = card.element().getBoundingClientRect();
     const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
     expect(card.element().contains(hit)).toBe(true);
+  });
+
+  it("offers another computer's browser to a chat's tab, but not to the drop-down's", async () => {
+    setup();
+    mocks.moveTarget = "server";
+    const dropdown = {
+      ...TEST_THREAD_REF,
+      threadId: ThreadId.make(DROPDOWN_TERMINAL_THREAD_ID),
+    };
+    for (const [threadRef, offers] of [
+      [TEST_THREAD_REF, 1],
+      [dropdown, 0],
+    ] as const) {
+      await using _screen = await render(
+        <ToastProvider timeout={0}>
+          <PreviewView threadRef={threadRef} tabId="tab-1" visible />
+        </ToastProvider>,
+      );
+      await userEvent.click(page.getByRole("button", { name: "Preview menu" }));
+      await expect
+        .element(page.getByRole("menuitem", { name: "Show device toolbar" }))
+        .toBeVisible();
+      expect(page.getByRole("menuitem", { name: "Open in WSL's browser" }).elements()).toHaveLength(
+        offers,
+      );
+      await userEvent.keyboard("{Escape}");
+    }
   });
 
   it("sizes the first device viewport of a streamed tab to its panel", async () => {

@@ -1,3 +1,4 @@
+import { TimeOfDay } from "../ExactTime";
 import type { EnvironmentId, SourceControlSignInPrompt } from "@weave/contracts";
 import {
   readHostCredentialSettings,
@@ -30,9 +31,6 @@ const failureMessage = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
 };
-
-const expiryTime = (expiresAt: number) =>
-  new Date(expiresAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 
 function ExternalLink(props: { readonly href: string; readonly children: ReactNode }) {
   return (
@@ -248,7 +246,7 @@ export function SourceControlAppSignInSettings({
             </Button>
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <span aria-hidden className="size-1.5 rounded-full bg-warning" />
-              Waiting for approval · code expires at {expiryTime(waiting.expiresAt)}
+              Waiting for approval · code expires at <TimeOfDay at={waiting.expiresAt} />
             </p>
           </div>
         </div>

@@ -176,7 +176,8 @@ async function mountArcs(
     leadThread: led ? scopeThreadRef(ENVIRONMENT_ID, lead.id) : null,
     briefRef: null,
     trackerLinks: [],
-    createdAt: now,
+    // Arcs as old as each other would be listed by their random ids.
+    createdAt: IsoDateTime.make(`2026-01-01T00:00:0${order}.000Z`),
     updatedAt: now,
   });
   const plain = (name: string, parentId: GroupId | null = null) => ({
@@ -508,16 +509,22 @@ it("keeps a row's mark in reach under the pointer, away from snooze and settle",
   await using stack = new AsyncDisposableStack();
   const { loose, lead, router } = await mountArcs(stack, { blockedGoal: "with thread" });
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${lead.id}` as never }));
-  const row = page.getByTestId("sidebar-row-quiet").filter({ hasText: "Waits for the app store" });
+  const row = page.getByTestId("sidebar-row-quiet").filter({ hasText: loose.title });
   const mark = row.getByRole("img", { name: "Blocked: Waits for the app store" });
   await expect.element(mark).toBeVisible();
+  // Rows above it still arrive while the app starts.
+  await untilAtRest(() => String(mark.element().getBoundingClientRect().top));
   const before = mark.element().getBoundingClientRect();
+  const titleBefore = row.getByText(loose.title, { exact: true }).element().getBoundingClientRect();
   await userEvent.hover(mark);
   const settle = row.getByRole("button", { name: "Settle thread" });
-  await expect.poll(() => getComputedStyle(settle.element().parentElement!).opacity).toBe("1");
+  await expect.element(settle).toBeVisible();
   const box = mark.element().getBoundingClientRect();
   expect([box.left, box.top]).toEqual([before.left, before.top]);
-  expect(settle.element().getBoundingClientRect().right).toBeLessThanOrEqual(box.left);
+  const title = row.getByText(loose.title, { exact: true }).element().getBoundingClientRect();
+  expect(title.width).toBe(titleBefore.width);
+  const pill = settle.element().parentElement!.getBoundingClientRect();
+  expect(pill.left >= box.right || pill.top >= box.bottom).toBe(true);
   const under = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
   expect(mark.element().contains(under)).toBe(true);
   await expect
@@ -633,7 +640,7 @@ it("counts what an arc needs the same in the sidebar, the goal list and Workmap"
 it("shows a blocked goal on its thread's row, and on the arc once no row or symbol does", async () => {
   await using stack = new AsyncDisposableStack();
   const { loose } = await mountArcs(stack, { blockedGoal: "with thread" });
-  const row = page.getByTestId("sidebar-row-quiet").filter({ hasText: "Waits for the app store" });
+  const row = page.getByTestId("sidebar-row-quiet").filter({ hasText: loose.title });
   await expect.element(row).toBeVisible();
   expect(row.element().closest("[data-thread-item]")!.getAttribute("data-thread-item")).toContain(
     loose.id,
