@@ -2,6 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeDgram from "node:dgram";
 import * as NodeNet from "node:net";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
+import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -23,6 +25,7 @@ import {
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { browserLibraries } from "./vite/browserLibraries";
 import { browserProjectFiles, neededBrowserProjects } from "./vite/testProjects";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
@@ -108,15 +111,15 @@ const { DISPLAY: _display, WAYLAND_DISPLAY: _waylandDisplay, ...headlessEnv } = 
 const localConnections: string[] = [];
 let localListener: { tcp: NodeNet.Server; udp: NodeDgram.Socket } | undefined;
 
+const libraries = browserLibraries(NodePath.resolve(import.meta.dirname, "../.."));
+
 const browserTestProject = {
   extends: true,
+  plugins: [libraries.plugin],
   optimizeDeps: {
-    // A reused cache skips the scan, so a dependency the tree newly imports is found mid-run, and
-    // the reload that adds it drops the browser connection or loads a second React. Rescanning
-    // every run costs a few seconds.
-    force: true,
     // Pre-bundle lazy browser and worker dependencies the scan cannot see.
     include: [
+      ...libraries.include,
       "vite-plus/test/browser",
       "@base-ui/react/autocomplete",
       "saxes",
