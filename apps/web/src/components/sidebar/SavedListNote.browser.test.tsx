@@ -1,5 +1,4 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { Persistence } from "@weave/client-runtime/platform";
 import {
   type DesktopBridge,
@@ -112,16 +111,13 @@ async function showsTheSavedList() {
   stack.defer(() => void vi.unstubAllGlobals());
 
   await page.viewport(1440, 900);
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/settings/general"] }));
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
 
   const list = page.getByRole("navigation", { name: "Threads" });
-  const row = () =>
-    document.querySelector<HTMLElement>(
-      `li[data-thread-item="${CSS.escape(scopedThreadKey(scopeThreadRef(WSL, "saved" as never)))}"]`,
-    );
-  await vi.waitFor(() => expect(row()).not.toBeNull());
+  const saved = list.getByRole("button", { name: /^Thread saved/ }).first();
+  await expect.element(saved).toBeVisible();
   await expect.element(list.getByRole("button", { name: /^Thread moved/ })).not.toBeInTheDocument();
 
   const note = page.getByText(/^WSL \(Ubuntu\) is starting · list from \d/);
@@ -132,7 +128,7 @@ async function showsTheSavedList() {
   // Gone without another machine in its place, as when WSL cannot start.
   backends = [primary];
   await expect.element(note).not.toBeInTheDocument();
-  expect(row()).toBeNull();
+  await expect.element(saved).not.toBeInTheDocument();
 }
 
 // Live, as the saved list carries the time.
