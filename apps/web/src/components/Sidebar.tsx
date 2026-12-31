@@ -155,6 +155,7 @@ import { askCandidates } from "./askThreads.logic";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
+import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useSortedProjectGroups, useUnsortedProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { registerCommands } from "../shortcuts/dispatcher";
