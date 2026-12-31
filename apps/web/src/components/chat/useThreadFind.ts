@@ -259,6 +259,7 @@ export function useThreadFind({
       end: state.end,
       openFailed: state.unopenedNavigationId === navigationId,
       status,
+      stepWaits: queuedSteps.length > 0,
       focusRequestId: state.focusRequestId,
       focusSelects: state.focusSelects,
       onRetry: remote.refresh,

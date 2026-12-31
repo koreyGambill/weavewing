@@ -29,6 +29,8 @@ interface ThreadFindBarProps {
   readonly startsOver?: boolean;
   readonly openFailed?: boolean;
   readonly status: "loading" | "error" | null;
+  /** The reader has pressed an arrow, and it has to wait for the search. */
+  readonly stepWaits?: boolean;
   readonly onRetry: () => void;
   readonly focusRequestId: number;
   /** Whether taking the keyboard selects the query, so that typing replaces it. */
@@ -44,7 +46,7 @@ interface ThreadFindBarProps {
   readonly emptyHint?: string;
 }
 
-const COUNTING_DELAY_MS = 200;
+const COUNTING_DELAY_MS = 400;
 export const THREAD_FIND_BAR_RESERVED_HEIGHT = 36 + THREAD_DETAILS_CARD_GAP;
 
 export function ThreadFindBar(props: ThreadFindBarProps) {
@@ -70,12 +72,15 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
     props.open,
   ]);
 
-  // Short counts come without a word about it, or the label would flicker with every letter.
-  const counting = useDelayedStatus(
-    "thread-find",
-    props.open && props.status === "loading" ? "Counting…" : null,
-    COUNTING_DELAY_MS,
-  );
+  // Short counts come without a word about it, or the label would flicker with every letter. Whoever
+  // waits for an arrow sees at once why, and the label then stays until the counts are there.
+  const isCounting = props.open && props.status === "loading";
+  const countsLong =
+    useDelayedStatus("thread-find", isCounting ? true : null, COUNTING_DELAY_MS) === true;
+  const [explained, setExplained] = useState<string | null>(null);
+  if (isCounting && props.stepWaits && explained !== props.query) setExplained(props.query);
+  if (!isCounting && explained !== null) setExplained(null);
+  const counting = countsLong || explained === props.query ? "Counting…" : "";
   const end = props.end ?? null;
   const barRef = useRef<HTMLDivElement | null>(null);
   const nudge = useEffectEvent(() => {
@@ -101,7 +106,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
     : props.status === "error"
       ? "Search failed"
       : props.status === "loading"
-        ? (counting ?? "")
+        ? counting
         : noResults
           ? "No matches"
           : counts !== null && counts.here > 0

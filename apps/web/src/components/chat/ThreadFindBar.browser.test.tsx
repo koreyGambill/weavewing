@@ -109,6 +109,16 @@ it("says that it counts only once that takes a moment, and shows no number until
   await expect.element(page.getByRole("button", { name: /14 above/ })).toBeVisible();
 });
 
+it("says at once that it counts when an arrow has to wait, and until it has counted", async () => {
+  await using screen = await render(<Bar counts={null} status="loading" stepWaits />);
+  expect(page.getByText("Counting…").query()).not.toBeNull();
+  // The arrow has gone to the nearest match; the count goes on.
+  await screen.rerender(<Bar counts={null} status="loading" />);
+  expect(page.getByText("Counting…").query()).not.toBeNull();
+  await screen.rerender(<Bar counts={counts(3, 0)} />);
+  await expect.element(page.getByText("Counting…")).not.toBeInTheDocument();
+});
+
 it("keeps the word of an opened result when the reader types", async () => {
   await using screen = await render(<Bar focusSelects={false} />);
   const input = page.getByRole("searchbox").element() as HTMLInputElement;
