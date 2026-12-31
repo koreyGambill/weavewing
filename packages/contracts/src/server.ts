@@ -236,6 +236,8 @@ export const ServerProvider = Schema.Struct({
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
+  /** False when no permission mode makes the agent ask first: it cannot, or its own rules decide. */
+  asksForApproval: Schema.optionalKey(Schema.Boolean),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   supportsTrackedAnswers: Schema.optionalKey(Schema.Boolean),
@@ -749,6 +751,11 @@ export const ServerConfig = Schema.Struct({
   profileSettings: ProfileServerSettings,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  /**
+   * True while this computer holds no message at all, archived and older threads included. Absent
+   * otherwise, from servers that predate it, and when the server could not tell.
+   */
+  awaitsFirstMessage: Schema.optionalKey(Schema.Boolean),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and

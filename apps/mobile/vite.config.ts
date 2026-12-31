@@ -14,6 +14,7 @@ const reactTests = [
   "src/state/use-thread-pr.demand.test.tsx",
   "src/state/thread-questions.test.tsx",
   "src/features/threads/requestedThreadAsk.test.tsx",
+  "src/features/threads/useFullAccessNotice.test.tsx",
   "src/state/thread-lineage.test.tsx",
   "src/features/threads/git/GitBranchesSheet.occupancy.test.tsx",
   "src/features/files/useFileTreeEntries.test.tsx",

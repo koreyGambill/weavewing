@@ -19819,6 +19819,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
         if (runtimeMode === command.runtimeMode) break;
+        if (command.type === "thread.runtime-mode.set" && command.onlyIfUnused === true) {
+          // Checked under the thread lock: a message sent since the client looked goes on as it is.
+          const usage = yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs", "messages"])
+            .pipe(mapDispatchError(command));
+          if (usage.runs.length > 0 || usage.messages.length > 0) break;
+        }
         const running = yield* activeRunForRuntimeModeChange(command);
         if (running === undefined) {
           yield* dispatchThreadMutation(

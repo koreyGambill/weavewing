@@ -587,6 +587,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         usageLimitSources: _sources,
         machinePressure: _pressure,
         lastEventLoopStall: _stall,
+        awaitsFirstMessage: _awaitsFirstMessage,
         serverTime: _serverTime,
         ...cacheable
       } = config;

@@ -1022,7 +1022,9 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
   Effect.gen(function* () {
     const scratch = ProjectId.make("project:scratch");
     const promoted = ProjectId.make("project:promoted");
-    const sends = yield* Ref.make<Array<{ projectId: ProjectId; commandId: string }>>([]);
+    const sends = yield* Ref.make<
+      Array<{ projectId: ProjectId; commandId: string; namesPermission: boolean }>
+    >([]);
     // Saving reads it first. Then the rebind lands, and the promotion commits between the shell
     // read and the retry.
     const shellProjects = yield* Ref.make([promoted, scratch, promoted]);
@@ -1039,7 +1041,11 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
             sendToThread: (input) =>
               Ref.updateAndGet(sends, (all) => [
                 ...all,
-                { projectId: input.projectId, commandId: input.commandId },
+                {
+                  projectId: input.projectId,
+                  commandId: input.commandId,
+                  namesPermission: "runtimeMode" in input,
+                },
               ]).pipe(
                 Effect.flatMap((all) =>
                   all.length < 3
@@ -1091,6 +1097,8 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
         [promoted, scratch, promoted],
       );
       assert.equal(new Set(attempts.map((attempt) => attempt.commandId)).size, 1);
+      // The task was saved with full access; its thread may ask first by now, and decides.
+      assert.isFalse(attempts.some((attempt) => attempt.namesPermission));
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

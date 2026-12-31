@@ -42,6 +42,7 @@ const SERVER_SETTING_HOMES = {
   defaultModelSelection: "profile",
   fallbackModelSelection: "profile",
   defaultRuntimeMode: "profile",
+  fullAccessExplained: "profile",
   // A project's own settings win in every profile.
   projectSettingsOverrides: "computer",
   projectSettingsFolded: "computer",

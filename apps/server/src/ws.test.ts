@@ -1096,7 +1096,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(MessageSummaryService.MessageSummaryService)({}),
   Layer.mock(CommentService.CommentService)({}),
   Layer.mock(ProviderSwitchConsentService.ProviderSwitchConsentService)({}),
-  Layer.mock(ThreadSearch.ThreadSearch)({}),
+  Layer.mock(ThreadSearch.ThreadSearch)({ hasMessages: Effect.succeed(true) }),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
@@ -1819,6 +1819,8 @@ it.effect(
   "server.getConfig gates OS homeDirectory on filesystem:read and reports the build commit to any session",
   () =>
     Effect.gen(function* () {
+      let hasMessages: Effect.Effect<boolean, ThreadSearch.ThreadSearchError> =
+        Effect.succeed(false);
       const keybindings = yield* Keybindings.Keybindings;
       const settings = yield* ServerSettings.ServerSettingsService;
       const baseConfig = yield* ServerConfigModule.ServerConfig;
@@ -1871,6 +1873,7 @@ it.effect(
         }),
         Layer.succeed(Keybindings.Keybindings, keybindings),
         Layer.succeed(ServerSettings.ServerSettingsService, settings),
+        Layer.mock(ThreadSearch.ThreadSearch)({ hasMessages: Effect.suspend(() => hasMessages) }),
       );
       const fetchConfigForScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
         Effect.gen(function* () {
@@ -1910,6 +1913,16 @@ it.effect(
         });
 
       const orchestrationOnly = yield* fetchConfigForScopes([AuthOrchestrationReadScope]);
+      assert.isTrue(orchestrationOnly.awaitsFirstMessage);
+      // A client takes silence for "has written", also when the server cannot tell.
+      for (const answer of [
+        Effect.succeed(true),
+        Effect.fail(new ThreadSearch.ThreadSearchError({ operation: "query", cause: "locked" })),
+      ]) {
+        hasMessages = answer;
+        const config = yield* fetchConfigForScopes([AuthOrchestrationReadScope]);
+        assert.isFalse("awaitsFirstMessage" in config);
+      }
       assert.equal(orchestrationOnly.legacyScratchWorkspaceRoot, "/opt/worker-one/.weave/scratch");
       assert.isFalse("homeDirectory" in orchestrationOnly);
       assert.isUndefined(orchestrationOnly.homeDirectory);

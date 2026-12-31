@@ -411,6 +411,7 @@ import {
   shouldShowProviderStatusBanner,
   useProviderStatusBannerDismissed,
 } from "./chat/ProviderStatusBanner";
+import { useFullAccessNotice } from "./chat/useFullAccessNotice";
 import {
   getThreadErrorBannerKey,
   isThreadErrorBannerDismissedForSession,
@@ -3403,6 +3404,16 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   );
+  const fullAccessNotice = useFullAccessNotice({
+    environmentId,
+    storedThreadId: serverThread?.id ?? null,
+    projectId: activeThread?.projectId ?? null,
+    runtimeMode,
+    provider: activeProviderStatus,
+    onRuntimeModeChange: handleRuntimeModeChangeStable,
+  });
+  const shownBannerItems =
+    fullAccessNotice === null ? composerBannerItems : [fullAccessNotice, ...composerBannerItems];
   const { onSend: sendNow, onSendLater } = useComposerSend({
     waitingCardsEnabled: settings.waitingCardsEnabled,
     interruptSubmittedTurn,
@@ -4546,9 +4557,9 @@ export default function ChatView(props: ChatViewProps) {
                               }
                               isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                               bannerItems={
-                                isDraftHeroState || composerBannerItems.length === 0
+                                isDraftHeroState || shownBannerItems.length === 0
                                   ? EMPTY_COMPOSER_BANNER_ITEMS
-                                  : composerBannerItems
+                                  : shownBannerItems
                               }
                               sideChatAvailable={sideChat.available}
                               sideChatDisabledReason={sideChatDisabledReason}
@@ -4745,12 +4756,12 @@ export default function ChatView(props: ChatViewProps) {
                         </div>
                       </div>
                     </ComposerSurface.Shell>
-                    {isDraftHeroState && composerBannerItems.length > 0 ? (
+                    {isDraftHeroState && shownBannerItems.length > 0 ? (
                       // Out of flow, like the headline, so a notice never moves the centered composer.
                       // Short windows pin the composer to the bottom, where an out-of-flow notice
                       // would fall off-screen, so there it takes space and lifts the composer.
                       <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
-                        <ComposerBannerStack items={composerBannerItems} detached />
+                        <ComposerBannerStack items={shownBannerItems} detached />
                       </div>
                     ) : null}
                   </div>

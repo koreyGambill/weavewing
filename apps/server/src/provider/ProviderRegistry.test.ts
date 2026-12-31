@@ -1,4 +1,5 @@
 import { oneProfileSettings } from "../profiles/ProfileSettings.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { adapterWithoutCapabilityReport } from "./ProviderRegistry.testkit.ts";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
@@ -2445,6 +2446,42 @@ it.layer(
             assert.strictEqual(yield* Ref.get(scans), 1);
           }).pipe(Effect.provide(runtimeServices));
         }),
+    );
+
+    it.effect(
+      "says of an agent that cannot ask for approval, or asks by its own rules, that no mode makes it ask",
+      () =>
+        Effect.gen(function* () {
+          const { changes, first, instances, registry } = yield* makeWorkspaceRescanHarness;
+          const { approvals } = CodexProviderCapabilitiesV2;
+          const reported = [];
+          for (const ability of [
+            { supportsCommandApproval: false },
+            { supportsCommandApproval: true },
+            { supportsCommandApproval: true, asksByOwnRules: true },
+          ]) {
+            const capabilities = {
+              ...CodexProviderCapabilitiesV2,
+              approvals: { ...approvals, ...ability },
+            };
+            const orchestrationAdapter = {
+              ...first.instance.orchestrationAdapter,
+              getCapabilities: () => Effect.succeed(capabilities),
+            };
+            yield* Ref.set(instances, [{ ...first.instance, orchestrationAdapter }]);
+            yield* PubSub.publish(changes, undefined);
+            const providers = yield* registry.getProviders.pipe(
+              Effect.repeat({
+                until: ([provider]) =>
+                  provider?.supportsActiveSteering !== undefined &&
+                  "asksForApproval" in provider !==
+                    (ability.supportsCommandApproval && ability.asksByOwnRules !== true),
+              }),
+            );
+            reported.push(providers[0]?.asksForApproval);
+          }
+          assert.deepStrictEqual(reported, [false, undefined, false]);
+        }).pipe(Effect.scoped),
     );
 
     it.effect("rescans a requested cwd whose snapshot is still current", () =>

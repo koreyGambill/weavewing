@@ -381,6 +381,8 @@ export class ThreadSearch extends Context.Service<
         readonly limit?: number | undefined;
       },
     ) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
+    /** Whether any thread of any profile holds a message, archived ones included. */
+    readonly hasMessages: Effect.Effect<boolean, ThreadSearchError>;
   }
 >()("weave/orchestration-v2/ThreadSearch") {}
 
@@ -780,11 +782,16 @@ export const make = Effect.gen(function* () {
     ];
   });
 
-  const store = ThreadSearch.of({ search, searchThreads, searchOlderSettled });
   const failed = (cause: unknown) => new ThreadSearchError({ operation: "query", cause });
+  const hasMessages = sql`SELECT 1 FROM orchestration_v2_projection_messages LIMIT 1`.pipe(
+    Effect.map((rows) => rows.length > 0),
+    Effect.mapError(failed),
+    Effect.withSpan("ThreadSearch.hasMessages"),
+  );
+  const store = ThreadSearch.of({ search, searchThreads, searchOlderSettled, hasMessages });
   return makeStoreReads(sql, failed).declareStore(store, {
     checksItself: { "leaves out hidden threads": ["search", "searchThreads"] },
-    forServer: ["searchOlderSettled"],
+    forServer: ["searchOlderSettled", "hasMessages"],
   });
 });
 
