@@ -29,6 +29,7 @@ import {
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@weave/contracts";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import { foldThreadSearchCase } from "./threadSearch.ts";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
@@ -252,4 +253,107 @@ export function searchableMessageSegments(
     shouldPreserveAssistantLineBreaks(body),
     true,
   );
+}
+
+/**
+ * What can show words a message does not hold as written, or join two of its words into one in a way
+ * that INSIDE_WORD does not cover: links and images inside a word, encoded addresses, footnotes and
+ * alerts with their headings, directives, references with a scheme of their own, comments, and old
+ * context markers.
+ */
+const SHOWS_OTHER_WORDS =
+  /%[\da-f]{2}|<[!?]|<(?:terminal_context|element_context|preview_annotation|review_comment)|[\p{L}\p{N}]!?\[|[\])][\p{L}\p{N}]|\[[!^]|:[a-z][\w-]*[[{]|\]\((?!https?:)[a-z][\w+.-]*:|\]:|\uFFFC/iu;
+/** Letters by their name or number; those that stand for a mark between words change none. */
+const LETTER_ENTITY = /&(?!(?:amp|lt|gt|quot|apos|nbsp);)(?:#\w+|\w+);/iu;
+/** An HTML parser also reads an entity without its semicolon. */
+const LOOSE_ENTITY = /&(?!(?:amp|lt|gt|quot|apos|nbsp);)[#\p{L}]/iu;
+/** More marks in a row than INSIDE_WORD looks through. */
+const LONG_RUN = /(?:[*_~`\\<>()[\]][^\p{L}\p{N}\s*_~`\\<>()[\]]*){40}/u;
+const TAG = /<\/?\p{L}[^<>]*>/u;
+/** An attribute whose value holds the end of a tag. */
+const BRACKET_IN_QUOTES = /(?:"[^"<>]*[<>][^"]*"|'[^'<>]*[<>][^']*')/u.source;
+/**
+ * Taken out of the middle of a word: marks, brackets, tags, and the folder of a file in code. The
+ * bound keeps a long run of marks from being read again from each of them, and no text fits two of
+ * the choices, which would double the ways to read it with each repetition.
+ */
+const INSIDE_WORD = `(?:${[
+  /[*_~`\\<>()[\]]/u.source,
+  /<\/?\p{L}[^<>]*>/u.source,
+  `${/<\/?\p{L}[^<>]*/u.source}(?:${BRACKET_IN_QUOTES}[^<>]*)+>`,
+  /`[^`\n]*[/\\]/u.source,
+].join("|")}){0,40}`;
+
+/** Whether `folded` can show `word` with marks, a tag or a folder in the middle of it. */
+function interruptedWord(word: string) {
+  let pattern: RegExp | undefined;
+  return (folded: string) =>
+    (pattern ??= new RegExp([...word].join(INSIDE_WORD), "u")).test(folded);
+}
+
+/**
+ * Links to two files of one name show the folder of each, and what follows a link without a space
+ * runs into it: "docs" and "word" of `docs/a.ts`word. Tries every way to cut the word in two.
+ */
+function wordAfterFolder(word: string, folder: string) {
+  const letters = [...word];
+  const patterns = new Map<number, RegExp>();
+  return (folded: string) =>
+    letters.some((_, cut) => {
+      const name = letters.slice(0, cut).join("");
+      if (
+        cut === 0 ||
+        !(folder.includes(name) || folded.includes(`${name}/`) || folded.includes(`${name}\\`))
+      )
+        return false;
+      let rest = patterns.get(cut);
+      if (!rest) {
+        rest = new RegExp(`[\`)]${INSIDE_WORD}${letters.slice(cut).join(INSIDE_WORD)}`, "u");
+        patterns.set(cut, rest);
+      }
+      return rest.test(folded);
+    });
+}
+
+/**
+ * Tells for a user or assistant message, from its text alone, that nothing it shows can hold
+ * `query`. Rendering costs far more than this look. In doubt the answer is false, as a match that
+ * is never found is worse than a message rendered for nothing.
+ */
+export function threadFindRuleOut(
+  query: string,
+  cwd: string | undefined,
+  skills: readonly InlineSkill[],
+): (text: string) => boolean {
+  // Between words, rendering changes a lot: line breaks, list marks, the dots in a file's label.
+  // "L12" and "C3" name a place in a file, which its link writes in other ways, and a word can
+  // follow them without a space.
+  const folder = foldThreadSearchCase(cwd ?? "");
+  const words = foldThreadSearchCase(query)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== "" && !/^[lc](\d|$)/.test(word))
+    .map((word) => ({
+      word,
+      isInterruptedIn: interruptedWord(word),
+      isAfterFolderIn: wordAfterFolder(word, folder),
+    }));
+  if (words.length === 0) return () => false;
+  const skillNames = foldThreadSearchCase(
+    skills.map((skill) => ` ${formatProviderSkillDisplayName(skill)}`).join(""),
+  );
+  return (text) => {
+    // An empty reply shows a text of its own.
+    if (text.trim() === "") return false;
+    const folded = foldThreadSearchCase(text);
+    const missing = words.filter(({ word }) => !folded.includes(word));
+    if (missing.length === 0 || LONG_RUN.test(text) || SHOWS_OTHER_WORDS.test(text)) return false;
+    if (LETTER_ENTITY.test(text) || (LOOSE_ENTITY.test(text) && TAG.test(text))) return false;
+    return missing.some(
+      ({ word, isInterruptedIn, isAfterFolderIn }) =>
+        !(skillNames.includes(word) && /\p{Sc}/u.test(text)) &&
+        !(folder.includes(word) && /[/\\]/.test(text)) &&
+        !isInterruptedIn(folded) &&
+        !isAfterFolderIn(folded),
+    );
+  };
 }

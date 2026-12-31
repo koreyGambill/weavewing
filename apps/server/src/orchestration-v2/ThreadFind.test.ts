@@ -820,6 +820,32 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("renders only the messages that may hold the words, and the others once they may", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("pier", 1, "rule out: the **pier** was walked", "user_message"),
+        item("boat", 2, "rule out: a boat came in"),
+        item("unsure", 3, "rule out: caf&eacute;"),
+      ]);
+      const parses = () =>
+        vi
+          .mocked(searchableMessageSegments)
+          .mock.calls.filter(([message]) => message.text.startsWith("rule out")).length;
+      const search = (query: string) => projection.searchThread({ threadId, query });
+      const pier = yield* search("pier was");
+      assert.deepInclude(pier, { totalMatches: 1, activeIndex: 0 });
+      assert.equal(pier.match?.entryId, "pier");
+      assert.equal(parses(), 2);
+      assert.equal((yield* search("boat")).match?.entryId, "boat");
+      assert.equal(parses(), 3);
+      assert.equal((yield* search("rule out")).totalMatches, 3);
+      yield* putItems([item("boat", 2, "rule out: a ferry came in")], "edited");
+      assert.equal((yield* search("boat")).totalMatches, 0);
+      assert.equal((yield* search("ferry")).match?.entryId, "boat");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("never searches an edited message of a long thread in its old text", () =>
     Effect.gen(function* () {
       const projection = yield* setup;

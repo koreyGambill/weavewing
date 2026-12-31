@@ -165,6 +165,8 @@ export const PreviewSessionSnapshot = Schema.Struct({
   automationOwner: Schema.optional(Schema.String),
   reveal: Schema.optional(Schema.Boolean),
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),
+  /** The tab of an earlier server run this one stands in for, so each window swaps it in place. */
+  restores: Schema.optional(PreviewTabId),
   updatedAt: Schema.String,
 });
 export type PreviewSessionSnapshot = typeof PreviewSessionSnapshot.Type;
@@ -178,6 +180,8 @@ export const PreviewOpenInput = Schema.Struct({
   colorScheme: Schema.optional(PreviewAppearancePreference),
   zoomFactor: Schema.optional(PreviewZoomFactor),
   reveal: Schema.optional(Schema.Boolean),
+  /** The tab of an earlier server run this one stands in for. Every window naming it gets one page. */
+  restores: Schema.optional(PreviewTabId),
 });
 export type PreviewOpenInput = typeof PreviewOpenInput.Type;
 

@@ -68,6 +68,10 @@ The tiles stay as you left them when you hide the drop-down or reload the app. O
 area, every tile keeps a width it can be read at, and the row scrolls sideways when it runs out of
 room. Closing the last tile ends the session.
 
+When Weavewing or the computer it runs on restarts, browser tabs return to their places, here and in
+your threads. Each page loads when you first look at it. Private tabs do not return, and a page reached
+through a sign-in may return at the address before it.
+
 Notes is one page for the computer the session runs on, the same from every session, window and connected
 computer, so you can use it to carry text between two of them. It saves as you type, and a change made
 elsewhere shows within about two seconds. The page is `Notes.md` in the notes directory, and a file you

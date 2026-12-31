@@ -1,5 +1,11 @@
 import { isListedThreadLineage, type Profile } from "@weave/contracts";
-import { OTHER_HITS, OtherHitsRow, useOpenedHits } from "../profiles/otherHits";
+import {
+  type HitCount,
+  OTHER_HITS,
+  OtherHitsRow,
+  useOpenedHits,
+  useOtherHits,
+} from "../profiles/otherHits";
 import { useProfiles } from "../profiles/profiles";
 import { homeOf, isShownIn, onlyProfileOn, scopeIn, threadsIn } from "../profiles/profiles.logic";
 import { openThreadHandoff, readCanHandoffThread } from "../state/peerLinks";
@@ -1562,7 +1568,7 @@ const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
 
 type SidebarSearchEntry =
   | { readonly thread: EnvironmentThreadShell }
-  | { readonly profile: Profile; readonly count: number };
+  | { readonly profile: Profile; readonly count: HitCount };
 
 const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${index}`;
 
@@ -3405,24 +3411,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
   const openedHits = useOpenedHits(threadSearchQuery);
-  const otherSearchResults = profiles.flatMap((profile) => {
-    const { titleMatches, contentMatches } = searchSidebarThreads(
-      otherSearchableThreads.filter((thread) => homeOf(thread, profiles)?.id === profile.id),
-      threadSearchQuery,
-      new Set(messageOrder.keys),
-    );
-    const count = titleMatches.length + contentMatches.length;
-    return count > 0 ? [{ profile, titleMatches, contentMatches, count }] : [];
-  });
+  const otherSearchResults = profiles
+    .filter(({ id }) => isSearchingThreads && id !== openProfile?.id)
+    .map((profile) => ({
+      profile,
+      ...searchSidebarThreads(
+        otherSearchableThreads.filter((thread) => homeOf(thread, profiles)?.id === profile.id),
+        threadSearchQuery,
+        new Set(messageOrder.keys),
+      ),
+    }));
+  const shownHits = useOtherHits(
+    threadSearchQuery,
+    threadSearch,
+    Object.fromEntries(
+      otherSearchResults.map(({ profile, titleMatches, contentMatches }) => [
+        profile.id,
+        [...titleMatches, ...contentMatches].map(({ id }) => id),
+      ]),
+    ),
+  );
   /** What the arrow keys go through: threads, and for each other profile its line. */
   const searchEntries: ReadonlyArray<SidebarSearchEntry> = [
     ...threadSearchResults.map((thread) => ({ thread })),
-    ...otherSearchResults.flatMap(({ profile, titleMatches, contentMatches, count }) => [
-      { profile, count },
-      ...(openedHits.isOpen(profile)
-        ? [...titleMatches, ...contentMatches].map((thread) => ({ thread }))
-        : []),
-    ]),
+    ...otherSearchResults.flatMap(({ profile, titleMatches, contentMatches }) => {
+      const shown = shownHits(profile);
+      if (shown === null) return [];
+      const hits = openedHits.isOpen(profile)
+        ? [...titleMatches, ...contentMatches].filter(({ id }) => shown.includes(id))
+        : [];
+      return [{ profile, count: shown.count }, ...hits.map((thread) => ({ thread }))];
+    }),
   ];
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
@@ -3576,7 +3595,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const entry = searchEntries[activeSearchResultIndex];
       if (entry === undefined) return;
       if ("thread" in entry) selectThreadSearchResult(entry.thread);
-      else openedHits.toggle(entry.profile);
+      else if (entry.count !== "looking") openedHits.toggle(entry.profile);
     }
   };
 
@@ -5739,7 +5758,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         role="presentation"
                         className="px-2 py-3 text-center text-xs text-sidebar-muted-foreground"
                       >
-                        Nothing in {openProfile.name}
+                        {threadSearch.isPending
+                          ? "Searching thread messages…"
+                          : `Nothing in ${openProfile.name}`}
                       </li>
                     ) : null}
                     {searchEntries.map((entry, index) => {
@@ -5753,7 +5774,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             isOpen={openedHits.isOpen(entry.profile)}
                             isHighlighted={activeSearchResultIndex === index}
                             onHighlight={() => setActiveSearchResultIndex(index)}
-                            onToggle={() => openedHits.toggle(entry.profile)}
+                            onToggle={() => {
+                              if (entry.count !== "looking") openedHits.toggle(entry.profile);
+                            }}
                           />
                         );
                       }

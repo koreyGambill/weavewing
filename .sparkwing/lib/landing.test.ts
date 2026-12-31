@@ -43,7 +43,7 @@ test("one landing checks at a time and asks for the least there is, other gates 
   const landing = (await planned(gatePipeline, { landing: "true" }))["check-changed"]!;
   assert.deepEqual(landing, { cores: 0.25, groups: ["weavewing-landing"] });
   const other = (await planned(gatePipeline, {}))["check-changed"]!;
-  assert.deepEqual(other, { cores: Math.min(6, Math.floor(availableParallelism() / 2)), groups: [] });
+  assert.deepEqual(other, { cores: Math.min(3, Math.floor(availableParallelism() / 2)), groups: [] });
 });
 
 test("a landing runs the gate itself, in a Sparkwing home where no other work can hold the cores", () => {
