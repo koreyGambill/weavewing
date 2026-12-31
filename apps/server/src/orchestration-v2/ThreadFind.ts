@@ -15,8 +15,6 @@ import {
   mcpAppFromToolItem,
   trackedAnswerFromToolItem,
 } from "@weave/shared/toolOutput";
-import * as Cache from "effect/Cache";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
@@ -99,21 +97,21 @@ interface RenderedSnapshot {
       }
     | undefined;
 }
-class TextKey extends Data.Class<{
-  text: string;
-  role: "user" | "assistant" | "plan";
-  streaming: boolean;
-  hasContext: boolean;
-  cwd: string | undefined;
-  skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
-}> {}
+interface TextKey {
+  readonly text: string;
+  readonly role: "user" | "assistant" | "plan";
+  readonly streaming: boolean;
+  readonly hasContext: boolean;
+  readonly cwd: string | undefined;
+  readonly skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
+}
 
 function textKey(
   item: OrchestrationV2TurnItem,
   cwd: string | undefined,
   skills: TextKey["skills"],
-) {
-  return new TextKey({
+): TextKey {
+  return {
     text:
       item.type === "proposed_plan"
         ? item.markdown
@@ -133,7 +131,7 @@ function textKey(
     hasContext: item.type === "user_message" && item.context !== undefined,
     cwd,
     skills,
-  });
+  };
 }
 
 function parseText(key: TextKey): readonly string[] {
@@ -149,6 +147,41 @@ function parseText(key: TextKey): readonly string[] {
         key.cwd,
         key.skills,
       ) ?? []);
+}
+
+/**
+ * Rendered texts of the threads searched last. An entry is found by the message's own text, so it
+ * never goes stale. The limit counts characters, as a few messages can be longer than all others.
+ */
+function makeKeptTexts(limit: number) {
+  const kept = new Map<string, { how: string; segments: readonly string[]; size: number }>();
+  let size = 0;
+  const drop = (text: string) => {
+    size -= kept.get(text)?.size ?? 0;
+    kept.delete(text);
+  };
+  return {
+    render(key: TextKey): readonly string[] {
+      const { text, skills, ...rest } = key;
+      const how = JSON.stringify([rest, skills]);
+      const known = kept.get(text);
+      const segments = known?.how === how ? known.segments : parseText(key);
+      // Set anew, so that the first entry is the one not searched for longest.
+      drop(text);
+      const entry = {
+        how,
+        segments,
+        size: segments.reduce((sum, segment) => sum + segment.length, text.length),
+      };
+      kept.set(text, entry);
+      size += entry.size;
+      for (const oldest of kept.keys()) {
+        if (size <= limit) break;
+        drop(oldest);
+      }
+      return segments;
+    },
+  };
 }
 
 function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): FindDocument {
@@ -351,17 +384,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             AND item.turn_item_id = json_extract(wanted.value, '$.id')
       `;
   }, NodeSqliteClient.readOnly);
-  const makeTextCache = (capacity: number) =>
-    Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
-  // Text keys are message content, so entries never go stale. Cache TTL only expires on access
-  // and would keep the last searched threads forever. Each search borrows this for its whole
-  // stream, and all of it is dropped once Find is idle.
+  // Each search borrows this for its whole stream, and all of it is dropped once Find is idle.
   const findCaches = yield* RcRef.make({
     acquire: Effect.all({
-      // Scans visit every message; a cache smaller than the thread churns without hits.
-      text: makeTextCache(8192),
-      // Bounded separately because each entry can hold a large body; typing reuses the parse.
-      largeText: makeTextCache(32),
+      texts: Effect.sync(() => makeKeptTexts(KEPT_TEXT_LIMIT)),
       scans: Effect.sync((): CompletedScans => new Map()),
       rendered: Effect.sync((): RenderedSnapshot => ({ current: undefined })),
       workTexts: Effect.sync(() => ({ byId: new Map<TurnItemId, WorkText>(), size: 0 })),
@@ -533,7 +559,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           scans,
           rendered: renderedSnapshot,
           workTexts,
-          ...textCache
+          texts: keptTexts,
         } = yield* RcRef.get(findCaches);
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
         const data = yield* snapshot(input, scans, renderedSnapshot);
@@ -589,10 +615,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               decoded.item.text === "" &&
               embeddedResultRunIds.has(decoded.item.runId)
                 ? []
-                : yield* Cache.get(
-                    key.text.length <= 32_768 ? textCache.text : textCache.largeText,
-                    key,
-                  );
+                : keptTexts.render(key);
             // The timeline renders what each reference sent below the message text, in this order.
             const segments =
               decoded.item.type === "user_message"
@@ -612,7 +635,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           for (const row of rows) yield* count(row);
           const ordered = rows.map((row) => documents.get(row.position)!);
           renderedSnapshot.current =
-            ordered.length <= 8192 &&
             ordered.reduce(
               (size, doc) =>
                 size + doc.sourceLength + doc.segments.reduce((sum, text) => sum + text.length, 0),
