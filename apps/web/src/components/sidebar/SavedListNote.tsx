@@ -9,6 +9,7 @@ import { useEnvironmentStateHeldFor } from "../../hooks/useEnvironmentDisconnect
 import { useClientSettings } from "../../hooks/useSettings";
 import { environmentShell } from "../../state/shell";
 import { formatDayAwareTimestamp } from "../../timestampFormat";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 /** Short starts end before a note could be read. */
 const NOTE_AFTER_MS = 1_000;
@@ -36,11 +37,18 @@ export function SavedListNote() {
   return (
     <div className="pointer-events-none relative z-10 h-0 shrink-0" role="status">
       {saved !== null && shown ? (
-        <p className="absolute inset-x-2 bottom-1 truncate rounded-md bg-sidebar px-2 py-1 text-muted-foreground text-xs">
-          {`${saved.label} is starting · `}
-          {savedAt === undefined
-            ? "saved list"
-            : `list from ${formatDayAwareTimestamp(DateTime.formatIso(DateTime.makeUnsafe(savedAt)), timestampFormat)}`}
+        <p className="pointer-events-auto absolute inset-x-0 bottom-0 flex gap-1 border-sidebar-border border-t bg-sidebar px-4 py-1.5 text-muted-foreground text-xs">
+          <Tooltip>
+            <TooltipTrigger render={<span className="min-w-0 truncate" />}>
+              {saved.label}
+            </TooltipTrigger>
+            <TooltipPopup>{saved.label}</TooltipPopup>
+          </Tooltip>
+          <span className="shrink-0">
+            {savedAt === undefined
+              ? "starting, saved list"
+              : `starting, list from ${formatDayAwareTimestamp(DateTime.formatIso(DateTime.makeUnsafe(savedAt)), timestampFormat)}`}
+          </span>
         </p>
       ) : null}
     </div>

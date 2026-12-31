@@ -94,6 +94,7 @@ async function showsTheSavedList() {
   let backends = [primary, starting];
   const bridge: Partial<DesktopBridge> = {
     getLocalEnvironmentEnabled: () => true,
+    getWindowZoomFactor: () => 1,
     getLocalEnvironmentBearerToken: async () => "token",
     getLocalEnvironmentBootstraps: () => backends,
   };
@@ -120,10 +121,13 @@ async function showsTheSavedList() {
   await expect.element(saved).toBeVisible();
   await expect.element(list.getByRole("button", { name: /^Thread moved/ })).not.toBeInTheDocument();
 
-  const note = page.getByText(/^WSL \(Ubuntu\) is starting · list from \d/);
+  const note = page.getByText(/^starting, list from \d/);
   await expect.element(note).toBeVisible();
   // It takes no room, so no row moves when it comes or goes.
-  expect(note.element().parentElement?.offsetHeight).toBe(0);
+  expect(note.element().closest<HTMLElement>("[role=status]")?.offsetHeight).toBe(0);
+
+  await saved.click();
+  await expect.element(page.getByText("WSL (Ubuntu) is starting")).toBeVisible();
 
   // Gone without another machine in its place, as when WSL cannot start.
   backends = [primary];

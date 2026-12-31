@@ -18,7 +18,7 @@ export function environmentUnavailableBanner(
     return {
       variant: "warning",
       title: `${label} is starting`,
-      description: "A message you send now waits here and goes out when it's ready.",
+      description: "Messages wait here until it's ready.",
       action: null,
     };
   }
