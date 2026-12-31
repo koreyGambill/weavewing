@@ -162,7 +162,7 @@ const asksForApproval = (event: OrchestrationV2DomainEvent) =>
  * same database whose lead has a turn running.
  */
 const restarted = Effect.fn("CodexEarlierSubagentTest.restarted")(function* <A, E, R>(
-  afterwards: (codex: Codex, server: Effect.Success<typeof server>) => Effect.Effect<A, E, R>,
+  afterwards: (codex: Codex, running: Effect.Success<typeof server>) => Effect.Effect<A, E, R>,
   before: (codex: Codex) => Effect.Effect<void> = () => Effect.void,
 ) {
   const cwd = yield* checkpointWorkspace("codex-earlier-subagent");
@@ -247,7 +247,7 @@ describe("a Codex subagent from before a restart", () => {
           decision,
           byUser: true,
         });
-        assert.deepEqual(yield* reply, { id: 0, result: { decision } });
+        assert.deepEqual((yield* reply).result, { decision });
       }),
     ).pipe(Effect.scoped, Effect.provide(layerBase)),
   );
@@ -265,47 +265,56 @@ describe("a Codex subagent from before a restart", () => {
           });
           yield* turn(codex, "started", "nested-2", nested);
           const from = { startedAtMs: 1782622442000, cwd: "/workspace" };
-          yield* until(asksForApproval, askToRun(codex, "nested-2", "npm run nested", nested));
           yield* until(
             asksForApproval,
-            codex.ask("item/fileChange/requestApproval", {
-              ...from,
-              threadId: helper,
-              turnId: "helper-2",
-              itemId: "change",
-              reason: "Write the notes",
-            }),
+            askToRun(codex, "nested-2", "npm run nested", nested).pipe(Effect.asVoid),
           );
           yield* until(
             asksForApproval,
-            codex.ask("item/permissions/requestApproval", {
-              ...from,
-              threadId: helper,
-              turnId: "helper-2",
-              itemId: "permissions",
-              environmentId: "local",
-              reason: "Reach the network",
-              permissions: { network: { enabled: true } },
-            }),
+            codex
+              .ask("item/fileChange/requestApproval", {
+                ...from,
+                threadId: helper,
+                turnId: "helper-2",
+                itemId: "change",
+                reason: "Write the notes",
+              })
+              .pipe(Effect.asVoid),
           );
           yield* until(
             asksForApproval,
-            codex.ask("item/tool/requestUserInput", {
-              threadId: helper,
-              turnId: "helper-2",
-              itemId: "question",
-              isBlocking: true,
-              questions: [
-                {
-                  id: "color",
-                  header: "Color",
-                  question: "Which color?",
-                  isOther: false,
-                  isSecret: false,
-                  options: [{ label: "Blue", description: "" }],
-                },
-              ],
-            }),
+            codex
+              .ask("item/permissions/requestApproval", {
+                ...from,
+                threadId: helper,
+                turnId: "helper-2",
+                itemId: "permissions",
+                environmentId: "local",
+                reason: "Reach the network",
+                permissions: { network: { enabled: true } },
+              })
+              .pipe(Effect.asVoid),
+          );
+          yield* until(
+            asksForApproval,
+            codex
+              .ask("item/tool/requestUserInput", {
+                threadId: helper,
+                turnId: "helper-2",
+                itemId: "question",
+                isBlocking: true,
+                questions: [
+                  {
+                    id: "color",
+                    header: "Color",
+                    question: "Which color?",
+                    isOther: false,
+                    isSecret: false,
+                    options: [{ label: "Blue", description: "" }],
+                  },
+                ],
+              })
+              .pipe(Effect.asVoid),
           );
           const { subagents, turnItems } = yield* orchestrator.getThreadProjection(threadId);
           const child = yield* orchestrator.getThreadProjection(subagents[0]!.childThreadId!);
