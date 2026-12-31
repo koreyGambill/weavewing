@@ -98,7 +98,7 @@ export function startDropdownFocus(panel: HTMLElement, focusTile: () => void): (
       held = true;
       // A closing layer goes back to the button that once opened one, even after the tile has it.
       if (!isAsked && target.matches("button") && target.closest(BAR_SELECTOR)) {
-        returnToDropdownTile();
+        focusDropdown();
         return;
       }
       const [inner] = event.composedPath();

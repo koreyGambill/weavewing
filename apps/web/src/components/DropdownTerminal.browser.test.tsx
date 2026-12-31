@@ -1950,6 +1950,20 @@ it("keeps the keyboard when a menu or a dialog closes", async () => {
   await setupDevices.getByRole("button", { name: "Cancel" }).click();
   await inTile();
 
+  // Under load a closing dialog hands the keyboard to its button only after the tile has it.
+  const areasButton = dropdownTerminal()
+    .getByRole("button", { name: "Areas", exact: true })
+    .element() as HTMLElement;
+  areasButton.focus();
+  await inTile();
+  await expectTypingStaysInDropdown(chat.message, "a late return to the button");
+  // What the user went to meanwhile wins.
+  await chooseArea("e");
+  const search = dropdownTerminal().getByPlaceholder("Search projects or type a path...");
+  await search.click();
+  areasButton.focus();
+  await expect.element(search).toHaveFocus();
+
   // The bar stays within reach for whoever goes there.
   const expand = dropdownTerminal().getByRole("button", { name: "Fill the window" });
   await expand.click();
