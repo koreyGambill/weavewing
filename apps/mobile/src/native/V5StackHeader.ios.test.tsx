@@ -1,5 +1,5 @@
 import type { NativeStackHeaderItem } from "@react-navigation/native-stack";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { StackHeaderConfigProps, StackHeaderMenuElementIOS } from "react-native-screens";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,6 +17,9 @@ vi.mock("../lib/useMobileNavigationTheme", () => ({
 vi.mock("./native-layout-metrics", () => ({
   useDeviceType: () => "phone",
   useNativeLayoutMetrics: () => null,
+}));
+vi.mock("react-native-screens/experimental", () => ({
+  ScrollToTopGuard: ({ children }: { children?: ReactNode }) => <div data-guard>{children}</div>,
 }));
 vi.mock("react-native-screens", () => ({
   Stack: {
@@ -139,6 +142,31 @@ it("runs the action an open menu showed after the menu changed, or none when it 
     render(["Flag", "Delete"], ["work", "home"]);
     for (const id of [flag, pin, work]) tap(id!);
     expect(pressed).toEqual(["Flag", "sample work"]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a tap on a button React draws in the bar from scrolling the page to its top", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        <V5StackHeader
+          canGoBack={false}
+          options={{
+            unstable_headerLeftItems: () => [{ type: "custom", element: <button>Back</button> }],
+          }}
+        />,
+      ),
+    );
+    const [item] = (bridge.ios as StackHeaderConfigProps["ios"])?.leadingItems ?? [];
+    if (item?.type !== "item" || !("render" in item)) throw new Error("Expected a custom item");
+    act(() => root.render(item.render?.()));
+    expect(container.querySelector("[data-guard] > button")?.textContent).toBe("Back");
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
