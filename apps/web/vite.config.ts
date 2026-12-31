@@ -23,6 +23,7 @@ import {
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { browserProjectFiles, neededBrowserProjects } from "./vite/testProjects";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -233,6 +234,10 @@ const renderScenariosProject = {
     },
   },
 } satisfies TestProjectInlineConfiguration;
+
+const needed = neededBrowserProjects(process.argv.slice(2), () =>
+  browserProjectFiles(import.meta.dirname),
+);
 
 function resolveDevProxyTarget(
   backendPort: string | undefined,
@@ -497,8 +502,8 @@ export default defineConfig(({ command }) => {
     test: {
       projects: [
         defineProject(unitTestProject),
-        defineProject(browserTestProject),
-        defineProject(renderScenariosProject),
+        ...(needed.browser ? [defineProject(browserTestProject)] : []),
+        ...(needed.renders ? [defineProject(renderScenariosProject)] : []),
       ],
     },
   };
