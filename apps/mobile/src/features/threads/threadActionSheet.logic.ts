@@ -119,13 +119,6 @@ export function threadSheetActions(state: ThreadSheetState): {
             } as const,
           ]
         : []),
-      ...(supports.pinning && !state.snoozed
-        ? [
-            state.pinned
-              ? ({ id: "unpin", label: "Unpin", icon: "pin.slash" } as const)
-              : ({ id: "pin", label: "Pin", icon: "pin" } as const),
-          ]
-        : []),
       ...(state.canArrange && !state.snoozed
         ? [opens("arrange", "Arrange", "line.3.horizontal")]
         : []),
@@ -140,6 +133,13 @@ export function threadSheetActions(state: ThreadSheetState): {
           ]
         : []),
       opens("copy", "Copy", "doc.on.doc"),
+      ...(supports.pinning && !state.snoozed
+        ? [
+            state.pinned
+              ? ({ id: "unpin", label: "Unpin", icon: "pin.slash" } as const)
+              : ({ id: "pin", label: "Pin", icon: "pin" } as const),
+          ]
+        : []),
       { id: "archive", label: "Archive", icon: "archivebox" },
     ],
   };

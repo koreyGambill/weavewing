@@ -1,3 +1,4 @@
+import { hasSeveralComputers } from "../../threads/threadListV2";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { useEffect, useState } from "react";
@@ -124,7 +125,7 @@ function RecentChatsSheet(props: {
                   ) ?? null
                 }
                 environmentLabel={
-                  Object.keys(savedConnectionsById).length > 1
+                  hasSeveralComputers(threads.map((recent) => ({ thread: recent })))
                     ? (savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
                     : null
                 }

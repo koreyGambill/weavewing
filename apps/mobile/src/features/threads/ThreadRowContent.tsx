@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { Platform, Text as RNText, useWindowDimensions, View } from "react-native";
 
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -49,7 +50,7 @@ import { useThreadRowLayout } from "./thread-row-layout";
 import { threadRowStatusPresentation } from "./thread-row-status";
 import { ThreadGlyph } from "./ThreadGlyph";
 import { resolveThreadListV2RowStatus, threadHasUnseenCompletion } from "./threadListV2";
-import { ArcRing, ComputerMark } from "./ThreadRowMarks";
+import { ArcRing } from "./ThreadRowMarks";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { useThreadWaitDetail } from "./useThreadWaitDetail";
 import { ThreadWaitingBadge } from "./waiting/ThreadWaitingBadge";
@@ -122,7 +123,7 @@ export function ThreadRowContent(props: {
   readonly thread: EnvironmentThreadShell;
   readonly state: ReturnType<typeof useThreadRowState>;
   readonly project: PresentedEnvironmentProject | null;
-  /** Null where there is only one computer to run on. */
+  /** Null where every listed thread runs on the same computer. */
   readonly environmentMachine: EnvironmentMachineKind | null;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly providerIconUrl: string | undefined;
@@ -149,6 +150,9 @@ export function ThreadRowContent(props: {
   const large = useLargeText();
   const { fontScale } = useWindowDimensions();
   const size = useScaledTextRole("label").fontSize * fontScale * 1.1;
+  const titleLineHeight = useScaledTextRole("body").lineHeight * fontScale;
+  // Beside a title of several lines, the glyph and the marks belong to its first one.
+  const firstLine = large || wrapTitle ? { height: titleLineHeight } : undefined;
   const { themeAppearance } = useAppearancePreferences();
   const labelColors = useThreadLabelColors();
   const workingAgentCount = useAtomValue(
@@ -193,7 +197,7 @@ export function ThreadRowContent(props: {
   const heldUp = statusLabel?.status === "blocked" || statusLabel?.status === "needs you";
   const showsMark = statusLabel !== undefined && (heldUp || !(snoozed || props.quiet));
   const marks = (
-    <View className="shrink-0 flex-row items-center gap-1.5">
+    <View className="shrink-0 flex-row items-center gap-1.5" style={firstLine}>
       {props.queued ? <QueuedMessageIcon selected={selected} /> : null}
       {state.hasDraft ? symbol("square.and.pencil") : null}
       {props.pinned ? symbol("pin") : null}
@@ -362,12 +366,11 @@ export function ThreadRowContent(props: {
         : null}
       {shown.has("machine") && props.environmentMachine !== null
         ? column(
-            1.75,
-            <ComputerMark
+            1.25,
+            <EnvironmentMachineSymbol
               kind={props.environmentMachine}
               size={size * 0.95}
-              symbolTintClassName={mutedTint}
-              arrowTintClassName={selectedTint}
+              tintColorClassName={mutedTint}
             />,
           )
         : null}
@@ -376,22 +379,24 @@ export function ThreadRowContent(props: {
 
   return (
     <View
-      className="flex-row items-center gap-3.5"
+      className={cn("flex-row gap-3.5", firstLine ? "items-start" : "items-center")}
       style={{ paddingLeft: Math.min(props.familyDepth ?? 0, 3) * 12 }}
       importantForAccessibility="no-hide-descendants"
       accessibilityElementsHidden
     >
       {shown.has("glyph") ? (
-        <ThreadGlyph
-          threadId={thread.id}
-          seed={thread.glyphSeed}
-          working={props.animateGlyph !== false && status === "working"}
-          size={GLYPH_SIZE}
-          markSize={GLYPH_SIZE}
-        />
+        <View className="justify-center" style={firstLine}>
+          <ThreadGlyph
+            threadId={thread.id}
+            seed={thread.glyphSeed}
+            working={props.animateGlyph !== false && status === "working"}
+            size={GLYPH_SIZE}
+            markSize={GLYPH_SIZE}
+          />
+        </View>
       ) : null}
       <View className="min-w-0 flex-1">
-        <View className="flex-row items-center gap-2">
+        <View className={cn("flex-row gap-2", firstLine ? "items-start" : "items-center")}>
           <Text
             className={cn(
               "min-w-0 flex-1 text-base",

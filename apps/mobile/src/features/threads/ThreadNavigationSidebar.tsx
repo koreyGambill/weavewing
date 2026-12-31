@@ -1,3 +1,4 @@
+import { hasSeveralComputers } from "./threadListV2";
 import { ThreadListFilters } from "../home/ThreadListFilters";
 import { useThreadListFilters } from "../home/useThreadListFilters";
 import { useThreadActionSheet } from "./ThreadActionSheet";
@@ -309,6 +310,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settledShelfExpanded,
     selectedThreadKey: activeNewTask ? null : selectedThreadKey,
   });
+  const listsSeveralComputers = hasSeveralComputers(threadListV2Layout.items);
   const listItems: readonly SidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
       ? [
@@ -370,6 +372,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   });
   // Recycle equality needs project/search data for titles and favicons; keep the minute clock on items to limit updates.
   const listExtraData = {
+    listsSeveralComputers,
     activeNewTask,
     selectedThreadKey: selectedThreadKey ?? "",
     projectByKey,
@@ -455,7 +458,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             providerInstance={resolveProviderInstance(thread)}
             providers={providersByEnvironmentId.get(thread.environmentId)}
             environmentLabel={
-              Object.keys(savedConnectionsById).length > 1
+              listsSeveralComputers
                 ? (savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
                 : null
             }

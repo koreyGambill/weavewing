@@ -1,12 +1,8 @@
 import type { ThreadArc } from "@weave/client-runtime/state/thread-standings";
 import { isLastKnown } from "@weave/client-runtime/goals";
-import type { EnvironmentMachineKind } from "@weave/contracts";
-import { View, type ColorValue } from "react-native";
+import type { ColorValue } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { withUniwind } from "uniwind";
-
-import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { SymbolView } from "../../components/ui/AppSymbol";
 
 const RADIUS = 6;
 const LENGTH = 2 * Math.PI * RADIUS;
@@ -60,31 +56,5 @@ export function ArcRing(props: {
             : "accent-primary-text")
       }
     />
-  );
-}
-
-/** Where a thread runs. The arrow is cyan, as for another computer on the desktop. */
-export function ComputerMark(props: {
-  readonly kind: EnvironmentMachineKind;
-  readonly size: number;
-  readonly symbolTintClassName: string;
-  /** Replaces the arrow's color on a selected row. */
-  readonly arrowTintClassName?: string | undefined;
-}) {
-  return (
-    <View className="flex-row items-center gap-px">
-      <EnvironmentMachineSymbol
-        kind={props.kind}
-        size={props.size}
-        tintColorClassName={props.symbolTintClassName}
-      />
-      <SymbolView
-        name="arrow.up.right"
-        size={props.size * 0.7}
-        tintColorClassName={props.arrowTintClassName ?? "accent-adaptive-cyan-600-400"}
-        type="monochrome"
-        weight="semibold"
-      />
-    </View>
   );
 }

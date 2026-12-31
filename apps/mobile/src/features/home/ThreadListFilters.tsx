@@ -67,7 +67,9 @@ export function ThreadListFilters(props: {
               selected
               glass
               colorScheme={themeAppearance}
-              accessibilityLabel={`Remove ${label.toLowerCase()} filter ${filter.name}`}
+              removes
+              accessibilityLabel={`Remove filter ${filter.name}`}
+              accessibilityHint={label}
               onPress={() => props.filters.toggle(filter)}
             />
           );

@@ -35,10 +35,10 @@ describe("threadSheetActions", () => {
       "new-thread-on-branch",
       "folder",
       "regenerate-title",
-      "pin",
       "arrange",
       "auto-settle",
       "copy",
+      "pin",
       "archive",
     ]);
   });

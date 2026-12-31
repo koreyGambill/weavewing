@@ -5,12 +5,13 @@ import { threadLabelAccent } from "@weave/client-runtime/thread-label-colors";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import type { SnoozePresetSetting } from "@weave/contracts/settings";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
+import { IconButton } from "../../components/ui/IconButton";
 import { FitSheet } from "../../components/ui/FitSheet";
 import { Sheet } from "../../components/ui/Sheet";
 import { useLargeText } from "../../components/ui/useLargeText";
@@ -299,12 +300,37 @@ function ThreadActionSheet(props: {
   return (
     <Sheet
       title={page === null ? thread.title : PAGE_TITLE[page]}
+      hideBar={page === null}
       initialHeight={0.75}
       open={next === null}
       onClose={() => dismissal.complete(() => finish(next))}
       {...(page === null ? {} : { onBack: () => setPage(null), backLabel: "Back to all actions" })}
     >
-      <FitSheet header={null} contentContainerClassName="pt-1">
+      <FitSheet
+        header={
+          page === null ? (
+            <View className="flex-row items-start gap-3 pt-5 pr-3 pl-5">
+              <View className="min-w-0 flex-1 gap-1 pb-3">
+                <Text
+                  accessibilityRole="header"
+                  // Padding of its own starts it level with the close button, which a screen reader reads next.
+                  className="pt-2.5 text-base font-weave-bold text-foreground"
+                  numberOfLines={3}
+                >
+                  {thread.title}
+                </Text>
+                <Text className="text-xs text-foreground-muted">{source.summary}</Text>
+              </View>
+              <IconButton
+                icon="xmark"
+                accessibilityLabel="Close thread actions"
+                onPress={() => leave(() => {})}
+              />
+            </View>
+          ) : null
+        }
+        contentContainerClassName="pt-1"
+      >
         {page === "labels" ? (
           <LabelChoices thread={thread} labels={props.labels} />
         ) : page === "snooze" ? (
@@ -414,13 +440,6 @@ function ThreadActionSheet(props: {
           </>
         ) : (
           <>
-            <View className="gap-1 px-5 pb-3">
-              {/* The bar above cuts a long title off. */}
-              {thread.title.length > 28 ? (
-                <Text className="text-base text-foreground">{thread.title}</Text>
-              ) : null}
-              <Text className="text-xs text-foreground-muted">{source.summary}</Text>
-            </View>
             <View className="flex-row flex-wrap gap-y-3 px-3 pb-3">
               {quick.map((action) => (
                 <QuickButton key={action.id} action={action} onPress={() => press(action)} />
@@ -455,58 +474,72 @@ function FilterChoices(props: {
 }) {
   const { themeAppearance } = useAppearancePreferences();
   const colors = useThreadLabelColors();
+  const large = useLargeText();
   if (props.values.length === 0) return null;
+  const chips = props.values.map((value) => {
+    const { label, icon } = THREAD_FILTER_KIND[value.kind];
+    return (
+      <Pressable
+        key={`${value.kind}:${value.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={`${label} ${value.name}`}
+        accessibilityHint={value.selected ? "Shows all threads again" : "Shows only these"}
+        accessibilityState={{ selected: value.selected }}
+        hitSlop={4}
+        onPress={() => props.onPress(value)}
+        className={cn(
+          "min-h-9 flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 active:opacity-60",
+          // A share of the sideways row's width would be a share of nothing.
+          large ? "max-w-72" : "max-w-full",
+          value.selected ? "border-primary bg-primary" : "border-border",
+        )}
+      >
+        {value.kind === "provider" && !value.selected ? (
+          <ProviderIcon provider={value.id} size={14} />
+        ) : (
+          <SymbolView
+            name={icon}
+            size={14}
+            {...(value.kind === "label" && !value.selected
+              ? { tintColor: threadLabelAccent(value.id, colors)[themeAppearance] }
+              : {
+                  tintColorClassName: value.selected
+                    ? "accent-primary-foreground"
+                    : "accent-icon-muted",
+                })}
+            type="monochrome"
+          />
+        )}
+        <Text
+          className={cn(
+            "shrink text-sm font-weave-medium",
+            value.selected ? "text-primary-foreground" : "text-foreground",
+          )}
+          numberOfLines={1}
+        >
+          {value.name}
+        </Text>
+      </Pressable>
+    );
+  });
   return (
-    <View className="gap-2 px-5 pb-4">
-      <Text className="text-xs text-foreground-muted" accessibilityRole="header">
+    <View className="gap-2 pb-4">
+      <Text className="px-5 text-xs text-foreground-muted" accessibilityRole="header">
         Filter by
       </Text>
-      <View className="flex-row flex-wrap gap-2">
-        {props.values.map((value) => {
-          const { label, icon } = THREAD_FILTER_KIND[value.kind];
-          return (
-            <Pressable
-              key={`${value.kind}:${value.id}`}
-              accessibilityRole="button"
-              accessibilityLabel={`${label} ${value.name}`}
-              accessibilityHint={value.selected ? "Shows all threads again" : "Shows only these"}
-              accessibilityState={{ selected: value.selected }}
-              hitSlop={4}
-              onPress={() => props.onPress(value)}
-              className={cn(
-                "min-h-9 max-w-full flex-row items-center gap-1.5 rounded-full border px-3 py-1.5 active:opacity-60",
-                value.selected ? "border-primary bg-primary" : "border-border",
-              )}
-            >
-              {value.kind === "provider" && !value.selected ? (
-                <ProviderIcon provider={value.id} size={14} />
-              ) : (
-                <SymbolView
-                  name={icon}
-                  size={14}
-                  {...(value.kind === "label" && !value.selected
-                    ? { tintColor: threadLabelAccent(value.id, colors)[themeAppearance] }
-                    : {
-                        tintColorClassName: value.selected
-                          ? "accent-primary-foreground"
-                          : "accent-icon-muted",
-                      })}
-                  type="monochrome"
-                />
-              )}
-              <Text
-                className={cn(
-                  "shrink text-sm font-weave-medium",
-                  value.selected ? "text-primary-foreground" : "text-foreground",
-                )}
-                numberOfLines={1}
-              >
-                {value.name}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {large ? (
+        // Wrapped, large chips would push every action below out of sight.
+        <ScrollView
+          horizontal
+          nestedScrollEnabled
+          showsHorizontalScrollIndicator={false}
+          contentContainerClassName="gap-2 px-5"
+        >
+          {chips}
+        </ScrollView>
+      ) : (
+        <View className="flex-row flex-wrap gap-2 px-5">{chips}</View>
+      )}
     </View>
   );
 }

@@ -13,7 +13,7 @@ On mobile, each chat has the same glyph as on desktop. An orbit around it shows
 that its agent is working. The chat stays in its group while it runs. Its row has two lines: the
 title with how the chat is doing, then the project and one symbol each for its arc, labels,
 provider and computer, which keep their places from row to row. A pull request, working agents and
-an automation show beside the project. The computer shows once you have two or more.
+an automation show beside the project. The computer shows while the list has chats from two or more.
 
 Touch and hold a chat to open its actions in a sheet: **Labels**, **Settle**, **Snooze**,
 **Unread**, **Rename** and **Delete** on top, everything else as a list below. **Filter by** in the

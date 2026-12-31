@@ -24,6 +24,9 @@ export function Chip(props: {
   readonly colorScheme?: "light" | "dark";
   readonly onPress?: () => void;
   readonly accessibilityLabel?: string;
+  readonly accessibilityHint?: string;
+  /** A press takes the chip away, so a screen reader hears a button and not that it is selected. */
+  readonly removes?: boolean;
   readonly disabled?: boolean;
 }) {
   const small = props.size === "small";
@@ -80,7 +83,11 @@ export function Chip(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
-      accessibilityState={{ selected: props.selected, disabled: Boolean(props.disabled) }}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={{
+        ...(props.removes ? {} : { selected: props.selected }),
+        disabled: Boolean(props.disabled),
+      }}
       disabled={props.disabled}
       onPress={props.onPress}
       hitSlop={6}

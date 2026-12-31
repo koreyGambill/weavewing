@@ -376,6 +376,10 @@ export interface ThreadListV2Item {
   readonly isLast: boolean;
 }
 
+/** Whether the listed threads run on more than one computer, so that each row says which. */
+export const hasSeveralComputers = (items: readonly Pick<ThreadListV2Item, "thread">[]) =>
+  items.some(({ thread }) => thread.environmentId !== items[0]!.thread.environmentId);
+
 export interface ThreadListV2Layout {
   readonly items: ThreadListV2Item[];
   readonly hiddenSettledCount: number;

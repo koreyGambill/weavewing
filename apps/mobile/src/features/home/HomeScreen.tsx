@@ -1,3 +1,4 @@
+import { hasSeveralComputers } from "../threads/threadListV2";
 import type { ThreadListFilterState } from "./useThreadListFilters";
 import { useThreadActionSheet } from "../threads/ThreadActionSheet";
 import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
@@ -455,6 +456,7 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
+  const listsSeveralComputers = hasSeveralComputers(threadListV2Layout.items);
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
@@ -576,7 +578,7 @@ export function HomeScreen(props: HomeScreenProps) {
         providerInstance={resolveProviderInstance(thread)}
         providers={providersByEnvironmentId.get(thread.environmentId)}
         environmentLabel={
-          Object.keys(props.savedConnectionsById).length > 1
+          listsSeveralComputers
             ? (props.savedConnectionsById[thread.environmentId]?.environmentLabel ?? null)
             : null
         }
@@ -633,6 +635,7 @@ export function HomeScreen(props: HomeScreenProps) {
 
   // extraData changes invalidate every visible row; put the minute clock on items to limit updates.
   const v2ExtraData = {
+    listsSeveralComputers,
     activeNewTask,
     projectByKey,
     projectTitleByProjectKey: v2ProjectTitleByProjectKey,
