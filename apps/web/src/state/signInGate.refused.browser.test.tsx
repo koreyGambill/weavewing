@@ -3,13 +3,14 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/components/ChatView";
 import "~/index.css";
 import * as ConnectionStorage from "~/connection/storage";
 import { saveList, startBeforeSignIn } from "../../test/earlyStart";
 import {
+  dispatchedCommands,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -36,6 +37,11 @@ async function losesTheListOnARefusal() {
   // Closing the app now would change nothing: the note is still that of the last confirmed start.
   expect(localStorage.getItem(NOTES_KEY)).toContain(HOST);
 
+  await saved.click();
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("Typed early{Enter}");
+  await expect.element(page.getByText("Typed early").first()).toBeVisible();
+
   // Whatever the page shows from here on, the note was gone before it.
   const noteWhenGone = new Promise<string | null>((resolve) => {
     const observer = new MutationObserver(() => {
@@ -49,6 +55,8 @@ async function losesTheListOnARefusal() {
   await expect.element(page.getByRole("heading", { name: /pair/i })).toBeVisible();
   await expect.element(saved).not.toBeInTheDocument();
   expect(await noteWhenGone).toBeNull();
+  await expect.element(page.getByText("Typed early")).not.toBeInTheDocument();
+  expect(dispatchedCommands()).toEqual([]);
   // The pairing page asks for the computer's name, as it always does.
   expect(new Set(requests)).toEqual(
     new Set(["/api/auth/session", "/api/auth/browser-session", "/.well-known/weave/environment"]),

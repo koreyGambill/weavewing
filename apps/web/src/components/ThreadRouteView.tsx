@@ -1,12 +1,7 @@
 import { respondToConfirmDialog } from "../confirmDialog";
 import { isEditableFocused } from "../lib/editableFocus";
 import { useComposerHandleContext } from "../composerHandleContext";
-import {
-  followAddress,
-  isThreadOpening,
-  OutgoingConversationCheck,
-  threadHandoffStore,
-} from "../threadHandoff";
+import { isThreadOpening, OutgoingConversationCheck, threadHandoffStore } from "../threadHandoff";
 import { retainThreadOverlaysForThread } from "./chat/threadOverlayRetention";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
@@ -14,7 +9,7 @@ import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities"
 import { visibilityParentKey } from "@weave/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@weave/contracts";
 import * as Option from "effect/Option";
-import { Navigate, useNavigate, useRouter } from "@tanstack/react-router";
+import { Navigate, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import ChatView from "./ChatView";
@@ -42,7 +37,6 @@ import {
   buildThreadRouteParams,
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
-  threadKeyOfPathname,
   threadRouteTargetKey,
   type ThreadRouteTarget,
 } from "../threadRoutes";
@@ -317,13 +311,6 @@ export function ThreadRouteView({
       />
     );
   }
-
-  const { history } = useRouter();
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- window listeners ask for the address, which the router changes before the page follows
-  useLayoutEffect(
-    () => followAddress(() => threadKeyOfPathname(history.location.pathname)),
-    [history],
-  );
 
   const drawnKey = view === null ? null : threadRouteTargetKey(target);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells notifications which conversation is on screen; a deleted or hidden thread draws none

@@ -16,19 +16,11 @@ import { asLaunchingThread } from "@weave/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
-import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { resolveThreadCurrentPullRequestLink } from "@weave/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
-import {
-  canSnooze,
-  hasQueuedTurnStart,
-  QUEUED_TURN_START_GRACE_MS,
-  CUT_OFF_TEXT,
-  hasUnseenRestartCut,
-} from "@weave/client-runtime/state/thread-settled";
+import { CUT_OFF_TEXT, hasUnseenRestartCut } from "@weave/client-runtime/state/thread-settled";
 import { formatDiffCount } from "@weave/client-runtime/diff-count";
 import {
   resolveSettledThreadTimestamp,
@@ -40,7 +32,6 @@ import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environme
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
-  type EnvironmentId,
   type EnvironmentMachineKind,
   type ScopedThreadRef,
 } from "@weave/contracts";
@@ -55,7 +46,6 @@ import {
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDotDashedIcon,
-  ClockIcon,
   GitBranchIcon,
   PinIcon,
   PinOffIcon,
@@ -127,7 +117,6 @@ import {
   useLinkedThreadPullRequest,
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
-import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { useThreadShell, useWorkingChildAgentCount } from "../../state/entities";
 import { useThreadWait } from "./useThreadWait";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -144,7 +133,6 @@ import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../provi
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
-import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SidebarAutomationMarker } from "./SidebarAutomationMarker";
 import { useThreadInitiatives } from "./useThreadInitiatives";
@@ -152,6 +140,7 @@ import { SidebarNeedLine } from "./SidebarArcs";
 import { sidebarNeedKinds, sidebarThreadNeed } from "./sidebarArcs.logic";
 import {
   activeThreadBorder,
+  SELECTED_THREAD_OUTLINE,
   draftPenClassName,
   draftSurfaceClassName,
   ROW_HOVER_DELAY_MS,
@@ -436,69 +425,6 @@ function SidebarThreadTooltip({
   );
 }
 
-function SnoozeMenuButton(props: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
-  timestampFormat: TimestampFormat;
-  environmentId: EnvironmentId;
-}) {
-  const { open, onOpenChange, onSnooze, timestampFormat, environmentId } = props;
-  const presets = open
-    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
-      resolveSnoozePresets(new Date(), timestampFormat, environmentId)
-    : [];
-  return (
-    <Menu open={open} onOpenChange={onOpenChange}>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <MenuTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label="Snooze thread"
-                  onClick={(event) => event.stopPropagation()}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                  className={rowPillButtonClass(false)}
-                />
-              }
-            />
-          }
-        >
-          <ClockIcon className="size-3" />
-        </TooltipTrigger>
-        <TooltipPopup>Snooze thread</TooltipPopup>
-      </Tooltip>
-      <MenuPopup side="bottom" align="end">
-        {presets.map((preset) => (
-          <MenuItem
-            key={preset.id}
-            onClick={(event) => {
-              event.stopPropagation();
-              const picked = pickSnoozePreset(presets, preset.id, timestampFormat, environmentId);
-              if (picked) onSnooze(picked);
-            }}
-          >
-            {preset.label}
-            <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
-          </MenuItem>
-        ))}
-        {presets.length > 0 ? <MenuSeparator /> : null}
-        <MenuItem
-          onClick={async (event) => {
-            event.stopPropagation();
-            const choice = await requestCustomSnooze();
-            if (choice) onSnooze(choice);
-          }}
-        >
-          Custom…
-        </MenuItem>
-      </MenuPopup>
-    </Menu>
-  );
-}
-
 type SortableThreadRowBag = Pick<ReturnType<typeof useSortable>, "listeners" | "setNodeRef">;
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
@@ -670,7 +596,6 @@ type SidebarThreadRowProps = {
     event: PointerEvent,
   ) => void;
   onUnsettle: (threadRef: ScopedThreadRef) => void;
-  onSnooze: (threadRef: ScopedThreadRef, preset: Pick<SnoozePreset, "snoozedUntil">) => void;
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
@@ -734,7 +659,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     onRenameTitleChange,
     onSettle,
     onActionSweepStart,
-    onSnooze,
     onStartRename,
     onThreadActivate,
     onThreadClick,
@@ -1072,45 +996,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     event.stopPropagation();
     onUnpin(threadRef);
   };
-  const handleSnoozePreset = (preset: Pick<SnoozePreset, "snoozedUntil">) => {
-    onSnooze(threadRef, preset);
-  };
   const [arcMenuOpen, setArcMenuOpen] = useState(false);
-  const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
-  // The React Compiler caches render results on their inputs, so a clock read
-  // here would stay frozen until `thread` changes and a queued-turn gate would
-  // never reopen. The gate's clock is state, reset with the thread.
-  const [snoozeGateClock, setSnoozeGateClock] = useState(() => ({
-    thread,
-    now: new Date().toISOString(),
-  }));
-  if (snoozeGateClock.thread !== thread) {
-    // oxlint-disable-next-line react/purity -- Reseeds the snooze gate clock only in the render-phase adjustment that runs when the thread changes.
-    setSnoozeGateClock({ thread, now: new Date().toISOString() });
-  }
-  const snoozeGateNow = snoozeGateClock.now;
-  const snoozeGateExpiryMs = hasQueuedTurnStart(thread, { now: snoozeGateNow })
-    ? Date.parse(thread.latestUserMessageAt ?? "") + QUEUED_TURN_START_GRACE_MS
-    : Number.NaN;
-  // A gate still closed past its expiry is held by runtime status, not time,
-  // so no clock tick can open it.
-  const snoozeGateOpensAt =
-    Number.isFinite(snoozeGateExpiryMs) && snoozeGateExpiryMs > Date.parse(snoozeGateNow)
-      ? snoozeGateExpiryMs + 50
-      : null;
-  const snoozeGateOpened = useDeadlinePassed(snoozeGateOpensAt);
-  if (snoozeGateOpened && snoozeGateOpensAt !== null) {
-    setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
-  }
-  const showSnoozeButton =
-    variantAction === "settle" &&
-    canOperateThread &&
-    props.snoozeSupported &&
-    canSnooze(thread, { now: snoozeGateNow });
-  // Closing here, not just masking, keeps the menu from reopening when the button returns.
-  if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
-  const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
     if (!url) return;
@@ -1121,22 +1007,32 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     }
   };
 
-  const rowHasSelectedFill = props.isActive || isSelected || props.sweepAction !== null;
+  // The open thread shows by its fill whether it is one of the selected ones.
+  const isLeftOut = useThreadSelectionStore(
+    (state) => props.isActive && !isSelected && state.selectedThreadKeys.size > 0,
+  );
+  const rowHasSelectedFill =
+    (props.isActive && !isLeftOut) || isSelected || props.sweepAction !== null;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-    props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground"
-      : isSelected || props.sweepAction !== null
-        ? "bg-sidebar-row-selected text-sidebar-foreground"
-        : hasUnsentDraft
-          ? cn(draftSurfaceClassName, "text-sidebar-foreground")
-          : shouldRecede
-            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            : "text-sidebar-foreground hover:bg-sidebar-row-hover",
+    isSelected
+      ? "bg-primary/10 text-sidebar-foreground dark:bg-primary/25"
+      : isLeftOut
+        ? "text-sidebar-foreground hover:bg-sidebar-row-hover"
+        : props.isActive
+          ? "bg-sidebar-row-active text-sidebar-foreground"
+          : props.sweepAction !== null
+            ? "bg-sidebar-row-selected text-sidebar-foreground"
+            : hasUnsentDraft
+              ? cn(draftSurfaceClassName, "text-sidebar-foreground")
+              : shouldRecede
+                ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                : "text-sidebar-foreground hover:bg-sidebar-row-hover",
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
-    rowHasSelectedFill && "ring-1 ring-inset ring-sidebar-border/70",
+    rowHasSelectedFill && !isSelected && "ring-1 ring-inset ring-sidebar-border/70",
+    isSelected && !props.isActive && SELECTED_THREAD_OUTLINE,
     activeThreadBorder(props.activeOutlineColor),
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
@@ -1332,38 +1228,24 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             click: handleSettleClick,
           };
   const actions =
-    !showsDropVerb &&
-    !isRenaming &&
-    props.sweepAction === null &&
-    (action.supported || showSnoozeButton) ? (
-      <SidebarRowPill held={snoozeMenuOpen}>
-        {action.supported ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={action.label}
-                  onClick={action.click}
-                  onPointerDown={handleActionPointerDown}
-                  className={rowPillButtonClass(true)}
-                />
-              }
-            >
-              <action.Icon className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipPopup>{action.label}</TooltipPopup>
-          </Tooltip>
-        ) : null}
-        {showSnoozeButton ? (
-          <SnoozeMenuButton
-            open={snoozeMenuOpen}
-            onOpenChange={setSnoozeMenuOpen}
-            onSnooze={handleSnoozePreset}
-            timestampFormat={props.timestampFormat}
-            environmentId={thread.environmentId}
-          />
-        ) : null}
+    !showsDropVerb && !isRenaming && props.sweepAction === null && action.supported ? (
+      <SidebarRowPill>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={action.label}
+                onClick={action.click}
+                onPointerDown={handleActionPointerDown}
+                className={rowPillButtonClass}
+              />
+            }
+          >
+            <action.Icon className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipPopup>{action.label}</TooltipPopup>
+        </Tooltip>
       </SidebarRowPill>
     ) : null;
 
@@ -1703,7 +1585,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     >
       {/* A group of its own, or the card of one row would open the next one's at once. */}
       <TooltipProvider delay={ROW_HOVER_DELAY_MS} closeDelay={0}>
-        <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen}>
+        <Tooltip disabled={isRenaming || arcMenuOpen}>
           <TooltipTrigger
             render={
               <div
@@ -1812,8 +1694,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 )}
                 {showsDropVerb || props.sweepAction !== null ? (
                   dragDestination
-                ) : jumpHintLabel ? (
-                  <JumpHintBadge label={jumpHintLabel} />
+                ) : props.jumpLabel ? (
+                  <JumpHintBadge label={props.jumpLabel} />
                 ) : null}
                 {pinIndicator}
                 {compact ? inlineDetails : null}
