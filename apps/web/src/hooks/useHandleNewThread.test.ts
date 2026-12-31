@@ -142,7 +142,10 @@ const testServerConfigs = () =>
     ["environment-ssh", { settings: testState.targetSettings }],
   ]);
 
-vi.mock("../profiles/profiles", () => ({ openHome: () => undefined }));
+vi.mock("../profiles/profiles", () => ({
+  openHome: () => undefined,
+  staysHere: () => Promise.resolve(true),
+}));
 vi.mock("../profiles/otherComputers", () => ({
   canUseComputer: (id: string) => !testState.profile.unusable.includes(id),
   refuseComputer: testState.refuseComputer,

@@ -24,6 +24,7 @@ import {
 vi.mock("~/env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/env")>()),
   isSecretsFeatureEnabled: false,
+  isProfilesPageEnabled: false,
 }));
 
 const ITEMS: ReadonlyArray<SettingsSearchItem> = [
