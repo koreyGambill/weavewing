@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- it lists the real test files.
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 
