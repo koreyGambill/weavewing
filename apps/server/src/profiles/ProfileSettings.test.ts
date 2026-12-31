@@ -5,6 +5,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicyDocument,
   PROFILE_SERVER_SETTING_KEYS,
+  type ProfileServerSettingKey,
   ProfileId,
   ProjectId,
   ProviderInstanceId,
@@ -186,6 +187,33 @@ it.effect("holds every profile to the administrator's policy, without storing it
       }),
     ),
   ),
+);
+
+/**
+ * Settings a profile may leave unset. The compiler accepts shared settings where code takes one of
+ * these, so check who reads a new one, and that they ask for the profile's settings.
+ */
+type Unset<T> = { [K in keyof T]-?: {} extends Pick<T, K> ? K : never }[keyof T];
+const OPTIONAL: Record<Unset<ServerSettingsValue> & ProfileServerSettingKey, unknown> = {
+  idleCompaction: "onReturn",
+  usageModelFilter: { hiddenModels: [] },
+};
+
+it.effect.each([
+  { of: "the server", settings: layer() },
+  { of: "tests", settings: ServerSettings.layerTest({ idleCompaction: "onReturn" }) },
+])("leaves every setting of a profile out of what all share, in the settings of $of", (example) =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ ...WORK, idleCompaction: "onReturn" });
+    const read = yield* settings.getSettings;
+    const inSnapshot = yield* settings.withSettingsSnapshot(Effect.succeed);
+    for (const key of [...PROFILE_SERVER_SETTING_KEYS, ...Object.keys(OPTIONAL)]) {
+      assert.notProperty(read, key);
+      assert.notProperty(inSnapshot, key);
+    }
+    assert.equal((yield* settings.settingsOfCaller).idleCompaction, "onReturn");
+  }).pipe(Effect.provide(example.settings)),
 );
 
 it.effect("stores the accounts chosen for a profile together with it", () =>

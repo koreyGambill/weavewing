@@ -30,6 +30,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { toolOutputImages } from "@weave/shared/toolOutput";
 import {
+  DEFAULT_SERVER_SETTINGS,
   ChatAttachmentId,
   type ChatAttachment,
   ChatFileAttachment,
@@ -92,6 +93,7 @@ import * as ClaudeInstructionUpdates from "./ClaudeInstructionUpdates.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as McpProviderSession from "@weave/provider-core/server/mcpSession";
 import {
   WEAVE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
@@ -10512,6 +10514,58 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect.each([
+    { ofThread: "onReturn", asks: true },
+    { ofThread: "off", asks: false },
+  ] as const)(
+    "asks about compaction on return as the thread's profile says: $ofThread",
+    ({ ofThread, asks }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-resume-profile"),
+            text: "continue",
+            attachments: [],
+          }),
+        );
+        const dialog = yield* Effect.promise(() =>
+          harness.getOpenedOptions()!.onUserDialog!(
+            {
+              dialogKind: "resume_return",
+              payload: { sessionAgeMinutes: 90, estimatedTokens: 120000 },
+            },
+            { signal: new AbortController().signal, requestId: "dialog-resume-profile" },
+          ),
+        ).pipe(Effect.forkScoped);
+        const asked = Queue.take(harness.runtimeRequestReceipts).pipe(Effect.as(true));
+        const answered = Fiber.join(dialog).pipe(Effect.as(false));
+        assert.equal(yield* Effect.raceFirst(asked, answered), asks);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+            // The settings that all profiles share say nothing about it.
+            Layer.effect(
+              ServerSettings.ServerSettingsService,
+              Effect.map(ServerSettings.ServerSettingsService, (settings) => ({
+                ...settings,
+                getSettings: Effect.die("Whose setting?"),
+                settingsOfThread: () =>
+                  Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, idleCompaction: ofThread }),
+              })),
+            ).pipe(Layer.provide(ServerSettings.layerTest())),
           ),
         ),
       ),

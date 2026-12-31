@@ -647,6 +647,19 @@ const updateProviderInstanceSettings = Effect.fn("serverSettings.updateProviderI
   },
 );
 
+const sharedParts = new WeakMap<ServerSettings, SharedServerSettings>();
+/**
+ * What a profile set is left out at run time too, so code past the compiler finds nothing there
+ * instead of the first profile's. The settings of tests do the same.
+ */
+const sharedOf = (settings: ServerSettings): SharedServerSettings => {
+  const known = sharedParts.get(settings);
+  if (known !== undefined) return known;
+  const shared = Struct.omit(settings, PROFILE_SERVER_SETTING_KEYS);
+  sharedParts.set(settings, shared);
+  return shared;
+};
+
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
   managedPolicy?: ManagedPolicySummary,
@@ -683,7 +696,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     managedPolicy,
     start: Effect.void,
     ready: Effect.void,
-    getSettings,
+    getSettings: Effect.map(getSettings, sharedOf),
     ...oneProfileSettings(getSettings),
     worktreeProvider: getSettings.pipe(Effect.map((settings) => settings.worktreeProvider)),
     updateSettings: (patch, authorize) =>
@@ -732,7 +745,9 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.asVoid,
       ),
     withSettingsSnapshot: (use) =>
-      writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
+      writeSemaphore.withPermits(1)(
+        getSettings.pipe(Effect.flatMap((settings) => use(sharedOf(settings)))),
+      ),
     streamChanges: Stream.empty,
     subscribeChanges: Effect.succeed(Stream.empty),
   } satisfies ServerSettingsService["Service"];
@@ -1757,17 +1772,6 @@ const make = Effect.gen(function* () {
     updateSettings,
     changed: getSettingsFromCache.pipe(Effect.flatMap(emitChange), Effect.ignore),
   });
-
-  // What a profile set is left out at run time too, so code past the compiler finds nothing there
-  // instead of the first profile's.
-  const sharedParts = new WeakMap<ServerSettings, SharedServerSettings>();
-  const sharedOf = (settings: ServerSettings): SharedServerSettings => {
-    const known = sharedParts.get(settings);
-    if (known !== undefined) return known;
-    const shared = Struct.omit(settings, PROFILE_SERVER_SETTING_KEYS);
-    sharedParts.set(settings, shared);
-    return shared;
-  };
 
   return {
     managedPolicy,
