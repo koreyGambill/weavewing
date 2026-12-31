@@ -6,9 +6,9 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import * as Profiles from "./Profiles.ts";
-import * as ProfileSettings from "./ProfileSettings.ts";
 
 const work = { name: "Work", symbol: "briefcase", color: "indigo" } as const;
 const personal = { name: "Personal", symbol: "home", color: "emerald" } as const;
@@ -25,9 +25,9 @@ const layer = Profiles.layer.pipe(
     }),
   ),
   Layer.provide(
-    Layer.mock(ProfileSettings.ProfileSettings, {
-      has: () => Effect.succeed(false),
-      create: () => Effect.void,
+    Layer.mock(ServerSettingsService, {
+      hasProfileSettings: () => Effect.succeed(false),
+      createProfileSettings: () => Effect.void,
     }),
   ),
   Layer.provideMerge(Sqlite.layerMemory),

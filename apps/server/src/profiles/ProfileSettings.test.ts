@@ -23,11 +23,9 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import * as Profiles from "./Profiles.ts";
-import * as ProfileSettings from "./ProfileSettings.ts";
 
 const layer = (policy?: ManagedPolicyDocument) =>
   Profiles.layer.pipe(
-    Layer.provideMerge(ProfileSettings.layer),
     Layer.provide(
       Layer.succeed(ThreadNotes.ThreadNotes, {
         hasPage: () => Effect.succeed(false),
@@ -71,12 +69,17 @@ const makeProfiles = Effect.fnUntraced(function* (settings: "fresh" | "copy") {
 });
 const readFile = (file: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFileString(file));
+/** By profile, as the app asks. */
+const asked = Effect.map(ServerSettings.ServerSettingsService, (settings) => ({
+  get: (homeProfileId: ProfileId) => settings.settingsOfHome({ homeProfileId }),
+  update: settings.updateProfileSettings,
+}));
 const own = (settings: ServerSettingsValue) => Struct.pick(settings, PROFILE_SERVER_SETTING_KEYS);
 
 it.effect("starts fresh with the defaults, and changes only its own file", () =>
   Effect.gen(function* () {
     const { work, personal, settingsPath } = yield* makeProfiles("fresh");
-    const { get, update } = yield* ProfileSettings.ProfileSettings;
+    const { get, update } = yield* asked;
     const before = yield* readFile(settingsPath);
     const fresh = yield* get(personal);
     assert.deepEqual(own(fresh), {
@@ -110,7 +113,7 @@ it.effect("starts fresh with the defaults, and changes only its own file", () =>
 it.effect("copies the first profile's settings once, but no folder outside the projects", () =>
   Effect.gen(function* () {
     const { work, personal } = yield* makeProfiles("copy");
-    const { get, update } = yield* ProfileSettings.ProfileSettings;
+    const { get, update } = yield* asked;
     assert.deepEqual(own(yield* get(personal)), {
       ...own(yield* get(work)),
       outsideWorkspaceEditGrants: [],
@@ -126,7 +129,7 @@ it.effect("never takes defaults or another profile's settings for a file it cann
   Effect.gen(function* () {
     const { work, personal, file } = yield* makeProfiles("copy");
     const fs = yield* FileSystem.FileSystem;
-    const running = yield* ProfileSettings.ProfileSettings;
+    const running = yield* asked;
     yield* fs.writeFileString(file, '{ "defaultRuntimeMode": ');
 
     // What was read before stays, and a change does not replace the file.
@@ -136,10 +139,14 @@ it.effect("never takes defaults or another profile's settings for a file it cann
     assert.equal(yield* readFile(file), '{ "defaultRuntimeMode": ');
 
     const afterRestart = Effect.gen(function* () {
-      const { get } = yield* ProfileSettings.ProfileSettings;
+      const { get } = yield* asked;
       assert.equal((yield* get(work)).defaultRuntimeMode, "approval-required");
       return yield* Effect.flip(get(personal));
-    }).pipe(Effect.provide(Layer.fresh(ProfileSettings.layer)));
+    }).pipe(
+      Effect.provide(
+        Layer.fresh(ServerSettings.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+      ),
+    );
     assert.include((yield* afterRestart).message, file);
     yield* fs.writeFileString(file, '{ "defaultRuntimeMode": "whatever" }');
     assert.include((yield* afterRestart).message, file);
@@ -153,7 +160,7 @@ it.effect("never takes defaults or another profile's settings for a file it cann
 it.effect("holds every profile to the administrator's policy, without storing it", () =>
   Effect.gen(function* () {
     const { personal, file } = yield* makeProfiles("fresh");
-    const { get, update } = yield* ProfileSettings.ProfileSettings;
+    const { get, update } = yield* asked;
     const settings = yield* get(personal);
     assert.equal(settings.defaultRuntimeMode, "auto-accept-edits");
     assert.isFalse(settings.enableAgentDeviceAccess);

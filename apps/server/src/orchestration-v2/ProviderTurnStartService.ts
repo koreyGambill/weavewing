@@ -3380,7 +3380,9 @@ export const layer: Layer.Layer<
             transcriptSelection.messages,
             transcriptSelection.context,
           );
-          const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+          const settings = yield* serverSettings
+            .settingsOfThread(projection.thread.id)
+            .pipe(Effect.orElseSucceed(() => null));
           const summaryModelSelection =
             settings === null
               ? run.modelSelection
@@ -4189,12 +4191,12 @@ export const layer: Layer.Layer<
       const resetContext =
         briefContext !== "" || goalContext.checkpoint !== "" || unconfirmedNote !== "";
       // A scheduled run has its own prompt, and the opt-in brief refresh is one.
-      const upkeepPercent = yield* serverSettings.getSettings.pipe(
+      const upkeepPercent = yield* serverSettings.settingsOfThread(projection.thread.id).pipe(
         Effect.map((settings) => settings.briefRefreshThresholdPercent),
         Effect.orElseSucceed(() => DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT),
       );
       const upkeepShare = upkeepPercent === null ? null : upkeepPercent / 100;
-      const replaySettings = yield* serverSettings.getSettings.pipe(
+      const replaySettings = yield* serverSettings.settingsOfThread(projection.thread.id).pipe(
         Effect.map((settings) => ({
           tokens: settings.chatReplayTokens,
           priority: settings.chatReplayPriority,

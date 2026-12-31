@@ -185,7 +185,6 @@ import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts"
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
 import * as Profiles from "./profiles/Profiles.ts";
-import * as ProfileSettings from "./profiles/ProfileSettings.ts";
 import * as DeletedPostPages from "./notifications/DeletedPostPages.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
@@ -735,11 +734,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   // Reads projects and Git from the layers below; Sparkwing through its own process runner.
   Throughput.layer.pipe(Layer.provide(ProcessRunner.layer)),
-  Profiles.layer.pipe(
-    Layer.provide(ProfileSettings.layer),
-    Layer.provide(layerServerSettings),
-    Layer.provide(layerPersistence),
-  ),
+  Profiles.layer.pipe(Layer.provide(layerServerSettings), Layer.provide(layerPersistence)),
   Bitwing.layer.pipe(
     Layer.provide(ProcessRunner.layer),
     Layer.provide(RuntimeLayer.layerWingToolsProvided),

@@ -587,7 +587,10 @@ const make = Effect.gen(function* () {
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: Omit<ThreadLaunchInitialMessage, "origin">) {
           const settings = settingsForThread(
-            resolveProjectSettings(yield* serverSettings.getSettings, input.projectId).settings,
+            resolveProjectSettings(
+              yield* serverSettings.settingsOfThread(threadId),
+              input.projectId,
+            ).settings,
             input.modelSelection,
           );
           const modelSelection =
@@ -651,7 +654,7 @@ const make = Effect.gen(function* () {
       if (generatedTemporaryBranch) {
         const uuid = yield* randomUuidV4;
         branch = buildTemporaryWorktreeBranchName(() => uuid.replaceAll("-", ""));
-        const settings = yield* serverSettings.getSettings.pipe(
+        const settings = yield* serverSettings.settingsOfThread(threadId).pipe(
           Effect.map((settings) => resolveProjectSettings(settings, input.projectId).settings),
           Effect.orElseSucceed(() => null),
         );

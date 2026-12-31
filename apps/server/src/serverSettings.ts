@@ -5,7 +5,6 @@ import {
   ModelSelection,
   ProjectId,
   ProjectScript,
-  keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
   type ProjectUpdatePayload,
   type ProviderInstanceConfig,
@@ -17,7 +16,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
-  ResponseStreamingMode,
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
@@ -45,7 +43,6 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -55,7 +52,7 @@ import { redactConfiguredUrl } from "@weave/shared/httpObservability";
 import { resolveSymlinkTarget } from "@weave/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@weave/shared/Struct";
-import { fromJsonStringPretty, fromLenientJson } from "@weave/shared/schemaJson";
+import { fromLenientJson } from "@weave/shared/schemaJson";
 import {
   applyServerSettingsPatch,
   deriveLegacyProjectOverrides,
@@ -68,7 +65,18 @@ import {
 } from "@weave/shared/projectSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
-import type { ManagedSettings } from "./policy/managedSettings.ts";
+import {
+  makeProfileSettings,
+  oneProfileSettings,
+  type ProfileSettings,
+} from "./profiles/ProfileSettings.ts";
+import {
+  decodeSettingsFile,
+  decodeSettingsFileJsonExit,
+  encodeSettingsFile,
+  foldProviderInstanceEnabledFlags,
+  normalizeServerSettings,
+} from "./settingsFile.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import {
   readSecretFieldValues,
@@ -87,69 +95,8 @@ export {
   resolveSourceControlWriterModelSelection,
 } from "@weave/shared/serverSettings";
 
-const encodeServerSettings = Schema.encodeEffect(ServerSettings);
-const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
-const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
-
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-
-// Conflicting flags resolve to false to preserve user disables.
-const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSettings => {
-  let changed = false;
-  const providerInstances: Record<string, ProviderInstanceConfig> = {};
-  for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
-    const config = instance.config;
-    // Leave malformed flags for driver schema validation rather than silently repairing them.
-    if (
-      config === null ||
-      typeof config !== "object" ||
-      Array.isArray(config) ||
-      typeof (config as { readonly enabled?: unknown }).enabled !== "boolean"
-    ) {
-      providerInstances[instanceId] = instance;
-      continue;
-    }
-    const { enabled: configEnabled, ...restConfig } = config as Record<string, unknown> & {
-      readonly enabled: boolean;
-    };
-    const resolved =
-      instance.enabled === false || configEnabled === false
-        ? false
-        : (instance.enabled ?? configEnabled);
-    changed = true;
-    providerInstances[instanceId] = {
-      ...instance,
-      enabled: resolved,
-      config: restConfig,
-    } satisfies ProviderInstanceConfig;
-  }
-  if (!changed) {
-    return settings;
-  }
-  return {
-    ...settings,
-    providerInstances: providerInstances as ServerSettings["providerInstances"],
-  };
-};
-
-export const normalizeServerSettings = (
-  settings: ServerSettings,
-): Effect.Effect<ServerSettings, ServerSettingsError> =>
-  encodeServerSettings(settings).pipe(
-    Effect.flatMap(decodeServerSettings),
-    Effect.map(foldProviderInstanceEnabledFlags),
-    Effect.map((next) => withIdleCompaction(next, globalIdleCompaction(next))),
-    Effect.map((next) => ({ ...next, ...deriveLegacyProjectOverrides(next) })),
-    Effect.mapError(
-      (cause) =>
-        new ServerSettingsError({
-          settingsPath: "<memory>",
-          operation: "normalize",
-          cause,
-        }),
-    ),
-  );
 
 export function redactServerSettingsForClient(settings: ServerSettings): ServerSettings {
   const redacted = mapSettingsSecrets(settings, (secret) =>
@@ -609,7 +556,7 @@ export class ServerSettingsService extends Context.Service<
 
     /** Subscribe before reading a snapshot to retain changes before lazy stream startup. */
     readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
-  }
+  } & ProfileSettings
 >()("weave/serverSettings/ServerSettingsService") {
   static readonly layerTest = (
     overrides: DeepPartial<ServerSettings> = {},
@@ -712,6 +659,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    ...oneProfileSettings(getSettings),
     worktreeProvider: getSettings.pipe(Effect.map((settings) => settings.worktreeProvider)),
     updateSettings: (patch, authorize) =>
       updateTestSettings((currentSettings) =>
@@ -771,63 +719,6 @@ export const layerTest = (
   managedPolicy?: ManagedPolicySummary,
 ) => Layer.effect(ServerSettingsService, makeTest(overrides, managedPolicy));
 
-// Accept retired token delivery only on load so one old value cannot reset all settings.
-const PersistedResponseStreamingMode = Schema.Union([
-  ResponseStreamingMode,
-  Schema.Literal("token"),
-]).pipe(
-  Schema.decodeTo(
-    ResponseStreamingMode,
-    SchemaTransformation.transform({
-      decode: (mode) => (mode === "token" ? "paragraph" : mode),
-      encode: (mode) => mode,
-    }),
-  ),
-);
-const PersistedServerSettings = Schema.Struct({
-  ...ServerSettings.fields,
-  responseStreamingMode: PersistedResponseStreamingMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
-  ),
-  projectSettingsOverrides: Schema.Record(
-    ProjectId,
-    keepUnknownOverrideKeys(
-      Schema.Struct({
-        ...ProjectSettingsOverrides.fields,
-        responseStreamingMode: Schema.optionalKey(PersistedResponseStreamingMode),
-      }),
-    ),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-});
-// Parse first and decode second, so a managed policy can fill its defaults in between.
-const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
-
-/**
- * The questions switch became the waiting-cards switch, which also covers user tasks; a file
- * that stored the old one keeps its choice.
- */
-const foldRetiredSettingKeys = (stored: unknown): unknown => {
-  if (stored === null || typeof stored !== "object" || Array.isArray(stored)) return stored;
-  const { agentQuestionsEnabled, ...rest } = stored as Record<string, unknown>;
-  return typeof agentQuestionsEnabled === "boolean" && !("waitingCardsEnabled" in rest)
-    ? { ...rest, waitingCardsEnabled: agentQuestionsEnabled }
-    : rest;
-};
-const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
-
-/** Reads a settings file, the computer's or a further profile's. */
-export function decodeSettingsFile(
-  raw: string,
-  managed: ManagedSettings,
-): Exit.Exit<{ readonly settings: ServerSettings; readonly stored: unknown }, Schema.SchemaError> {
-  const parsed = decodeSettingsFileJsonExit(raw);
-  if (Exit.isFailure(parsed)) return Exit.failCause(parsed.cause);
-  const stored = parsed.value;
-  return Exit.map(
-    decodePersistedServerSettingsExit(managed.withDefaults(foldRetiredSettingKeys(stored))),
-    (settings) => ({ settings, stored }),
-  );
-}
 const LegacyProviderSettingsJson = fromLenientJson(
   Schema.Struct({
     providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
@@ -942,75 +833,6 @@ function migrateLegacyProviderSettings(
     providerInstances,
   };
 }
-
-const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
-  "backgroundActivity",
-  "automaticGitFetchInterval",
-  "providerHealthRefreshInterval",
-  "sourceControlWriterModelSelection",
-  "reviewGuideModelSelection",
-  "textGenerationModelSelection",
-  "fallbackModelSelection",
-  "pullRequestMergeMethod",
-  // Empty by default, these hold one whole value, which a managed policy can default.
-  ...Object.entries(DEFAULT_SERVER_SETTINGS).flatMap(([key, value]) =>
-    value === null ? [key] : [],
-  ),
-]);
-
-function stripDefaultServerSettings(current: unknown, defaults: unknown): unknown | undefined {
-  if (Array.isArray(current) || Array.isArray(defaults)) {
-    return Equal.equals(current, defaults) ? undefined : current;
-  }
-
-  if (
-    current !== null &&
-    defaults !== null &&
-    typeof current === "object" &&
-    typeof defaults === "object"
-  ) {
-    const currentRecord = current as Record<string, unknown>;
-    const defaultsRecord = defaults as Record<string, unknown>;
-    const next: Record<string, unknown> = {};
-
-    for (const key of Object.keys(currentRecord)) {
-      if (ATOMIC_SETTINGS_KEYS.has(key)) {
-        if (!Equal.equals(currentRecord[key], defaultsRecord[key])) {
-          next[key] = currentRecord[key];
-        }
-      } else {
-        const stripped = stripDefaultServerSettings(currentRecord[key], defaultsRecord[key]);
-        if (stripped !== undefined) {
-          next[key] = stripped;
-        }
-      }
-    }
-
-    return Object.keys(next).length > 0 ? next : undefined;
-  }
-
-  return Object.is(current, defaults) ? undefined : current;
-}
-
-/**
- * What a settings file holds: only what differs from the defaults. `stored` is the file before this
- * write, asked for only where a policy sets defaults.
- */
-export const encodeSettingsFile = Effect.fnUntraced(function* <E, R>(
-  settings: ServerSettings,
-  managed: ManagedSettings,
-  stored: Effect.Effect<unknown, E, R>,
-) {
-  const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
-  const json = yield* encodeServerSettingsJson(
-    managed.keepStored === undefined
-      ? stripped
-      : managed.keepStored(stripped, settings, yield* stored, (key) =>
-          ATOMIC_SETTINGS_KEYS.has(key),
-        ),
-  );
-  return `${json}\n`;
-});
 
 const decodeProjectScriptsJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(ProjectScript)),
@@ -1897,6 +1719,18 @@ const make = Effect.gen(function* () {
     yield* Deferred.succeed(startedDeferred, undefined).pipe(Effect.orDie);
   });
 
+  const updateSettings: ServerSettingsService["Service"]["updateSettings"] = (patch, authorize) =>
+    updateAndPersistSettings(patch, (current) =>
+      ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+        Effect.andThen(authorize?.(current) ?? Effect.void),
+        Effect.as(applySettingsPatchWithCompactionGenerations(current, patch)),
+      ),
+    );
+  const profileSettings = yield* makeProfileSettings({
+    getSettings: getMaterializedSettings,
+    updateSettings,
+  });
+
   return {
     managedPolicy,
     start,
@@ -1906,13 +1740,8 @@ const make = Effect.gen(function* () {
       Effect.map((settings) => settings.worktreeProvider),
       Effect.orElseSucceed((): WorktreeProvider => lastKnownWorktreeProvider ?? "off"),
     ),
-    updateSettings: (patch, authorize) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.andThen(authorize?.(current) ?? Effect.void),
-          Effect.as(applySettingsPatchWithCompactionGenerations(current, patch)),
-        ),
-      ),
+    updateSettings,
+    ...profileSettings,
     updateProviderInstance: (mutation, patch = {}, authorize, confirm) =>
       updateAndPersistSettings(patch, (current) =>
         Effect.gen(function* () {

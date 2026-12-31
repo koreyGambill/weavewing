@@ -7,14 +7,14 @@ import {
   ServerSettingsError,
   type ServerSettingsPatch,
   splitServerSettingsPatch,
+  type ThreadId,
   withIdleCompaction,
 } from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import { applyServerSettingsPatch } from "@weave/shared/serverSettings";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
@@ -22,7 +22,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ServerSettingsModule from "../serverSettings.ts";
+import type { ServerSettingsService } from "../serverSettings.ts";
+import {
+  decodeSettingsFile,
+  encodeSettingsFile,
+  normalizeServerSettings,
+} from "../settingsFile.ts";
 import { profileFileName } from "./profileFiles.ts";
 
 /**
@@ -32,35 +37,49 @@ import { profileFileName } from "./profileFiles.ts";
  * A file that is damaged or missing is an error, never the defaults: those let agents do more than
  * the user may have allowed. What was read before stays in force until the server restarts.
  */
-export class ProfileSettings extends Context.Service<
-  ProfileSettings,
-  {
-    /** What applies to a profile's work: its own settings and the computer's. */
-    readonly get: (id: ProfileId) => Effect.Effect<ServerSettings, ServerSettingsError>;
-    /** Changes the profile's own settings, and the computer's where the patch names those. */
-    readonly update: (
-      id: ProfileId,
-      patch: ServerSettingsPatch,
-    ) => Effect.Effect<ServerSettings, ServerSettingsError>;
-    /** Writes the file of a profile that is being made. */
-    readonly create: (
-      id: ProfileId,
-      from: Extract<ProfilesUpdateInput, { readonly _tag: "create" }>["settings"],
-    ) => Effect.Effect<void, ServerSettingsError>;
-    /** Whether a file for this profile is there, also from a profile that is gone. */
-    readonly has: (id: ProfileId) => Effect.Effect<boolean, ServerSettingsError>;
-  }
->()("weave/profiles/ProfileSettings") {}
+export interface ProfileSettings {
+  /** What applies to a thread's work. A thread that is not stored is an error. */
+  readonly settingsOfThread: (id: ThreadId) => Effect.Effect<ServerSettings, ServerSettingsError>;
+  /** The same for work with a home of its own, which is undefined for the first profile. */
+  readonly settingsOfHome: (work: {
+    readonly homeProfileId: ProfileId | undefined;
+  }) => Effect.Effect<ServerSettings, ServerSettingsError>;
+  /** Changes the profile's own settings, and the computer's where the patch names those. */
+  readonly updateProfileSettings: (
+    id: ProfileId,
+    patch: ServerSettingsPatch,
+  ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+  /** Writes the file of a profile that is being made. */
+  readonly createProfileSettings: (
+    id: ProfileId,
+    from: Extract<ProfilesUpdateInput, { readonly _tag: "create" }>["settings"],
+  ) => Effect.Effect<void, ServerSettingsError>;
+  /** Whether a file for this profile is there, also from a profile that is gone. */
+  readonly hasProfileSettings: (id: ProfileId) => Effect.Effect<boolean, ServerSettingsError>;
+}
+
+/** The profile's part of the settings service for tests in which there is one profile. */
+export const oneProfileSettings = (
+  getSettings: ServerSettingsService["Service"]["getSettings"],
+): ProfileSettings => ({
+  settingsOfThread: () => getSettings,
+  settingsOfHome: () => getSettings,
+  updateProfileSettings: () => Effect.die("These test settings have one profile."),
+  createProfileSettings: () => Effect.die("These test settings have one profile."),
+  hasProfileSettings: () => Effect.succeed(false),
+});
 
 // `compactIdleThreads` says the same as `idleCompaction` to older apps.
 const OWN_KEYS = [...PROFILE_SERVER_SETTING_KEYS, "compactIdleThreads"] as const;
 
-const make = Effect.gen(function* () {
+/** `computer` is `settings.json`: the first profile's settings and the computer's. */
+export const makeProfileSettings = Effect.fnUntraced(function* (
+  computer: Pick<ServerSettingsService["Service"], "getSettings" | "updateSettings">,
+) {
   const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const sql = yield* SqlClient.SqlClient;
-  const computer = yield* ServerSettingsModule.ServerSettingsService;
   const { settings: managed, providers, summary } = yield* ManagedPolicy.ManagedPolicy;
   const oneAtATime = yield* Semaphore.make(1);
   /** Each further profile's own settings, with the defaults in place of the computer's. */
@@ -84,7 +103,7 @@ const make = Effect.gen(function* () {
 
   const read = Effect.fn("ProfileSettings.read")(function* (file: string) {
     const raw = yield* fs.readFileString(file).pipe(Effect.mapError(failed(file, "read-file")));
-    const { settings, stored } = yield* ServerSettingsModule.decodeSettingsFile(raw, managed).pipe(
+    const { settings, stored } = yield* decodeSettingsFile(raw, managed).pipe(
       Effect.mapError(failed(file, "read-file")),
     );
     return { own: ownOf(settings), stored };
@@ -96,7 +115,7 @@ const make = Effect.gen(function* () {
     stored: unknown,
   ) {
     const file = fileOf(id);
-    yield* ServerSettingsModule.encodeSettingsFile(own, managed, Effect.succeed(stored)).pipe(
+    yield* encodeSettingsFile(own, managed, Effect.succeed(stored)).pipe(
       Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -128,6 +147,25 @@ const make = Effect.gen(function* () {
     return effective(shared, own);
   });
 
+  const forHome: ProfileSettings["settingsOfHome"] = ({ homeProfileId }) =>
+    homeProfileId === undefined ? computer.getSettings : get(homeProfileId);
+
+  const forThread: ProfileSettings["settingsOfThread"] = Effect.fn("ProfileSettings.forThread")(
+    function* (id) {
+      const [row] = yield* sql<{ readonly found: number | null; readonly home: ProfileId | null }>`
+        SELECT (SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ${id}) AS found,
+          (SELECT json_extract(payload_json, '$.homeProfileId')
+            FROM orchestration_v2_projection_threads WHERE thread_id = ${id}) AS home
+        WHERE EXISTS (SELECT 1 FROM profiles)
+      `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed(settingsPath, "find-profile")));
+      // With one profile there is nothing to look up, and nothing that could fail.
+      if (row === undefined) return yield* computer.getSettings;
+      if (row.found === null)
+        return yield* new ServerSettingsError({ settingsPath, operation: "find-profile" });
+      return yield* forHome({ homeProfileId: row.home ?? undefined });
+    },
+  );
+
   const update = Effect.fn("ProfileSettings.update")(function* (
     id: ProfileId,
     patch: ServerSettingsPatch,
@@ -137,7 +175,7 @@ const make = Effect.gen(function* () {
     const { own, stored } = yield* read(fileOf(id));
     const parts = splitServerSettingsPatch(patch);
     const current = yield* computer.getSettings;
-    const next = yield* ServerSettingsModule.normalizeServerSettings(
+    const next = yield* normalizeServerSettings(
       ownOf(applyServerSettingsPatch(combine(current, own), parts.profile)),
     );
     const vetted = managed.vetWrite(own, next, parts.profile);
@@ -156,7 +194,7 @@ const make = Effect.gen(function* () {
     return effective(shared, vetted.settings);
   }, oneAtATime.withPermit);
 
-  const create: ProfileSettings["Service"]["create"] = Effect.fn("ProfileSettings.create")(
+  const create: ProfileSettings["createProfileSettings"] = Effect.fn("ProfileSettings.create")(
     function* (id, from) {
       const hasFile = yield* fs
         .exists(settingsPath)
@@ -182,14 +220,13 @@ const make = Effect.gen(function* () {
     oneAtATime.withPermit,
   );
 
-  return ProfileSettings.of({
-    get,
-    update,
-    create,
-    has: Effect.fn("ProfileSettings.has")((id) =>
+  return {
+    settingsOfThread: forThread,
+    settingsOfHome: forHome,
+    updateProfileSettings: update,
+    createProfileSettings: create,
+    hasProfileSettings: Effect.fn("ProfileSettings.has")((id) =>
       fs.exists(fileOf(id)).pipe(Effect.mapError(failed(fileOf(id), "check-exists"))),
     ),
-  });
+  } satisfies ProfileSettings;
 });
-
-export const layer = Layer.effect(ProfileSettings, make);

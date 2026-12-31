@@ -1,3 +1,4 @@
+import { oneProfileSettings } from "../profiles/ProfileSettings.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -1462,8 +1463,8 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
             }),
             scenario === "start-guard"
               ? ServerSettings.layerTest()
-              : Layer.mock(ServerSettings.ServerSettingsService)({
-                  getSettings:
+              : Layer.mock(ServerSettings.ServerSettingsService)(
+                  oneProfileSettings(
                     scenario === "interruption"
                       ? Effect.interrupt
                       : Effect.fail(
@@ -1473,7 +1474,8 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
                             cause: new Error("settings read failed"),
                           }),
                         ),
-                }),
+                  ),
+                ),
             Layer.succeed(RunFinalizationService.RunFinalizationObserver, {
               refresh: () => Effect.void,
               refreshAfterTurn: () => Ref.update(refreshes, (count) => count + 1),

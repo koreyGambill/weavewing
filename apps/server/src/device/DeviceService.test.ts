@@ -1,3 +1,4 @@
+import { oneProfileSettings } from "../profiles/ProfileSettings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -333,6 +334,7 @@ const fixture = Effect.fn("fixture")(function* (
         start: Effect.void,
         ready: Effect.void,
         getSettings: Ref.get(settings),
+        ...oneProfileSettings(Ref.get(settings)),
         worktreeProvider: Effect.succeed("weave"),
         updateProjectMcpServer: () => Effect.die("Unexpected MCP settings write"),
         withProjectDefaultsWrite: () => Effect.die("Unexpected project defaults write"),

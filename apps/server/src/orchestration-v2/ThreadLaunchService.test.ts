@@ -1,3 +1,4 @@
+import { oneProfileSettings } from "../profiles/ProfileSettings.ts";
 import { CommentId, GroupId, type OrchestrationV2Run } from "@weave/contracts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -291,6 +292,7 @@ function makeHarness(options: HarnessOptions = {}) {
           ? Layer.empty
           : Layer.mock(ServerSettings.ServerSettingsService)({
               getSettings: options.getLaunchSettings,
+              ...oneProfileSettings(options.getLaunchSettings),
               worktreeProvider: Effect.succeed(options.launchWorktreeProvider ?? "weave"),
             }),
       ),
