@@ -60,3 +60,16 @@ export function activeThreadBorder(color: "green" | "yellow" | undefined) {
       : "ring-(color:--weavewing-yellow) focus-visible:ring-(color:--weavewing-yellow)",
   );
 }
+
+/**
+ * The symbol beside a thread's title and the line below it, as tall as the two together. Its size
+ * stands here only: where it lies and where the text starts follow from it.
+ */
+export const TALL_GLYPH_ROW = "[--thread-glyph-size:2rem]";
+export const TALL_GLYPH_INDENT = "ps-[calc(var(--thread-glyph-size)+2px)]";
+/**
+ * Outside the lines, so it makes no row taller. Its lines are as thin as those of a small one, and
+ * the sparks of a working thread stay off the title.
+ */
+export const TALL_GLYPH_FRAME =
+  "absolute top-[calc(1.5625rem-var(--thread-glyph-size)/2)] size-(--thread-glyph-size) [&_[role=img]]:[stroke-width:1.25px] [&_[role=img]_path]:[vector-effect:non-scaling-stroke] [&_.thread-glyph-orbit]:scale-80";
