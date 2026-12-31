@@ -325,5 +325,9 @@ export function useScratchProject() {
 export function useDefaultPlace() {
   const scratch = useScratchProject();
   const place = scratch.defaultPlace();
-  return { place, label: scratch.defaultPlaceLabel(place) };
+  return {
+    place,
+    label: scratch.defaultPlaceLabel(place),
+    folderLabelFor: scratch.scratchWorkspaceLabelFor,
+  };
 }

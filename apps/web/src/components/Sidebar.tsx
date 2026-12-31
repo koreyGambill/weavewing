@@ -5527,6 +5527,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const newThreadShortcutLabel = shortcutLabelForCommand(keybindings, "chat.new");
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   const defaultPlace = useDefaultPlace();
+  const currentProjectKey =
+    currentProjectRef &&
+    (`${currentProjectRef.environmentId}:${currentProjectRef.projectId}` as const);
+  const currentProject =
+    currentProjectKey === null ? undefined : projectByKey.get(currentProjectKey);
+  // The shared folder's project has a name that only the app uses, so its folder names it.
+  const currentProjectLabel =
+    currentProjectKey === null
+      ? null
+      : currentProject &&
+          isScratchProject(currentProject, serverConfigs.get(currentProject.environmentId))
+        ? (defaultPlace.folderLabelFor(currentProject.environmentId) ?? "the default folder")
+        : (projectDisplayNameByKey.get(currentProjectKey) ?? null);
   const newThread = useStartNewThread();
   const sidebar = (
     <>
@@ -5604,13 +5617,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               newThreadShortcutLabel={newThreadShortcutLabel}
               newThreadInProjectShortcutLabel={newThreadInProjectShortcutLabel}
               defaultPlaceLabel={defaultPlace.label}
-              currentProjectLabel={
-                currentProjectRef === null
-                  ? null
-                  : (projectDisplayNameByKey.get(
-                      `${currentProjectRef.environmentId}:${currentProjectRef.projectId}`,
-                    ) ?? null)
-              }
+              currentProjectLabel={currentProjectLabel}
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={(value) => {

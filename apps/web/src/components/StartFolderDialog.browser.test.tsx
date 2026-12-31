@@ -225,6 +225,10 @@ it("opens the thread without a question where the folder exists", async () => {
   expect(app.mutate).not.toHaveBeenCalled();
   // The app had opened that empty thread by itself already, so nothing else would do this.
   await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+  // The current thread is in the default folder, so both header buttons name that folder.
+  await expect
+    .poll(() => page.getByRole("button", { name: "New thread in ~/code" }).elements().length)
+    .toBe(2);
 });
 
 it("hands over to the folder search for another folder", async () => {
