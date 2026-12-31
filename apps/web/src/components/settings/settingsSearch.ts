@@ -1,5 +1,5 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
-import { isElectron, isSecretsFeatureEnabled } from "~/env";
+import { isElectron, isProfilesPageEnabled, isSecretsFeatureEnabled } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@weave/contracts";
 import type { EnvironmentId } from "@weave/contracts";
@@ -39,6 +39,7 @@ export type SettingsPath =
   | "/settings/connections"
   | "/settings/privacy"
   | "/settings/secrets"
+  | "/settings/profiles"
   | "/settings/calendar"
   | "/settings/maintenance"
   | "/settings/labs"
@@ -118,6 +119,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/connections": msg("Environments"),
   "/settings/privacy": msg("Privacy"),
   "/settings/secrets": msg("Secrets"),
+  "/settings/profiles": msg("Profiles"),
   "/settings/calendar": msg("Calendar"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
@@ -143,6 +145,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
       "/settings/keybindings",
       "/settings/voice",
       "/settings/snap-shot",
+      ...(isProfilesPageEnabled ? (["/settings/profiles"] as const) : []),
     ],
   },
   {
@@ -1622,6 +1625,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/connections": "connections",
   "/settings/privacy": "connections",
   "/settings/secrets": null,
+  "/settings/profiles": null,
   "/settings/calendar": "environment",
   "/settings/scheduled-tasks": null,
   "/settings/maintenance": null,

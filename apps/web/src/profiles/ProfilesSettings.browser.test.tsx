@@ -1,0 +1,249 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import {
+  AuthStandardClientScopes,
+  type Channel,
+  type ChannelDispatchInput,
+  type Profile,
+  ProfileId,
+  type ProfilesUpdateInput,
+  ProfilesRefusedError,
+  WS_METHODS,
+} from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { AppRoot } from "~/AppRoot";
+import { alertChannel } from "~/components/ToolSidebar.testkit";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import "~/index.css";
+// Loaded lazily, and their first transform would eat the test's timeout.
+import "~/components/ChatView";
+import "./ProfilesSettings";
+import {
+  answerRpc,
+  answerStream,
+  type FakeDriver,
+  installFakeEnvironment,
+  setFakeProfiles,
+  threadWithHistory,
+} from "../../test/fakeEnvironment";
+import { act, render } from "../../test/render";
+import { profilesUpdate } from "./profileCommands";
+import { openProfile, readProfiles } from "./profiles";
+
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
+  ...(await original()),
+  trackRpcRequestSent: () => {},
+}));
+vi.mock(import("~/env"), async (original) => ({
+  ...(await original()),
+  isProfilesPageEnabled: true,
+}));
+
+const work: Profile = {
+  id: ProfileId.make("work"),
+  name: "Work",
+  symbol: "briefcase",
+  color: "indigo",
+  first: true,
+};
+const personal: Profile = {
+  id: ProfileId.make("personal"),
+  name: "Personal",
+  symbol: "home",
+  color: "emerald",
+  first: false,
+};
+
+/** The page over a server that keeps the list as the real one does. */
+async function mount(stack: AsyncDisposableStack, start: ReadonlyArray<Profile>) {
+  await page.viewport(1280, 900);
+  stack.defer(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+  let profiles = start;
+  const asked: Array<ProfilesUpdateInput> = [];
+  const shared: Array<ChannelDispatchInput> = [];
+  if (start[0]) openProfile(start[0], null);
+  stack.use(
+    installFakeEnvironment([threadWithHistory("checkout", 1)], {
+      scopes: [...AuthStandardClientScopes],
+      profiles: start,
+    }),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.profilesUpdate, (input: ProfilesUpdateInput) => {
+      asked.push(input);
+      if (input._tag === "edit" && input.name === "Work")
+        return Effect.fail(new ProfilesRefusedError({ reason: "name-taken" }));
+      if (input._tag === "create")
+        profiles = [
+          ...(input.first ? [{ ...work, ...input.first }] : profiles),
+          {
+            ...input.profile,
+            id: ProfileId.make(`made-${profiles.length + 1}`),
+            first: false,
+          },
+        ];
+      else if (input._tag === "order")
+        profiles = input.ids.flatMap((id) => profiles.find((entry) => entry.id === id) ?? []);
+      else {
+        const { _tag, id, ...change } = input;
+        profiles = profiles.map((entry) => (entry.id === id ? { ...entry, ...change } : entry));
+      }
+      setFakeProfiles(profiles);
+      return Effect.succeed(profiles);
+    }),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.channelsDispatch, (input: ChannelDispatchInput) => {
+      shared.push(input);
+      return Effect.void;
+    }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/settings/profiles"] }));
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const list = page.getByRole("list", { name: "Profiles", exact: true });
+  const names = () =>
+    list
+      .getByRole("listitem")
+      .elements()
+      .map((row) => row.querySelector("p")?.textContent);
+  return { asked, shared, list, names, router };
+}
+
+it("creates the second profile, names the first, and opens the new one", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { asked, router } = await mount(stack, []);
+  await page.getByRole("button", { name: "Create a profile" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a profile" });
+  await expect.element(dialog.getByRole("textbox", { name: "The new profile" })).toHaveFocus();
+  await dialog.getByRole("textbox", { name: "Everything you have so far" }).fill("Office");
+  await dialog.getByRole("button", { name: "Symbol and color of Personal" }).click();
+  await page.getByRole("button", { name: "Music" }).click();
+  await page.getByRole("button", { name: "Violet" }).click();
+  await userEvent.keyboard("{Escape}");
+  await dialog.getByRole("button", { name: "Create Personal" }).click();
+  await expect
+    .poll(() => asked)
+    .toEqual([
+      {
+        _tag: "create",
+        first: { name: "Office", symbol: "briefcase", color: "indigo" },
+        profile: { name: "Personal", symbol: "music", color: "violet" },
+      },
+    ]);
+  await expect.poll(() => readProfiles().open?.name).toBe("Personal");
+  await expect.poll(() => router.state.location.pathname).not.toBe("/settings/profiles");
+});
+
+it("shares the channel Progress only when that is ticked", async () => {
+  await using stack = new AsyncDisposableStack();
+  const channels = stack.use(answerStream<ReadonlyArray<Channel>>(WS_METHODS.channelsSubscribe));
+  const { asked, shared, router } = await mount(stack, [work, personal]);
+  await channels.emit([
+    {
+      ...alertChannel,
+      id: "00000000-0000-4000-8000-000000000010" as Channel["id"],
+      slug: "progress",
+      name: "Progress",
+      kind: "feed",
+      unreadCount: 0,
+      unacknowledgedCount: 0,
+    },
+  ]);
+  const create = async (name: string, ticks: boolean) => {
+    await page.getByRole("button", { name: "New profile" }).click();
+    const dialog = page.getByRole("dialog", { name: "Create a profile" });
+    const box = dialog.getByRole("checkbox", { name: "Share the channel Progress" });
+    await expect.element(box).not.toBeChecked();
+    if (ticks) await box.click();
+    await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+    await dialog.getByRole("button", { name: `Create ${name}` }).click();
+    await expect.poll(() => asked.at(-1)).toMatchObject({ _tag: "create", profile: { name } });
+    await expect.element(dialog).not.toBeInTheDocument();
+  };
+  await create("Garden", false);
+  expect(shared).toEqual([]);
+  await act(() => router.navigate({ to: "/settings/profiles" }));
+  await create("Music", true);
+  // Unshared, it belongs to the first profile, which must keep it.
+  await expect
+    .poll(() => shared)
+    .toEqual([
+      {
+        type: "channel.set-profiles",
+        channelId: "00000000-0000-4000-8000-000000000010",
+        belongsTo: { kind: "profiles", ids: [work.id, ProfileId.make("made-4")] },
+      },
+    ]);
+});
+
+it("renames in place, says why it can't, and keeps the old name on Escape", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { asked, list, names, router } = await mount(stack, [work, personal]);
+  await expect.poll(names).toEqual(["Work", "Personal"]);
+  const row = list.getByRole("listitem").nth(1);
+  await row.getByRole("button", { name: "Rename" }).click();
+  const field = page.getByRole("textbox", { name: "New name for Personal" });
+  await field.fill("Work");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(row.getByRole("alert")).toHaveTextContent("Another profile has this name.");
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(names).toEqual(["Work", "Personal"]);
+  expect(router.state.location.pathname).toBe("/settings/profiles");
+  await row.getByRole("button", { name: "Rename" }).click();
+  await field.fill("  Home ");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(names).toEqual(["Work", "Home"]);
+  expect(asked.at(-1)).toEqual({ _tag: "edit", id: personal.id, name: "Home" });
+});
+
+it("changes the look at once, and the order with the keyboard", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { asked, list, names } = await mount(stack, [work, personal]);
+  await list.getByRole("button", { name: "Symbol and color of Personal" }).click();
+  await page.getByRole("button", { name: "Blue" }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Blue" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
+  await list.getByRole("button", { name: "Move Personal up" }).click();
+  await expect.poll(names).toEqual(["Personal", "Work"]);
+  expect(asked).toEqual([
+    { _tag: "edit", id: personal.id, color: "sky" },
+    { _tag: "order", ids: [personal.id, work.id] },
+  ]);
+  await expect.element(list.getByRole("button", { name: "Move Personal up" })).toBeDisabled();
+});
+
+it("only shows the profiles without the permission to change settings", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.use(vi.spyOn(profilesUpdate, "permissionAtom").mockReturnValue(Atom.make(false)));
+  const { list } = await mount(stack, [work, personal]);
+  await expect.element(list.getByText("Personal")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "New profile" })).toBeDisabled();
+  await expect.element(list.getByRole("button", { name: "Rename" }).first()).toBeDisabled();
+  await expect
+    .element(page.getByText("The settings permission is required to change profiles."))
+    .toBeVisible();
+});

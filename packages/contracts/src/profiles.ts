@@ -19,7 +19,7 @@ export const ProfileList = Schema.Array(Profile);
 export type ProfileList = typeof ProfileList.Type;
 
 /** What the user picks from. `Profile` takes any, as an app may read a newer server's. */
-const PROFILE_SYMBOLS = [
+export const PROFILE_SYMBOLS = [
   "briefcase",
   "home",
   "book",
@@ -29,10 +29,10 @@ const PROFILE_SYMBOLS = [
   "globe",
   "heart",
 ] as const;
-const PROFILE_COLORS = ["indigo", "emerald", "rose", "sky", "amber", "violet"] as const;
+export const PROFILE_COLORS = ["indigo", "emerald", "rose", "sky", "amber", "violet"] as const;
 /** One for each of the keys 1 to 9. */
 export const PROFILES_LIMIT = 9;
-const PROFILE_NAME_MAX_LENGTH = 40;
+export const PROFILE_NAME_MAX_LENGTH = 40;
 
 const look = {
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(PROFILE_NAME_MAX_LENGTH)),
@@ -60,7 +60,7 @@ export const ProfilesUpdateInput = Schema.Union([
 export type ProfilesUpdateInput = typeof ProfilesUpdateInput.Type;
 
 const REFUSALS = {
-  closed: "A second profile can't be created yet.",
+  closed: "Profiles can't be created yet.",
   "name-taken": "Another profile has this name.",
   "too-many": "There can be at most nine profiles.",
   changed: "The profiles have changed meanwhile. Look at the list and try again.",
