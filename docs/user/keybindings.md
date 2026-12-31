@@ -265,7 +265,8 @@ previews.
 Typing leaves the thread where it is and marks the matches on screen. The bar counts the matches above,
 below and here. **Here** covers everything from the first match on screen to the last, with the work
 folded away between them. Press **Enter** to go to the nearest match below and **Shift+Enter** to go to
-the nearest one above. A match already on screen comes first. In a long thread the bar says
+the nearest one above. A match already on screen comes first. If all matches lie above, **Enter** goes up
+to the nearest one. In a long thread the bar says
 **Counting…** until its numbers are complete; the keys already go to the nearest match. If you scroll
 away, the next step starts from what you see. Find stops at the first and last match instead of starting
 over. To jump to the first or last match of the thread, press **Ctrl+Home** or **Ctrl+End** in the find
