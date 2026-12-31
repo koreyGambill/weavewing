@@ -181,6 +181,7 @@ import {
   decodeThreadHistoryCursor,
   deferWorkHistoryRows,
   findCursorEndIndex,
+  findEntryBeforeCursor,
   selectDeferredWorkPage,
   encodeThreadHistoryCursor,
   olderHistoryPagePolicy,
@@ -9427,8 +9428,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ...row,
               position,
             }));
+            const target =
+              throughEntryId === undefined || workMode !== undefined
+                ? undefined
+                : findEntryBeforeCursor({ items: indexed, cursor, entryId: throughEntryId });
             return {
               snapshotSequence,
+              ...(target === undefined
+                ? {}
+                : { throughEntry: target && { turnsAway: target.turnsAway } }),
               items: conversationOnly
                 ? pageItems.filter((row) => isConversationHistoryItem(row.item))
                 : pageItems,

@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ClientThreadDetailSnapshot,
   type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2TurnItem,
   type ScopedThreadRef,
   type ThreadId as ThreadIdType,
@@ -12,6 +13,7 @@ import {
 import { boundedSnapshotProjection } from "@weave/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
@@ -48,6 +50,7 @@ import {
   clearActiveHistoryLoading,
   EMPTY_THREAD_HISTORY_META,
   isActiveHistoryRequestCursor,
+  settledHistory,
   mergeOlderHistoryIntoProjection,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
@@ -164,6 +167,37 @@ function settleTurnItems(
   return changed ? { ...projection, turnItems, visibleTurnItems } : projection;
 }
 
+interface HistoryJump {
+  readonly throughEntryId: string;
+  readonly startCursor: string;
+  /** Loaded so far, newest first. The chat gets them together, once they hold the entry. */
+  readonly pages: Array<OrchestrationV2ThreadHistoryPage>;
+  /** Items the server changed meanwhile. The chat skips those it does not hold yet. */
+  readonly changedItems: Map<
+    string,
+    { readonly sequence: number; readonly item: OrchestrationV2TurnItem }
+  >;
+}
+
+const HISTORY_REPLACED = "The chat changed while it loaded.";
+
+function historyEntryId(item: OrchestrationV2TurnItem): string {
+  return "messageId" in item ? item.messageId : item.id;
+}
+
+/** The rows of a page, with the items that changed after the server read it. */
+function currentRows(
+  page: OrchestrationV2ThreadHistoryPage,
+  changedItems: HistoryJump["changedItems"],
+) {
+  return page.items.map((row) => {
+    const changed = changedItems.get(row.item.id);
+    return changed !== undefined && changed.sequence > page.snapshotSequence
+      ? { ...row, item: changed.item }
+      : row;
+  });
+}
+
 interface ThreadResumeSnapshot {
   readonly state: EnvironmentThreadState;
   readonly sequence: number;
@@ -204,7 +238,7 @@ function cachedThreadState({
         ? value.status
         : statusWithoutLiveData(value.data),
     error: Option.none(),
-    history: { ...value.history, loading: false, error: null },
+    history: { ...settledHistory(value.history), error: null },
   };
 }
 
@@ -290,6 +324,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
+  let runningJump:
+    | { readonly jump: HistoryJump; readonly stopped: Deferred.Deferred<void> }
+    | undefined;
+  /** A jump that failed. Another try goes on from its last page. */
+  let failedJump: HistoryJump | undefined;
   let committed: ThreadResumeSnapshot = {
     state: initialState,
     sequence: initialSequence,
@@ -548,6 +587,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     yield* SubscriptionRef.set(lastSequence, sequence);
     if (fresh.length === 0) return;
 
+    const jump = runningJump?.jump ?? failedJump;
+    if (jump !== undefined)
+      for (const { event, sequence: at } of fresh)
+        if (event.type === "turn-item.updated")
+          jump.changedItems.set(event.payload.id, { sequence: at, item: event.payload });
+
     const waiting = yield* Ref.get(awaitingCompletion);
     // Apply against the latest projection/history in one update so a concurrent
     // loadEarlier merge (or history-meta patch) cannot be clobbered by a stale
@@ -669,6 +714,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (item.kind === "snapshot") {
+      failedJump = undefined;
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -720,10 +766,152 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
   });
 
+  /**
+   * Loads history until it holds the entry. The pages join the chat together: drawing a long chat
+   * again after each one takes far longer than loading it.
+   */
+  const loadThrough = Effect.fn("EnvironmentThreadState.loadThrough")(function* (
+    throughEntryId: string,
+  ): Effect.fn.Return<ThreadHistoryController.ThreadHistoryLoadEarlierResult> {
+    const { data, status, history } = yield* SubscriptionRef.get(state);
+    const startCursor = history.historyCursor;
+    if (
+      status === "deleted" ||
+      Option.isNone(data) ||
+      startCursor === null ||
+      !history.hasMoreHistory
+    )
+      return { _tag: "noop" };
+    if (history.loading) return { _tag: "busy" };
+    const jump: HistoryJump =
+      failedJump?.throughEntryId === throughEntryId && failedJump.startCursor === startCursor
+        ? failedJump
+        : { throughEntryId, startCursor, pages: [], changedItems: new Map() };
+    failedJump = undefined;
+    const { pages } = jump;
+    const running = { jump, stopped: yield* Deferred.make<void>() };
+    runningJump = running;
+    const patchJump = (patch: (history: ThreadHistoryMeta) => ThreadHistoryMeta) =>
+      patchHistoryMeta((latest) =>
+        isActiveHistoryRequestCursor(startCursor, latest) ? patch(latest) : latest,
+      );
+    const progress = () => ({
+      throughEntryId,
+      // An older server does not count the turns.
+      turnsAway: pages[0]?.throughEntry?.turnsAway ?? null,
+      turnsLeft: pages.at(-1)?.throughEntry?.turnsAway ?? null,
+    });
+    yield* patchJump((latest) => ({ ...latest, loading: true, jump: progress(), error: null }));
+    const load = Effect.gen(function* () {
+      let cursor = pages.at(-1)?.nextCursor ?? startCursor;
+      while (true) {
+        const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+        if (Option.isNone(prepared) || Option.isNone(httpClient))
+          return { _tag: "error", message: "Environment is not connected." } as const;
+        const fetched = yield* fetchEnvironmentThreadHistoryPage({
+          prepared: prepared.value,
+          threadId,
+          cursor,
+          throughEntryId,
+        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
+        if (Result.isFailure(fetched))
+          return { _tag: "error", message: formatHistoryError(fetched.failure) } as const;
+        const page = fetched.success;
+        if (page.throughEntry === null) return { _tag: "notFound" } as const;
+        pages.push(page);
+        if (page.items.some(({ item }) => historyEntryId(item) === throughEntryId))
+          return { _tag: "loaded" } as const;
+        if (!page.hasMoreHistory || page.nextCursor === null) return { _tag: "notFound" } as const;
+        if (page.nextCursor === cursor)
+          return { _tag: "error", message: "History did not advance." } as const;
+        const latest = yield* SubscriptionRef.get(state);
+        if (!isActiveHistoryRequestCursor(startCursor, latest.history))
+          return latest.status === "deleted"
+            ? ({ _tag: "noop" } as const)
+            : ({ _tag: "error", message: HISTORY_REPLACED } as const);
+        cursor = page.nextCursor;
+        yield* patchJump((latest) => ({ ...latest, jump: progress() }));
+      }
+    });
+    const settle = Effect.fn("EnvironmentThreadState.settleHistoryJump")(function* (
+      outcome: ThreadHistoryController.ThreadHistoryLoadEarlierResult,
+    ) {
+      const oldest = outcome._tag === "loaded" ? pages.at(-1) : undefined;
+      const waiting = yield* Ref.get(awaitingCompletion);
+      const result = yield* SubscriptionRef.modify(
+        state,
+        (
+          latest,
+        ): readonly [
+          ThreadHistoryController.ThreadHistoryLoadEarlierResult,
+          EnvironmentThreadState,
+        ] => {
+          if (!isActiveHistoryRequestCursor(startCursor, latest.history))
+            return [
+              outcome._tag === "loaded" ? { _tag: "error", message: HISTORY_REPLACED } : outcome,
+              latest,
+            ];
+          if (Option.isNone(latest.data) || latest.status === "deleted")
+            return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
+          if (outcome._tag === "error") failedJump = jump;
+          if (oldest === undefined)
+            return [
+              outcome,
+              {
+                ...latest,
+                history: {
+                  ...settledHistory(latest.history),
+                  error: outcome._tag === "error" ? outcome.message : null,
+                },
+              },
+            ];
+          return [
+            outcome,
+            {
+              ...latest,
+              data: Option.some(
+                mergeOlderHistoryIntoProjection(
+                  latest.data.value,
+                  [...pages].reverse().flatMap((page) => currentRows(page, jump.changedItems)),
+                ),
+              ),
+              status: waiting ? "synchronizing" : latest.status,
+              history: applyHistoryPageMeta(latest.history, oldest),
+            },
+          ];
+        },
+      );
+      if (oldest !== undefined) yield* remember;
+      return result;
+    }, applyLock.withPermits(1));
+    return yield* load.pipe(
+      Effect.raceFirst(
+        Deferred.await(running.stopped).pipe(Effect.as({ _tag: "stopped" } as const)),
+      ),
+      Effect.flatMap(settle),
+      Effect.onInterrupt(() => patchJump(settledHistory)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (runningJump === running) runningJump = undefined;
+        }),
+      ),
+    );
+  });
+
+  const stopHistoryJump = (throughEntryId: string) =>
+    Effect.suspend(() =>
+      runningJump?.jump.throughEntryId === throughEntryId
+        ? Effect.asVoid(Deferred.succeed(runningJump.stopped, undefined))
+        : Effect.void,
+    );
+
   const loadEarlier = Effect.fn("EnvironmentThreadState.loadEarlier")(function* (
     throughEntryId?: string,
     workAnchorId?: string,
   ): Effect.fn.Return<ThreadHistoryController.ThreadHistoryLoadEarlierResult> {
+    if (throughEntryId !== undefined && workAnchorId === undefined)
+      return yield* loadThrough(throughEntryId);
+    if (workAnchorId === undefined) failedJump = undefined;
     const workCursor = (latest: EnvironmentThreadState) =>
       Option.getOrNull(latest.data)?.visibleTurnItems.find(
         (row) => row.sourceItemId === workAnchorId,
@@ -784,83 +972,66 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
         if (Option.isNone(preparedOption) || Option.isNone(httpClient))
           return yield* failLoad("Environment is not connected.");
-        const views =
+        const pageResult = yield* fetchEnvironmentThreadHistoryPage({
+          prepared: preparedOption.value,
+          threadId,
+          cursor: requestCursor,
+          throughEntryId: workAnchorId,
+          view: workAnchorId === undefined ? undefined : "work",
+        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
+        if (Result.isFailure(pageResult))
+          return yield* failLoad(formatHistoryError(pageResult.failure));
+        const page = pageResult.success;
+        const keepPaging =
           workAnchorId !== undefined
-            ? ["work" as const]
-            : throughEntryId === undefined
-              ? [undefined]
-              : ["conversation" as const, undefined];
-        let nextCursor: string | null = null;
-        for (const view of views) {
-          const pageResult = yield* fetchEnvironmentThreadHistoryPage({
-            prepared: preparedOption.value,
-            threadId,
-            cursor: requestCursor,
-            throughEntryId: workAnchorId ?? throughEntryId,
-            view,
-          }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
-          if (Result.isFailure(pageResult))
-            return yield* failLoad(formatHistoryError(pageResult.failure));
-          const page = pageResult.success;
-          const complete = view !== "conversation";
-          const keepPaging =
-            complete &&
-            (workAnchorId !== undefined
-              ? page.nextCursor !== null
-              : throughEntryId === undefined &&
-                page.hasMoreHistory &&
-                !page.items.some(({ item }) => startsTurn(item)));
-          if (keepPaging && (page.nextCursor === null || page.nextCursor === requestCursor))
-            return yield* failLoad(
-              workAnchorId === undefined
-                ? "History did not advance."
-                : "Work history did not advance.",
-            );
-          const waiting = yield* Ref.get(awaitingCompletion);
-          const result = yield* applyLock.withPermits(1)(
-            SubscriptionRef.modify(
-              state,
-              (
-                latest,
-              ): readonly [
-                ThreadHistoryController.ThreadHistoryLoadEarlierResult,
-                EnvironmentThreadState,
-              ] => {
-                if (!isCurrent(latest)) return [staleResult(latest), latest];
-                if (Option.isNone(latest.data) || latest.status === "deleted")
-                  return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
-                return [
-                  { _tag: "loaded" },
-                  {
-                    ...latest,
-                    data: Option.some(
-                      mergeOlderHistoryIntoProjection(
-                        latest.data.value,
-                        page.items,
-                        workAnchorId === undefined
-                          ? undefined
-                          : { anchorId: workAnchorId, nextCursor: page.nextCursor },
-                      ),
-                    ),
-                    status:
-                      workAnchorId === undefined && complete && waiting
-                        ? "synchronizing"
-                        : latest.status,
-                    history:
-                      workAnchorId === undefined && complete
-                        ? { ...applyHistoryPageMeta(latest.history, page), loading: keepPaging }
-                        : { ...latest.history, expanded: true },
-                  },
-                ];
-              },
-            ),
+            ? page.nextCursor !== null
+            : page.hasMoreHistory && !page.items.some(({ item }) => startsTurn(item));
+        if (keepPaging && (page.nextCursor === null || page.nextCursor === requestCursor))
+          return yield* failLoad(
+            workAnchorId === undefined
+              ? "History did not advance."
+              : "Work history did not advance.",
           );
-          if (result._tag !== "loaded") return result;
-          if (complete) yield* applyLock.withPermits(1)(remember);
-          nextCursor = keepPaging ? page.nextCursor : null;
-        }
-        if (nextCursor === null) return { _tag: "loaded" } as const;
-        requestCursor = nextCursor;
+        const waiting = yield* Ref.get(awaitingCompletion);
+        const result = yield* applyLock.withPermits(1)(
+          SubscriptionRef.modify(
+            state,
+            (
+              latest,
+            ): readonly [
+              ThreadHistoryController.ThreadHistoryLoadEarlierResult,
+              EnvironmentThreadState,
+            ] => {
+              if (!isCurrent(latest)) return [staleResult(latest), latest];
+              if (Option.isNone(latest.data) || latest.status === "deleted")
+                return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
+              return [
+                { _tag: "loaded" },
+                {
+                  ...latest,
+                  data: Option.some(
+                    mergeOlderHistoryIntoProjection(
+                      latest.data.value,
+                      page.items,
+                      workAnchorId === undefined
+                        ? undefined
+                        : { anchorId: workAnchorId, nextCursor: page.nextCursor },
+                    ),
+                  ),
+                  status: workAnchorId === undefined && waiting ? "synchronizing" : latest.status,
+                  history:
+                    workAnchorId === undefined
+                      ? { ...applyHistoryPageMeta(latest.history, page), loading: keepPaging }
+                      : { ...latest.history, expanded: true },
+                },
+              ];
+            },
+          ),
+        );
+        if (result._tag !== "loaded") return result;
+        yield* applyLock.withPermits(1)(remember);
+        if (!keepPaging || page.nextCursor === null) return { _tag: "loaded" } as const;
+        requestCursor = page.nextCursor;
       }
     });
     return yield* runLoad.pipe(
@@ -944,6 +1115,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.forkIn(scope),
           Effect.flatMap(Fiber.join),
         ),
+      stopHistoryJump,
       reconcilePendingWork: () =>
         reconcilePendingWork().pipe(
           Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),

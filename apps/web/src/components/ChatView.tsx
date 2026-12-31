@@ -601,6 +601,9 @@ export default function ChatView(props: ChatViewProps) {
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
+  const stopThreadHistoryJump = useAtomCommand(threadEnvironment.stopHistoryJump, {
+    reportFailure: false,
+  });
   const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
     label: "load earlier thread history",
     reportFailure: false,
@@ -684,6 +687,12 @@ export default function ChatView(props: ChatViewProps) {
       historyCursor: serverThreadHistory.historyCursor,
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
+      jump: serverThreadHistory.jump,
+      onStopJump: (throughEntryId) =>
+        void stopThreadHistoryJump({
+          environmentId: routeThreadDetailRef.environmentId,
+          input: { threadId: routeThreadDetailRef.threadId, throughEntryId },
+        }),
       onLoadEarlier: (throughEntryId) =>
         loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,

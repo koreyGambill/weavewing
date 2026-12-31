@@ -40,6 +40,7 @@ import {
 } from "./threadFindPosition";
 import {
   pendingThreadMessageJump,
+  finishThreadMessageJump,
   requestThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
@@ -168,16 +169,21 @@ function OpenThreadFind({
   }, [activeMatch?.entryId, activeMatch?.occurrence, threadKey]);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- learns from the jump store when the native list has landed
-  useEffect(
-    () =>
-      subscribeThreadMessageJump(() => {
-        const match = jumpingToRef.current;
-        if (match === null || pendingThreadMessageJump(threadKey) !== null) return;
-        jumpingToRef.current = null;
-        arriveAtThreadFindMatch(threadKey, match);
-      }),
-    [threadKey],
-  );
+  useEffect(() => {
+    const unsubscribe = subscribeThreadMessageJump(() => {
+      const match = jumpingToRef.current;
+      if (match === null || pendingThreadMessageJump(threadKey) !== null) return;
+      jumpingToRef.current = null;
+      arriveAtThreadFindMatch(threadKey, match);
+    });
+    return () => {
+      unsubscribe();
+      // Closing find on the way to a match also ends the way there.
+      const match = jumpingToRef.current;
+      jumpingToRef.current = null;
+      if (match !== null) finishThreadMessageJump(threadKey, MessageId.make(match.entryId));
+    };
+  }, [threadKey]);
 
   const named = place.kind === "seek" ? (answer?.match ?? null) : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- goes to the match once the server has named it

@@ -196,7 +196,8 @@ function revealThreadFindMatch(
 function loadFailed(result: unknown): boolean {
   return (
     Predicate.isTagged(result, "Failure") ||
-    (Predicate.hasProperty(result, "value") && Predicate.isTagged(result.value, "error"))
+    (Predicate.hasProperty(result, "value") &&
+      (Predicate.isTagged(result.value, "error") || Predicate.isTagged(result.value, "notFound")))
   );
 }
 
@@ -232,6 +233,7 @@ export function useThreadFindNavigation({
         readonly hasMoreHistory: boolean;
         readonly loading: boolean;
         readonly error: string | null;
+        readonly onStopJump: (throughEntryId: string) => void;
         readonly onLoadEarlier: (throughEntryId?: string) => Promise<unknown>;
       }
     | undefined;
@@ -326,6 +328,13 @@ export function useThreadFindNavigation({
     matchKey,
     rowIndex,
   ]);
+  const soughtEntryId = match?.entryId ?? null;
+  const stopLoading = useEffectEvent((entryId: string) => historyControls?.onStopJump(entryId));
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- stops the server requests for a match the reader has left, by another step or by closing find
+  useEffect(() => {
+    if (soughtEntryId === null) return;
+    return () => stopLoading(soughtEntryId);
+  }, [soughtEntryId]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, {
       state: stateRef.current,

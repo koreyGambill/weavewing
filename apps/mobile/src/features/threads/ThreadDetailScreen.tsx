@@ -186,9 +186,9 @@ import {
   finishThreadMessageJump,
   pendingThreadMessageJump,
   requestThreadMessageJump,
-  retainThreadMessageJump,
   subscribeThreadMessageJump,
 } from "./threadMessageJump";
+import { useMessageJumpHistory } from "./useMessageJumpHistory";
 import { useQuestionJump } from "./useQuestionJump";
 import { PreviousPromptSheet } from "./previous-prompt-control";
 import { usePreviousPromptNavigation } from "./usePreviousPromptNavigation";
@@ -943,7 +943,20 @@ function ThreadDetailBody(
     }
     // Without a delay: laying out a long history can hold up any later update.
     if (jumpMessageId !== null && !jumpMessageLoaded && props.historyControls?.error == null) {
-      return { kind: "jump", label: "Going to the message…" };
+      const turns = props.historyControls?.jump?.turnsAway ?? null;
+      return {
+        kind: "jump",
+        label:
+          turns === null || turns < 2
+            ? "Going to the message…"
+            : `Going ${turns.toLocaleString()} turns back…`,
+        action: {
+          label: "Stop",
+          accessibilityLabel: "Stop going to the message",
+          disabled: false,
+          onPress: () => finishThreadMessageJump(selectedThreadKey),
+        },
+      };
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
     if (runStop !== null && contentPresentationKind === "ready") {
@@ -1174,28 +1187,14 @@ function ThreadDetailBody(
           onCancelJump: () => finishThreadMessageJump(selectedThreadKey),
         }
       : historyForJump;
-  const loadEarlierForJump = useEffectEvent(() => {
-    if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
+  useMessageJumpHistory({
+    threadKey: selectedThreadKey,
+    messageId: jumpMessageId,
+    messageLoaded: jumpMessageLoaded,
+    ready: contentPresentationKind === "ready",
+    history: historyForJump,
+    onMissing: () => Dialog.alert("Could not open the message", "It may have been removed."),
   });
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
-  useEffect(() => {
-    if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
-    retainThreadMessageJump(selectedThreadKey);
-    if (historyForJump?.loading || historyForJump?.error != null) return;
-    if (!historyForJump?.hasMoreHistory) {
-      finishThreadMessageJump(selectedThreadKey);
-      return;
-    }
-    loadEarlierForJump();
-  }, [
-    contentPresentationKind,
-    historyForJump?.error,
-    historyForJump?.hasMoreHistory,
-    historyForJump?.loading,
-    jumpMessageId,
-    jumpMessageLoaded,
-    selectedThreadKey,
-  ]);
   // A queued-run edit, question or approval owns the composer, and its send carries no fresh session.
   const freshSessionAvailable =
     !props.draftMode &&
@@ -1865,6 +1864,7 @@ function ThreadDetailBody(
 
   const handleFeedScrollBeginDrag = () => {
     previousPrompt.resetPosition();
+    if (jumpMessageId !== null && !jumpMessageLoaded) finishThreadMessageJump(selectedThreadKey);
     if (Platform.OS === "android" && ownedInputFocusedRef.current) {
       collapseComposer();
     }

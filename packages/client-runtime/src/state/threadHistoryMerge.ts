@@ -4,10 +4,20 @@ import type {
 } from "@weave/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@weave/shared/orchestrationV2Timeline";
 
+/** Loading on its way to one entry. It joins the chat in one go, once the entry is there. */
+export type ThreadHistoryJump = {
+  readonly throughEntryId: string;
+  /** User turns from the loaded chat back to the entry; null until the server has said it. */
+  readonly turnsAway: number | null;
+  readonly turnsLeft: number | null;
+};
+
 export type ThreadHistoryMeta = {
   readonly historyCursor: string | null;
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
+  /** Set while `loading` goes to an entry. */
+  readonly jump?: ThreadHistoryJump;
   readonly error: string | null;
   readonly expanded: boolean;
   readonly latestLocalTurnOrdinal: number | null;
@@ -36,6 +46,11 @@ export function clearActiveHistoryLoading(
   if (!isActiveHistoryRequestCursor(requestCursor, history) || !history.loading) {
     return history;
   }
+  return settledHistory(history);
+}
+
+/** The history with nothing loading. */
+export function settledHistory({ jump: _jump, ...history }: ThreadHistoryMeta): ThreadHistoryMeta {
   return { ...history, loading: false };
 }
 

@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { toastManager } from "../ui/toast";
@@ -23,6 +24,7 @@ export interface TimelineHistorySearchControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly onStopJump: (throughEntryId: string) => void;
   readonly onLoadEarlier: (throughEntryId?: string) => Promise<unknown>;
 }
 
@@ -39,12 +41,19 @@ export type TimelineHistorySearchStep =
   | { readonly _tag: "notFound" }
   | { readonly _tag: "load" };
 
+/** How loading through an entry ended without it, or null when the search goes on. */
+function jumpEnding(result: unknown): "notFound" | "stopped" | null {
+  if (!Predicate.hasProperty(result, "value")) return null;
+  if (Predicate.isTagged(result.value, "notFound")) return "notFound";
+  return Predicate.isTagged(result.value, "stopped") ? "stopped" : null;
+}
+
 /** What a search for a row does next, given the rows and history the timeline has now. */
 export function nextTimelineHistorySearchStep<Row>(input: {
   readonly search: Pick<ActiveSearch<Row>, "key" | "locate" | "pages">;
   readonly key: string;
   readonly rows: ReadonlyArray<Row>;
-  readonly history: Omit<TimelineHistorySearchControls, "onLoadEarlier"> | undefined;
+  readonly history: Omit<TimelineHistorySearchControls, "onLoadEarlier" | "onStopJump"> | undefined;
 }): TimelineHistorySearchStep {
   const { search, history } = input;
   if (search.key !== input.key) return { _tag: "drop" };
@@ -104,12 +113,17 @@ export function useTimelineHistorySearch<Row>(input: {
     if (step._tag === "wait") return;
     consumedRef.current = search;
     if (step._tag === "load") {
-      showLoadingToast();
-      const settle = () =>
-        setSearch((current) =>
-          current === search ? { ...search, pages: search.pages + 1 } : current,
-        );
-      void history?.onLoadEarlier(search.throughEntryId).then(settle, settle);
+      // The timeline itself says so where it loads through a known entry.
+      if (search.throughEntryId === undefined) showLoadingToast();
+      const settle = (result?: unknown) => {
+        const ended = jumpEnding(result);
+        setSearch((current) => {
+          if (current !== search) return current;
+          return ended === null ? { ...search, pages: search.pages + 1 } : null;
+        });
+        if (ended === "notFound") search.notFound();
+      };
+      void history?.onLoadEarlier(search.throughEntryId).then(settle, () => settle());
       return;
     }
     hideLoadingToast();
@@ -122,6 +136,8 @@ export function useTimelineHistorySearch<Row>(input: {
 
   return (request: TimelineHistorySearchRequest<Row>) => {
     if (history?.hasMoreHistory !== true) return false;
+    const left = search?.throughEntryId;
+    if (left !== undefined && left !== request.throughEntryId) history.onStopJump(left);
     setSearch({ ...request, key, pages: 0 });
     return true;
   };

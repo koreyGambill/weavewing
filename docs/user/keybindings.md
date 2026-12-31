@@ -271,6 +271,10 @@ away, the next step starts from what you see. Find stops at the first and last m
 over. To jump to the first or last match of the thread, press **Ctrl+Home** or **Ctrl+End** in the find
 field (**Cmd+Up** or **Cmd+Down** on macOS), or use the button that appears when you reach an end. New
 messages change the counts but do not move you. Press **Escape** to close find and stay where you are.
+
+A match or a mark far back in a long thread takes a while to load. The chat stays where it is meanwhile and
+says how many turns back it goes. Select **Stop**, press **Escape** or scroll to stay where you are.
+
 In a side chat's own pane, find searches that side chat when you start it from its message field.
 
 On mobile, choose **Find in this thread** in the thread's menu. It searches messages and plans, and

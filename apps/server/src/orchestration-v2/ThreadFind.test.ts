@@ -1330,6 +1330,8 @@ describe("V2 history materialization", () => {
         assert.equal(ordinary.items[0]?.sourceItemId, "user:25");
         const targeted = yield* projection.getThreadHistoryPage(threadId, cursor, "message:10");
         assert.equal(targeted.items[0]?.sourceItemId, "user:10");
+        assert.isUndefined(ordinary.throughEntry);
+        assert.deepEqual(targeted.throughEntry, { turnsAway: 34 });
         assert.deepEqual(
           targeted.items.map((row) => row.sourceItemId),
           items.slice(30).map((entry) => entry.id),
@@ -1359,12 +1361,19 @@ describe("V2 history materialization", () => {
         assert.isFalse(earlier.hasMoreHistory);
         const capped = yield* projection.getThreadHistoryPage(threadId, cursor, "message:0");
         assert.equal(capped.items[0]?.sourceItemId, "user:5");
+        assert.deepEqual(capped.throughEntry, { turnsAway: 44 });
+        const onward = yield* projection.getThreadHistoryPage(
+          threadId,
+          capped.nextCursor!,
+          "message:0",
+        );
+        assert.deepEqual(onward.throughEntry, { turnsAway: 4 });
         const absent = yield* projection.getThreadHistoryPage(
           threadId,
           cursor,
           "another-thread-message",
         );
-        assert.deepEqual(absent, ordinary);
+        assert.deepEqual(absent, { ...ordinary, throughEntry: null });
       }).pipe(Effect.provide(layerTest)),
   );
 

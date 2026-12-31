@@ -18,7 +18,7 @@ function scriptedHistory(snapshots: ReadonlyArray<CitedThreadSnapshot | null>) {
     get loads() {
       return loads;
     },
-    run: (results: ReadonlyArray<"loaded" | "noop" | "error"> = []) =>
+    run: (results: ReadonlyArray<"loaded" | "noop" | "error" | "stopped" | "notFound"> = []) =>
       loadCitedHistory({
         signal: controller.signal,
         readThread: async () => snapshots[Math.min(reads++, snapshots.length - 1)] ?? null,
@@ -47,6 +47,16 @@ describe("loadCitedHistory", () => {
     ]);
     await expect(history.run()).resolves.toEqual({ _tag: "found" });
     expect(history.loads).toBe(2);
+  });
+
+  it("ends when the history lacks the response, and says nothing when the reader stops", async () => {
+    await expect(scriptedHistory([notLoaded]).run(["notFound"])).resolves.toMatchObject({
+      _tag: "failed",
+      title: "The cited response is unavailable",
+    });
+    await expect(scriptedHistory([notLoaded]).run(["stopped"])).resolves.toEqual({
+      _tag: "stopped",
+    });
   });
 
   it("reports an unavailable response once the thread has no more history", async () => {
