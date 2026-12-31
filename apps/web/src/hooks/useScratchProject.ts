@@ -45,6 +45,7 @@ import {
 import { useLocalStorage } from "./useLocalStorage";
 import { getClientSettings, useClientSettings } from "./useSettings";
 import { type DefaultPlace, resolveDefaultPlace } from "~/lib/defaultPlace.logic";
+import { askForStartFolder } from "~/lib/startFolder";
 import { readProjects, useProjects } from "~/state/entities";
 import { useUiStateStore } from "~/uiStateStore";
 
@@ -236,10 +237,14 @@ export function createScratchProjectActions(
       });
   };
 
-  /** New thread: opens the default place, or the project picker when nothing usable is left. */
+  /** New thread: opens the default place, or asks for a folder when nothing usable is left. */
   const startDefaultPlace = async (options?: { readonly unasked?: boolean }): Promise<boolean> => {
     if (defaultPlace().kind === "none") {
-      openCommandPalette({ open: "new-thread-in" });
+      const isConnected = [...input.environments()].some(
+        ({ connection }) => connection.phase === "connected",
+      );
+      if (isConnected) askForStartFolder();
+      else openCommandPalette({ open: "new-thread-in" });
       return false;
     }
     return (await openDefaultPlace(options)) !== null;

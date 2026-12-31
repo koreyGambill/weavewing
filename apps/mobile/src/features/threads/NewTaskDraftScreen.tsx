@@ -1002,7 +1002,9 @@ export function NewTaskDraftScreen(props: {
         <View className="flex-1 justify-end gap-3 p-4">
           {usesPhoneComposer ? null : environmentControl}
           <Text className="text-foreground-muted">
-            Your draft is saved on this device. Connect to an environment to choose its first model.
+            {flow.agentSetup !== null && environmentConnected
+              ? `${flow.agentSetup} on ${selectedEnvironmentLabel} to send a message. You can do that in Weavewing on the web or desktop. Your draft is saved on this device.`
+              : "Your draft is saved on this device. Connect to an environment to choose its first model."}
           </Text>
           <ComposerEditor
             draftKey={flow.draftKey}

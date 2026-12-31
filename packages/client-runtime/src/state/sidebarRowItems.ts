@@ -3,13 +3,7 @@ import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 /** Where a thread row shows an item: its title line, its details line, or nowhere. */
-export const THREAD_ROW_PLACEMENTS = [
-  { id: "title", label: "Title line" },
-  { id: "details", label: "Details line" },
-  { id: "hidden", label: "Hidden" },
-] as const;
-
-export type ThreadRowPlacement = (typeof THREAD_ROW_PLACEMENTS)[number]["id"];
+export type ThreadRowPlacement = "title" | "details" | "hidden";
 
 // Ids are stored in client settings and mobile preferences, so never rename one.
 export const THREAD_ROW_ITEMS = [
@@ -49,14 +43,11 @@ export interface ThreadRowItemSettings {
   readonly order: ReadonlyArray<string>;
 }
 
-export interface ThreadRowLayout {
-  /** Items on the title line, in the chosen order. */
-  readonly title: ReadonlyArray<ThreadRowItemId>;
-  /** Items on the details line, in the chosen order; empty while the details line is off. */
-  readonly details: ReadonlyArray<ThreadRowItemId>;
-}
-
-const PLACEMENT_IDS = new Set<string>(THREAD_ROW_PLACEMENTS.map((placement) => placement.id));
+const PLACEMENT_IDS = new Set<string>([
+  "title",
+  "details",
+  "hidden",
+] satisfies ThreadRowPlacement[]);
 const ITEM_BY_ID = new Map<string, ThreadRowItem>(THREAD_ROW_ITEMS.map((item) => [item.id, item]));
 
 export function resolveThreadRowPlacement(
@@ -85,45 +76,6 @@ export function orderedThreadRowItems(
     if (!seen.has(item.id)) ordered.push(item);
   }
   return ordered;
-}
-
-export function resolveThreadRowLayout(
-  settings: ThreadRowItemSettings,
-  detailsLine: boolean,
-): ThreadRowLayout {
-  const title: ThreadRowItemId[] = [];
-  const details: ThreadRowItemId[] = [];
-  for (const item of orderedThreadRowItems(settings.order)) {
-    const placement = resolveThreadRowPlacement(settings.placements, item);
-    if (placement === "title") title.push(item.id);
-    else if (placement === "details" && detailsLine) details.push(item.id);
-  }
-  return { title, details };
-}
-
-/** Stores only placements that differ from the default, so a later default change reaches everyone else. */
-export function setThreadRowPlacement(
-  placements: ThreadRowItemSettings["placements"],
-  item: ThreadRowItem | FixedThreadRowItem,
-  placement: ThreadRowPlacement,
-): Record<string, string> {
-  const { [item.id]: _previous, ...rest } = placements;
-  return placement === item.defaultPlacement ? rest : { ...rest, [item.id]: placement };
-}
-
-/** Moves one item by `steps` places, clamped to the list's ends; the default order stores as []. */
-export function moveThreadRowItem(
-  order: ThreadRowItemSettings["order"],
-  id: ThreadRowItemId,
-  steps: number,
-): string[] {
-  const ids: string[] = orderedThreadRowItems(order).map((item) => item.id);
-  const from = ids.indexOf(id);
-  const to = Math.min(Math.max(from + steps, 0), ids.length - 1);
-  ids.splice(from, 1);
-  ids.splice(to, 0, id);
-  const isDefault = ids.every((itemId, position) => THREAD_ROW_ITEMS[position]?.id === itemId);
-  return isDefault ? [] : ids;
 }
 
 export function isDefaultThreadRowItems(settings: ThreadRowItemSettings): boolean {

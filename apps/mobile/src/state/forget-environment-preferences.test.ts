@@ -41,4 +41,13 @@ it("drops what points at a forgotten server and keeps every other choice", () =>
     workspaceSelections: { pullRequests: { environmentId: kept }, settings: "general" },
   });
   expect(preferencesWithoutEnvironment({}, gone)).toEqual({});
+
+  const threadListFilters = {
+    environmentId: null,
+    projectKey: null,
+    arcs: ["gone:secret-arc", "kept:arc"],
+  };
+  expect(preferencesWithoutEnvironment({ threadListFilters }, gone)).toEqual({
+    threadListFilters: { ...threadListFilters, arcs: ["kept:arc"] },
+  });
 });

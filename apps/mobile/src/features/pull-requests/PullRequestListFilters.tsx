@@ -381,7 +381,7 @@ export function PullRequestListFilters(props: {
       {Platform.OS === "android" ? null : (
         <ListFilterMenu
           label={count ? String(count) : "Filters"}
-          icon
+          icon="line.3.horizontal.decrease"
           active={count > 0}
           accessibilityLabel={count ? `Filters, ${count} active` : "More filters"}
           actions={[...more, reset(false)]}

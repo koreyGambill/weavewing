@@ -1,3 +1,4 @@
+import type { SidebarFilterKindId } from "@weave/client-runtime/state/sidebar-filters";
 import {
   type EnvironmentAccents,
   resolveEnvironmentAccent,
@@ -36,107 +37,69 @@ export interface HomeListFilterMenuProject {
   readonly label: string;
 }
 
+/** One submenu per kind of value, as in the desktop's filter. A tap turns a value on or off. */
 export function buildHomeListFilterMenuItems(props: {
-  readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
+  readonly arcs: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly labels: readonly string[];
+  readonly providers: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
-  readonly selectedEnvironmentId: EnvironmentId | null;
-  readonly selectedProjectKey: string | null;
-  readonly labels?: readonly string[];
+  readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
+  readonly isOn: (kind: SidebarFilterKindId, id: string) => boolean;
+  readonly toggle: (kind: SidebarFilterKindId, id: string) => void;
   readonly labelColors?: ThreadLabelColors;
-  readonly selectedLabel?: string | null;
   readonly appearance?: "light" | "dark";
   readonly environmentAccents?: EnvironmentAccents;
-  readonly onLabelChange?: (label: string | null) => void;
-  readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
-  readonly onProjectChange: (projectKey: string | null) => void;
 }): AppBarMenuItem[] {
-  const items: AppBarMenuItem[] = [
-    {
-      id: "environment",
-      title: "Environment",
-      items: [
-        {
-          id: "environment:all",
-          title: "All environments",
-          subtitle: "Show threads from every environment",
-          selected: props.selectedEnvironmentId === null,
-          onPress: () => props.onEnvironmentChange(null),
-        },
-        ...props.environments.map((environment) => {
-          const accent = resolveEnvironmentAccent(
-            props.environmentAccents,
-            environment.environmentId,
-          );
-          return {
-            id: `environment:${environment.environmentId}`,
-            title: environment.label,
-            ...(accent
-              ? { icon: "circle.fill", iconColor: accent[props.appearance ?? "light"] }
-              : {}),
-            selected: props.selectedEnvironmentId === environment.environmentId,
-            onPress: () => props.onEnvironmentChange(environment.environmentId),
-          };
-        }),
-      ],
-    },
-  ];
-
-  if (props.projects.length > 0) {
-    items.push({
-      id: "project",
-      title: "Project",
-      items: [
-        {
-          id: "project:all",
-          title: "All projects",
-          subtitle: "Show threads from every project",
-          selected: props.selectedProjectKey === null,
-          onPress: () => props.onProjectChange(null),
-        },
-        ...props.projects.map((project) => ({
-          id: `project:${project.key}`,
-          title: project.label,
-          selected: props.selectedProjectKey === project.key,
-          onPress: () => props.onProjectChange(project.key),
-        })),
-      ],
-    });
-  }
-
-  const labels = buildThreadLabelFilterMenuItems(
-    props.labels ?? [],
-    props.selectedLabel ?? null,
-    props.onLabelChange,
-    props.appearance,
-    props.labelColors,
-  );
-  if (labels.length > 0) items.push({ id: "label", title: "Labels", items: labels });
-
-  return items;
-}
-
-export function buildThreadLabelFilterMenuItems(
-  labels: readonly string[],
-  selectedLabel: string | null,
-  onChange: ((label: string | null) => void) | undefined,
-  appearance: "light" | "dark" = "light",
-  colors?: ThreadLabelColors,
-): AppBarMenuItem[] {
-  if (onChange === undefined || (labels.length === 0 && selectedLabel === null)) return [];
+  const appearance = props.appearance ?? "light";
+  const section = (
+    kind: SidebarFilterKindId,
+    title: string,
+    values: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+      readonly color?: string | undefined;
+    }>,
+  ): AppBarMenuItem[] =>
+    values.length === 0
+      ? []
+      : [
+          {
+            id: kind,
+            title,
+            items: values.map(({ id, name, color }) => ({
+              id: `${kind}:${id}`,
+              title: name,
+              ...(color === undefined ? {} : { icon: "circle.fill", iconColor: color }),
+              selected: props.isOn(kind, id),
+              onPress: () => props.toggle(kind, id),
+            })),
+          },
+        ];
   return [
-    {
-      id: "label:all",
-      title: "All labels",
-      selected: selectedLabel === null,
-      onPress: () => onChange(null),
-    },
-    ...labels.map((label) => ({
-      id: `label:name:${label}`,
-      title: label,
-      icon: "circle.fill",
-      iconColor: threadLabelAccent(label, colors)[appearance],
-      selected: selectedLabel === label,
-      onPress: () => onChange(label),
-    })),
+    ...section("arc", "Arc", props.arcs),
+    ...section(
+      "label",
+      "Label",
+      props.labels.map((label) => ({
+        id: label,
+        name: label,
+        color: threadLabelAccent(label, props.labelColors)[appearance],
+      })),
+    ),
+    ...section(
+      "project",
+      "Project",
+      props.projects.map(({ key, label }) => ({ id: key, name: label })),
+    ),
+    ...section("provider", "Provider", props.providers),
+    ...section(
+      "computer",
+      "Computer",
+      props.environments.map(({ environmentId, label }) => ({
+        id: environmentId,
+        name: label,
+        color: resolveEnvironmentAccent(props.environmentAccents, environmentId)?.[appearance],
+      })),
+    ),
   ];
 }

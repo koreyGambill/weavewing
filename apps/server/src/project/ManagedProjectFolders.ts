@@ -310,7 +310,20 @@ const make = Effect.gen(function* () {
     timeToLive: Exit.match({ onSuccess: () => Duration.infinity, onFailure: () => Duration.zero }),
   });
   const scratchProbe = settings.getSettings.pipe(
-    Effect.flatMap((value) => Cache.get(scratchRoots, value.scratchStartDirectory)),
+    Effect.flatMap(({ scratchStartDirectory: setting }) =>
+      Effect.gen(function* () {
+        const probed = yield* Cache.get(scratchRoots, setting);
+        const configured = path.resolve(expandHomePath(setting, home));
+        const isStandIn =
+          Result.isSuccess(probed) &&
+          probed.success === legacyScratchRoot &&
+          configured !== legacyScratchRoot;
+        if (!isStandIn || !(yield* fileSystem.exists(configured))) return probed;
+        // The missing folder was made since.
+        yield* Cache.invalidate(scratchRoots, setting);
+        return yield* Cache.get(scratchRoots, setting);
+      }),
+    ),
     Effect.catchCause((cause) =>
       Cause.hasInterrupts(cause)
         ? Effect.interrupt

@@ -8,7 +8,7 @@ const dialog = vi.hoisted(() => ({
 }));
 vi.mock("../../components/ui/Dialog", () => dialog);
 
-import { handleThreadLabelAction } from "./threadLabelActions";
+import { promptThreadLabel } from "./threadLabelActions";
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -21,26 +21,15 @@ const thread = {
 
 function add(value: string) {
   const change = vi.fn();
-  handleThreadLabelAction("thread-label:add", thread, change);
+  promptThreadLabel(thread, change);
   dialog.prompt.mock.lastCall![0].onConfirm(value);
   return change.mock.calls;
 }
 
 it("makes an agent's label the user's when the user adds it by name", () => {
-  expect(add(" theirs ")).toEqual([["theirs", true]]);
+  expect(add(" theirs ")).toEqual([["theirs"]]);
   // The user's own is already what they ask for.
   expect(add("mine")).toEqual([]);
-  expect(add("new")).toEqual([["new", true]]);
+  expect(add("new")).toEqual([["new"]]);
   expect(dialog.alert).not.toHaveBeenCalled();
-});
-
-it("still removes a label at one touch, whoever added it", () => {
-  const change = vi.fn();
-  handleThreadLabelAction("thread-label:remove:theirs", thread, change);
-  handleThreadLabelAction("thread-label:remove:mine", thread, change);
-  handleThreadLabelAction("thread-label:remove:gone", thread, change);
-  expect(change.mock.calls).toEqual([
-    ["theirs", false],
-    ["mine", false],
-  ]);
 });
