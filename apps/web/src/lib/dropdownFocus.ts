@@ -71,9 +71,20 @@ export function restoreDropdownFocus() {
   });
 }
 
-/** Gives the keyboard to the tile in use after a menu of the bar, or to the panel without one. */
+/**
+ * Gives the keyboard to the tile in use after a menu of the bar, or to the panel without one. A
+ * user who went elsewhere while the menu closed stays there.
+ */
 export function returnToDropdownTile() {
   if (!dropdown) return;
+  const active = document.activeElement;
+  if (
+    active &&
+    active !== document.body &&
+    active !== dropdown.panel &&
+    !active.closest(`${LAYER_SELECTOR}, ${BAR_SELECTOR}`)
+  )
+    return;
   dropdown.panel.focus({ preventScroll: true });
   dropdown.focusTile();
 }

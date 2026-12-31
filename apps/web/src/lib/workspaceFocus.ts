@@ -369,6 +369,12 @@ export function createWorkspaceFocusController(doc: Document) {
                 `[data-tile-content][data-tile-hover-id="${CSS.escape(group)}"]`,
               ),
             ).find(isWorkspaceElementVisible);
+      // Another tile has controls of the same names, such as Close tile, which are not this one's.
+      const isOtherTiles = (element: HTMLElement) => {
+        if (group === undefined) return false;
+        const its = element.closest<HTMLElement>("[data-tile-content], [data-tile-group]")?.dataset;
+        return its !== undefined && (its.tileGroup ?? its.tileHoverId) !== group;
+      };
       // A group's tab bar controls remount outside its content.
       const panel = sideArea && isWorkspaceElementVisible(sideArea) ? sideArea : undefined;
       const remounted = Array.from(
@@ -380,6 +386,7 @@ export function createWorkspaceFocusController(doc: Document) {
           element.tagName === lost.tagName &&
           ((lost.id && element.id === lost.id) ||
             (label && element.getAttribute("aria-label") === label)) &&
+          !isOtherTiles(element) &&
           usable(element),
       );
       // The side panel is no area of the page. When a control goes, such as Snooze with its card,
