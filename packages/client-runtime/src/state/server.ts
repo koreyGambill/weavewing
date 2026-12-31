@@ -1,4 +1,5 @@
 import {
+  type ProfileId,
   AuthOrchestrationReadScope,
   type AuthSessionState,
   EnvironmentAuthorizationError,
@@ -962,6 +963,8 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly initialConfigValueAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
+    /** The profile open in this window. Its settings take the place of the first one's. */
+    readonly openProfileIdAtom?: Atom.Atom<ProfileId | null>;
     readonly environmentThemes?: boolean;
     readonly usageLimitSources?: boolean;
     readonly machinePressure?: boolean;
@@ -1033,11 +1036,14 @@ export function createServerEnvironmentAtoms<R, E>(
         get(configProjection({ environmentId, input: {} })),
         () => null,
       );
-      const config = resolveServerConfigValue(
+      const stored = resolveServerConfigValue(
         projection,
         get(options.initialConfigValueAtom(environmentId)),
       );
-      if (config === null) return null;
+      if (stored === null) return null;
+      const open = options.openProfileIdAtom === undefined ? null : get(options.openProfileIdAtom);
+      const own = open === null ? undefined : stored.profileSettings?.[open];
+      const config = own === undefined ? stored : { ...stored, settings: own };
       const merged = withFetchedWorkspaceSnapshots(
         config,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),

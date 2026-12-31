@@ -2,6 +2,7 @@
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
+  DEFAULT_SERVER_SETTINGS,
   type AssetCreateUrlResult,
   type GroupImportInput,
   type GroupDispatchInput,
@@ -1133,10 +1134,24 @@ export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> 
 }
 
 /** Updates the connected fake server's settings and emits its config snapshot. */
-export function setFakeServerSettings(settings: Partial<ServerConfig["settings"]>) {
+export function setFakeServerSettings(
+  settings: Partial<ServerConfig["settings"]>,
+  /** Those of further profiles, which start with the defaults. */
+  ofProfiles?: Readonly<Record<string, Partial<ServerConfig["settings"]>>>,
+) {
   baseServerConfig = {
     ...baseServerConfig,
     settings: { ...baseServerConfig.settings, ...settings },
+    ...(ofProfiles === undefined
+      ? {}
+      : {
+          profileSettings: Object.fromEntries(
+            Object.entries(ofProfiles).map(([id, own]) => [
+              id,
+              { ...DEFAULT_SERVER_SETTINGS, ...own },
+            ]),
+          ),
+        }),
   };
   for (const queue of serverConfigSubscribers) {
     Effect.runSync(Queue.offer(queue, serverConfigSnapshot()));

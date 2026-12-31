@@ -63,3 +63,17 @@ A post keeps the profile its author was in when it was written. An agent of anot
 ## What stays open on purpose
 
 Lists that say who else uses a checkout (`getShellSnapshot`, `readShellSnapshot`) are not limited, because the server must see every user of a folder before it removes one. No agent tool returns them. A profile is not a lock: an agent that may run commands can read any file on the computer, and can use the command line to give itself a sign-in with the rights of a paired device, which reaches every profile.
+
+## Settings
+
+`settingHomes.ts` in contracts says for every setting whether it belongs to the computer, the device or a profile; a new setting does not compile without that. The first profile keeps its own in `settings.json`, where they always were, together with the computer's. Every other profile has a file of its own. A setting missing there has Weavewing's default, never the first profile's value.
+
+`ServerSettingsService.getSettings` returns only what all profiles share, so reading a profile's setting from it does not compile. Say whose you need:
+
+- `settingsOfThread(threadId)` for work on a thread, and `settingsByThread` for many at once.
+- `settingsOfHome({ homeProfileId })` before there is a thread. A home without a profile means the first one.
+- `settingsOfCaller` for a request. The app names the profile open in the window with every request, in `OPEN_PROFILE_HEADER`. Naming a profile that is gone is an error, never the first one instead.
+
+A thread's home and its settings always come from the same answer. Take both from the caller or both from the thread, so nothing runs in one profile with what another one allows.
+
+The app gets the settings of every profile and shows those of the one open in its window (`configValueAtom`). "Copy all settings" leaves out which files outside the projects the user may edit, because that opens access.

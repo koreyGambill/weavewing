@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ThreadLinkMetadata,
   type EnvironmentId,
   type Profile,
+  type ProfileId,
   ProfileList,
   type ScopedThreadRef,
   WS_METHODS,
@@ -25,7 +26,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { serverEnvironment } from "../state/server";
-import { setOpenProfileOfWindow } from "./openProfileOfWindow";
+import { openProfileIdAtom, setOpenProfileOfWindow } from "./openProfileOfWindow";
 import { ofBrowser, ofWindow, readStored, writeStored } from "./profileStorage";
 import { firstProfile, homeOf, isShownIn } from "./profiles.logic";
 
@@ -92,6 +93,9 @@ const readWindow = (): WindowProfiles =>
   );
 
 const useWindowProfiles = create<WindowProfiles>(readWindow);
+
+// Before the first settings arrive, so the window never starts with another profile's.
+appAtomRegistry.set(openProfileIdAtom, useWindowProfiles.getState().open as ProfileId | null);
 
 /** Hands this window's profile to the next one that opens. */
 export function rememberWindowProfile() {

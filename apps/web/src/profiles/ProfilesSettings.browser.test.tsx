@@ -31,6 +31,7 @@ import {
   type FakeDriver,
   installFakeEnvironment,
   setFakeProfiles,
+  setFakeServerSettings,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -162,6 +163,30 @@ it("creates the second profile, names the first, and opens the new one", async (
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => readProfiles().open?.name).toBe("Personal");
   await expect.poll(() => router.state.location.pathname).not.toBe("/settings/profiles");
+});
+
+it("says what agents may do in a fresh profile, and copies settings only when asked", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { asked } = await mount(stack, [work, personal]);
+  await page.getByRole("button", { name: "New profile" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a profile" });
+  const fresh = dialog.getByRole("radio", { name: "Start fresh" });
+  await expect.element(fresh).toBeChecked();
+  const alike =
+    "Agents work without asking: they run commands and change files. They can't control devices.";
+  await expect.element(fresh).toHaveAccessibleDescription(alike);
+  await act(() => setFakeServerSettings({ defaultRuntimeMode: "approval-required" }));
+  await expect.element(fresh).toHaveAccessibleDescription(`${alike} That's more than in Work.`);
+  await act(() =>
+    setFakeServerSettings({ defaultRuntimeMode: "full-access", enableAgentBrowserAccess: false }),
+  );
+  await expect
+    .element(fresh)
+    .toHaveAccessibleDescription(`${alike} They can also use the browser, which is off in Work.`);
+  await dialog.getByRole("radio", { name: "Copy all settings from Work" }).click();
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Garden");
+  await dialog.getByRole("button", { name: "Create Garden" }).click();
+  await expect.poll(() => asked.at(-1)).toMatchObject({ _tag: "create", settings: "copy" });
 });
 
 it("shares the channel Progress only when that is ticked", async () => {

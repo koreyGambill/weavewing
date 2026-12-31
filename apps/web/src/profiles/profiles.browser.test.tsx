@@ -352,6 +352,52 @@ it("sends a new thread to the open profile, and keeps another's draft for the pr
   expect(launches[0]).toMatchObject({ homeProfileId: personal });
 });
 
+it("starts each thread with the permissions of the profile it goes to", async () => {
+  await using stack = new AsyncDisposableStack();
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) => {
+        launches.push(input);
+        return Effect.interrupt;
+      },
+    ),
+  );
+  const { listed, at, row } = await mountForDrafts(stack);
+  await act(() =>
+    setFakeServerSettings(
+      { defaultRuntimeMode: "approval-required" },
+      { [personal]: { defaultRuntimeMode: "auto-accept-edits", defaultThreadEnvMode: "local" } },
+    ),
+  );
+  const editor = page.getByTestId("composer-editor");
+  const inWork = await startDraft(at);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Fix the seats");
+
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  await startDraft(at, inWork);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Book the train{Enter}");
+  await expect.poll(() => launches.length).toBe(1);
+  expect(launches[0]).toMatchObject({
+    homeProfileId: personal,
+    runtimeMode: "auto-accept-edits",
+  });
+
+  // The one from before the switch keeps those of Work.
+  await row.getByRole("button", { name: "Work" }).click();
+  await expect.poll(at).toBe(inWork);
+  await expect.element(editor).toHaveTextContent("Fix the seats");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => launches.length).toBe(2);
+  expect(launches[1]!.homeProfileId ?? "work").toBe("work");
+  expect(launches[1]).toMatchObject({ runtimeMode: "approval-required" });
+});
+
 it("keeps a draft in the profile it was started in", async () => {
   await using stack = new AsyncDisposableStack();
   const { listed, at, row } = await mountForDrafts(stack);

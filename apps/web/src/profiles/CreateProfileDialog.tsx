@@ -3,6 +3,7 @@ import {
   type Profile,
   PROFILE_NAME_MAX_LENGTH,
   type ProfileLook,
+  type ServerSettings,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useId, useState } from "react";
@@ -19,6 +20,8 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
+import { Radio, RadioGroup } from "../components/ui/radio-group";
+import { useEnvironmentSettings } from "../hooks/useSettings";
 import { channelDispatch, channelsAtom } from "../state/channels";
 import { useAtomCommand } from "../state/use-atom-command";
 import { LookPicker } from "./LookPicker";
@@ -30,6 +33,17 @@ import { switchProfile } from "./switchProfile";
 const WORK: ProfileLook = { name: "Work", symbol: "briefcase", color: "indigo" };
 const PERSONAL: ProfileLook = { name: "Personal", symbol: "home", color: "emerald" };
 
+/** What agents may do with Weavewing's defaults, and what of it the open profile doesn't allow. */
+function freshAccess(open: ServerSettings, openName: string) {
+  return [
+    "Agents work without asking: they run commands and change files. They can't control devices.",
+    ...(open.defaultRuntimeMode === "full-access" ? [] : [`That's more than in ${openName}.`]),
+    ...(open.enableAgentBrowserAccess
+      ? []
+      : [`They can also use the browser, which is off in ${openName}.`]),
+  ].join(" ");
+}
+
 /**
  * Makes a profile, says once what it shares with the others, and opens it. The second one also gives
  * the first its name, which until then needed none.
@@ -39,12 +53,14 @@ export function CreateProfileDialog(props: {
   readonly onClose: () => void;
 }) {
   const { environmentId } = props;
-  const { profiles } = useProfiles();
+  const { profiles, open } = useProfiles();
+  const openSettings = useEnvironmentSettings(environmentId);
   const isSecond = profiles.length === 0;
   const [first, setFirst] = useState(WORK);
   const [profile, setProfile] = useState<ProfileLook>(() =>
     isSecond ? PERSONAL : { name: "", ...freeLook(profiles) },
   );
+  const [settings, setSettings] = useState<"fresh" | "copy">("fresh");
   const [shares, setShares] = useState(false);
   const [made, setMade] = useState<Profile | null>(null);
   const { update, problem, isPending } = useProfilesUpdate(environmentId);
@@ -54,6 +70,22 @@ export function CreateProfileDialog(props: {
     (entry) => entry.environmentId === environmentId && entry.channel.slug === "progress",
   )?.channel;
   const shareId = useId();
+  const settingsId = useId();
+  const nameOfFirst = isSecond
+    ? first.name.trim() || WORK.name
+    : (profiles.find((entry) => entry.first)?.name ?? WORK.name);
+  const starts = [
+    {
+      value: "fresh",
+      label: "Start fresh",
+      help: freshAccess(openSettings, open?.name ?? nameOfFirst),
+    },
+    {
+      value: "copy",
+      label: `Copy all settings from ${nameOfFirst}`,
+      help: "Except which files outside your projects you may edit. To allow one again, open it and click “Read-only”.",
+    },
+  ] as const;
   const name = profile.name.trim();
   const isReady = name !== "" && (!isSecond || first.name.trim() !== "");
 
@@ -62,7 +94,7 @@ export function CreateProfileDialog(props: {
       _tag: "create",
       ...(isSecond ? { first } : {}),
       profile,
-      settings: "fresh",
+      settings,
     });
     const added = list?.at(-1);
     if (list === null || added === undefined) return;
@@ -155,6 +187,38 @@ export function CreateProfileDialog(props: {
                 autoFocus
                 onChange={setProfile}
               />
+              <div className="grid gap-1.5">
+                <p id={settingsId} className="text-xs font-medium text-muted-foreground">
+                  Settings
+                </p>
+                <RadioGroup
+                  aria-labelledby={settingsId}
+                  density="compact"
+                  value={settings}
+                  onValueChange={setSettings}
+                >
+                  {starts.map(({ value, label, help }) => (
+                    <div key={value} className="flex gap-2.5 py-1.5">
+                      <Radio
+                        id={`${settingsId}-${value}`}
+                        value={value}
+                        aria-describedby={`${settingsId}-${value}-help`}
+                      />
+                      <div>
+                        <label htmlFor={`${settingsId}-${value}`} className="text-sm font-medium">
+                          {label}
+                        </label>
+                        <p
+                          id={`${settingsId}-${value}-help`}
+                          className="text-xs text-muted-foreground"
+                        >
+                          {help}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </RadioGroup>
+              </div>
               {progress && canShare ? (
                 <div className="flex gap-2.5">
                   <Checkbox
