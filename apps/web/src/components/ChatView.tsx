@@ -4184,7 +4184,8 @@ export default function ChatView(props: ChatViewProps) {
                   syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
                   unreachable={
-                    activeEnvironment !== null && connectionIsDown(activeEnvironment.connection)
+                    missingEnvironmentLabel !== null ||
+                    (activeEnvironment !== null && connectionIsDown(activeEnvironment.connection))
                   }
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
