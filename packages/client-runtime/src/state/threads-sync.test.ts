@@ -2828,9 +2828,13 @@ describe("EnvironmentThreads", () => {
         expect(yield* Queue.size(harness.inputs)).toBe(0);
         expect(yield* title).toBe("Cached thread");
 
+        yield* Queue.takeAll(harness.observed);
         yield* confirm;
         yield* settled;
-        expect(yield* title).toBe("Title 40");
+        const shown = (yield* Queue.takeAll(harness.observed)).flatMap(({ data }) =>
+          Option.isSome(data) ? [data.value.thread.title] : [],
+        );
+        expect(shown).toEqual(missed.map((_, index) => `Title ${index + 1}`));
       }),
     );
 
