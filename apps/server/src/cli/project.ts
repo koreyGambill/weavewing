@@ -537,7 +537,9 @@ const projectRemoveCommand = Command.make("remove", {
     Argument.withDescription("Project id or workspace root to remove."),
   ),
   force: Flag.Boolean("force").pipe(
-    Flag.withDescription("Delete the project and all of its threads."),
+    Flag.withDescription(
+      "Remove the project and all of its threads. Their messages stay in the database.",
+    ),
     Flag.withDefault(false),
   ),
 }).pipe(

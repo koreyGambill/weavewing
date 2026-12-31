@@ -51,6 +51,7 @@ import { syncBrowserChromeTheme } from "./hooks/useTheme";
 import { startSlowInputRecording } from "./observability/slowInput";
 import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
+import { installMiddleClickPasteGuard } from "./lib/middleClickPaste";
 import {
   syncDocumentElectronPlatformClasses,
   syncDocumentWindowControlsOverlayClass,
@@ -262,6 +263,7 @@ export function startAppServices(): AppRouter {
   }
 
   installDesktopPasteAsText(window.desktopBridge, window);
+  installMiddleClickPasteGuard(window);
 
   startClientAppearance();
   startI18n();

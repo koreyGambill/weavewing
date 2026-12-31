@@ -166,7 +166,6 @@ const FOR_THE_SERVER: Readonly<Record<string, ReadonlyArray<string>>> = {
     "resumes threads of every profile after a usage limit",
   ],
   "orchestration-v2/WorktreeBranchSync.ts": ["a branch changes for every thread in the checkout"],
-  "orchestration-v2/earlierSubagent.ts": ["finds a subagent below the thread whose turn it starts"],
   "orchestration-v2/groups/GoalLookRunner.ts": [
     "starts the looks at the finished goals of every profile",
   ],

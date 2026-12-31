@@ -10,7 +10,7 @@ import {
   useRightPanelStore,
 } from "~/rightPanelStore";
 import { getTileGroups } from "~/threadTileLayout";
-import { openUrlInPreview, type OpenPreviewMutation } from "./openFileInPreview";
+import { openFileInPreview, openUrlInPreview, type OpenPreviewMutation } from "./openFileInPreview";
 
 vi.mock("./browserDefaults", async (load) => ({
   ...(await load<typeof import("./browserDefaults")>()),
@@ -20,6 +20,11 @@ vi.mock("./browserDefaults", async (load) => ({
     zoomFactor: 1,
     appearance: "system",
   }),
+}));
+
+vi.mock("./previewRuntime", async (load) => ({
+  ...(await load<typeof import("./previewRuntime")>()),
+  isPreviewAvailableFor: () => true,
 }));
 
 const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread-links"));
@@ -103,4 +108,52 @@ it.each([
   );
   await click(url, options);
   expect(openPreview).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  {
+    where: "a thread's folder",
+    filePath: "/work/out/report.html",
+    resource: {
+      _tag: "workspace-file",
+      threadId: threadRef.threadId,
+      path: "/work/out/report.html",
+    },
+  },
+  {
+    where: "a folder without a thread",
+    draft: true,
+    filePath: "/work/out/report.html",
+    resource: { _tag: "draft-workspace-file", cwd: "/work", path: "out/report.html" },
+  },
+  {
+    where: "outside a folder without a thread",
+    draft: true,
+    filePath: "/tmp/report.html",
+    resource: { _tag: "draft-workspace-file", cwd: "/work", path: "/tmp/report.html" },
+  },
+])("asks for a file of $where in a way the server can find it", async (file) => {
+  const createAssetUrl = vi.fn(async (_input: unknown) =>
+    AsyncResult.success({ relativeUrl: "/api/assets/a.b/report.html", expiresAt: 1 }),
+  );
+  const openPreview = vi.fn<OpenPreviewMutation>(async ({ input }) =>
+    AsyncResult.success(snapshot("tab_file", input.url!)),
+  );
+  const result = await openFileInPreview({
+    threadRef,
+    filePath: file.filePath,
+    workspaceRoot: "/work",
+    ...(file.draft ? { draft: true } : {}),
+    httpBaseUrl: "http://localhost:3773",
+    createAssetUrl,
+    openPreview,
+  });
+  expect(result._tag).toBe("Success");
+  expect(createAssetUrl).toHaveBeenCalledWith({
+    environmentId: threadRef.environmentId,
+    input: { resource: file.resource },
+  });
+  expect(openPreview.mock.calls[0]![0].input.url).toBe(
+    "http://localhost:3773/api/assets/a.b/report.html",
+  );
 });

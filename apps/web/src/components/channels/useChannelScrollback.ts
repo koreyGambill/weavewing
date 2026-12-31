@@ -501,8 +501,10 @@ export function useChannelScrollback({
 
   const onScroll = (node: HTMLElement) => {
     if (!active) return;
-    pressed.current = false;
     const { top, height, room } = lastSize.current;
+    // The browser tells of the list's own jump only with the next frame, maybe after a press. It
+    // leads nowhere new, so the press still stands.
+    if (node.scrollTop !== top) pressed.current = false;
     const resized = node.scrollHeight !== height || node.clientHeight !== room;
     if (anchor.current && (resized || (anchor.current.start && node.scrollTop === top))) {
       // Something above changed its height in the same moment. Its own event puts that right, from

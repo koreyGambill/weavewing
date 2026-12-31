@@ -122,12 +122,16 @@ async function openMarksFromThreadActions(
     await userEvent.click(marksItem);
     return;
   }
-  // A keyboard-opened menu starts on its first action.
-  const actions = [
-    ...marksItem.element().closest('[role="menu"]')!.querySelectorAll("button:not(:disabled)"),
-  ];
-  expect(document.activeElement).toBe(actions[0]);
-  await userEvent.keyboard("{ArrowDown}".repeat(actions.indexOf(marksItem.element())));
+  // A keyboard-opened menu starts on its first symbol, a frame after it is drawn. Down leaves the row
+  // of symbols for the first line, and from there goes line by line.
+  await expect.element(page.getByRole("menuitem", { name: "Pin", exact: true })).toHaveFocus();
+  const lines = [
+    ...marksItem
+      .element()
+      .closest('[role="menu"]')!
+      .querySelectorAll('[role^="menuitem"]:not([data-disabled])'),
+  ].filter((item) => item.closest("[data-thread-menu-row]") === null);
+  await userEvent.keyboard("{ArrowDown}".repeat(lines.indexOf(marksItem.element()) + 1));
   await expect.element(marksItem).toHaveFocus();
   await userEvent.keyboard("{Enter}");
 }

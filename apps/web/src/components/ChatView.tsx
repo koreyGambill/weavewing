@@ -184,7 +184,6 @@ import { resolveThreadReferenceCopyTarget } from "@weave/client-runtime/thread-r
 import { resolveTerminalSessionLabel } from "@weave/shared/terminalLabels";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  type MouseEvent as ReactMouseEvent,
   type SetStateAction,
   use,
   useContext,
@@ -3935,7 +3934,6 @@ export default function ChatView(props: ChatViewProps) {
         inlineSideChat ? "overflow-x-clip" : "overflow-x-hidden",
       )}
       data-chat-column={tiledWorkspace ? "route" : "pane"}
-      onMouseUp={preventMiddleClickPasteOutsideEditable}
     >
       {tiledWorkspace ? null : conversationHeader}
 
@@ -4830,12 +4828,6 @@ export default function ChatView(props: ChatViewProps) {
       <ThreadOpenerContext value={onOpenRelatedThreadStable}>{content}</ThreadOpenerContext>
     </FileMetadataThreadProvider>
   );
-}
-
-// Chromium on Linux pastes PRIMARY into the focused editable unless the middle mouseup is cancelled.
-function preventMiddleClickPasteOutsideEditable(event: ReactMouseEvent) {
-  if (event.button !== 1 || isEditableFocused(event.target)) return;
-  event.preventDefault();
 }
 
 function PreviewSessionSync(props: { readonly threadRef: ScopedThreadRef }) {

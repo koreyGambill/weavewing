@@ -812,6 +812,8 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** Advertise find in a thread. */
+    readonly threadFind?: boolean;
     /** The session's grants; the standard client grants when omitted. */
     readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   },
@@ -824,6 +826,7 @@ export function installFakeEnvironment(
     ...(options?.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
+    ...(options?.threadFind ? { threadFind: true } : {}),
   };
   fakeProfiles = options?.profiles ?? [];
   olderSettled = options?.olderSettled;
@@ -1064,6 +1067,18 @@ export function wasUnknownThreadRead(threadId: ThreadId): boolean {
 /** Whether the app holds a live subscription to the thread, so events reach it. */
 export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);
+}
+
+/** Adds a project, as the server does once it is created. */
+export async function emitProject(added: Pick<OrchestrationProjectShell, "id" | "workspaceRoot">) {
+  if (shellSubscriber === null) throw new Error("No live shell subscription");
+  await Effect.runPromise(
+    Queue.offer(shellSubscriber, {
+      kind: "project.updated",
+      sequence: ++sequence,
+      project: { ...project, title: added.id, ...added },
+    }),
+  );
 }
 
 export async function emitThreadShell(thread: FakeThread): Promise<void> {
