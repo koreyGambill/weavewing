@@ -89,6 +89,9 @@ it("starts with the saved folders, last known once a try fails, and drops them f
   expect(first?.groups.map(({ name }) => name)).toEqual(["Planning"]);
   expect(first?.groups.some(isLastKnown)).toBe(false);
   // Threads that stream leave the folders the same object.
+  // Registered again once its server answers, the computer reads the same copy a second time.
+  registry.set(shell, { ...EMPTY_SHELL_STATE, savedGroups: structuredClone(savedGroups) });
+  expect(shown()).toBe(first);
   registry.set(shell, { ...EMPTY_SHELL_STATE, savedGroups, status: "synchronizing" });
   expect(shown()).toBe(first);
 
