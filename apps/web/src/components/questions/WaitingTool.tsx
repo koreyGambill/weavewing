@@ -213,7 +213,7 @@ type DetailKeys = (key: string) => (() => void) | null;
 /** A small letter this soon after J or K makes the two a word: too soon to have read what they opened. */
 const WORD_AFTER_MOVE_MS = 350;
 
-/** So long N waits before it snoozes, and a key that only opened a question can become a word. */
+/** So long N waits before it snoozes, and a key that only opened a question, or did nothing, can become a word. */
 const WORD_MS = 500;
 
 /** A question's own options, never the "Keep open" box beside its note. */
@@ -563,7 +563,11 @@ export function WaitingTool({
         placeRef.current,
         key === "j" ? 1 : -1,
       );
-      if (next === null) return;
+      if (next === null) {
+        // Nothing moved, but the letter may have begun a word for the open question.
+        if (from) holdKey({ text: event.key, pressedAt, ms: WORD_MS });
+        return;
+      }
       showRow({ key: next });
       if (from)
         holdKey({

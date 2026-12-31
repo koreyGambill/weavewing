@@ -792,6 +792,34 @@ it.each(["not yet", "No", "keep both", "just the first", "why?"])(
 );
 
 it.each([
+  { place: "only", key: "J", id: "Q1", words: "just the first" },
+  { place: "only", key: "K", id: "Q1", words: "keep both" },
+  { place: "last", key: "J", id: "Q2", words: "just the first" },
+  { place: "first", key: "K", id: "Q1", words: "keep both" },
+])(
+  "types $words into the $place question's note, where $key has nowhere to go",
+  async ({ place, id, words }) => {
+    setup();
+    closedRows.set(["G1", "Q3", "Q4", ...(place === "only" ? ["Q2"] : [])]);
+    await using screen = await renderList();
+    await screen.getByRole("button", { name: new RegExp(`^${id} `) }).click();
+    const field = screen.getByRole("textbox", { name: `Note for ${id}` });
+    // By itself the key still does nothing.
+    {
+      using _timers = fakeTimers();
+      await pressKeys(words[0]!);
+      vi.advanceTimersByTime(5000);
+    }
+    expect(openRow()?.getAttribute("aria-label")?.startsWith(`${id} `)).toBe(true);
+    await expect.element(field).toHaveValue("");
+    await pressKeys(words, 5000);
+    await expect.element(field).toHaveValue(words);
+    expect(openRow()?.getAttribute("aria-label")?.startsWith(`${id} `)).toBe(true);
+    await closeSaved(here, id);
+  },
+);
+
+it.each([
   { pressed: 120, arrives: 400, question: "Q1", note: "just the first" },
   { pressed: 250, arrives: 250, question: "Q1", note: "just the first" },
   { pressed: 900, arrives: 900, question: "Q2", note: "ust the first" },
