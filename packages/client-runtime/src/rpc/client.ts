@@ -288,9 +288,12 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly beforeConfig?: Effect.Effect<boolean>;
 }
 
-/** Asks at once, and holds back every answer and failure until `confirmed` ends. */
+/**
+ * Asks at once, and holds back every answer and failure until `confirmed` ends. The answers still
+ * leave the socket: a full request buffer would stop its reader ahead of the configuration.
+ */
 const holdUntil = <A, E, R>(stream: Stream.Stream<A, E, R>, confirmed: Effect.Effect<unknown>) =>
-  Stream.transformPull(stream, (pull) =>
+  Stream.transformPull(Stream.bufferArray(stream, { capacity: "unbounded" }), (pull) =>
     Effect.map(Effect.cached(confirmed), (once) =>
       Effect.exit(pull).pipe(Effect.tap(once), Effect.flatten),
     ),
@@ -362,9 +365,13 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         input,
                       });
                       const asked = Stream.suspend(() => method(input));
+                      const unconfirmed =
+                        options?.beforeConfig !== undefined &&
+                        Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) !==
+                          session;
                       const stream = mapStream(
                         session,
-                        options?.beforeConfig ? holdUntil(asked, published(session)) : asked,
+                        unconfirmed ? holdUntil(asked, published(session)) : asked,
                       ).pipe(
                         Stream.onFirst(() =>
                           Effect.sync(() => {
