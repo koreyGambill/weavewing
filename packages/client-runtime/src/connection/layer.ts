@@ -10,10 +10,28 @@ import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 
-export function layerWithOptions(options: RpcSession.RpcSessionOptions) {
-  const layerDriver = ConnectionDriver.layer.pipe(
+export interface ConnectionLayerOptions extends RpcSession.RpcSessionOptions {
+  /** No connection opens, and no route is tried, before this ends. */
+  readonly mayConnect?: Effect.Effect<void>;
+}
+
+export function layerWithOptions({ mayConnect, ...options }: ConnectionLayerOptions) {
+  const layerOpenDriver = ConnectionDriver.layer.pipe(
     Layer.provide(Layer.mergeAll(ConnectionResolver.layer, RpcSession.layer(options))),
   );
+  const layerDriver =
+    mayConnect === undefined
+      ? layerOpenDriver
+      : Layer.effect(
+          ConnectionDriver.ConnectionDriver,
+          Effect.map(ConnectionDriver.ConnectionDriver, (driver) => ({
+            connect: (...args: Parameters<typeof driver.connect>) =>
+              Effect.andThen(mayConnect, driver.connect(...args)),
+            preflight: (...args: Parameters<typeof driver.preflight>) =>
+              Effect.andThen(mayConnect, driver.preflight(...args)),
+            checkHost: driver.checkHost,
+          })),
+        ).pipe(Layer.provide(layerOpenDriver));
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(

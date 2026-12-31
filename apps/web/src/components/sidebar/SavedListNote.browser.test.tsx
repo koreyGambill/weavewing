@@ -25,7 +25,13 @@ import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSetti
 import { rememberProfiles } from "~/profiles/profiles";
 import { revealQuestionReference } from "~/components/chat/questionReferenceReveal";
 import { toastManager } from "~/components/ui/toast";
+import {
+  forgetConfirmedSignIn,
+  rememberConfirmedSignIn,
+} from "~/environments/primary/confirmedSignIns";
+import { environmentCatalog } from "~/connection/catalog";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { offlineOutbox } from "~/state/offlineOutbox";
 import {
   installFakeEnvironment,
@@ -130,11 +136,19 @@ async function startApp(stack: AsyncDisposableStack, wsl: EnvironmentId) {
     }),
   );
   stack.defer(() => void vi.unstubAllGlobals());
+  rememberConfirmedSignIn(wsl);
+  stack.defer(() => forgetConfirmedSignIn(wsl));
 
   await page.viewport(1440, 900);
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
+  // The page asks for its machines every three seconds, and shows those of the last test until then.
+  const startingMachines = () =>
+    [...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries]
+      .filter(([, entry]) => entry.starting)
+      .map(([environmentId]) => environmentId);
+  await expect.poll(startingMachines, { timeout: 7_000 }).toEqual([wsl]);
   return (next: Array<DesktopEnvironmentBootstrap>) => {
     backends = next;
   };
