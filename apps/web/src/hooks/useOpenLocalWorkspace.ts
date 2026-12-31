@@ -4,6 +4,8 @@ import type { DesktopAppActivationRequest } from "@weave/contracts";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
 import { newProjectId } from "../lib/utils";
+import { watchPage } from "../lib/watchPage";
+import { useRouter } from "@tanstack/react-router";
 import { readProjects, waitForProject } from "../state/entities";
 import { usePrimaryEnvironment } from "../state/environments";
 import { projectEnvironment } from "../state/projects";
@@ -27,6 +29,7 @@ export function useOpenLocalWorkspace() {
     label: "project unarchive",
   });
   const openThread = useNewThreadHandler();
+  const router = useRouter();
   const shellHasSnapshot = useEnvironmentShellHasSnapshot(
     primaryEnvironment?.environmentId ?? null,
   );
@@ -35,8 +38,9 @@ export function useOpenLocalWorkspace() {
     primaryEnvironment.serverConfig !== null &&
     shellHasSnapshot;
 
-  const open = (request: DesktopAppActivationRequest) =>
-    handleDesktopAppActivationRequest(request, {
+  const open = (request: DesktopAppActivationRequest) => {
+    const isStillHere = watchPage(router);
+    return handleDesktopAppActivationRequest(request, {
       getTarget: () => {
         if (
           primaryEnvironment?.connection.phase !== "connected" ||
@@ -90,9 +94,10 @@ export function useOpenLocalWorkspace() {
             input: { projectId: projectRef.projectId, archived: false },
           }).then((result) => reportProjectFailure("Failed to unarchive project", result));
         }
-        return openThread(projectRef);
+        return isStillHere() ? openThread(projectRef) : Promise.resolve(null);
       },
     });
+  };
 
   return { ready, open };
 }

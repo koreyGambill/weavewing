@@ -31,6 +31,7 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
+import { watchPage } from "../../lib/watchPage";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
@@ -189,14 +190,17 @@ export function DesktopWebLinkCoordinator() {
     });
   };
 
-  const startThread = async (url: string): Promise<ScopedThreadRef | null> => {
+  /** Null once a failure is reported, "left" when the user went elsewhere before it was ready. */
+  const startThread = async (url: string): Promise<ScopedThreadRef | "left" | null> => {
     const environmentId = scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
     if (environmentId === null) {
       reportFailure(url);
       return null;
     }
+    const isStillHere = watchPage(router);
     const project = await openScratchProject(environmentId, "Could not open the link");
     if (!project) return null;
+    if (!isStillHere()) return "left";
     const opened = await openThread(scopeProjectRef(project.environmentId, project.id));
     if (!opened) {
       reportFailure(url);
@@ -207,7 +211,7 @@ export function DesktopWebLinkCoordinator() {
     return threadRef;
   };
 
-  const openInBrowser = useEffectEvent(async (url: string) => {
+  const openInBrowser = useEffectEvent(async (url: string): Promise<"left" | void> => {
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const isFile = url.startsWith("file:");
     // Only this machine's environment serves files, so fail before starting a thread.
@@ -221,6 +225,7 @@ export function DesktopWebLinkCoordinator() {
         isFile ? (primaryEnvironment?.environmentId ?? null) : null,
       ) ?? (await startThread(url));
     if (threadRef === null) return;
+    if (threadRef === "left") return "left";
     const result = isFile
       ? httpBaseUrl === null
         ? null
@@ -267,13 +272,29 @@ export function DesktopWebLinkCoordinator() {
       sourceControlClients.parseCommitUrl(url, activeProject?.repositoryIdentity?.provider) !== null
         ? activeThreadRef
         : undefined;
-    // A commit the thread's workspace lacks continues here, after its lookup.
-    const openUnavailableCommit = () => {
-      queueRef.current = queueRef.current.then(() => openInBrowser(url)).catch(() => undefined);
+    const open = async () => {
+      if ((await openInBrowser(url)) !== "left") return;
+      const id = toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: "The link is still waiting",
+          description: url,
+          actionProps: {
+            children: "Open link",
+            onClick: () => {
+              toastManager.close(id);
+              openQueued();
+            },
+          },
+        }),
+      );
     };
-    if (openChangeRequest(externalClick, url, commitThreadRef, undefined, openUnavailableCommit))
-      return;
-    await openInBrowser(url);
+    // A commit the thread's workspace lacks continues here, after its lookup.
+    const openQueued = () => {
+      queueRef.current = queueRef.current.then(open).catch(() => undefined);
+    };
+    if (openChangeRequest(externalClick, url, commitThreadRef, undefined, openQueued)) return;
+    await open();
   });
 
   const receiveLink = useEffectEvent((url: string) => {
