@@ -28,10 +28,13 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 
 async function readsBeforeTheSignIn() {
   await using stack = new AsyncDisposableStack();
+  const slide = stack.use(vi.spyOn(HTMLLIElement.prototype, "animate"));
   const { answer, requests, connect } = await startBeforeSignIn(stack);
   const list = page.getByRole("navigation", { name: "Threads" });
   const saved = list.getByRole("button", { name: /^Thread saved/ }).first();
   await expect.element(saved).toBeVisible();
+  // The rows are there with the first picture, so none slides in as a new one.
+  expect(slide).not.toHaveBeenCalled();
 
   await saved.click();
   await expect.element(page.getByText("saved: question 0")).toBeVisible();

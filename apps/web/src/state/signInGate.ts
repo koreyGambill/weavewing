@@ -36,7 +36,11 @@ const savedListAtom = Atom.family((environmentId: EnvironmentId) =>
       Option.isSome(get(environmentShell.stateValueAtom(environmentId)).snapshot) &&
       get(allEnvironmentShellsBootstrappedAtom) &&
       get(environmentThreadShells.threadRefsAtom).length > 0,
-  ).pipe(Atom.withLabel(`web-saved-list-ready:${environmentId}`)),
+  ).pipe(
+    // Let go before the page draws, the list would load again, and its rows slide in as new ones.
+    Atom.keepAlive,
+    Atom.withLabel(`web-saved-list-ready:${environmentId}`),
+  ),
 );
 
 /** Longer than any sign-in runs; without a list by then, none is coming. */
