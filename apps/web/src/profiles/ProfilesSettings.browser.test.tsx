@@ -152,6 +152,12 @@ it("creates the second profile, names the first, and opens the new one", async (
         profile: { name: "Personal", symbol: "music", color: "violet" },
       },
     ]);
+  const ready = page.getByRole("dialog", { name: "Personal is ready" });
+  await expect.element(ready.getByRole("region", { name: "Starts empty" })).toBeVisible();
+  // Not ticked, so nothing says that a channel is shared.
+  expect(ready.getByText("The channel Progress").query()).toBeNull();
+  await expect.element(ready.getByRole("button", { name: "Open Personal" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
   await expect.poll(() => readProfiles().open?.name).toBe("Personal");
   await expect.poll(() => router.state.location.pathname).not.toBe("/settings/profiles");
 });
@@ -180,7 +186,11 @@ it("shares the channel Progress only when that is ticked", async () => {
     await dialog.getByRole("textbox", { name: "Name" }).fill(name);
     await dialog.getByRole("button", { name: `Create ${name}` }).click();
     await expect.poll(() => asked.at(-1)).toMatchObject({ _tag: "create", profile: { name } });
-    await expect.element(dialog).not.toBeInTheDocument();
+    const ready = page.getByRole("dialog", { name: `${name} is ready` });
+    await expect.element(ready).toBeVisible();
+    expect(ready.getByText("The channel Progress").query() !== null).toBe(ticks);
+    await ready.getByRole("button", { name: `Open ${name}` }).click();
+    await expect.poll(() => readProfiles().open?.name).toBe(name);
   };
   await create("Garden", false);
   expect(shared).toEqual([]);

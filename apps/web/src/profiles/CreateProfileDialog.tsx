@@ -1,4 +1,9 @@
-import { type EnvironmentId, PROFILE_NAME_MAX_LENGTH, type ProfileLook } from "@weave/contracts";
+import {
+  type EnvironmentId,
+  type Profile,
+  PROFILE_NAME_MAX_LENGTH,
+  type ProfileLook,
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useId, useState } from "react";
 
@@ -18,6 +23,7 @@ import { channelDispatch, channelsAtom } from "../state/channels";
 import { useAtomCommand } from "../state/use-atom-command";
 import { LookPicker } from "./LookPicker";
 import { freeLook, useProfilesUpdate } from "./profileCommands";
+import { ProfileTile } from "./profileLook";
 import { useProfiles } from "./profiles";
 import { switchProfile } from "./switchProfile";
 
@@ -25,8 +31,8 @@ const WORK: ProfileLook = { name: "Work", symbol: "briefcase", color: "indigo" }
 const PERSONAL: ProfileLook = { name: "Personal", symbol: "home", color: "emerald" };
 
 /**
- * Makes a profile and opens it. The second one also gives the first its name, which until then
- * needed none.
+ * Makes a profile, says once what it shares with the others, and opens it. The second one also gives
+ * the first its name, which until then needed none.
  */
 export function CreateProfileDialog(props: {
   readonly environmentId: EnvironmentId;
@@ -40,6 +46,7 @@ export function CreateProfileDialog(props: {
     isSecond ? PERSONAL : { name: "", ...freeLook(profiles) },
   );
   const [shares, setShares] = useState(false);
+  const [made, setMade] = useState<Profile | null>(null);
   const { update, problem, isPending } = useProfilesUpdate(environmentId);
   const dispatchChannel = useAtomCommand(channelDispatch, { reportFailure: true });
   const canShare = useAtomValue(channelDispatch.permissionAtom(environmentId));
@@ -56,10 +63,9 @@ export function CreateProfileDialog(props: {
       ...(isSecond ? { first } : {}),
       profile,
     });
-    const made = list?.at(-1);
-    if (list === null || made === undefined) return;
-    props.onClose();
-    switchProfile(made);
+    const added = list?.at(-1);
+    if (list === null || added === undefined) return;
+    setMade(added);
     // The profile is there either way, so a share that fails only says so.
     if (!shares || !progress || progress.belongsTo?.kind === "all") return;
     // A channel nobody shared yet belongs to the first profile, without saying so.
@@ -70,13 +76,57 @@ export function CreateProfileDialog(props: {
       input: {
         type: "channel.set-profiles",
         channelId: progress.id,
-        belongsTo: { kind: "profiles", ids: [...sharers, made.id] },
+        belongsTo: { kind: "profiles", ids: [...sharers, added.id] },
       },
     });
   };
 
+  const close = () => {
+    props.onClose();
+    if (made !== null) switchProfile(made);
+  };
+
+  if (made !== null)
+    return (
+      <Dialog open onOpenChange={(open) => !open && close()}>
+        <DialogPopup className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              <span className="flex items-center gap-2.5">
+                <ProfileTile profile={made} filled />
+                {made.name} is ready
+              </span>
+            </DialogTitle>
+          </DialogHeader>
+          <DialogPanel>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Listed
+                title="Starts empty"
+                items={["Threads and arcs", "Automations", "Notes page"]}
+              />
+              <Listed
+                title="Shared by all profiles"
+                items={[
+                  "Projects and their files",
+                  "Providers, models and accounts",
+                  "All settings and the theme",
+                  "Calendar, browser and terminals",
+                  ...(shares && progress ? [`The channel ${progress.name}`] : []),
+                ]}
+              />
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            <Button autoFocus onClick={close}>
+              Open {made.name}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
+    );
+
   return (
-    <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+    <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogPopup className="max-w-md">
         <form
           className="contents"
@@ -141,6 +191,22 @@ export function CreateProfileDialog(props: {
         </form>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function Listed(props: { readonly title: string; readonly items: ReadonlyArray<string> }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="rounded-lg border border-border/60 px-4 py-3">
+      <h3 id={id} className="mb-1.5 text-sm font-medium">
+        {props.title}
+      </h3>
+      <ul className="grid gap-1 text-sm text-muted-foreground">
+        {props.items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
