@@ -54,6 +54,24 @@ export function useThreadFind({
   const query = state.query.trim();
 
   const remote = useServerResults(isOpen ? thread : null, query, place, skills, progressive);
+  // The first request for a word goes on counting while the reader steps to its matches, or a long
+  // count would start again with each step.
+  const wordKey = JSON.stringify([threadKey, query]);
+  const [counting, setCounting] = useState({ wordKey, place });
+  if (counting.wordKey !== wordKey) setCounting({ wordKey, place });
+  const firstRequest = useServerResults(
+    isOpen && counting.wordKey === wordKey && remote.counted === null ? thread : null,
+    query,
+    counting.place,
+    skills,
+    progressive,
+  );
+  const wordCounted = firstRequest.counted !== null && remote.counted === null;
+  const askAgain = useEffectEvent(() => remote.refresh());
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the server has the counts of the word by now, and answers for the new place at once
+  useEffect(() => {
+    if (wordCounted) askAgain();
+  }, [wordCounted]);
   const status: "loading" | "error" | null = remote.error
     ? "error"
     : query !== "" && remote.counted === null
@@ -123,6 +141,13 @@ export function useThreadFind({
     useThreadFindStore.setState(({ queuedSteps }) => ({
       queuedSteps: where === "first" ? [...steps, ...queuedSteps] : [...queuedSteps, ...steps],
     }));
+  const pushEnd = (side: "first" | "last") =>
+    useThreadFindStore.setState(({ end }) => ({
+      end: { side, pushes: end?.side === side ? end.pushes + 1 : 1 },
+    }));
+  /** The nearest match that way, null when there is none, undefined while that is not certain. */
+  const nearestTo = (side: "above" | "below") =>
+    remote.nearest ? certainNearest(remote.nearest, place, threadKey, side) : undefined;
   /** Takes steps that all go one way. */
   const step = (taken: readonly ThreadFindStep[]) => {
     if (!isOpen || threadKey === null || query === "") return;
@@ -140,15 +165,19 @@ export function useThreadFind({
     const { data, answered } = remote.counted ?? { data: null, answered: null };
     const here = data && answered && countsFrom({ data, answered }, now, threadKey);
     if (!data || !here) {
-      queue(taken, "first");
+      const near = now === place ? nearestTo(steps < 0 ? "above" : "below") : undefined;
+      if (near === undefined) {
+        queue(taken, "first");
+        return;
+      }
+      if (near !== null) goTo({ kind: "match", match: near });
+      else pushEnd(steps < 0 ? "first" : "last");
+      if (taken.length > 1) queue(taken.slice(1), "first");
       return;
     }
     const reachable = steps < 0 ? here.above : here.below;
     if (reachable === 0) {
-      const side = steps < 0 ? "first" : "last";
-      useThreadFindStore.setState(({ end }) => ({
-        end: { side, pushes: end?.side === side ? end.pushes + 1 : 1 },
-      }));
+      pushEnd(steps < 0 ? "first" : "last");
       return;
     }
     const moves = Math.min(Math.abs(steps), reachable);
@@ -193,7 +222,10 @@ export function useThreadFind({
     useThreadFindStore.setState({ queuedSteps: queuedSteps.slice(taken.length) });
     step(taken);
   });
-  const canStep = counts !== null && queuedSteps.length > 0;
+  const [firstQueued] = queuedSteps;
+  const canStep =
+    firstQueued !== undefined &&
+    (counts !== null || nearestTo(firstQueued < 0 ? "above" : "below") !== undefined);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a step taken while the server still counted runs once it has
   useEffect(() => {
     if (canStep) takeQueuedSteps();
@@ -371,6 +403,31 @@ function nearerStart(
   return typeof passed === "number" || passed.entryId === asked?.entryId ? null : passed;
 }
 
+/**
+ * What the server's early answer says about one side of `place`. It looks from the first message
+ * below the screen, and work can stand between the screen and that message: a match there is below,
+ * although the server has it above. Then only the counts tell which one is the nearest.
+ */
+function certainNearest(
+  nearest: NonNullable<OrchestrationV2SearchThreadResult["nearest"]>,
+  place: ThreadFindPlace,
+  threadKey: string | null,
+  side: "above" | "below",
+): ThreadFindMatch | null | undefined {
+  // Without a match either way the reader hears of it with the counts, not as an end.
+  if (nearest.above === null && nearest.below === null && place.kind === "view") return undefined;
+  if (place.kind === "match") return nearest[side];
+  if (place.kind !== "view") return undefined;
+  const { end, start } = place;
+  const isExact = end?.entryId === start?.entryId && end?.occurrence === start?.occurrence;
+  if (isExact) return nearest[side];
+  const { above } = nearest;
+  if (above === undefined || !end) return undefined;
+  const timeline = threadFindTimelineFor(threadKey);
+  if (above !== null && (!timeline || timeline.isAtOrAfter(above, end))) return undefined;
+  return nearest[side];
+}
+
 interface PlaceRequest {
   readonly start?: ThreadFindStart;
   readonly offset?: number;
@@ -444,9 +501,16 @@ function useServerResults(
   if (full && (counted?.data !== result.data || counted?.answered !== place))
     counted = { data: result.data, answered: place };
   if (kept.key !== key || kept.counted !== counted) setKept({ key, counted });
+  // Later answers that are not complete either no longer carry the nearest matches.
+  const early = target ? result.data?.nearest : undefined;
+  const [near, setNear] = useState({ place, key, nearest: early });
+  const nearest = early ?? (near.place === place && near.key === key ? near.nearest : undefined);
+  if (near.place !== place || near.key !== key || near.nearest !== nearest)
+    setNear({ place, key, nearest });
   return {
     data: target ? result.data : null,
     answered: target ? place : null,
+    nearest: target ? nearest : undefined,
     counted: result.error ? null : counted,
     error: result.error,
     refresh: result.refresh,

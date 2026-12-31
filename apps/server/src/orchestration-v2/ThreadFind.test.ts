@@ -360,6 +360,99 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("names the nearest match each way before it counts, and never a farther one", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      // Every other kind of spot, with none, one or two matches, and long stretches without any.
+      const spots = Array.from({ length: 36 }, (_, i) => {
+        const matches = i % 19 < 11 ? 0 : i % 3;
+        return i % 4 === 3
+          ? step(`spot:${i}`, i, {
+              type: "command_execution",
+              input: matches > 0 ? "run needle" : "run",
+            })
+          : item(
+              `spot:${i}`,
+              i,
+              matches > 0 ? "a needle ".repeat(matches) : i % 5 === 0 ? "" : "nothing",
+              i % 4 === 0 ? "user_message" : "assistant_message",
+            );
+      });
+      yield* putItems(spots);
+      const search = { threadId, query: "needle", work: "showAll" } as const;
+      const { totalMatches } = yield* projection.searchThread(search);
+      const all = yield* Effect.forEach(Array.from({ length: totalMatches }), (_, index) =>
+        projection.searchThread({ ...search, index }).pipe(Effect.map(({ match }) => match!)),
+      );
+      const orderOf = (entryId: string) => Number(entryId.slice("spot:".length));
+      for (const [edge, more] of [
+        [false, {}],
+        [true, { offset: -1 }],
+      ] as const)
+        for (let at = 0; at < spots.length; at += 1)
+          for (const occurrence of [0, 1]) {
+            // Other skills make the thread look new. A first word leaves its messages kept.
+            const skills = [{ name: `${edge}-${at}-${occurrence}` }];
+            if (occurrence === 1)
+              yield* projection.searchThread({ ...search, skills, query: "run" });
+            const start = { entryId: `spot:${at}`, occurrence };
+            const frames = yield* Stream.runCollect(
+              projection.searchThreadStream({ ...search, skills, start, ...more }),
+            );
+            const place = (match: (typeof all)[number]) =>
+              (orderOf(match.entryId) - at) * 10 + match.occurrence - occurrence;
+            const above = all.findLast((match) => place(match) < 0) ?? null;
+            const below =
+              all.find((match) => (edge ? place(match) >= 0 : place(match) > 0)) ?? null;
+            const sent = frames.flatMap(({ nearest }) => (nearest ? [nearest] : []));
+            assert.deepEqual(sent.at(-1), { above, below }, `${at}.${occurrence} ${edge}`);
+            for (const { above: first, below: second } of sent) {
+              if (first !== undefined) assert.deepEqual(first, above);
+              if (second !== undefined) assert.deepEqual(second, below);
+            }
+            assert.equal(frames.at(-1)?.complete, undefined);
+            assert.equal(frames.at(-1)?.totalMatches, totalMatches);
+          }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("looks up and down from the thread's end, and stops when nobody listens", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems(
+        Array.from({ length: 200 }, (_, i) => item(`far:${i}`, i, `stops here needle ${i}`)),
+      );
+      const parses = () =>
+        vi
+          .mocked(searchableMessageSegments)
+          .mock.calls.filter(([message]) => message.text.startsWith("stops here")).length;
+      const [first] = yield* projection
+        .searchThreadStream({ threadId, query: "needle", offset: -1 })
+        .pipe(Stream.take(1), Stream.runCollect);
+      assert.deepEqual(first?.nearest, {
+        above: { entryId: "far:199", runId, occurrence: 0 },
+      });
+      assert.equal(parses(), 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("counts a message that came in after the nearest matches were sent", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([item("one", 1, "needle"), item("two", 2, "nothing")]);
+      const frames = yield* projection
+        .searchThreadStream({ threadId, query: "needle", offset: -1 })
+        .pipe(
+          Stream.tap(({ nearest }) =>
+            nearest?.below === null ? putItems([item("three", 3, "needle")]) : Effect.void,
+          ),
+          Stream.runCollect,
+        );
+      assert.equal(frames.at(-1)?.totalMatches, 2);
+      assert.equal(frames.at(-1)?.match?.entryId, "three");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     ["rendered text", 1, "keeps"],
     ["source text", 1, "keeps"],

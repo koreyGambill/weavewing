@@ -20,6 +20,8 @@ interface Input {
 const server = vi.hoisted(() => {
   const given = new Map<string, unknown>();
   const answers = {
+    asked: [] as string[],
+    forget: () => given.clear(),
     answer: (_input: Input): unknown => null,
     /** One request keeps its answer, as the query store does. */
     read(input: Input) {
@@ -38,7 +40,8 @@ vi.mock("~/state/entities", () => ({ useThreadProjection: () => null }));
 vi.mock("~/state/query", () => ({
   useEnvironmentQuery: (target: { input: Input } | null) => {
     const data = target && server.read(target.input);
-    return { data, error: null, isPending: data === null, refresh: () => {} };
+    if (target) server.asked.push(target.input.start?.entryId ?? "end");
+    return { data, error: null, isPending: data === null, refresh: server.forget };
   },
 }));
 
@@ -230,5 +233,97 @@ it("takes a step made while the server still counts once it has counted", async 
   server.answer = answerLikeServer;
   await screen.rerender(<Find />);
   await expect.element(says).toHaveTextContent("3 above, 0 here, 0 below, at d");
+  detach();
+});
+
+/** What the server sends before it has counted. */
+const early = (above?: number | null, below?: number | null) => ({
+  complete: false,
+  snapshotSequence: 1,
+  totalMatches: 0,
+  activeIndex: 0,
+  match: null,
+  nearest: {
+    ...(above === undefined ? {} : { above: above === null ? null : match(above) }),
+    ...(below === undefined ? {} : { below: below === null ? null : match(below) }),
+  },
+});
+
+it("goes to the nearest match while the server still counts, and on from there", async () => {
+  // Nothing is on screen between b and c.
+  server.answer = (input) => {
+    if (input.start?.entryId === "b") return early(0, 2);
+    return input.start?.entryId === "a" ? early(null, 1) : early(1, 2);
+  };
+  const detach = showing(2, 2);
+  type("early");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at b");
+  await screen.getByText("Up").click();
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, first 1, at a");
+  detach();
+});
+
+it("waits with an arrow until the nearest match that way is certain", async () => {
+  server.answer = () => early(undefined, 2);
+  const detach = showing(2, 2);
+  type("waits");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  server.forget();
+  server.answer = () => early(1, 2);
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("none, at b");
+  detach();
+});
+
+it("leaves it to the counts when work below the screen comes before the next message", async () => {
+  // The screen ends before c, but the server can only be asked from the message d.
+  const detach = attachThreadFindTimeline({
+    threadKey,
+    navigate: () => {},
+    readView: () => ({
+      visible: [],
+      end: { entryId: "c", occurrence: 0 },
+      start: { entryId: "d", occurrence: 0 },
+    }),
+    isAtOrAfter: (found, start) => ENTRIES.indexOf(found.entryId) >= ENTRIES.indexOf(start.entryId),
+  });
+  server.answer = () => early(2, 3);
+  type("between");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  server.forget();
+  server.answer = answerLikeServer;
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("1 above, 0 here, 2 below, at b");
+  detach();
+});
+
+it("keeps the first count of a word going while the reader steps", async () => {
+  let counted = false;
+  server.answer = (input) => (counted ? answerLikeServer(input) : early(1, 2));
+  const detach = showing(2, 2);
+  type("goes on");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at b");
+  server.asked.length = 0;
+  await screen.rerender(<Find />);
+  expect(server.asked).toContain("c");
+  expect(server.asked).toContain("b");
+  counted = true;
+  server.forget();
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("1 above, 0 here, 2 below, at b");
   detach();
 });

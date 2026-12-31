@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
@@ -43,6 +44,7 @@ interface ThreadFindBarProps {
   readonly emptyHint?: string;
 }
 
+const COUNTING_DELAY_MS = 200;
 export const THREAD_FIND_BAR_RESERVED_HEIGHT = 36 + THREAD_DETAILS_CARD_GAP;
 
 export function ThreadFindBar(props: ThreadFindBarProps) {
@@ -68,6 +70,12 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
     props.open,
   ]);
 
+  // Short counts come without a word about it, or the label would flicker with every letter.
+  const counting = useDelayedStatus(
+    "thread-find",
+    props.open && props.status === "loading" ? "Counting…" : null,
+    COUNTING_DELAY_MS,
+  );
   const end = props.end ?? null;
   const barRef = useRef<HTMLDivElement | null>(null);
   const nudge = useEffectEvent(() => {
@@ -93,7 +101,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
     : props.status === "error"
       ? "Search failed"
       : props.status === "loading"
-        ? "Searching…"
+        ? (counting ?? "")
         : noResults
           ? "No matches"
           : counts !== null && counts.here > 0
@@ -203,7 +211,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
       </InputGroup>
       {note !== null ? (
         <Note>{note}</Note>
-      ) : end !== null && total > 0 ? (
+      ) : end !== null && (counts === null || total > 0) ? (
         <PassingNote key={`${end.side}:${end.pushes}`}>
           {end.side === "last" ? "Last match" : "First match"}
         </PassingNote>
