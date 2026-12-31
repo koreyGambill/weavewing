@@ -1,5 +1,5 @@
 import { ActiveNewTaskContext } from "../../state/active-new-task";
-import { firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
+import { agentSetupHint, firstReadyAgentSelection } from "@weave/shared/firstReadyAgent";
 import { resolveNewThreadModelSelection } from "@weave/shared/usageLimits";
 import { useNowMinuteMs } from "../../lib/clock";
 import * as Dialog from "../../components/ui/Dialog";
@@ -18,6 +18,7 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   MessageId,
   repositoryGroupingKeyOf,
+  resolveProjectProviderInstanceEnabled,
   ThreadId,
 } from "@weave/contracts";
 import {
@@ -172,6 +173,8 @@ type NewTaskFlowContextValue = {
   readonly isScratchDraft: boolean;
   readonly modelOptions: ReadonlyArray<ModelOption>;
   readonly selectedModel: ModelSelection | null;
+  /** What to do first, from `agentSetupHint`; set when the machine is known but offers no model. */
+  readonly agentSetup: string | null;
   readonly selectedModelOption: ModelOption | null;
   readonly selectedProviderStatus: ServerProvider | null;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -490,6 +493,18 @@ export function NewTaskFlowProvider(
     projectId: selectedProject?.id ?? null,
     now: modelSelectionNow,
   }).selection;
+  const agentSetup =
+    selectedModel === null && selectedEnvironmentServerConfig
+      ? agentSetupHint(
+          selectedEnvironmentServerConfig.providers.filter(({ instanceId }) =>
+            resolveProjectProviderInstanceEnabled(
+              selectedEnvironmentServerConfig.settings,
+              selectedProject?.id ?? null,
+              instanceId,
+            ),
+          ),
+        )
+      : null;
   const selectedModelKey = selectedModel
     ? `${selectedModel.instanceId}:${selectedModel.model}`
     : null;
@@ -927,6 +942,7 @@ export function NewTaskFlowProvider(
     isScratchDraft,
     modelOptions,
     selectedModel,
+    agentSetup,
     selectedModelOption,
     selectedProviderStatus,
     providerGroups,

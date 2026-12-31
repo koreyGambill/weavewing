@@ -71,6 +71,7 @@ import { messageBoxPaneKey, RelatedThreadWorkspaceContext } from "../../lib/side
 import { parseSideChatCommand, serializeComposerFileLink } from "@weave/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
+import { agentSetupHint } from "@weave/shared/firstReadyAgent";
 import { createModelSelection, normalizeModelSlug } from "@weave/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@weave/shared/usageLimits";
 import {
@@ -290,7 +291,6 @@ import {
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
 import { useManagedPolicy } from "../../state/managedPolicy";
-import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
 import type { UnifiedSettings } from "@weave/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
@@ -358,7 +358,7 @@ export interface ChatComposerHandle {
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
     text: string,
-    options?: { ensureLeadingBoundary?: boolean; clipboardData?: DataTransfer },
+    options?: { ensureLeadingBoundary?: boolean; clipboardData?: DataTransfer; focus?: boolean },
   ) => boolean;
   pasteTextAtEnd: (text: string, options?: { bypassAutoAttachment?: boolean }) => boolean;
   citeAssistantText: (
@@ -1046,11 +1046,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
   const providerSetupInstanceId = noProviderAvailable
-    ? (unavailableProviderInstanceId ??
-      (lockedProvider === null
-        ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
-        : undefined))
+    ? (unavailableProviderInstanceId ?? undefined)
     : undefined;
+  // Nobody has chosen an agent, and none is ready to be the first.
+  const agentSetup =
+    showProviderUnavailable && providerSetupInstanceId === undefined && lockedProvider === null
+      ? agentSetupHint(
+          providerInstanceEntries.filter(({ enabled }) => enabled).map(({ snapshot }) => snapshot),
+        )
+      : null;
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -2257,11 +2261,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
-    (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
+    (activePendingProgress
+      ? attachmentBlockReason
+      : (sendDisabledReason ?? (agentSetup && `${agentSetup} to send a message`))) ??
     (speechInput.preparing ? "Preparing voice input" : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
-    (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+    (!activePendingProgress &&
+      ((noProviderAvailable && agentSetup === null) || projectSelectionRequired));
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2905,6 +2912,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       iconOnlyBlockCount={iconOnlyBlockCount}
       showProviderUnavailable={showProviderUnavailable}
       providerSetupInstanceId={providerSetupInstanceId}
+      agentSetup={agentSetup}
       onOpenProviderSetup={onOpenProviderSetup}
       providerCatalogPending={providerCatalogPending}
       isSendBusy={isSendBusy}
@@ -4001,7 +4009,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       theme={resolvedTheme}
                     />
                   ) : showProviderUnavailable ? (
-                    "Enable a provider in Settings"
+                    (agentSetup ?? "Enable a provider in Settings")
                   ) : (
                     "Ask anything..."
                   )}
@@ -4215,7 +4223,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             : projectSelectionRequired
                               ? "Choose a project above to start a thread"
                               : showProviderUnavailable
-                                ? "Enable a provider in Settings to send a message"
+                                ? `${agentSetup ?? "Enable a provider in Settings"} to send a message`
                                 : (offeredPromptSuggestion ?? DEFAULT_COMPOSER_PLACEHOLDER)
                     }
                     placeholderSuffix={

@@ -32,6 +32,9 @@ export function followAddress(read: () => string | null) {
   };
 }
 
+/** The thread or draft the address names, also while another one is still drawn. */
+export const addressedThreadKey = () => readAddressKey?.() ?? null;
+
 /**
  * Whether the conversation that is drawn is the one the address names. A click changes the address
  * at once, a moment before the page starts `opening`, and what is typed then is not for the last one.

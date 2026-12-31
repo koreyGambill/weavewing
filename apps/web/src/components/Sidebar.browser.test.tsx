@@ -249,6 +249,7 @@ describe("sidebar header new thread", () => {
         unavailable: null,
       },
       label: "idle",
+      folderLabelFor: () => null,
     });
     vi.mocked(scratchProject.readScratchProjectActions).mockReturnValue({
       startDefaultPlace,

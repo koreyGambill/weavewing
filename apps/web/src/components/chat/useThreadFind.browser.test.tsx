@@ -137,18 +137,48 @@ function type(query: string) {
   setThreadFindQuery(threadKey, query);
 }
 
+it.each([
+  { state: "counted", before: "4 above, 0 here, 0 below", there: "3 above, 0 here, 0 below" },
+  { state: "still counting", before: "none", there: "none" },
+])(
+  "goes down to the match above when none lies below, and only once pressed: $state",
+  async ({ state, before, there }) => {
+    server.answer = (input) => {
+      if (state === "counted") return answerLikeServer(input);
+      return input.start ? early(2, null) : early(3, null);
+    };
+    let detach = showing(4, 4);
+    type(state);
+    await using screen = await render(<Find />);
+    const says = screen.getByRole("status");
+    await expect.element(says).toHaveTextContent(`${before}, at nothing`);
+    await screen.getByText("Down").click();
+    await expect.element(says).toHaveTextContent(`${there}, at d`);
+    detach();
+    detach = showing(3, 4);
+    // From the last match, down is an end and never turns back.
+    await screen.getByText("Down").click();
+    await expect.element(says).toHaveTextContent(`${there}, last 1, at d`);
+    detach();
+  },
+);
+
 it("stops at the last match, and goes up from it to the nearest one", async () => {
   server.answer = answerLikeServer;
-  const detach = showing(4, 4);
+  let detach = showing(4, 4);
   type("needle");
   await using screen = await render(<Find />);
   const says = screen.getByRole("status");
   await expect.element(says).toHaveTextContent("4 above, 0 here, 0 below, at nothing");
-  await screen.getByText("Down").click();
-  await screen.getByText("Down").click();
-  await expect.element(says).toHaveTextContent("4 above, 0 here, 0 below, last 2, at nothing");
   await screen.getByText("Up").click();
   await expect.element(says).toHaveTextContent("3 above, 0 here, 0 below, at d");
+  detach();
+  detach = showing(3, 4);
+  await screen.getByText("Down").click();
+  await screen.getByText("Down").click();
+  await expect.element(says).toHaveTextContent("3 above, 0 here, 0 below, last 2, at d");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("2 above, 0 here, 1 below, at c");
   detach();
 });
 

@@ -128,9 +128,19 @@ const promptOf = (name: string) =>
     .getComposerDraft(scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name)))?.prompt ?? "";
 const sentMessages = () => dispatchedCommands().filter(({ type }) => type.startsWith("message."));
 
-it("puts nothing typed right after a click on another thread into the one before", async () => {
+/** Lets a chosen thread be drawn that `paint.held` has kept waiting. */
+const draw = () =>
+  act(() => {
+    const held = paint.held ?? [];
+    paint.held = null;
+    held.splice(0).forEach((run) => run());
+  });
+const opening = () =>
+  vi.waitFor(() => expect(document.querySelector("[data-outgoing-conversation]")).not.toBeNull());
+
+it("keeps what is typed while another thread opens for that thread, and sends nothing", async () => {
   await using stack = new AsyncDisposableStack();
-  const { row, editor, router } = await openList(stack);
+  const { row, editor } = await openList(stack);
   const other = row("two").first().element() as HTMLElement;
   paint.held = [];
   stack.defer(() => void (paint.held = null));
@@ -139,27 +149,63 @@ it("puts nothing typed right after a click on another thread into the one before
   // Still in the task of the click: the address has changed, the page has not.
   await act(() => {
     other.click();
-    pressAt(other, [..."hel", "Enter"]);
+    pressAt(other, [..."Hel"]);
   });
-  expect(promptOf("one")).toBe("");
   // The page names the other thread, whose conversation is yet to be drawn.
-  await vi.waitFor(() =>
-    expect(document.querySelector("[data-outgoing-conversation]")).not.toBeNull(),
-  );
-  pressAt(other, [..."lo", "Enter"]);
+  await opening();
+  pressAt(other, [..."lp", "Backspace", ..."o you", "Enter"]);
   expect(promptOf("one")).toBe("");
-  expect(sentMessages()).toEqual([]);
 
-  const held = paint.held;
-  paint.held = null;
-  await act(() => held.splice(0).forEach((draw) => draw()));
-  await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/two`));
-  await expect.element(editor).toBeVisible();
-  other.focus();
-  await userEvent.keyboard("hello");
-  await vi.waitFor(() => expect(promptOf("two")).toBe("hello"));
+  await draw();
+  await vi.waitFor(() => expect(promptOf("two")).toBe("Hello you"));
+  await expect.element(editor).toHaveTextContent("Hello you");
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("!");
+  await vi.waitFor(() => expect(promptOf("two")).toBe("Hello you!"));
   expect(promptOf("one")).toBe("");
   expect(sentMessages()).toEqual([]);
+});
+
+it("drops what was typed for a thread the reader leaves before it is drawn", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { row, editor } = await openList(stack);
+  const [two, three] = (["two", "three"] as const).map(
+    (name) => row(name).first().element() as HTMLElement,
+  );
+  paint.held = [];
+  stack.defer(() => void (paint.held = null));
+  two!.focus();
+  await act(() => two!.click());
+  await opening();
+  pressAt(two!, [..."lost"]);
+  three!.focus();
+  await act(() => three!.click());
+  pressAt(three!, [..."new"]);
+  await draw();
+  await vi.waitFor(() => expect(promptOf("three")).toBe("new"));
+  await expect.element(editor).toHaveTextContent("new");
+  expect(promptOf("one")).toBe("");
+  expect(promptOf("two")).toBe("");
+});
+
+it("leaves the keys of a field alone that the reader went to while a thread opens", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { list, row, editor } = await openList(stack);
+  const two = row("two").first().element() as HTMLElement;
+  paint.held = [];
+  stack.defer(() => void (paint.held = null));
+  two.focus();
+  await act(() => two.click());
+  await opening();
+  pressAt(two, [..."hi"]);
+  const search = list.getByRole("combobox", { name: "Search threads" });
+  await act(() => (search.element() as HTMLElement).focus());
+  await userEvent.keyboard("th");
+  await draw();
+  await vi.waitFor(() => expect(promptOf("two")).toBe("hi"));
+  await expect.element(editor).toHaveTextContent("hi");
+  await expect.element(search).toHaveFocus();
+  await expect.element(search).toHaveValue("th");
 });
 
 it("puts nothing typed right after New thread into the thread still shown", async () => {

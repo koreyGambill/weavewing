@@ -6,6 +6,7 @@ import {
 } from "@weave/client-runtime/environment";
 import {
   ComposerContextId,
+  DEFAULT_MODEL,
   EnvironmentId,
   type ArtifactAnswerContextRecord,
   NodeId,
@@ -883,6 +884,91 @@ it("a draft shows the first agent that is ready, and keeps it once the user has 
     ]),
   );
   await expect.element(picker("Claude Opus 4.6")).toBeVisible();
+});
+
+it("without a signed-in agent, a new thread names the sign-in and leads to it", async () => {
+  const signedOut = { status: "error", auth: { status: "unauthenticated" } };
+  const cursorOff = {
+    ...CLAUDE_PROVIDER,
+    instanceId: "cursor",
+    driver: "cursor",
+    enabled: false,
+    status: "disabled",
+    setup: { canAuthenticate: true, canInstall: false },
+  };
+  using _environment = installFakeEnvironment([], {
+    providers: [
+      cursorOff,
+      { ...CODEX_PROVIDER, ...signedOut },
+      { ...CLAUDE_PROVIDER, ...signedOut },
+    ],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-nobody-signed-in");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-nobody-signed-in"),
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const reason = "Sign in to Codex or Claude to send a message";
+  await expect.element(page.getByText(reason)).toBeVisible();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Start here");
+  await expect.element(page.getByRole("button", { name: reason })).toBeDisabled();
+
+  await userEvent.click(page.getByRole("button", { name: "Sign in", exact: true }));
+  await vi.waitFor(() =>
+    expect(router.state.location).toMatchObject({
+      pathname: "/welcome",
+      hash: `agents:${ENVIRONMENT_ID}`,
+    }),
+  );
+});
+
+it("the first thread the server opens names the sign-in instead of an agent nobody chose", async () => {
+  const signedOut = { status: "error", auth: { status: "unauthenticated" } };
+  const threadId = ThreadId.make("thread-opened-by-server");
+  using _environment = installFakeEnvironment(
+    [
+      {
+        id: threadId,
+        title: "New thread",
+        runs: [],
+        items: [],
+        shell: {
+          createdBy: "system",
+          creationSource: "server",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+        },
+      },
+    ],
+    { providers: [{ ...CODEX_PROVIDER, ...signedOut }] },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threadId}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText("Sign in to Codex to send a message")).toBeVisible();
+
+  await act(() => setFakeProviders([CODEX_PROVIDER]));
+  await expect.element(page.getByRole("button", { name: /GPT-5/ })).toBeVisible();
 });
 
 it("an interrupted image-only first send of a new thread says it may not have been sent", async () => {

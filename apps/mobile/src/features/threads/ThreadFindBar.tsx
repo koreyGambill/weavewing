@@ -12,6 +12,7 @@ import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import type { SelectableMarkdownSkill } from "../../native/SelectableMarkdownText";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentServerConfig } from "../../state/entities";
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import {
@@ -32,7 +33,9 @@ import {
 import {
   countThreadFindFromMatch,
   countThreadFindFromView,
+  nearestThreadFindMatch,
   readThreadFindView,
+  threadFindAnswerAt,
   THREAD_FIND_CLEARANCE,
   threadFindMatchAt,
   threadFindStepIndex,
@@ -90,6 +93,41 @@ function requestFor(place: ThreadFindPlace) {
   }
 }
 
+/** All at once, with the nearest matches before the counts, or those alone. */
+type ThreadFindRequest = "whole" | "progressive" | "nearest";
+
+function useThreadFindAnswer(
+  target: Parameters<typeof orchestrationEnvironment.threadFind>[0] | null,
+  place: ThreadFindPlace,
+  request: ThreadFindRequest,
+) {
+  const result = useEnvironmentQuery(
+    target === null
+      ? null
+      : request === "whole"
+        ? orchestrationEnvironment.threadFind(target)
+        : request === "nearest"
+          ? orchestrationEnvironment.threadFindNearest(target)
+          : orchestrationEnvironment.threadFindProgressive(target),
+  );
+  const settled = result.successResult?.value ?? null;
+  // Later answers without the counts no longer carry the nearest matches.
+  const early = result.data?.nearest;
+  const query = target?.input.query;
+  const [kept, setKept] = useState({ place, query, nearest: early });
+  const nearest =
+    early ?? (kept.place === place && kept.query === query ? kept.nearest : undefined);
+  if (kept.place !== place || kept.query !== query || kept.nearest !== nearest)
+    setKept({ place, query, nearest });
+  return {
+    counted: settled?.complete === false ? null : settled,
+    nearest: target === null ? undefined : nearest,
+    match: result.data?.match ?? null,
+    error: result.error,
+    refresh: result.refresh,
+  };
+}
+
 const describeCounts = ({ above, here, below }: ThreadFindCounts) =>
   [`${above} above`, ...(here > 0 ? [`${here} here`] : []), `${below} below`].join(" · ");
 
@@ -111,23 +149,43 @@ function OpenThreadFind({
   const query = find.query.trim();
   const settledQuery = useDebouncedValue(query, TYPING_PAUSE_MS);
   const asked = query !== "" && query === settledQuery;
-  const result = useEnvironmentQuery(
+  const targetFrom = (from: ThreadFindPlace) =>
     asked
-      ? orchestrationEnvironment.threadFind({
+      ? {
           environmentId,
           input: {
             threadId,
             query,
-            ...requestFor(place),
+            ...requestFor(from),
             skills: (skills ?? []).map(({ name, displayName }) => ({
               name,
               ...(displayName ? { displayName } : {}),
             })),
           },
-        })
-      : null,
+        }
+      : null;
+  const progressive = useEnvironmentServerConfig(environmentId)?.threadFindProgressive === true;
+  const request = progressive ? "progressive" : "whole";
+  // The first request for a word counts to the end, also while the reader steps to its matches. Until
+  // then a step asks only for the nearest ones, or the server would count the word again for each.
+  const [counting, setCounting] = useState({ query, place });
+  if (counting.query !== query) setCounting({ query, place });
+  const countsFrom = progressive && counting.query === query ? counting.place : place;
+  const hasMoved = JSON.stringify(requestFor(place)) !== JSON.stringify(requestFor(countsFrom));
+  const count = useThreadFindAnswer(targetFrom(countsFrom), countsFrom, request);
+  // A count that failed goes on from where the reader is now, so that its error shows and can be retried.
+  if (hasMoved && count.error !== null) setCounting({ query, place });
+  const moved = useThreadFindAnswer(
+    hasMoved ? targetFrom(place) : null,
+    place,
+    progressive && count.counted === null ? "nearest" : request,
   );
-  const answer = result.successResult?.value ?? null;
+  const result = hasMoved ? moved : count;
+  const answer =
+    result.counted ??
+    (count.counted !== null && place.kind === "match"
+      ? threadFindAnswerAt(count.counted, place.match)
+      : null);
   const counts =
     answer === null || (place.kind === "seek" && answer.match !== null)
       ? null
@@ -185,7 +243,7 @@ function OpenThreadFind({
     };
   }, [threadKey]);
 
-  const named = place.kind === "seek" ? (answer?.match ?? null) : null;
+  const named = place.kind === "seek" ? result.match : null;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- goes to the match once the server has named it
   useEffect(() => {
     if (named !== null)
@@ -194,23 +252,43 @@ function OpenThreadFind({
       );
   }, [named, place, threadKey]);
 
+  /** The nearest match that way, null when there is none, undefined while that is not certain. */
+  const nearestTo = (direction: ThreadFindStep) =>
+    result.nearest === undefined || place.kind === "seek"
+      ? undefined
+      : nearestThreadFindMatch(
+          result.nearest,
+          place.kind === "view" ? place.view : null,
+          direction,
+        );
+  const pushEnd = (direction: ThreadFindStep, rest: readonly ThreadFindStep[]) => {
+    const side = direction === 1 ? "last" : "first";
+    const pushes = (end?.side === side ? end.pushes : 0) + 1;
+    changeThreadFind(threadKey, (now) => ({ ...now, queued: rest, end: { side, pushes } }));
+    if (counts?.total === 0) return;
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+    AccessibilityInfo.announceForAccessibility(
+      side === "last" ? "This is the last match" : "This is the first match",
+    );
+  };
   const takeQueued = useEffectEvent(() => {
     const [direction] = queued;
-    if (direction === undefined || answer === null || counts === null) return;
+    if (direction === undefined) return;
+    if (answer === null || counts === null) {
+      const near = nearestTo(direction);
+      if (near === undefined) return;
+      const rest = queued.slice(1);
+      if (near === null) pushEnd(direction, rest);
+      else goToThreadFindPlace(threadKey, { kind: "match", match: near }, rest);
+      return;
+    }
     // Steps the same way go in one; a turn waits for the match they lead to.
     const turn = queued.findIndex((step) => step !== direction);
     const presses = turn === -1 ? queued.length : turn;
     const rest = queued.slice(presses);
     const index = threadFindStepIndex(counts, place.kind === "match", direction, presses);
     if (index === null) {
-      const side = direction === 1 ? "last" : "first";
-      const pushes = (end?.side === side ? end.pushes : 0) + 1;
-      changeThreadFind(threadKey, (now) => ({ ...now, queued: rest, end: { side, pushes } }));
-      if (counts.total === 0) return;
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      AccessibilityInfo.announceForAccessibility(
-        side === "last" ? "This is the last match" : "This is the first match",
-      );
+      pushEnd(direction, rest);
       return;
     }
     const match = threadFindMatchAt(answer, index);
@@ -223,7 +301,9 @@ function OpenThreadFind({
     );
     AccessibilityInfo.announceForAccessibility(`Match ${index + 1} of ${counts.total}`);
   });
-  const canStep = counts !== null && queued.length > 0;
+  const [firstQueued] = queued;
+  const canStep =
+    firstQueued !== undefined && (counts !== null || nearestTo(firstQueued) !== undefined);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a step taken while the server still counted runs once it has
   useEffect(() => {
     if (canStep) takeQueued();
@@ -255,6 +335,8 @@ function OpenThreadFind({
     if (query === "") return;
     follow();
     result.refresh();
+    // Else the next step would show the numbers from before these messages again.
+    if (hasMoved && count.counted !== null) setCounting({ query, place });
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- starts a timer that counts again once new messages have come in
   useEffect(() => {
