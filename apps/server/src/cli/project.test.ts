@@ -282,6 +282,44 @@ it.effect.each([
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
 );
 
+it.effect("points to the app when a running server refuses to remove a project", () =>
+  Effect.gen(function* () {
+    const { baseDir, project } = yield* makeProjectLookupFixture();
+    const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
+    yield* persistServerRuntimeState({
+      path: statePath,
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const snapshot = yield* readProjects(baseDir);
+    yield* holdServerOwnershipLock(statePath);
+    const asked: Array<unknown> = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (init?.method !== "POST") return Response.json(snapshot);
+      asked.push(await new Request(input, init).json());
+      return Response.json(
+        {
+          _tag: "EnvironmentRequestInvalidError",
+          code: "invalid_request",
+          reason: "invalid_command",
+          traceId: "trace-1",
+        },
+        { status: 400 },
+      );
+    };
+    const error = yield* runCli(["project", "remove", project.id, "--base-dir", baseDir]).pipe(
+      Effect.provideService(FetchHttpClient.Fetch, fetch),
+      Effect.flip,
+    );
+    assert.include(error.message, "delete it in the app");
+    assert.lengthOf(asked, 1);
+    assert.include(asked[0], { type: "project.delete", projectId: project.id });
+    assert.notProperty(asked[0], "force");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+);
+
 const makeThreadPersistenceLayer = Effect.fn("ProjectCliTest.makeThreadPersistenceLayer")(
   function* (baseDir: string) {
     const config = yield* makeConfig(baseDir);
