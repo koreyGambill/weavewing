@@ -924,6 +924,11 @@ it("without a signed-in agent, a new thread names the sign-in and leads to it", 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("Start here");
   await expect.element(page.getByRole("button", { name: reason })).toBeDisabled();
+  // Text covers the placeholder, so the reason moves below the box, and Enter stresses it.
+  const below = "Sign in to Codex or Claude to send this message.";
+  await expect.element(page.getByRole("status").filter({ hasText: below })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("alert").filter({ hasText: below })).toBeVisible();
 
   await userEvent.click(page.getByRole("button", { name: "Sign in", exact: true }));
   await vi.waitFor(() =>

@@ -72,6 +72,7 @@ import { parseSideChatCommand, serializeComposerFileLink } from "@weave/shared/c
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { agentSetupHint } from "@weave/shared/firstReadyAgent";
+import { AgentSetupReason } from "./AgentSetupReason";
 import { createModelSelection, normalizeModelSlug } from "@weave/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@weave/shared/usageLimits";
 import {
@@ -2525,6 +2526,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return composerSendState.hasSendableContent;
   };
 
+  const [triedWithoutAgent, setTriedWithoutAgent] = useState(false);
   const submitComposerRef = useRef<
     (dispatchMode?: ComposerDispatchMode, submissionIntent?: ComposerSubmissionIntent) => void
   >(() => {});
@@ -2540,6 +2542,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (submissionBlocked || !appAtomRegistry.get(canSendOrQueueAtom(environmentId))) {
       event?.preventDefault();
+      if (agentSetup !== null) setTriedWithoutAgent(true);
       return false;
     }
     // A send while a pasted image is still compressing would strand that image:
@@ -4476,6 +4479,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </ComposerSurface.Main>
       </div>
+      {agentSetup === null ? null : (
+        <AgentSetupReason
+          hint={agentSetup}
+          isShown={composerSendState.hasSendableContent}
+          isStressed={triedWithoutAgent}
+        />
+      )}
     </form>
   );
 
