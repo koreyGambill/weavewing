@@ -510,8 +510,11 @@ it("counts and loads the older settled threads of the open profile alone", async
   await expect.element(page.getByText("Old checkout")).toBeVisible();
   expect(page.getByText("Old trip").query()).toBeNull();
   await row.getByRole("button", { name: "Personal" }).click();
-  await expect.element(page.getByText("Old trip")).toBeVisible();
   await expect.element(shelf).toHaveTextContent("Settled1");
+  // Each profile remembers for itself what is open, also before it has settings of its own.
+  await expect.element(shelf).toHaveAttribute("aria-expanded", "false");
+  await shelf.click();
+  await expect.element(page.getByText("Old trip")).toBeVisible();
   // The list fades the old row out.
   await expect.poll(() => page.getByText("Old checkout").query()).toBeNull();
 });
