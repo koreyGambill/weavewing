@@ -1,3 +1,4 @@
+import { EnvironmentId, type DesktopEnvironmentBootstrap } from "@weave/contracts";
 import { CLI_INSTALL_GUIDE_URL } from "@weave/shared/releaseIdentity";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -30,6 +31,8 @@ export class DesktopWslBackend extends Context.Service<
     readonly reconcile: Effect.Effect<void>;
     readonly retry: Effect.Effect<void>;
     readonly lastPreflightError: Effect.Effect<Option.Option<string>>;
+    /** The backend these settings start, before it is in the pool. Only one known from an earlier start. */
+    readonly announced: Effect.Effect<Option.Option<DesktopEnvironmentBootstrap>>;
   }
 >()("@weave/desktop/wsl/DesktopWslBackend") {}
 
@@ -107,6 +110,8 @@ export const layer = Layer.effect(
     const reconcileMutex = yield* Semaphore.make(1);
 
     const preflightErrorRef = yield* Ref.make(Option.none<string>());
+    // Set once a reconcile found that these settings start no second backend, as without WSL installed.
+    const startsNoneRef = yield* Ref.make(false);
     const ownershipRefusedRef = yield* Ref.make(
       Option.none<DesktopBackendPool.BackendInstanceId>(),
     );
@@ -126,6 +131,24 @@ export const layer = Layer.effect(
             }),
         }),
       );
+
+    // Read from the distro before its server runs, so a changed identity is noticed first.
+    const rememberIdentity = (
+      distro: string | null,
+      { expectedEnvironmentId }: { readonly expectedEnvironmentId?: string },
+    ) =>
+      expectedEnvironmentId === undefined
+        ? Effect.void
+        : appSettings
+            .setWslEnvironment({ distro, environmentId: EnvironmentId.make(expectedEnvironmentId) })
+            .pipe(
+              Effect.catch((error) =>
+                logWslBackendWarning("could not save the WSL environment's identity", {
+                  error: error.message,
+                }),
+              ),
+              Effect.asVoid,
+            );
 
     const startNew = Effect.fn("desktop.wslBackend.startNew")(function* (input: {
       readonly distro: string | null;
@@ -167,7 +190,9 @@ export const layer = Layer.effect(
         .register({
           id: targetId,
           label: Effect.succeed(buildLabel(input.distro)),
-          configResolve: configuration.resolveWsl({ port: allocatedPort, distro: input.distro }),
+          configResolve: configuration
+            .resolveWsl({ port: allocatedPort, distro: input.distro })
+            .pipe(Effect.tap((config) => rememberIdentity(input.distro, config))),
           onPreflightFailed: (failure) =>
             Ref.set(preflightErrorRef, Option.some(failure.reason)).pipe(Effect.as(false)),
           onStateDirOwned: () =>
@@ -211,6 +236,7 @@ export const layer = Layer.effect(
 
       // In wsl-only mode WSL is already primary; do not start a second backend on the same distro.
       const shouldRun = settings.wslBackendEnabled && available && !settings.wslOnly;
+      yield* Ref.set(startsNoneRef, !shouldRun);
       const targetId = shouldRun
         ? Option.some(resolveTargetInstanceId(settings.wslDistro))
         : Option.none<DesktopBackendPool.BackendInstanceId>();
@@ -275,6 +301,29 @@ export const layer = Layer.effect(
       reconcile: reconcile("settings"),
       retry: reconcile("retry"),
       lastPreflightError: Ref.get(preflightErrorRef),
+      announced: Effect.gen(function* () {
+        const settings = yield* appSettings.get;
+        const known = settings.wslEnvironment;
+        if (
+          !settings.localEnvironmentEnabled ||
+          !settings.wslBackendEnabled ||
+          settings.wslOnly ||
+          known === null ||
+          known.distro !== settings.wslDistro ||
+          (yield* Ref.get(startsNoneRef)) ||
+          Option.isSome(yield* Ref.get(preflightErrorRef))
+        ) {
+          return Option.none();
+        }
+        return Option.some({
+          id: resolveTargetInstanceId(settings.wslDistro),
+          label: buildLabel(settings.wslDistro),
+          runningDistro: null,
+          httpBaseUrl: null,
+          wsBaseUrl: null,
+          expectedEnvironmentId: known.environmentId,
+        });
+      }),
     });
   }),
 );

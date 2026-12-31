@@ -1,4 +1,4 @@
-import { DesktopWslStateSchema } from "@weave/contracts";
+import { DesktopWslStateSchema, EnvironmentId } from "@weave/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -116,6 +116,8 @@ function layerLauncher(input: {
   readonly settings: DesktopAppSettings.DesktopSettings;
   readonly canListenOnHost: (port: number) => boolean;
   readonly launchedPorts: Array<number>;
+  readonly isAvailable?: boolean;
+  readonly environmentId?: string;
   readonly registered: Array<DesktopBackendPool.BackendInstanceSpec>;
 }) {
   const primary = makeStubInstance({
@@ -150,7 +152,9 @@ function layerLauncher(input: {
       resolveWsl: ({ port }) =>
         Effect.sync(() => {
           input.launchedPorts.push(port);
-          return wslStartConfig;
+          return input.environmentId === undefined
+            ? wslStartConfig
+            : { ...wslStartConfig, expectedEnvironmentId: input.environmentId };
         }),
       currentBootstrapToken: Effect.die("unexpected currentBootstrapToken"),
     } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
@@ -169,7 +173,7 @@ function layerLauncher(input: {
       } satisfies NetService.NetService["Service"]),
     ),
     Layer.provideMerge(DesktopAppSettings.layerTest(input.settings)),
-    Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: true })),
+    Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: input.isAvailable ?? true })),
   );
 }
 
@@ -243,6 +247,90 @@ describe("DesktopWslBackend", () => {
       assert.equal(yield* Fiber.join(fiber), 3774);
     }).pipe(Effect.provide(layerBusyPreferred));
   });
+
+  it.effect(
+    "announces WSL by the identity of the last start, and then by the one it has now",
+    () => {
+      const known = { distro: "Ubuntu", environmentId: EnvironmentId.make("environment-before") };
+      return Effect.gen(function* () {
+        const backend = yield* DesktopWslBackend.DesktopWslBackend;
+        assert.deepEqual(
+          yield* backend.announced,
+          Option.some({
+            id: "wsl:Ubuntu",
+            label: "WSL (Ubuntu)",
+            runningDistro: null,
+            httpBaseUrl: null,
+            wsBaseUrl: null,
+            expectedEnvironmentId: known.environmentId,
+          }),
+        );
+
+        const { settings } = yield* launchWslOnce;
+        assert.equal(settings.wslEnvironment?.environmentId, "environment-now");
+        const now = Option.getOrUndefined(yield* backend.announced);
+        assert.equal(now?.expectedEnvironmentId, "environment-now");
+      }).pipe(
+        Effect.provide(
+          layerLauncher({
+            settings: { ...wslEnabledSettings, wslEnvironment: known },
+            canListenOnHost: () => true,
+            environmentId: "environment-now",
+            launchedPorts: [],
+            registered: [],
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect.each<readonly [string, Partial<DesktopAppSettings.DesktopSettings>]>([
+    ["WSL is switched off", { wslBackendEnabled: false }],
+    ["this computer is switched off", { localEnvironmentEnabled: false }],
+    ["WSL is the only backend", { wslOnly: true }],
+    ["another distro was chosen", { wslDistro: "Debian" }],
+    ["it never started", { wslEnvironment: null }],
+  ])("announces nothing when %s", ([, change]) =>
+    Effect.gen(function* () {
+      const backend = yield* DesktopWslBackend.DesktopWslBackend;
+      assert.isTrue(Option.isNone(yield* backend.announced));
+    }).pipe(
+      Effect.provide(
+        layerLauncher({
+          settings: {
+            ...wslEnabledSettings,
+            wslEnvironment: { distro: "Ubuntu", environmentId: EnvironmentId.make("known") },
+            ...change,
+          },
+          canListenOnHost: () => true,
+          launchedPorts: [],
+          registered: [],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("stops announcing WSL once it turns out to be missing", () =>
+    Effect.gen(function* () {
+      const backend = yield* DesktopWslBackend.DesktopWslBackend;
+      assert.isTrue(Option.isSome(yield* backend.announced));
+      yield* backend.reconcile;
+      assert.isTrue(Option.isNone(yield* backend.announced));
+    }).pipe(
+      Effect.provide(
+        layerLauncher({
+          settings: {
+            ...wslEnabledSettings,
+            wslEnvironment: { distro: "Ubuntu", environmentId: EnvironmentId.make("known") },
+          },
+          canListenOnHost: () => true,
+          isAvailable: false,
+          launchedPorts: [],
+          registered: [],
+        }),
+      ),
+    ),
+  );
 
   it.effect("relaunches WSL on the port it first bound after a lower port frees up", () =>
     Effect.gen(function* () {

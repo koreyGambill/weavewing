@@ -188,6 +188,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       const banner = environmentUnavailableBanner(
         activeEnvironmentUnavailableState.label,
         unavailableConnection.phase,
+        activeEnvironment?.entry.starting === true,
       );
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,

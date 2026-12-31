@@ -129,6 +129,13 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
     const pool = yield* DesktopBackendPool.DesktopBackendPool;
     const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
     const instances = yield* pool.list;
+    const announced = yield* (yield* DesktopWslBackend.DesktopWslBackend).announced;
+    const expected = (id: string): Pick<DesktopEnvironmentBootstrap, "expectedEnvironmentId"> => {
+      const known = Option.getOrUndefined(announced);
+      return known?.id === id && known.expectedEnvironmentId !== undefined
+        ? { expectedEnvironmentId: known.expectedEnvironmentId }
+        : {};
+    };
     const bootstraps: DesktopEnvironmentBootstrap[] = [];
     for (const instance of instances) {
       const isPrimary = instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID;
@@ -150,6 +157,7 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
           runningDistro: null,
           httpBaseUrl: null,
           wsBaseUrl: null,
+          ...expected(instance.id),
         });
         continue;
       }
@@ -162,6 +170,7 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
         httpBaseUrl: httpBaseUrl.href,
         wsBaseUrl: toWebSocketBaseUrl(httpBaseUrl),
         ...(config.value.sharesHostLoopback === true ? { sharesHostLoopback: true } : {}),
+        ...expected(instance.id),
         // Use the current window's derived token; the launch config's token may be stale.
         ...(bootstrap.desktopBootstrapSecret
           ? { bootstrapToken: yield* configuration.currentBootstrapToken }
@@ -169,6 +178,9 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
             ? { bootstrapToken: bootstrap.desktopBootstrapToken }
             : {}),
       });
+    }
+    if (Option.isSome(announced) && !instances.some(({ id }) => id === announced.value.id)) {
+      bootstraps.push(announced.value);
     }
     return bootstraps;
   }),

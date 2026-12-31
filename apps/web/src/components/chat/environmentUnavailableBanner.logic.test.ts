@@ -32,9 +32,16 @@ describe("environmentUnavailableBanner", () => {
     ],
     [
       "connecting",
-      { variant: "warning", title: "Laptop is reconnecting", description: null, action: null },
+      { variant: "warning", title: "Connecting to Laptop", description: null, action: null },
     ],
   ] as const)("presents %s", (phase, expected) => {
     expect(environmentUnavailableBanner("Laptop", phase)).toEqual(expected);
+  });
+
+  it("offers nothing to retry while a machine starts", () => {
+    expect(environmentUnavailableBanner("WSL", "connecting", true)).toMatchObject({
+      title: "WSL is starting",
+      action: null,
+    });
   });
 });

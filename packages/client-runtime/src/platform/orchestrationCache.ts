@@ -33,6 +33,8 @@ export const StoredOrchestrationShellSnapshot = Schema.Struct({
   environmentId: EnvironmentId,
   snapshot: OrchestrationV2ShellSnapshotJson,
   origin: Schema.optionalKey(ShellCacheOrigin),
+  /** Epoch milliseconds; missing in copies from before it was stored. */
+  savedAt: Schema.optionalKey(Schema.Number),
 });
 
 /** Holds the short nodes. The full ones that earlier versions saved are read as short ones. */

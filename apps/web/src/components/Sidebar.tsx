@@ -347,6 +347,7 @@ import { Button } from "./ui/button";
 import { leaveSavedSidebarFilter, NO_SIDEBAR_FILTERS } from "../hooks/useSavedSidebarViews";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
+import { SavedListNote } from "./sidebar/SavedListNote";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchProject";
@@ -6546,6 +6547,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           />
         </SidebarGroup>
       </SidebarContent>
+      <SavedListNote />
     </>
   );
   return (

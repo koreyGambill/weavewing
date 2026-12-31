@@ -378,7 +378,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             : null));
   const submitTooltip =
     submitStatus ??
-    (queuesOffline ? "Queue until reconnected" : null) ??
+    (queuesOffline ? "Queue until connected" : null) ??
     (isRunning && !isEditingQueuedMessage && canSteer
       ? `Click to ${followUpBehavior}, ${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}-click${alternateShortcutLabel ? ` or ${alternateShortcutLabel}` : ""} to ${alternateAction}`
       : canSendLater && !showResume && !isEditingQueuedMessage
@@ -409,7 +409,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         (isEnvironmentUnavailable && !queuesOffline) ||
         (!hasSendableContent && !showResume)
       }
-      aria-label={submitStatus ?? (queuesOffline ? "Queue until reconnected" : submitLabel)}
+      aria-label={submitStatus ?? (queuesOffline ? "Queue until connected" : submitLabel)}
     >
       {stageBackdropVariant ? (
         <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">

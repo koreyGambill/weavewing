@@ -1448,7 +1448,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const collapsedComposerPrimaryActionLabel = showResumeAction
     ? "Resume thread"
     : environmentUnavailable !== null && canQueueOffline
-      ? "Queue until reconnected"
+      ? "Queue until connected"
       : "Send message";
   const showMobilePendingAnswerActions =
     isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;

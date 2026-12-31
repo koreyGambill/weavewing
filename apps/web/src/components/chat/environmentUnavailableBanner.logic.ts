@@ -12,7 +12,16 @@ export interface EnvironmentUnavailableBanner {
 export function environmentUnavailableBanner(
   label: string,
   phase: EnvironmentConnectionPhase,
+  starting = false,
 ): EnvironmentUnavailableBanner {
+  if (starting) {
+    return {
+      variant: "warning",
+      title: `${label} is starting`,
+      description: "A message you send now waits here and goes out when it's ready.",
+      action: null,
+    };
+  }
   if (phase === "session-expired") {
     return {
       variant: "error",
@@ -29,11 +38,19 @@ export function environmentUnavailableBanner(
       action: "pair-again",
     };
   }
-  const reconnecting = phase === "connecting" || phase === "reconnecting";
+  if (phase === "connecting") {
+    return {
+      variant: "warning",
+      title: `Connecting to ${label}`,
+      description: null,
+      action: null,
+    };
+  }
+  const reconnecting = phase === "reconnecting";
   return {
     variant: phase === "error" ? "error" : "warning",
     title: `${label} is ${reconnecting ? "reconnecting" : "offline"}`,
     description: null,
-    action: phase === "connecting" ? null : reconnecting ? "retry" : "reconnect",
+    action: reconnecting ? "retry" : "reconnect",
   };
 }

@@ -3,6 +3,7 @@ import {
   DesktopUpdateChannelSchema,
   type DesktopServerExposureMode,
   type DesktopUpdateChannel,
+  EnvironmentId,
 } from "@weave/contracts";
 import { fromLenientJson } from "@weave/shared/schemaJson";
 import { resolveSymlinkTarget } from "@weave/shared/symlink";
@@ -27,6 +28,13 @@ import {
 import { desktopUpdateChannelOf } from "@weave/shared/cliRelease";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 
+const WslEnvironmentIdentitySchema = Schema.Struct({
+  /** The configured distro, or null for the default one. */
+  distro: Schema.NullOr(Schema.String),
+  environmentId: EnvironmentId,
+});
+export type WslEnvironmentIdentity = typeof WslEnvironmentIdentitySchema.Type;
+
 export interface DesktopSettings {
   readonly localEnvironmentEnabled: boolean;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
@@ -41,6 +49,8 @@ export interface DesktopSettings {
   readonly wslDistro: string | null;
   // Paired devices store the WSL URL, so the first port it binds is kept across launches.
   readonly wslBackendPort: number | null;
+  // Lets the page show what it saved of the WSL environment before that server has started.
+  readonly wslEnvironment: WslEnvironmentIdentity | null;
   // Requires restart because the pool chooses its primary spec at layer initialization.
   readonly wslOnly: boolean;
 }
@@ -83,6 +93,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   wslBackendEnabled: false,
   wslDistro: null,
   wslBackendPort: null,
+  wslEnvironment: null,
   wslOnly: false,
 };
 
@@ -112,6 +123,7 @@ const DesktopSettingsDocument = Schema.Struct({
   wslMode: optionalReadableKey(Schema.Literals(["local", "wsl"])),
   wslDistro: optionalReadableKey(Schema.NullOr(Schema.String)),
   wslBackendPort: optionalReadableKey(Schema.NullOr(Schema.Number)),
+  wslEnvironment: optionalReadableKey(WslEnvironmentIdentitySchema),
   wslOnly: optionalReadableKey(Schema.Boolean),
 });
 
@@ -183,6 +195,9 @@ export class DesktopAppSettings extends Context.Service<
     readonly setWslBackendPort: (
       port: number,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setWslEnvironment: (
+      identity: WslEnvironmentIdentity,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setWslOnly: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -253,6 +268,7 @@ function normalizeDesktopSettingsDocument(
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
     wslBackendPort: normalizeWslBackendPort(parsed.wslBackendPort),
+    wslEnvironment: parsed.wslEnvironment ?? null,
     wslOnly: parsed.wslOnly === true,
   };
 }
@@ -299,6 +315,9 @@ function toDesktopSettingsDocument(
   }
   if (settings.wslBackendPort !== defaults.wslBackendPort) {
     document.wslBackendPort = settings.wslBackendPort;
+  }
+  if (settings.wslEnvironment !== null) {
+    document.wslEnvironment = settings.wslEnvironment;
   }
   if (settings.wslOnly !== defaults.wslOnly) {
     document.wslOnly = settings.wslOnly;
@@ -389,6 +408,16 @@ function setWslBackendPort(settings: DesktopSettings, port: number): DesktopSett
   return settings.wslBackendPort === normalized
     ? settings
     : { ...settings, wslBackendPort: normalized };
+}
+
+function setWslEnvironment(
+  settings: DesktopSettings,
+  identity: WslEnvironmentIdentity,
+): DesktopSettings {
+  return settings.wslEnvironment?.distro === identity.distro &&
+    settings.wslEnvironment.environmentId === identity.environmentId
+    ? settings
+    : { ...settings, wslEnvironment: identity };
 }
 
 function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSettings {
@@ -616,6 +645,9 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setWslBackendPort(settings, port));
     }),
+    setWslEnvironment: Effect.fn("desktop.settings.setWslEnvironment")(function* (identity) {
+      return yield* persist((settings) => setWslEnvironment(settings, identity));
+    }),
     setWslOnly: Effect.fn("desktop.settings.setWslOnly")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
 
@@ -685,6 +717,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         }),
         setWslBackendPort: Effect.fn("DesktopAppSettings.setWslBackendPort")(function (port) {
           return update((settings) => setWslBackendPort(settings, port));
+        }),
+        setWslEnvironment: Effect.fn("DesktopAppSettings.setWslEnvironment")(function (identity) {
+          return update((settings) => setWslEnvironment(settings, identity));
         }),
         setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")(function (enabled) {
           return update((settings) => setWslOnly(settings, enabled));
