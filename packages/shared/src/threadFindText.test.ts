@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - builds real worktree layouts on disk.
 import * as NodeFS from "node:fs";
 import { EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
@@ -206,10 +207,7 @@ it("indexes insight bodies without hidden fences and keeps user and plan text li
   expect(assistantSegments(`\`\`\`text\n${text}\n\`\`\``)?.join("\n")).toContain("★ Insight");
 });
 
-const skills = [
-  { name: "test-app", displayName: "Harbour Testing" },
-  { name: "brief", displayName: null },
-];
+const skills = [{ name: "test-app", displayName: "Harbour Testing" }, { name: "brief" }];
 const cwd = "/work/lantern/repo";
 const citation = serializeAssistantCitation({
   version: 1,
