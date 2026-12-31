@@ -434,8 +434,9 @@ export function WelcomePage({
               ) : (
                 <WelcomeSection title="Projects">
                   <p className="mb-2 text-sm text-muted-foreground">
-                    Look for projects from enabled agents with usage access. Manage access in
-                    Settings → Providers.
+                    Already worked with Claude, Codex or Pi on this computer? Find the folders you
+                    used, from the history of agents that are on and have usage access in Settings →
+                    Providers.
                   </p>
                   <Button variant="outline" size="sm" onClick={() => setScanRequested(true)}>
                     Find my projects
