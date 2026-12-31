@@ -5,8 +5,9 @@ import {
 } from "@weave/contracts";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
+import { useAssetUrlIssuer } from "~/assets/assetUrls";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
-import type { ReturningPage } from "~/browser/returningPage";
+import { nameOf, rememberShownFile, type ReturningPage } from "~/browser/returningPage";
 import { Button } from "~/components/ui/button";
 import { Empty, EmptyDescription, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
 import { Spinner } from "~/components/ui/spinner";
@@ -52,6 +53,7 @@ export function WaitingPage(props: {
   const { profiles } = useBrowserDefaults();
   const settingsKnown = useClientSettingsHydrated();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const issueFileUrl = useAssetUrlIssuer(threadRef.environmentId);
   const [failedIn, setFailedIn] = useState<string | null>(null);
   const { profileId } = page;
   const profileIsGone =
@@ -59,11 +61,19 @@ export function WaitingPage(props: {
     profileId !== DROPDOWN_BROWSER_PROFILE_ID &&
     !profiles.some((profile) => profile.id === profileId);
 
+  const addressOf = async (file: ReturningPage["file"]) => {
+    if (file === undefined) return page.url;
+    const address = await issueFileUrl(file).catch(() => null);
+    if (address !== null) rememberShownFile(address, file);
+    return address;
+  };
   const open = async (inProfile: { readonly profileId?: string }) => {
+    const url = await addressOf(page.file);
+    if (url === null) return false;
     const result = await openPreviewSession({
       openPreview,
       threadRef,
-      url: page.url,
+      url,
       restores: tabId,
       ...inProfile,
       ...(page.viewport === undefined ? {} : { viewport: page.viewport }),
@@ -99,7 +109,7 @@ export function WaitingPage(props: {
       </Button>
     );
   } else if (failed) {
-    note = "This page could not be opened.";
+    note = `This ${page.file ? "file" : "page"} could not be opened.`;
     action = (
       <Button size="sm" onClick={() => retry(sameProfile)}>
         Try again
@@ -113,7 +123,7 @@ export function WaitingPage(props: {
           <Spinner size="md" tone="muted" aria-hidden />
         </EmptyMedia>
       ) : null}
-      <EmptyTitle>{page.title.trim() || URL.parse(page.url)?.host}</EmptyTitle>
+      <EmptyTitle>{page.title.trim() || nameOf(page)}</EmptyTitle>
       <EmptyDescription>
         <span className="line-clamp-2 break-all">{page.url}</span>
         {note === null ? null : <span className="mt-2 block">{note}</span>}

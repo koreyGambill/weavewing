@@ -30,6 +30,7 @@ import {
 } from "~/rightPanelStore";
 
 import { newTabProfileId, resolveBrowserDefaults } from "./browserDefaults";
+import { rememberShownFile } from "./returningPage";
 
 export const isBrowserPreviewFile = (path: string): boolean =>
   /\.(?:html?|pdf)$/i.test(path.split(/[?#]/, 1)[0] ?? "");
@@ -172,15 +173,14 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   const hostRef = rightPanelHostRef(input.threadRef);
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
+  const resource: AssetResource = {
+    _tag: insideWorkspace ? "workspace-file" : "media-file",
+    threadId: input.threadRef.threadId,
+    path: input.filePath,
+  };
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
-    input: {
-      resource: {
-        _tag: insideWorkspace ? "workspace-file" : "media-file",
-        threadId: input.threadRef.threadId,
-        path: input.filePath,
-      },
-    },
+    input: { resource },
   });
   if (assetResult._tag === "Failure") {
     return AsyncResult.failure(assetResult.cause);
@@ -191,6 +191,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       Cause.die(new Error("The environment returned an invalid asset URL.")),
     );
   }
+  rememberShownFile(assetUrl, resource);
   return openUrlInPreview({
     threadRef: hostRef,
     url: assetUrl,

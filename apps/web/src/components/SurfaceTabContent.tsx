@@ -37,6 +37,7 @@ import {
   useThreadShells,
 } from "~/state/entities";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
+import { nameOf } from "~/browser/returningPage";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import type { ShortcutMatchContext } from "~/keybindings";
 import { cn } from "~/lib/utils";
@@ -163,7 +164,7 @@ export function surfaceTitle(
       const saved = surface.resourceId ? surface.page : undefined;
       const shown = snapshot ? snapshot.navStatus : saved;
       if (!shown || !("url" in shown)) return "Browser";
-      return shown.title.trim() || URL.parse(shown.url)?.host || "Browser";
+      return shown.title.trim() || nameOf(shown);
     }
   }
 }

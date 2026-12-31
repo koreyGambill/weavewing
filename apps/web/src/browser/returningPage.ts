@@ -1,4 +1,5 @@
 import {
+  AssetResource,
   BrowserProfileId,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewAppearancePreference,
@@ -14,7 +15,10 @@ import * as Schema from "effect/Schema";
  * server holds pages in memory only. An address may be private: never log it or put it in an error.
  */
 const ReturningPageSchema = Schema.Struct({
+  /** The page's address, or the path of its file. */
   url: Schema.String,
+  /** A file shown from Weavewing. Its signed address expires, so it gets a new one. */
+  file: Schema.optional(AssetResource),
   title: Schema.String,
   /** The run of the server that had the page. In another run a missing page was not closed. */
   serverEpoch: Schema.NonEmptyString,
@@ -30,6 +34,17 @@ const decodePage = Schema.decodeUnknownOption(ReturningPageSchema);
 function webAddress(address: string): URL | null {
   const url = URL.parse(address);
   return url?.protocol === "https:" || url?.protocol === "http:" ? url : null;
+}
+
+const SIGNED_FILE = /^\/api\/assets\/([\w-]+\.[\w-]+)\//;
+const signatureOf = (url: URL) => SIGNED_FILE.exec(url.pathname)?.[1];
+
+/** The files behind the signed addresses this window opened. */
+const shownFiles = new Map<string, AssetResource>();
+
+export function rememberShownFile(address: string, file: AssetResource): void {
+  const signature = signatureOf(new URL(address));
+  if (signature !== undefined) shownFiles.set(signature, file);
 }
 
 const SIGN_IN_VALUE = /^(?:access_token|id_token|refresh_token|SAMLResponse|SAMLRequest)$/i;
@@ -70,19 +85,37 @@ export function pageToReturn(
     ...(zoomFactor === undefined ? {} : { zoomFactor }),
     ...(colorScheme === undefined ? {} : { colorScheme }),
   };
-  const kept = before && { url: before.url, title: before.title, ...settings };
+  const kept = before && {
+    url: before.url,
+    title: before.title,
+    ...(before.file === undefined ? {} : { file: before.file }),
+    ...settings,
+  };
   if (navStatus._tag === "Idle") return kept;
   const url = webAddress(navStatus.url);
   if (url === null) return null;
+  const signature = signatureOf(url);
+  if (signature !== undefined) {
+    const file = shownFiles.get(signature);
+    // After a reload the window no longer knows the address, but the tab still knows its file.
+    if (file === undefined) return kept?.file ? kept : null;
+    return "path" in file && file.path !== undefined
+      ? { url: file.path, file, title: navStatus.title, ...settings }
+      : null;
+  }
   // A redirect passes through addresses the user never saw.
   if (navStatus._tag === "Loading" && kept) return kept;
   const { address, hadSignIn } = withoutSignIn(url);
   return hadSignIn && kept ? kept : { url: address, title: navStatus.title, ...settings };
 }
 
+/** What to call a page without a title: its file or its site. */
+export const nameOf = ({ url, file }: Pick<ReturningPage, "url" | "file">): string =>
+  (file ? url.split(/[\\/]/).at(-1) : URL.parse(url)?.host) || "Browser";
+
 /** Reads what an earlier session of the app saved. Null for anything it cannot use. */
 export function readReturningPage(saved: unknown): ReturningPage | null {
   const page = Option.getOrNull(decodePage(saved));
   if (page === null || page.profileId === INCOGNITO_BROWSER_PROFILE_ID) return null;
-  return webAddress(page.url) === null ? null : page;
+  return page.file === undefined && webAddress(page.url) === null ? null : page;
 }

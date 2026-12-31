@@ -7,7 +7,10 @@ import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import "../../index.css";
 
-const fixture = vi.hoisted(() => ({ profiles: [] as { id: string; name: string }[] }));
+const fixture = vi.hoisted(() => ({
+  profiles: [] as { id: string; name: string }[],
+  issue: async (_file: unknown): Promise<string | null> => null,
+}));
 
 vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectron: true }));
 vi.mock(import("~/state/session"), async (original) => ({
@@ -25,6 +28,10 @@ vi.mock(import("~/browser/browserDefaults"), async (original) => {
     useBrowserDefaults: () => ({ ...actual.useBrowserDefaults(), profiles: fixture.profiles }),
   } as never;
 });
+vi.mock(import("~/assets/assetUrls"), async (original) => ({
+  ...(await original()),
+  useAssetUrlIssuer: () => fixture.issue,
+}));
 vi.mock(import("./usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => undefined,
@@ -42,6 +49,7 @@ import {
 } from "~/previewStateStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { rememberShownFile } from "~/browser/returningPage";
 import { previewEnvironment } from "~/state/preview";
 
 import { followPreviewSessions } from "./agentOpenedPreviews";
@@ -189,4 +197,33 @@ it("gives way to the page of an older server, which opens it as another tab", as
     followPreviewSessions(ref, readThreadPreviewState(ref));
     expect(tabs()).toEqual([...OLD.slice(1), "tab_1"]);
   });
+});
+
+it("shows a file by its path and opens it at a new address", async () => {
+  const file = {
+    _tag: "media-file",
+    threadId: ref.threadId,
+    path: "/work/out/report.html",
+  } as const;
+  const signed = (value: string) => `http://localhost/api/assets/${value}.c2ln/report.html`;
+  rememberShownFile(signed("b2xk"), file);
+  using issue = vi
+    .spyOn(fixture, "issue")
+    .mockResolvedValueOnce(null)
+    .mockResolvedValue(signed("bmV3"));
+  using open = spyOnOpen().mockReturnValue(new Promise(() => {}) as never);
+  await using app = await afterRestart({
+    navStatus: { _tag: "Success", url: signed("b2xk"), title: "" },
+  });
+  await app.show(OLD[0]!);
+  await act(() => listed("after", []));
+  const tile = page.getByRole("region", { name: OLD[0]! });
+  await expect.element(tile.getByText("/work/out/report.html")).toBeVisible();
+  // The file may be gone for now; its page is asked for only with an address.
+  await expect.element(tile.getByText("This file could not be opened.")).toBeVisible();
+  expect(open).not.toHaveBeenCalled();
+  await tile.getByRole("button", { name: "Try again" }).click();
+  await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+  expect(issue).toHaveBeenLastCalledWith(file);
+  expect(open.mock.calls[0]![1]).toMatchObject({ input: { url: signed("bmV3") } });
 });

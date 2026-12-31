@@ -1,7 +1,12 @@
-import type { PreviewSessionSnapshot } from "@weave/contracts";
+import { type PreviewSessionSnapshot, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { pageToReturn, readReturningPage, type ReturningPage } from "./returningPage";
+import {
+  pageToReturn,
+  readReturningPage,
+  rememberShownFile,
+  type ReturningPage,
+} from "./returningPage";
 
 const snapshot = (
   navStatus: PreviewSessionSnapshot["navStatus"],
@@ -99,6 +104,36 @@ describe("pageToReturn", () => {
       expect(pageToReturn(shown(url), "run-1", null)).toBeNull();
     },
   );
+});
+
+describe("a file shown from Weavewing", () => {
+  const signed = (value: string) => `http://localhost:3773/api/assets/${value}.c2ln/report.html`;
+  const file = {
+    _tag: "workspace-file",
+    threadId: ThreadId.make("thread-1"),
+    path: "out/report.html",
+  } as const;
+
+  it("is kept by its path, never by its signed address, also after a reload", () => {
+    rememberShownFile(signed("Zmlyc3Q"), file);
+    const page = pageToReturn(shown(signed("Zmlyc3Q")), "run-1", null);
+    expect(page).toMatchObject({ url: "out/report.html", file });
+    expect(JSON.stringify(page)).not.toContain("Zmlyc3Q");
+    expect(readReturningPage(JSON.parse(JSON.stringify(page)))).toEqual(page);
+    // A reloaded window has not seen the address, but the tab kept its file.
+    expect(pageToReturn(shown(signed("dW5rbm93bg")), "run-1", page)).toEqual(page);
+  });
+
+  it("does not come back when nobody knows the file", () => {
+    expect(pageToReturn(shown(signed("dW5rbm93bg")), "run-1", null)).toBeNull();
+    const before = saved("https://example.com/");
+    expect(pageToReturn(shown(signed("dW5rbm93bg")), "run-1", before)).toBeNull();
+  });
+
+  it("is not confused with another site's own files", () => {
+    const url = "https://example.com/api/assets/logo/large.html";
+    expect(saved(url).url).toBe(url);
+  });
 });
 
 describe("readReturningPage", () => {
