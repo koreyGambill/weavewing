@@ -1,6 +1,7 @@
 import { PrimaryConnectionTarget } from "@weave/client-runtime/connection";
 import { EnvironmentId, type PreviewSessionSnapshot } from "@weave/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useImperativeHandle } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -60,6 +61,7 @@ import { useDropdownCloses } from "../dropdownCloses";
 import { dropdownTerminalRef } from "../dropdownTerminal.logic";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { ensureClientSettingsHydrated } from "../hooks/useSettings";
+import { startWorkspaceFocus } from "../lib/workspaceFocus";
 import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "../previewStateStore";
 import {
   selectThreadRightPanelState,
@@ -67,10 +69,18 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { dispatchMenuAction } from "../shortcuts/dispatcher";
 import { previewEnvironment } from "../state/preview";
 import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
 import { useToolSidebarStore } from "../toolSidebarStore";
+import { deviceEnvironment } from "../state/device";
+import { openCommandPalette } from "../commandPaletteBus";
+import { useComposerHandleContext } from "../composerHandleContext";
 import { AppRouteModal } from "./AppRouteModal";
+import type { ChatComposerHandle } from "./chat/ChatComposer";
+import { refocusComposerOnWindowReturn } from "./chat/composerWindowReturn";
+import { CommandPalette } from "./CommandPalette";
+import "./device/DevicePanel";
 import { DropdownTerminalHost } from "./DropdownTerminal";
 import "./preview/PreviewPanel";
 
@@ -142,7 +152,7 @@ async function openDropdown(width: number, open: () => void) {
       serverConfig: {
         homeDirectory: "/home/local",
         scratchWorkspaceRoot: "/scratch",
-        environment: { platform: { machine: "laptop" } },
+        environment: { platform: { machine: "laptop" }, capabilities: {} },
         settings: { scratchStartDirectory: "" },
       },
     } as unknown as EnvironmentPresentation,
@@ -406,4 +416,159 @@ it("shows the sign of the leader key above the page", async () => {
     expect(sign.bottom, `at ${width} px`).toBeLessThanOrEqual(rect.top);
     await userEvent.keyboard("{Escape}");
   }
+});
+
+it("closes with the key that a page hands back, and returns the keyboard to where it was", async () => {
+  const opener = document.createElement("button");
+  document.body.prepend(opener);
+  using _opener = { [Symbol.dispose]: () => opener.remove() };
+  await using _app = await openDropdown(1280, () => {
+    showPage();
+    opener.focus();
+  });
+  await shownPage();
+  const guest = webPage().querySelector<HTMLElement>("webview")!;
+  // In the desktop app a page takes the focus by itself.
+  guest.tabIndex = -1;
+  guest.focus();
+  expect(document.activeElement).toBe(guest);
+  await act(() => dispatchMenuAction("terminal.dropdown"));
+  await expect
+    .element(page.getByRole("region", { name: "Drop-down terminal" }))
+    .not.toBeInTheDocument();
+  expect(document.activeElement).toBe(opener);
+});
+
+/** Stands in for the chat's composer, which the palette returns to by itself. */
+function MessageBoxOf({ message }: { message: HTMLTextAreaElement }) {
+  const handle = useComposerHandleContext();
+  useImperativeHandle(
+    handle,
+    () => ({ focusAtEnd: () => message.focus() }) as unknown as ChatComposerHandle,
+  );
+  return null;
+}
+
+/** The chat behind, with everything of the app that puts the caret into its message box. */
+function installChatBehind() {
+  using stack = new DisposableStack();
+  const behind = document.createElement("div");
+  Object.assign(behind.dataset, { workspaceArea: "composer", workspaceOrder: "2" });
+  behind.tabIndex = -1;
+  const message = behind.appendChild(document.createElement("textarea"));
+  message.dataset.workspaceFocusDefault = "";
+  document.body.prepend(behind);
+  stack.defer(() => behind.remove());
+  stack.defer(startWorkspaceFocus());
+  stack.defer(refocusComposerOnWindowReturn(() => message.focus()));
+  message.focus();
+  const owned = stack.move();
+  return { message, [Symbol.dispose]: () => owned.dispose() };
+}
+
+/** Clicks into the page, which takes the keyboard in a frame of its own as in the desktop app. */
+async function clickIntoPage() {
+  await shownPage();
+  const frame = document.createElement("iframe");
+  frame.srcdoc = "<input autofocus aria-label='Inside'>";
+  frame.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0";
+  webPage().querySelector("webview")!.append(frame);
+  await userEvent.click(frame);
+  await vi.waitFor(() => expect(document.activeElement).toBe(frame));
+}
+
+async function expectTypingStaysInDropdown(message: HTMLTextAreaElement) {
+  await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  await userEvent.keyboard("xyz");
+  expect(message.value).toBe("");
+  expect(document.activeElement?.closest("[data-dropdown-terminal]")).not.toBeNull();
+}
+
+const showPageBesideFiles = () => {
+  useRightPanelStore.getState().openFile(ref, ".");
+  useRightPanelStore.getState().applyTileAction(ref, {
+    type: "new-group",
+    targetGroupId: groups()[0]!.id,
+    axis: "horizontal",
+    side: "after",
+    groupId: "page",
+    splitId: "split",
+  });
+  showPage();
+};
+
+it.each([
+  [
+    "its tile closes",
+    async () => {
+      const tile = page.elementLocator(document.querySelector('[data-tile-group="page"]')!);
+      await tile.hover({ position: { x: 200, y: 10 } });
+      await tile.getByRole("button", { name: "Close tile" }).click();
+      await vi.waitFor(() => expect(document.querySelectorAll("webview")).toHaveLength(0));
+    },
+  ],
+  [
+    "setting up devices is canceled",
+    async () => {
+      await page.getByRole("button", { name: "Areas", exact: true }).click();
+      const menu = page.getByRole("dialog", { name: "Areas" });
+      await menu.getByRole("button", { name: "Devices" }).click();
+      const question = page.getByRole("dialog", { name: "Set up devices" });
+      await question.getByRole("button", { name: "Cancel" }).click();
+      await expect.element(question).not.toBeInTheDocument();
+    },
+  ],
+  [
+    "the command palette closes",
+    async () => {
+      await act(() => openCommandPalette());
+      await expect.element(page.getByTestId("command-palette")).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(page.getByTestId("command-palette")).not.toBeInTheDocument();
+    },
+  ],
+] as const)("keeps the keyboard that a web page had when %s", async (_when, close) => {
+  using chat = installChatBehind();
+  using _devices = vi.spyOn(deviceEnvironment, "state").mockReturnValue(
+    Atom.make(
+      AsyncResult.success({
+        hosts: [],
+        hostStatus: "disabled",
+        hostStatuses: {},
+        devices: [],
+        sessions: [],
+        onboardingCompleted: false,
+        agentAccessEnabled: false,
+        hubBasePath: "/api/device-hub",
+        revision: 1,
+      }),
+    ).pipe(Atom.keepAlive) as never,
+  );
+  await using app_ = await openDropdown(1280, showPageBesideFiles);
+  await app_.screen.rerender(
+    <>
+      {app(false)}
+      <AppAtomRegistryProvider>
+        <CommandPalette>
+          <MessageBoxOf message={chat.message} />
+        </CommandPalette>
+      </AppAtomRegistryProvider>
+    </>,
+  );
+  await clickIntoPage();
+  await close();
+  await expectTypingStaysInDropdown(chat.message);
+});
+
+it("takes the keyboard back when Settings closes over it", async () => {
+  using chat = installChatBehind();
+  await using app_ = await openDropdown(1280, showPageBesideFiles);
+  await shownPage();
+  await app_.screen.rerender(app(true));
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await app_.screen.rerender(app(false));
+  await expect.element(settings).not.toBeInTheDocument();
+  await expectTypingStaysInDropdown(chat.message);
 });

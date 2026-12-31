@@ -1,5 +1,14 @@
+import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+import { isDropdownTerminalThreadId } from "@weave/contracts";
+
 import { dismissContextMenu } from "../contextMenuFallback";
 import { useRightPanelStore } from "../rightPanelStore";
+import {
+  dropdownHoldsFocus,
+  focusDropdown,
+  focusedDropdown,
+  releaseDropdownFocus,
+} from "./dropdownFocus";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 const FOCUS_BOUNDARY_SELECTOR =
@@ -323,6 +332,9 @@ export function createWorkspaceFocusController(doc: Document) {
       menu = opener.closest('[role="menu"]');
     }
     const sideArea = origin.closest<HTMLElement>("[data-side-area]");
+    // The chat behind the open drop-down has tiles and controls of the same names.
+    const dropdown = sideArea ? null : focusedDropdown();
+    const scope = dropdown ?? doc;
     // Read now, because what holds it may be gone by the next frame.
     const holders: HTMLElement[] = [];
     for (let at = origin.parentElement; sideArea?.contains(at); at = at!.parentElement)
@@ -353,21 +365,28 @@ export function createWorkspaceFocusController(doc: Document) {
             ? tile
             : undefined
           : Array.from(
-              doc.querySelectorAll<HTMLElement>(
+              scope.querySelectorAll<HTMLElement>(
                 `[data-tile-content][data-tile-hover-id="${CSS.escape(group)}"]`,
               ),
             ).find(isWorkspaceElementVisible);
+      // Another tile has controls of the same names, such as Close tile, which are not this one's.
+      const isOtherTiles = (element: HTMLElement) => {
+        if (group === undefined) return false;
+        const its = element.closest<HTMLElement>("[data-tile-content], [data-tile-group]")?.dataset;
+        return its !== undefined && (its.tileGroup ?? its.tileHoverId) !== group;
+      };
       // A group's tab bar controls remount outside its content.
       const panel = sideArea && isWorkspaceElementVisible(sideArea) ? sideArea : undefined;
       const remounted = Array.from(
-        (panel ?? (group === undefined ? (visibleTile ?? doc) : doc)).querySelectorAll<HTMLElement>(
-          FOCUSABLE_SELECTOR,
-        ),
+        (
+          panel ?? (group === undefined ? (visibleTile ?? scope) : scope)
+        ).querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
       ).find(
         (element) =>
           element.tagName === lost.tagName &&
           ((lost.id && element.id === lost.id) ||
             (label && element.getAttribute("aria-label") === label)) &&
+          !isOtherTiles(element) &&
           usable(element),
       );
       // The side panel is no area of the page. When a control goes, such as Snooze with its card,
@@ -388,7 +407,8 @@ export function createWorkspaceFocusController(doc: Document) {
         preferred?.focus({ preventScroll: true });
         if (!preferred || doc.activeElement !== preferred)
           visibleTile.focus({ preventScroll: true });
-      } else if (!recoveryArea || !focus(recoveryArea)) focus("content");
+      } else if (dropdown) focusDropdown();
+      else if (!recoveryArea || !focus(recoveryArea)) focus("content");
     });
   };
   doc.addEventListener("focusout", recover);
@@ -443,6 +463,7 @@ export function createWorkspaceFocusController(doc: Document) {
   return {
     move: (direction: 1 | -1, fromArea?: string, closingPalette = false) => {
       cancelRequest();
+      releaseDropdownFocus();
       return move(direction, fromArea, closingPalette);
     },
     focus,
@@ -473,6 +494,8 @@ export function startWorkspaceFocus(): () => void {
     if (state.userActionRevisionByThreadKey === previous.userActionRevisionByThreadKey) return;
     for (const [threadKey, revision] of Object.entries(state.userActionRevisionByThreadKey)) {
       if (previous.userActionRevisionByThreadKey[threadKey] === revision) continue;
+      // The drop-down's tiles take the focus themselves; the panel area is the chat's.
+      if (isDropdownTerminalThreadId(parseScopedThreadKey(threadKey)?.threadId ?? "")) continue;
       const next = state.byThreadKey[threadKey];
       const before = previous.byThreadKey[threadKey];
       if (next?.isOpen && (!before?.isOpen || next.activeSurfaceId !== before.activeSurfaceId))
@@ -493,6 +516,8 @@ export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string): boolea
 
 /** Explicit user actions request focus after React has committed the destination. */
 export function requestWorkspaceFocus(target: WorkspaceFocusTarget) {
+  // An area is part of the chat, which the drop-down covers.
+  if (target.area !== "document" && dropdownHoldsFocus()) return;
   focusRequestVersion++;
   controller?.request(target);
 }

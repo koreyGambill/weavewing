@@ -160,6 +160,7 @@ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstra
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { dropdownHoldsFocus, restoreDropdownFocus } from "../lib/dropdownFocus";
 import {
   queueWorkspaceFocusFromPalette,
   restoreWorkspaceFocusFromPalette,
@@ -485,6 +486,10 @@ function CommandPaletteDialog(props: {
         if (restoreWorkspaceFocusFromPalette()) return false;
         const returnFocus = getCommandPaletteReturnFocus();
         if (returnFocus === false) return false;
+        if (dropdownHoldsFocus()) {
+          restoreDropdownFocus();
+          return false;
+        }
         if (returnFocus instanceof HTMLElement && returnFocus.closest("[data-terminal-owner]"))
           return returnFocus;
         const composer = composerHandleRef?.current;
