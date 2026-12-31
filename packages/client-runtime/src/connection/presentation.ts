@@ -79,6 +79,20 @@ export function connectionNeedsPairing(phase: EnvironmentConnectionPhase): boole
   return phase === "session-expired" || phase === "access-removed";
 }
 
+/** Whether nothing can load now. The first attempt to connect does not count: it mostly succeeds. */
+export function connectionIsDown({ phase, error }: EnvironmentConnectionPresentation): boolean {
+  switch (phase) {
+    case "connected":
+    case "available":
+    case "connecting":
+      return false;
+    case "reconnecting":
+      return error !== null;
+    default:
+      return true;
+  }
+}
+
 export function connectionStatusText(connection: EnvironmentConnectionPresentation): string {
   switch (connection.phase) {
     case "available":

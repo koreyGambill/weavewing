@@ -59,6 +59,7 @@ import {
   revealAnswerInChat,
   revealQuestionInChat,
   revealTaskInChat,
+  revealTrackedMessageInChat,
 } from "../questions/questionReveal";
 import { captureAssistantMessageOpening } from "../../lib/assistantTextSelection";
 import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
@@ -1238,13 +1239,19 @@ function historyScrollFixture() {
     items = entries,
     threadKey = props.routeThreadKey,
     history = {},
+    fromMemory = false,
+    unreachable = false,
   }: {
     items?: Entry[];
     threadKey?: string;
     history?: Partial<NonNullable<TimelineProps["historyControls"]>>;
+    fromMemory?: boolean;
+    unreachable?: boolean;
   } = {}) => (
     <MessagesTimeline
       {...props}
+      {...(fromMemory ? { entriesFromMemory: true } : {})}
+      {...(unreachable ? { unreachable: true } : {})}
       routeThreadKey={threadKey}
       timelineEntries={items}
       historyControls={{
@@ -1289,6 +1296,212 @@ function setHistoryScrollTop(viewport: HTMLElement, top: number) {
   viewport.scrollTop = top;
   viewport.dispatchEvent(new Event("scroll"));
 }
+
+describe("a thread shown from memory while it loads again", () => {
+  // The reader left it far above what a fresh copy of the thread holds.
+  it.each([
+    { kept: "all of it", from: 0 },
+    { kept: "only its end", from: 60 },
+  ])("goes back to the row the reader left when memory holds $kept", async ({ from }) => {
+    const { props, timeline, onLoadEarlier } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-from-memory-${from}`;
+    const all = Array.from({ length: 90 }, (_, index) =>
+      message(`Message ${index} ${"conversation ".repeat(80)}`, {}, `old-${index}`),
+    );
+    rememberTimelinePosition(
+      threadKey,
+      { rowId: "entry-old-20", offsetWithinRow: 24, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    const page = pendingHistoryLoad();
+    onLoadEarlier.mockReturnValue(page.promise);
+    using painted = recordPaintedRows(props.listRef);
+    await using screen = await renderElement(timeline());
+    await screen.rerender(
+      timeline({
+        threadKey,
+        items: all.slice(from),
+        history: { hasMoreHistory: false },
+        fromMemory: true,
+      }),
+    );
+    await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+    // Time enough to take these rows for the thread itself.
+    await painted.next(20);
+    await screen.rerender(timeline({ threadKey, items: all.slice(70) }));
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalled());
+    await screen.rerender(timeline({ threadKey, items: all }));
+    await act(() => page.finish());
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-old-20"]');
+      expect(
+        viewport.getBoundingClientRect().top - (row?.getBoundingClientRect().top ?? Infinity),
+      ).toBeCloseTo(24, -0.5);
+    });
+  });
+
+  it.each([
+    {
+      what: "a message",
+      go: (key: string) => revealTrackedMessageInChat(key, "history-3"),
+    },
+    { what: "an open question", go: (key: string) => revealQuestionInChat(key, "Q3") },
+    {
+      what: "a message a draft refers to",
+      go: (key: string) => revealQuestionReference(parseScopedThreadKey(key)!, "Q3", "history-3"),
+    },
+  ])("waits with the way to $what until the thread has loaded", async ({ what, go }) => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-reveal-${what.replaceAll(" ", "-")}`;
+    const all = entries.toSpliced(3, 0, {
+      id: "questions-q3",
+      kind: "thread-questions",
+      createdAt: CREATED_AT,
+      runId: null,
+      questionIds: ["Q3"],
+    });
+    using painted = recordPaintedRows(props.listRef);
+    using toast = vi.spyOn(toastManager, "add");
+    const page = pendingHistoryLoad();
+    onLoadEarlier.mockReturnValue(page.promise);
+    await using screen = await renderElement(timeline());
+    await screen.rerender(
+      timeline({
+        threadKey,
+        items: all.slice(20),
+        history: { hasMoreHistory: false },
+        fromMemory: true,
+      }),
+    );
+    await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+    await painted.next(20);
+    go(threadKey);
+    // A fresh copy of a long thread does not hold it either, but can load it.
+    await screen.rerender(timeline({ threadKey, items: all.slice(20) }));
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalled());
+    await screen.rerender(timeline({ threadKey, items: all }));
+    await act(() => page.finish());
+    const id = what === "an open question" ? "questions-q3" : "entry-history-3";
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector(`[data-timeline-row-id="${id}"]`)).not.toBeNull(),
+    );
+    expect(toast.mock.calls.filter(([shown]) => shown.type === "info")).toEqual([]);
+  });
+
+  it.each([
+    {
+      what: "a message a draft refers to",
+      go: (key: string) => revealQuestionReference(parseScopedThreadKey(key)!, "Q3", "history-3"),
+    },
+    { what: "an open question", go: (key: string) => revealQuestionInChat(key, "Q3") },
+  ])(
+    "says that $what cannot load while the computer is away, and forgets it",
+    async ({ what, go }) => {
+      const { props, entries, timeline } = historyScrollFixture();
+      const threadKey = `${props.routeThreadKey}-away-${what.replaceAll(" ", "-")}`;
+      using painted = recordPaintedRows(props.listRef);
+      using toast = vi.spyOn(toastManager, "add");
+      await using screen = await renderElement(timeline());
+      const away = {
+        threadKey,
+        items: entries.slice(20),
+        history: { hasMoreHistory: false },
+        fromMemory: true,
+        unreachable: true,
+      };
+      await screen.rerender(timeline(away));
+      await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+      await painted.next(10);
+      go(threadKey);
+      await vi.waitFor(() =>
+        expect(toast.mock.calls.map(([shown]) => shown.title)).toEqual([
+          "This can't be loaded right now",
+        ]),
+      );
+      // Back again much later, the chat stays where the reader is by then.
+      const list = props.listRef.current!;
+      using scroll = vi.spyOn(list, "scrollToIndex");
+      await screen.rerender(timeline({ threadKey, items: entries }));
+      await painted.next(10);
+      expect(scroll).not.toHaveBeenCalled();
+      expect(toast).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("goes to a message that memory holds while the computer is away", async () => {
+    const { props, entries, timeline } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-away-held`;
+    using toast = vi.spyOn(toastManager, "add");
+    await using screen = await renderElement(timeline());
+    await screen.rerender(
+      timeline({
+        threadKey,
+        items: entries,
+        history: { hasMoreHistory: false },
+        fromMemory: true,
+        unreachable: true,
+      }),
+    );
+    await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+    revealQuestionReference(parseScopedThreadKey(threadKey)!, "Q3", "history-3");
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector('[data-timeline-row-id="entry-history-3"]'),
+      ).not.toBeNull(),
+    );
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("says that a message is not there when the thread loads with nothing in it", async () => {
+    const { props, timeline } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-nothing`;
+    using toast = vi.spyOn(toastManager, "add");
+    revealQuestionReference(parseScopedThreadKey(threadKey)!, "Q3", "history-3");
+    await using _screen = await renderElement(
+      timeline({ threadKey, items: [], history: { hasMoreHistory: false } }),
+    );
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledOnce());
+  });
+
+  it("shows a running turn from its end, and the rest of it once the thread has loaded", async () => {
+    const { props } = historyScrollFixture();
+    const runId = RunId.make("run-long");
+    const turn = Array.from({ length: 80 }, (_, index) =>
+      message(
+        `Part ${index} ${"words ".repeat(60)}`,
+        { role: "assistant", runId },
+        `part-${index}`,
+      ),
+    );
+    const all = [message("Do it", { runId }, "ask"), ...turn];
+    const threadKey = `${props.routeThreadKey}-running`;
+    const view = (items: Entry[], fromMemory: boolean) => (
+      <MessagesTimeline
+        {...props}
+        routeThreadKey={threadKey}
+        timelineEntries={items}
+        entriesFromMemory={fromMemory}
+        isWorking
+        latestRun={{ runId, status: "running", startedAt: CREATED_AT, completedAt: null }}
+      />
+    );
+    using painted = recordPaintedRows(props.listRef);
+    await using screen = await renderElement(view(all.slice(-30), true));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await waitForHistoryListLoaded(viewport);
+    await painted.next(10);
+    const more = message("Newest part", { role: "assistant", runId }, "part-new");
+    await screen.rerender(view([...all, more], false));
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("Newest part");
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+    });
+    const ids = (props.listRef.current!.getState().data as { id: string }[]).map(({ id }) => id);
+    expect(ids).toEqual(expect.arrayContaining(["entry-ask", "entry-part-0", "entry-part-new"]));
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
 
 it("lets a closed thread go", async () => {
   const session = cdp();
