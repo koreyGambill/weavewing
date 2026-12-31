@@ -86,7 +86,7 @@ symbols and the time are at the right end; point at a symbol to read what it mea
 on the line below, behind the ring that closes as its goals get done, with the labels beside it.
 
 In the desktop app, a list with threads from this computer and from others marks each with an arrow: a green
-one pointing in for this computer, a gray one pointing out for another. Turn it off with **Computer arrow**
+one pointing in for this computer, a cyan one pointing out for another. Turn it off with **Computer arrow**
 under **Fields**. **Machine** shows the computer's symbol before it.
 
 Signs at the end of the title say what a thread waits for, how it is going and whether it has a new reply.
@@ -183,6 +183,9 @@ its own.
 - A thread's menu has the same under **Filter by**, for that thread's own project, computer, provider,
   labels and arcs.
 - In the desktop app, **This computer** and **Other computers** filter by where a thread runs.
+- The symbols in a thread's row filter too: its computer, the arrow, project, provider, labels and arc.
+  Click one to show only the threads that share it, and again to show all. `mod`-click hides them. A
+  symbol whose filter is on is highlighted, and the row you clicked stays where it is.
 - Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
   to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
   and open its settings.

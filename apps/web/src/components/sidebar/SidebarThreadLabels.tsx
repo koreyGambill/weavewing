@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { observeResize } from "../../lib/observeResize";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { RowFilterSymbol } from "./RowFilterSymbol";
 import { RowSymbol } from "./RowSymbol";
 import { ThreadLabelMark, useThreadLabelStyle } from "./threadLabelAccent";
 
@@ -81,9 +82,15 @@ export function ThreadLabelLine({ labels }: { readonly labels: readonly string[]
               : "invisible absolute max-w-[calc(100%-1.5rem)]"
           }
         >
-          <RowSymbol name={`Label: ${label}`} className="max-w-full">
+          {/* As wide as its pill, whose width is what the line measures. */}
+          <RowFilterSymbol
+            kind="label"
+            value={label}
+            name={`Label: ${label}`}
+            className="mx-0 max-w-full px-0"
+          >
             <ThreadLabelChip label={label} />
-          </RowSymbol>
+          </RowFilterSymbol>
         </span>
       ))}
       {rest.length > 0 ? (
@@ -117,9 +124,15 @@ export function ThreadLabelMarks({ labels }: { readonly labels: readonly string[
     // In a narrow list the title needs the room more.
     <span className="inline-flex shrink-0 items-center gap-0.5 @max-[14rem]/thread-list:hidden">
       {labels.slice(0, MARKS_SHOWN).map((label) => (
-        <RowSymbol key={label} name={`Label: ${label}`}>
+        <RowFilterSymbol
+          key={label}
+          kind="label"
+          value={label}
+          name={`Label: ${label}`}
+          className="-mx-0.25 px-0.25 first:-ms-0.75 first:ps-0.75 last:-me-0.75 last:pe-0.75"
+        >
           <ThreadLabelMark label={label} />
-        </RowSymbol>
+        </RowFilterSymbol>
       ))}
       {rest.length > 0 ? (
         <RowSymbol

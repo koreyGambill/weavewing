@@ -742,11 +742,11 @@ describe("sidebar computer filter", () => {
     const deskRow = screen.getByText("Desk thread").first().element().closest("[data-sidebar-row]");
     expect(laptopRow).toHaveAttribute("aria-label", expect.stringContaining("On this computer"));
     expect(deskRow).toHaveAttribute("aria-label", expect.stringContaining("On another computer"));
-    const arrow = (name: string) => screen.getByRole("img", { name, exact: true });
+    const arrow = (name: string) => screen.getByRole("button", { name, exact: true });
     await expect.element(arrow("On this computer")).toBeVisible();
-    await expect.element(arrow("On another computer · Remote WSL")).toBeVisible();
+    await expect.element(arrow("On another computer")).toBeVisible();
     expect(arrow("On this computer").element().getBoundingClientRect().left).toBe(
-      arrow("On another computer · Remote WSL").element().getBoundingClientRect().left,
+      arrow("On another computer").element().getBoundingClientRect().left,
     );
 
     const search = screen.getByRole("combobox", { name: "Search threads" });

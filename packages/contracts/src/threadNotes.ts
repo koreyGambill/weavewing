@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { ThreadId } from "./baseSchemas.ts";
+import { ProfileId, ThreadId } from "./baseSchemas.ts";
 
 export const THREAD_NOTES_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 // Base64 grows bytes by 4/3; the slack covers the data URL header.
@@ -8,10 +8,14 @@ const THREAD_NOTES_IMAGE_DATA_URL_MAX_CHARS =
 
 export const ThreadNotesSettings = Schema.Struct({ directory: Schema.String });
 export type ThreadNotesSettings = typeof ThreadNotesSettings.Type;
-/** Whose note it is: a thread's, or with null the environment's one page of its own. */
-const NoteOwner = Schema.NullOr(ThreadId);
+const noteOwner = {
+  /** The thread's note, or with null the environment's own page. */
+  threadId: Schema.NullOr(ThreadId),
+  /** With no thread, whose page: each profile has its own. The first one's when absent. */
+  profileId: Schema.optionalKey(ProfileId),
+};
 export const ThreadNote = Schema.Struct({
-  threadId: NoteOwner,
+  ...noteOwner,
   path: Schema.String,
   text: Schema.String,
   revision: Schema.NullOr(Schema.String),
@@ -20,10 +24,10 @@ export const ThreadNote = Schema.Struct({
   resumeExplanation: Schema.String,
 });
 export type ThreadNote = typeof ThreadNote.Type;
-export const ThreadNotesGetInput = Schema.Struct({ threadId: NoteOwner });
+export const ThreadNotesGetInput = Schema.Struct(noteOwner);
 export type ThreadNotesGetInput = typeof ThreadNotesGetInput.Type;
 export const ThreadNotesSaveInput = Schema.Struct({
-  threadId: NoteOwner,
+  ...noteOwner,
   expectedRevision: Schema.NullOr(Schema.String),
   text: Schema.String,
   includeThreadId: Schema.Boolean,
@@ -39,7 +43,7 @@ export const ThreadNotesSendSelectionInput = Schema.Struct({
 });
 export type ThreadNotesSendSelectionInput = typeof ThreadNotesSendSelectionInput.Type;
 export const ThreadNotesSaveImageInput = Schema.Struct({
-  threadId: NoteOwner,
+  ...noteOwner,
   dataUrl: Schema.String.check(Schema.isMaxLength(THREAD_NOTES_IMAGE_DATA_URL_MAX_CHARS)),
 });
 export type ThreadNotesSaveImageInput = typeof ThreadNotesSaveImageInput.Type;

@@ -176,7 +176,8 @@ async function mountArcs(
     leadThread: led ? scopeThreadRef(ENVIRONMENT_ID, lead.id) : null,
     briefRef: null,
     trackerLinks: [],
-    createdAt: now,
+    // Arcs as old as each other would be listed by their random ids.
+    createdAt: IsoDateTime.make(`2026-01-01T00:00:0${order}.000Z`),
     updatedAt: now,
   });
   const plain = (name: string, parentId: GroupId | null = null) => ({
