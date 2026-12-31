@@ -141,6 +141,9 @@ import { sidebarNeedKinds, sidebarThreadNeed } from "./sidebarArcs.logic";
 import {
   activeThreadBorder,
   SELECTED_THREAD_OUTLINE,
+  TALL_GLYPH_FRAME,
+  TALL_GLYPH_INDENT,
+  TALL_GLYPH_ROW,
   draftPenClassName,
   draftSurfaceClassName,
   ROW_HOVER_DELAY_MS,
@@ -1250,11 +1253,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     ) : null;
 
   const underArc = props.homeArcId !== undefined;
-  const smallGlyph = underArc || compact || fields.extraSmall;
+  const tallGlyph = !compact && !fields.extraSmall;
   // What stands beside or under a title is never larger than it.
   const detailText = fields.extraSmall ? "text-2xs" : "text-xs";
   // The lines under the title start where the title does, past the icon and its gap.
-  const textIndent = "ps-6";
+  const textIndent = tallGlyph ? TALL_GLYPH_INDENT : "ps-6";
   // Busy threads are what the user looks for, so only threads at rest step back.
   const quiet =
     props.environmentSilentFor !== null ||
@@ -1601,6 +1604,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 aria-busy={isRegeneratingTitle || undefined}
                 className={cn(
                   rowSurfaceClassName,
+                  tallGlyph && TALL_GLYPH_ROW,
                   "scroll-my-12 pe-2 opacity-100",
                   underArc ? "ps-3" : "ps-2",
                   compact
@@ -1628,6 +1632,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <div
                 className={cn(
                   "flex min-w-0 gap-1.5",
+                  tallGlyph && textIndent,
                   fields.extraSmall ? "min-h-4.5" : "min-h-5",
                   fields.wrap
                     ? "items-start"
@@ -1636,16 +1641,23 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       : "h-5 items-center",
                 )}
               >
-                <ThreadGlyph
-                  threadId={thread.id}
-                  seed={thread.glyphSeed}
-                  working={isBusy}
+                <span
                   className={cn(
-                    smallGlyph ? "mx-px size-4" : "size-4.5",
-                    quiet && "opacity-75",
-                    fields.wrap && "mt-0.5",
+                    "flex shrink-0",
+                    tallGlyph
+                      ? cn(TALL_GLYPH_FRAME, underArc ? "start-2.25" : "start-1.25")
+                      : "mx-px size-4",
+                    fields.wrap && !tallGlyph && "mt-0.5",
                   )}
-                />
+                >
+                  <ThreadGlyph
+                    threadId={thread.id}
+                    seed={thread.glyphSeed}
+                    working={isBusy}
+                    tight={tallGlyph}
+                    className={cn("size-full", quiet && "opacity-75")}
+                  />
+                </span>
                 {compact ? computerMark : null}
                 {props.positionLabel !== null ? (
                   <span
