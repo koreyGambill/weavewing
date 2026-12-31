@@ -3,7 +3,6 @@ import { ProfileId, type ProfilesUpdateInput } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -13,18 +12,16 @@ import * as Profiles from "./Profiles.ts";
 const work = { name: "Work", symbol: "briefcase", color: "indigo" } as const;
 const personal = { name: "Personal", symbol: "home", color: "emerald" } as const;
 
-/** The first id asked about has a page already. */
+/** The ids asked about. The first one has a page already, as after a deleted profile. */
+const askedFor: Array<ProfileId> = [];
 const layer = Profiles.layer.pipe(
   Layer.provideMerge(
-    Layer.effect(
-      ThreadNotes.ThreadNotes,
-      Effect.gen(function* () {
-        const isFirst = yield* Ref.make(true);
-        return ThreadNotes.ThreadNotes.of({
-          hasPage: () => Ref.getAndSet(isFirst, false),
-        } as unknown as ThreadNotes.ThreadNotes["Service"]);
-      }),
-    ),
+    Layer.sync(ThreadNotes.ThreadNotes, () => {
+      askedFor.length = 0;
+      return {
+        hasPage: (id: ProfileId) => Effect.sync(() => askedFor.push(id) === 1),
+      } as unknown as ThreadNotes.ThreadNotes["Service"];
+    }),
   ),
   Layer.provideMerge(Sqlite.layerMemory),
 );
@@ -68,6 +65,9 @@ it.effect("makes, changes and orders profiles, and tells every window", () =>
     // The id names the notes file, so it is plain and stays through a new name.
     assert.match(first.id, /^work-[a-z0-9]{6}$/);
     assert.match(second.id, /^personal-[a-z0-9]{6}$/);
+    // The first try would have opened the page that a deleted profile left behind.
+    assert.deepEqual(askedFor.slice(1), [first.id, second.id]);
+    assert.notEqual(askedFor[0], first.id);
 
     const edited = yield* update({ _tag: "edit", id: second.id, name: "Home", color: "sky" });
     assert.deepEqual(edited[1], {
