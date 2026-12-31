@@ -192,13 +192,14 @@ it("loads a folded step, scrolls to it once, and moves on inside its open group"
   expect(container.querySelector('[data-work-entry-id="8-45"]')).toBeNull();
   await screen.rerender(element(8, "8-45", 1));
   await landed("8-45");
-  expect(landings()).toBe(1);
+  // The row stands in place before the browser reports the scroll, a while before on a busy machine.
+  await vi.waitFor(() => expect(landings()).toBe(1));
 
   await screen.rerender(element(8, "8-58", 2));
   await landed("8-58");
   await screen.rerender(element(8, "8-2", 3));
   await landed("8-2");
-  expect(landings()).toBe(1);
+  await vi.waitFor(() => expect(landings()).toBe(1));
 
   const group = screen.getByRole("button", { name: `Ran ${STEPS} commands` });
   await group.click();
