@@ -91,7 +91,7 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
     Queue.offer(inbound, encoder.encode(`${JSON.stringify(frame)}\n`));
   const notify = (method: string, params: unknown) => emit({ method, params });
   const requests: Array<CodexRequest> = [];
-  const terminals: Array<{ threadId: string; itemId: string; processId: string }> = [];
+  const terminals: Array<{ threadId: string; itemId?: string; processId: string }> = [];
   const turnIds: Array<string> = [];
   const answer = (request: CodexRequest): unknown => {
     switch (request.method) {

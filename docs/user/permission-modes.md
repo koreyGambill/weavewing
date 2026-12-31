@@ -149,7 +149,8 @@ Once a stricter permission mode is set, earlier Codex subagents follow it too wh
 They keep it when you widen the mode again, so an earlier subagent can still ask.
 
 A Codex subagent from before a restart asks for approval like any other when the agent gives it new work. If
-Weavewing can't tell which subagent asks, it refuses, and a line in the thread says what was asked.
+Weavewing can't tell which subagent asks, it refuses. While the agent that leads it is working, a line in that
+thread says what was asked.
 
 Codex gives Plan mode to the main agent only. Its subagents, earlier and new ones, work with the thread's
 permission mode. If you switch Codex to Plan mode while it is answering, that answer goes on as before, and

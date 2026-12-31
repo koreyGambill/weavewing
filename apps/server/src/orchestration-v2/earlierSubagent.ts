@@ -1,7 +1,8 @@
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2ProviderThread,
-  ThreadId,
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderThread,
+  type ThreadId,
 } from "@weave/contracts";
 import type * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import type { ProviderAdapterV2EarlierSubagent } from "@weave/provider-core/server/ProviderAdapter";
@@ -12,7 +13,8 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 
 /**
  * Looks up a native subagent that an earlier provider session started below `threadId`. A provider
- * process serves several threads, so one that belongs elsewhere is not found.
+ * process serves several threads, so one that belongs elsewhere is not found. A thread made with
+ * `delegate_task` keeps its own subagents to itself.
  */
 export const makeFindEarlierSubagent = (input: {
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
@@ -35,8 +37,7 @@ export const makeFindEarlierSubagent = (input: {
       if (above === null || seen.has(above)) return undefined;
       seen.add(above);
       const thread: OrchestrationV2AppThread = yield* projectionStore.getThread(above);
-      above =
-        thread.lineage.relationshipToParent === "subagent" ? thread.lineage.parentThreadId : null;
+      above = isProviderNativeSubagentThread(thread) ? thread.lineage.parentThreadId : null;
     }
     const { subagents } = yield* projectionStore.getThreadRecords(startedIn, ["subagents"], {
       subagentChildThreadIds: [childThreadId],

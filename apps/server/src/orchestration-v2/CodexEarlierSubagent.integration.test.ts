@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -32,6 +33,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { codexTurn, makeScriptedCodex } from "./testkit/ScriptedCodex.ts";
 
@@ -154,6 +156,42 @@ const askToRun = (codex: Codex, turnId: string, command: string, thread = helper
     command,
     cwd: "/workspace",
   });
+/** A command that waited for approval: Codex names no process for it. */
+const commandStarts = (codex: Codex, native: string, turnId: string, id: string) =>
+  codex.notify("item/started", {
+    threadId: native,
+    turnId,
+    startedAtMs: 1782622442000,
+    item: {
+      type: "commandExecution",
+      id,
+      command: "sleep 600",
+      cwd: "/workspace",
+      processId: null,
+      source: "agent",
+      status: "inProgress",
+      commandActions: [{ type: "unknown", command: "sleep 600" }],
+      aggregatedOutput: null,
+      exitCode: null,
+      durationMs: null,
+    },
+  });
+const startsNested = (codex: Codex) =>
+  Effect.gen(function* () {
+    yield* codex.notify("item/started", {
+      ...subagentActivity("started", { id: "nested spawn", to: nested }),
+      threadId: helper,
+      turnId: "helper-1",
+    });
+    yield* turn(codex, "started", "nested-1", nested);
+    yield* turn(codex, "completed", "nested-1", nested);
+  });
+const commandShown = (event: OrchestrationV2DomainEvent) =>
+  event.type === "turn-item.updated" && event.payload.type === "command_execution";
+const runIs = (status: string) => (event: OrchestrationV2DomainEvent) =>
+  event.type === "run.updated" && event.payload.status === status;
+const subagentIs = (status: string) => (event: OrchestrationV2DomainEvent) =>
+  event.type === "subagent.updated" && event.payload.status === status;
 const asksForApproval = (event: OrchestrationV2DomainEvent) =>
   event.type === "runtime-request.updated" && event.payload.status === "pending";
 
@@ -163,7 +201,8 @@ const asksForApproval = (event: OrchestrationV2DomainEvent) =>
  */
 const restarted = Effect.fn("CodexEarlierSubagentTest.restarted")(function* <A, E, R>(
   afterwards: (codex: Codex, running: Effect.Success<typeof server>) => Effect.Effect<A, E, R>,
-  before: (codex: Codex) => Effect.Effect<void> = () => Effect.void,
+  before: (codex: Codex) => Effect.Effect<unknown> = () => Effect.void,
+  refuse?: (method: string) => string | undefined,
 ) {
   const cwd = yield* checkpointWorkspace("codex-earlier-subagent");
   const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
@@ -199,12 +238,36 @@ const restarted = Effect.fn("CodexEarlierSubagentTest.restarted")(function* <A, 
     );
   }).pipe(Effect.scoped, Effect.provide(layerServer(first, databaseLayer)));
 
-  const second = yield* makeScriptedCodex({ nativeThreadId: lead, turnPrefix: "after" });
+  const second = yield* makeScriptedCodex({
+    nativeThreadId: lead,
+    turnPrefix: "after",
+    ...(refuse === undefined ? {} : { refuse }),
+  });
   return yield* Effect.gen(function* () {
     const running = yield* server;
     yield* running.send("second");
     return yield* afterwards(second, running);
   }).pipe(Effect.scoped, Effect.provide(layerServer(second, databaseLayer)));
+});
+
+/** Whether something of a native thread still works, as a stricter permission mode asks. */
+const stillWorks = Effect.fnUntraced(function* (nativeThreadId: string) {
+  const { providerThreads } = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+    threadId,
+  );
+  const providerThread = providerThreads.find(
+    ({ nativeThreadRef }) => nativeThreadRef?.nativeId === lead,
+  )!;
+  const session = yield* (yield* ProviderSessionManager.ProviderSessionManagerV2).get(
+    providerThread.providerSessionId!,
+  );
+  return yield* Option.getOrThrow(session).hasPendingBackgroundWorkForThread!(
+    {
+      ...providerThread,
+      nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: nativeThreadId },
+    },
+    { includeSubagents: true },
+  );
 });
 
 const notices = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
@@ -330,16 +393,7 @@ describe("a Codex subagent from before a restart", () => {
           );
           assert.deepEqual(notices(turnItems), []);
         }),
-      (codex) =>
-        Effect.gen(function* () {
-          yield* codex.notify("item/started", {
-            ...subagentActivity("started", { id: "nested spawn", to: nested }),
-            threadId: helper,
-            turnId: "helper-1",
-          });
-          yield* turn(codex, "started", "nested-1", nested);
-          yield* turn(codex, "completed", "nested-1", nested);
-        }),
+      startsNested,
     ).pipe(Effect.scoped, Effect.provide(layerBase)),
   );
 
@@ -352,28 +406,7 @@ describe("a Codex subagent from before a restart", () => {
           [lead, codex.turnIds[0]!, "lead-command"],
           [helper, "helper-2", "helper-command"],
         ] as const) {
-          yield* until(
-            (event) =>
-              event.type === "turn-item.updated" && event.payload.type === "command_execution",
-            codex.notify("item/started", {
-              threadId: native,
-              turnId,
-              startedAtMs: 1782622442000,
-              item: {
-                type: "commandExecution",
-                id,
-                command: "sleep 600",
-                cwd: "/workspace",
-                processId: null,
-                source: "agent",
-                status: "inProgress",
-                commandActions: [{ type: "unknown", command: "sleep 600" }],
-                aggregatedOutput: null,
-                exitCode: null,
-                durationMs: null,
-              },
-            }),
-          );
+          yield* until(commandShown, commandStarts(codex, native, turnId, id));
         }
         codex.terminals.push(
           { threadId: lead, itemId: "lead-command", processId: "41" },
@@ -440,6 +473,168 @@ describe("a Codex subagent from before a restart", () => {
     ).pipe(Effect.scoped, Effect.provide(layerBase)),
   );
 
+  it.live.each([
+    {
+      name: "says that a command may go on when Codex cannot list them",
+      error: "boom",
+      ends: false,
+    },
+    { name: "ends when Codex no longer has the thread", error: "thread not found: x", ends: true },
+  ])("Stop $name", ({ error, ends }) =>
+    restarted(
+      (codex, { orchestrator, until }) =>
+        Effect.gen(function* () {
+          yield* until(commandShown, commandStarts(codex, lead, codex.turnIds[0]!, "command"));
+          codex.terminals.push({ threadId: lead, itemId: "command", processId: "41" });
+          const { runs } = yield* orchestrator.getThreadProjection(threadId);
+          yield* until(
+            (event) =>
+              event.type === "turn-item.updated" &&
+              event.payload.type === (ends ? "run_interrupt_result" : "system_notice"),
+            orchestrator.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make("stop"),
+              threadId,
+              runId: runs.at(-1)!.id,
+            }),
+          );
+          const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            notices(turnItems),
+            ends
+              ? []
+              : [
+                  "The agent stopped, but Weavewing could not make sure that this command ended: “sleep 600”. Restart Weavewing to end it.",
+                ],
+          );
+          assert.equal(yield* stillWorks(lead), !ends);
+        }),
+      undefined,
+      (method) => (method === "thread/backgroundTerminals/list" ? error : undefined),
+    ).pipe(Effect.scoped, Effect.provide(layerBase)),
+  );
+
+  it.live("counts a command without a process ID that its failed turn left running", () =>
+    restarted((codex, { until }) =>
+      Effect.gen(function* () {
+        yield* until(commandShown, commandStarts(codex, lead, codex.turnIds[0]!, "command"));
+        codex.terminals.push({ threadId: lead, itemId: "command", processId: "41" });
+        yield* until(
+          runIs("failed"),
+          codex.notify("turn/completed", {
+            threadId: lead,
+            turn: {
+              ...codexTurn(codex.turnIds[0]!, "completed"),
+              status: "failed",
+              error: { message: "bad request" },
+            },
+          }),
+        );
+        assert.isTrue(yield* stillWorks(lead));
+        // It could be this process, which Codex lists without its item.
+        codex.terminals.splice(0, 1, { threadId: lead, processId: "41" });
+        assert.isTrue(yield* stillWorks(lead));
+        codex.terminals.splice(0, 1, { threadId: lead, itemId: "another", processId: "43" });
+        assert.isFalse(yield* stillWorks(lead));
+      }),
+    ).pipe(Effect.scoped, Effect.provide(layerBase)),
+  );
+
+  it.live("counts a command from before the lead took the subagent up again", () =>
+    restarted((codex, { until, send }) =>
+      Effect.gen(function* () {
+        yield* until(runIs("completed"), codex.completeTurn(codex.turnIds[0]!));
+        yield* turn(codex, "started", "helper-2");
+        yield* commandStarts(codex, helper, "helper-2", "early-command");
+        codex.terminals.push({ threadId: helper, itemId: "early-command", processId: "42" });
+        yield* send("third");
+        yield* until(subagentIs("running"), activity(codex, "interacted", { id: "again" }));
+        yield* until(subagentIs("completed"), turn(codex, "completed", "helper-2"));
+        yield* until(runIs("completed"), codex.completeTurn(codex.turnIds.at(-1)!));
+        assert.isTrue(yield* stillWorks(lead));
+        codex.terminals.pop();
+        assert.isFalse(yield* stillWorks(lead));
+      }),
+    ).pipe(Effect.scoped, Effect.provide(layerBase)),
+  );
+
+  it.live("refuses one that another thread addressed", () =>
+    restarted((codex, { orchestrator }) =>
+      Effect.gen(function* () {
+        yield* codex.notify("item/started", {
+          ...subagentActivity("interacted", { id: "again" }),
+          threadId: "native-other",
+          turnId: "other-1",
+        });
+        yield* turn(codex, "started", "helper-2");
+        const reply = yield* askToRun(codex, "helper-2", "npm test");
+        assert.property(yield* reply, "error");
+        const { runtimeRequests, subagents } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(runtimeRequests, []);
+        assert.deepEqual(
+          subagents.map(({ status }) => status),
+          ["completed"],
+        );
+        assert.isTrue(yield* stillWorks("native-other"));
+      }),
+    ).pipe(Effect.scoped, Effect.provide(layerBase)),
+  );
+
+  it.live("keeps a subagent's own subagent in its thread when the lead gives it work", () =>
+    restarted(
+      (codex, { orchestrator, until }) =>
+        Effect.gen(function* () {
+          const nodes = Effect.gen(function* () {
+            const own = yield* orchestrator.getThreadProjection(threadId);
+            const child = yield* orchestrator.getThreadProjection(own.subagents[0]!.childThreadId!);
+            return [own, child].map((projection) =>
+              projection.nodes.flatMap(({ id, kind, parentNodeId, rootNodeId, runId }) =>
+                kind === "subagent" ? [{ id, parentNodeId, rootNodeId, runId }] : [],
+              ),
+            );
+          });
+          const before = yield* nodes;
+          assert.deepEqual(
+            before.map((found) => found.length),
+            [1, 1],
+          );
+          yield* activity(codex, "interacted", { id: "direct", to: nested });
+          yield* until(subagentIs("running"), turn(codex, "started", "nested-2", nested));
+          yield* until(subagentIs("completed"), turn(codex, "completed", "nested-2", nested));
+          assert.deepEqual(yield* nodes, before);
+        }),
+      startsNested,
+    ).pipe(Effect.scoped, Effect.provide(layerBase)),
+  );
+
+  it.live("keeps a line for each refused question of an MCP server", () =>
+    restarted((codex, { orchestrator, until }) =>
+      Effect.gen(function* () {
+        yield* activity(codex, "interacted", { id: "again", to: "native-stranger" });
+        yield* turn(codex, "started", "stranger-1", "native-stranger");
+        for (const message of ["Delete the page?", "Delete the site?"]) {
+          const reply = yield* until(
+            (event) => event.type === "turn-item.updated" && event.payload.type === "system_notice",
+            codex.ask("mcpServer/elicitation/request", {
+              threadId: "native-stranger",
+              turnId: "stranger-1",
+              serverName: "wiki",
+              mode: "form",
+              message,
+              requestedSchema: { type: "object", properties: {} },
+            }),
+          );
+          assert.deepEqual((yield* reply).result, { action: "cancel" });
+        }
+        const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          notices(turnItems).map((message) => message.split("It asked for: ")[1]),
+          ["“Delete the page?”", "“Delete the site?”"],
+        );
+      }),
+    ).pipe(Effect.scoped, Effect.provide(layerBase)),
+  );
+
   it.live("finds one only below its own thread and provider instance, and only without doubt", () =>
     restarted((_codex, { orchestrator }) =>
       Effect.gen(function* () {
@@ -468,6 +663,29 @@ describe("a Codex subagent from before a restart", () => {
             },
           }),
         );
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        const delegating = ThreadId.make("thread:delegating");
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: thread.updatedAt,
+              payload: {
+                ...thread,
+                creationSource: "mcp",
+                lineage: {
+                  parentThreadId: delegating,
+                  rootThreadId: delegating,
+                  relationshipToParent: "subagent",
+                },
+              },
+            },
+          ],
+        });
+        assert.isUndefined(yield* find({ threadId: delegating }));
+        assert.isDefined(yield* find());
         yield* eventSink.write({
           events: [
             {
