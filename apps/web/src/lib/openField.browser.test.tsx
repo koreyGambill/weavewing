@@ -38,6 +38,9 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 const HALF = "half a message";
+/** Searches that are answered at once; every other one waits for `giveHits`. */
+const EARLIER = ["tes", "run"];
+const fileFor = (query: string) => (EARLIER.includes(query) ? "src/earlier.ts" : "src/train.ts");
 const MOD = isMacPlatform(navigator.platform) ? 4 : 2;
 const SHIFT = 8;
 const SCRATCH_ID = ProjectId.make("scratch");
@@ -101,20 +104,24 @@ async function openThread(slowdown: number) {
       }),
     ),
   );
+  const searchedFor: string[] = [];
   let giveHits = () => {};
   const hits = new Promise<void>((resolve) => {
     giveHits = resolve;
   });
   const onHits = <A,>(answer: A) => Effect.promise(() => hits).pipe(Effect.as(answer));
   stack.use(
-    answerRpc(WS_METHODS.projectsSearchEntries, () =>
-      onHits({ entries: [{ path: "src/train.ts", kind: "file" }], truncated: false }),
+    answerRpc(WS_METHODS.projectsSearchEntries, ({ query }: { readonly query: string }) =>
+      (searchedFor.push(query), EARLIER.includes(query) ? Effect.succeed : onHits)({
+        entries: [{ path: fileFor(query), kind: "file" }],
+        truncated: false,
+      }),
     ),
   );
   stack.use(
-    answerRpc(WS_METHODS.projectsSearchContents, () =>
-      onHits({
-        matches: [{ path: "src/train.ts", lineNumber: 3, lineContent: "train", matchRanges: [] }],
+    answerRpc(WS_METHODS.projectsSearchContents, ({ query }: { readonly query: string }) =>
+      (searchedFor.push(query), EARLIER.includes(query) ? Effect.succeed : onHits)({
+        matches: [{ path: fileFor(query), lineNumber: 3, lineContent: "hit", matchRanges: [] }],
         truncated: false,
       }),
     ),
@@ -166,6 +173,7 @@ async function openThread(slowdown: number) {
     prepareNewThread,
     /** The file and project searches wait for this. */
     giveHits,
+    searchedFor: () => searchedFor,
     openFiles: () =>
       Object.values(useRightPanelStore.getState().byThreadKey).flatMap(({ surfaces }) =>
         surfaces.flatMap((surface) => (surface.kind === "file" ? [surface.relativePath] : [])),
@@ -365,3 +373,42 @@ it("marks the command that Enter runs, and moves on at the first arrow", async (
   await expect.element(option(1)).toHaveAttribute("data-highlighted");
   await expect.element(option(0)).not.toHaveAttribute("data-highlighted");
 });
+
+// The app remembers answers, so each run has a word of its own.
+const WORDS = [
+  { earlier: "tes", last: "t", slowdown: 1 },
+  { earlier: "run", last: "s", slowdown: 4 },
+];
+it.each(SEARCHES.flatMap((search) => WORDS.map((word) => ({ ...search, ...word }))))(
+  "opens only the new hit when Enter follows one more letter in the $name, at $slowdown× slowdown",
+  async ({ mode, earlier, last, slowdown }) => {
+    const app = await openThread(slowdown);
+    await using _app = app.stack;
+    const { openFile } = useRightPanelStore.getState();
+    const opened: string[] = [];
+    useRightPanelStore.setState({
+      openFile: (ref, path, reveal) => {
+        opened.push(path);
+        openFile(ref, path, reveal);
+      },
+    });
+    app.stack.defer(() => {
+      useRightPanelStore.setState({ openFile });
+    });
+    await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode }));
+    await press([...earlier].map(letter));
+    const earlierHit = page.getByRole("dialog").getByText("earlier.ts").first();
+    await expect.element(earlierHit).toBeVisible();
+
+    await press([letter(last), ENTER]);
+    await vi.waitFor(() => expect(app.wordAtEnter()).toBe(earlier + last));
+    // The old hit would open with the key itself or in the frames after it.
+    await vi.waitFor(() => expect(app.searchedFor()).toContain(earlier + last));
+    expect(opened).toEqual([]);
+
+    app.giveHits();
+    await vi.waitFor(() => expect(opened).toEqual(["src/train.ts"]));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(opened).toEqual(["src/train.ts"]);
+  },
+);
