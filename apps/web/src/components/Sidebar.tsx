@@ -1,3 +1,4 @@
+import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import { isListedThreadLineage, type Profile } from "@weave/contracts";
 import { OTHER_HITS, OtherHitsRow, useOpenedHits } from "../profiles/otherHits";
 import { useProfiles } from "../profiles/profiles";
@@ -4917,7 +4918,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           api.dialogs.confirm(
             [
               `Delete ${count} thread${count === 1 ? "" : "s"}?`,
-              "This permanently clears conversation history for these threads.",
+              threadDeletionText(count === 1 ? "thread" : "threads"),
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -5427,10 +5428,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             // Always asked here, whatever the setting says: the symbol is one careless click away.
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
-                [
-                  `Delete thread "${thread.title}"?`,
-                  "This permanently clears conversation history for this thread.",
-                ].join("\n"),
+                [`Delete thread "${thread.title}"?`, threadDeletionText("thread")].join("\n"),
                 { variant: "destructive" },
               ),
             );

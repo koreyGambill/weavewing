@@ -1,3 +1,4 @@
+import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
@@ -1010,10 +1011,7 @@ export function useThreadActions() {
       const title = resolved?.thread.title ?? knownTitle ?? "this thread";
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
-          [
-            `Delete thread "${title}"?`,
-            "This permanently clears conversation history for this thread.",
-          ].join("\n"),
+          [`Delete thread "${title}"?`, threadDeletionText("thread")].join("\n"),
           { variant: "destructive" },
         ),
       );
