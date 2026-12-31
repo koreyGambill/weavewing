@@ -28,6 +28,9 @@ import {
   encodeSettingsFile,
   normalizeServerSettings,
 } from "../settingsFile.ts";
+import { isServerWork } from "./callerHome.ts";
+import { agentHome, askedHome } from "./homes.ts";
+import { OpenProfile } from "./openProfile.ts";
 import { profileFileName } from "./profileFiles.ts";
 
 /**
@@ -44,11 +47,39 @@ export interface ProfileSettings {
   readonly settingsOfHome: (work: {
     readonly homeProfileId: ProfileId | undefined;
   }) => Effect.Effect<ServerSettings, ServerSettingsError>;
-  /** Changes the profile's own settings, and the computer's where the patch names those. */
-  readonly updateProfileSettings: (
-    id: ProfileId,
+  /**
+   * What applies to whoever asks: an agent's own profile, or the one open in the user's window. The
+   * server's own work has none, so it asks by thread, by home or for every profile.
+   */
+  readonly settingsOfCaller: Effect.Effect<ServerSettings, ServerSettingsError>;
+  /** The home of whoever asks, for work that starts a thread: its settings are those of its home. */
+  readonly homeOfCaller: Effect.Effect<ProfileId | undefined, ServerSettingsError>;
+  /** Every profile's, for work that goes through all threads. Leaves out one that cannot be read. */
+  readonly settingsOfEveryProfile: Effect.Effect<
+    ReadonlyArray<{
+      readonly homeProfileId: ProfileId | undefined;
+      readonly settings: ServerSettings;
+    }>,
+    ServerSettingsError
+  >;
+  /**
+   * The settings of any thread, for work that goes through many of them. Undefined where the
+   * profile's settings cannot be read: such a thread is left alone.
+   */
+  readonly settingsByThread: Effect.Effect<
+    (id: ThreadId) => ServerSettings | undefined,
+    ServerSettingsError
+  >;
+  /** Changes the settings of whoever asks; see `settingsOfCaller`. */
+  readonly updateSettingsOfCaller: (
     patch: ServerSettingsPatch,
   ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+  /** Changes the profile's own settings, and the computer's where the patch names those. */
+  readonly updateProfileSettings: <E = never>(
+    id: ProfileId,
+    patch: ServerSettingsPatch,
+    authorize?: (current: ServerSettings) => Effect.Effect<void, E>,
+  ) => Effect.Effect<ServerSettings, ServerSettingsError | NoInfer<E>>;
   /** Writes the file of a profile that is being made. */
   readonly createProfileSettings: (
     id: ProfileId,
@@ -61,9 +92,18 @@ export interface ProfileSettings {
 /** The profile's part of the settings service for tests in which there is one profile. */
 export const oneProfileSettings = (
   getSettings: ServerSettingsService["Service"]["getSettings"],
+  updateSettings: ProfileSettings["updateSettingsOfCaller"] = () =>
+    Effect.die("These test settings are only read."),
 ): ProfileSettings => ({
   settingsOfThread: () => getSettings,
   settingsOfHome: () => getSettings,
+  settingsOfCaller: getSettings,
+  homeOfCaller: Effect.undefined,
+  settingsOfEveryProfile: Effect.map(getSettings, (settings) => [
+    { homeProfileId: undefined, settings },
+  ]),
+  settingsByThread: Effect.map(getSettings, (settings) => () => settings),
+  updateSettingsOfCaller: updateSettings,
   updateProfileSettings: () => Effect.die("These test settings have one profile."),
   createProfileSettings: () => Effect.die("These test settings have one profile."),
   hasProfileSettings: () => Effect.succeed(false),
@@ -166,15 +206,66 @@ export const makeProfileSettings = Effect.fnUntraced(function* (
     },
   );
 
-  const update = Effect.fn("ProfileSettings.update")(function* (
+  const furtherProfiles = sql<{ readonly id: ProfileId }>`
+    SELECT profile_id AS id FROM profiles WHERE is_first = 0
+  `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed(settingsPath, "find-profile")));
+
+  const homeOfCaller = Effect.gen(function* () {
+    if ((yield* furtherProfiles).length === 0) return undefined;
+    if (yield* isServerWork)
+      return yield* new ServerSettingsError({ settingsPath, operation: "find-profile" });
+    const home = yield* agentHome(sql).pipe(Effect.mapError(failed(settingsPath, "find-profile")));
+    if (home !== undefined) return home.homeProfileId;
+    return yield* askedHome(sql, yield* OpenProfile).pipe(
+      Effect.mapError(failed(settingsPath, "find-profile")),
+    );
+  }).pipe(Effect.withSpan("ProfileSettings.homeOfCaller"));
+  const settingsOfCaller = Effect.flatMap(homeOfCaller, (homeProfileId) =>
+    forHome({ homeProfileId }),
+  );
+
+  const settingsOfEveryProfile = Effect.gen(function* () {
+    const all: Array<{ homeProfileId: ProfileId | undefined; settings: ServerSettings }> = [
+      { homeProfileId: undefined, settings: yield* computer.getSettings },
+    ];
+    for (const { id } of yield* furtherProfiles)
+      yield* get(id).pipe(
+        Effect.map((settings) => void all.push({ homeProfileId: id, settings })),
+        Effect.catch((cause) =>
+          Effect.logWarning("A profile's settings cannot be read, so its work waits.", { cause }),
+        ),
+      );
+    return all;
+  }).pipe(Effect.withSpan("ProfileSettings.settingsOfEveryProfile"));
+
+  const settingsByThread = Effect.gen(function* () {
+    const all = new Map(
+      (yield* settingsOfEveryProfile).map(({ homeProfileId, settings }) => [
+        homeProfileId,
+        settings,
+      ]),
+    );
+    const homes = yield* sql<{ readonly id: ThreadId; readonly home: ProfileId }>`
+      SELECT thread_id AS id, json_extract(payload_json, '$.homeProfileId') AS home
+      FROM orchestration_v2_projection_threads
+      WHERE EXISTS (SELECT 1 FROM profiles)
+        AND json_extract(payload_json, '$.homeProfileId') IS NOT NULL
+    `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed(settingsPath, "find-profile")));
+    const homeOf = new Map(homes.map(({ id, home }) => [id, home]));
+    return (id: ThreadId) => all.get(homeOf.get(id));
+  }).pipe(Effect.withSpan("ProfileSettings.settingsByThread"));
+
+  const update = Effect.fn("ProfileSettings.update")(function* <E = never>(
     id: ProfileId,
     patch: ServerSettingsPatch,
+    authorize?: (current: ServerSettings) => Effect.Effect<void, E>,
   ) {
-    if (yield* isFirst(id)) return yield* computer.updateSettings(patch);
+    if (yield* isFirst(id)) return yield* computer.updateSettings(patch, authorize);
     // Read again, so a file somebody damaged meanwhile is left for them to repair.
     const { own, stored } = yield* read(fileOf(id));
     const parts = splitServerSettingsPatch(patch);
     const current = yield* computer.getSettings;
+    yield* authorize?.(combine(current, own)) ?? Effect.void;
     const next = yield* normalizeServerSettings(
       ownOf(applyServerSettingsPatch(combine(current, own), parts.profile)),
     );
@@ -223,6 +314,14 @@ export const makeProfileSettings = Effect.fnUntraced(function* (
   return {
     settingsOfThread: forThread,
     settingsOfHome: forHome,
+    settingsOfCaller,
+    homeOfCaller,
+    settingsOfEveryProfile,
+    settingsByThread,
+    updateSettingsOfCaller: Effect.fn("ProfileSettings.updateSettingsOfCaller")(function* (patch) {
+      const id = yield* homeOfCaller;
+      return yield* id === undefined ? computer.updateSettings(patch) : update(id, patch);
+    }),
     updateProfileSettings: update,
     createProfileSettings: create,
     hasProfileSettings: Effect.fn("ProfileSettings.has")((id) =>

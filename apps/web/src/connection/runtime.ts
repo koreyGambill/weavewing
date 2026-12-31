@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import * as Runtime from "../lib/runtime";
+import { openProfileOfWindow } from "../profiles/openProfileOfWindow";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import * as ConnectionPlatform from "./platform";
 
@@ -36,6 +37,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       usageLimitSources: true,
       machinePressure: true,
       usageLimitsCommand: true,
+      openProfile: openProfileOfWindow,
     }),
   ),
   Layer.provideMerge(

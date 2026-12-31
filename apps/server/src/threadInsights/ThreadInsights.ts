@@ -98,7 +98,7 @@ const make = Effect.gen(function* () {
                   }),
               ),
             );
-    const watchers = yield* settings.getSettings.pipe(
+    const watchers = yield* settings.settingsOfThread(threadId).pipe(
       Effect.map((value) => value.loadWatchers),
       Effect.orElseSucceed(() => DEFAULT_LOAD_WATCHERS),
     );

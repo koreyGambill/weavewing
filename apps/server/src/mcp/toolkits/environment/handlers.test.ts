@@ -1,3 +1,4 @@
+import { mockServerSettings } from "../../../profiles/mockServerSettings.testkit.ts";
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -89,7 +90,7 @@ it.effect("rechecks MCP write access after waiting and rejects inline credential
       }),
       Layer.mock(ThreadWorkspace)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),
-      Layer.mock(Settings.ServerSettingsService)({
+      mockServerSettings({
         getSettings: Ref.get(current),
         updateSettings: (patch) =>
           Ref.updateAndGet(current, (settings) => applyServerSettingsPatch(settings, patch)),
@@ -235,7 +236,7 @@ it.effect.each([
         requireOnlyHere: () => Effect.void,
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
-      Layer.mock(Settings.ServerSettingsService)({
+      mockServerSettings({
         getSettings: Ref.get(current),
         updateSettings: (patch) =>
           Ref.updateAndGet(current, (old) => applyServerSettingsPatch(old, patch)),

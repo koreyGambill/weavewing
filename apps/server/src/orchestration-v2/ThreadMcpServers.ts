@@ -97,7 +97,9 @@ const make = Effect.gen(function* () {
         reason: "unsupported-provider",
       });
     }
-    const configuration = yield* settings.getSettings.pipe(Effect.mapError(failed));
+    const configuration = yield* settings
+      .settingsOfThread(input.threadId)
+      .pipe(Effect.mapError(failed));
     const managed = new Set(
       Object.keys(resolveProjectSettings(configuration, thread.projectId).settings.mcpServers),
     );

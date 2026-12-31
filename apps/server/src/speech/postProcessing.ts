@@ -39,7 +39,9 @@ const make = Effect.gen(function* () {
     process: Effect.fn("SpeechPostProcessing.process")(
       function* (input) {
         if (input.transcript.trim().length === 0) return { text: input.transcript };
-        const environmentSettings = yield* settingsService.getSettings;
+        const environmentSettings = yield* input.threadId === undefined
+          ? settingsService.settingsOfCaller
+          : settingsService.settingsOfThread(input.threadId);
         // A supplied thread that cannot be read fails the cleanup: guessing a model could send the
         // text to a different provider.
         const thread =

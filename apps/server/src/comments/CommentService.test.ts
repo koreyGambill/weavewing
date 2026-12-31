@@ -1,3 +1,4 @@
+import { oneProfileSettings } from "../profiles/ProfileSettings.ts";
 import {
   CommentBaseId,
   CheckpointRef,
@@ -230,6 +231,9 @@ const withService = <A, E>(
           ),
       } as never),
       Layer.succeed(ServerSettingsService, {
+        ...oneProfileSettings(
+          Effect.succeed((input.settings ?? { commentChecks: "on-request" }) as never),
+        ),
         getSettings: Effect.succeed(input.settings ?? { commentChecks: "on-request" }),
       } as never),
       Layer.succeed(ProviderInstanceRegistry, {

@@ -18,6 +18,12 @@ export type Profile = typeof Profile.Type;
 export const ProfileList = Schema.Array(Profile);
 export type ProfileList = typeof ProfileList.Type;
 
+/**
+ * The header of a request that names the profile open in its window. Without it the server answers
+ * with the first profile's settings.
+ */
+export const OPEN_PROFILE_HEADER = "weave-open-profile";
+
 /** What the user picks from. `Profile` takes any, as an app may read a newer server's. */
 export const PROFILE_SYMBOLS = [
   "briefcase",

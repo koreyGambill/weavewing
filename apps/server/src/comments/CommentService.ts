@@ -785,7 +785,9 @@ const make = Effect.gen(function* () {
     function* (input) {
       yield* checksLock.withPermits(1)(
         Effect.gen(function* () {
-          const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+          const settings = yield* serverSettings
+            .settingsOfThread(input.threadId)
+            .pipe(Effect.orDie);
           const state = yield* commentsOf(input.threadId);
           const { thread: owner } = yield* threads.getThreadRecords(input.threadId, []);
           let running = state.comments.filter(holdsCheckSlot).length;
@@ -1108,7 +1110,7 @@ const make = Effect.gen(function* () {
     readonly requested: boolean;
     readonly retry?: Pick<CommentBase, "id" | "attempts">;
   }) {
-    const settings = yield* serverSettings.getSettings;
+    const settings = yield* serverSettings.settingsOfThread(input.threadId);
     if (!input.requested) {
       if (settings.commentChecks !== "always") return;
       if ((yield* checksStartedToday(input.threadId)) >= DAILY_CHECKS_PER_THREAD) return;

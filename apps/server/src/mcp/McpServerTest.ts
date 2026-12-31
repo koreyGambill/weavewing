@@ -274,7 +274,7 @@ const make = Effect.gen(function* () {
     function* (
       input: McpServerTestInput,
     ): Effect.fn.Return<McpServerTestResult, McpServerTestError, Scope.Scope> {
-      const current = yield* settings.getSettings.pipe(
+      const current = yield* settings.settingsOfCaller.pipe(
         Effect.mapError(() => new McpServerTestError({ reason: "serverNotFound" })),
       );
       const projectId = input.projectId ?? null;

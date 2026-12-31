@@ -11,6 +11,7 @@ import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 
 import {
+  type ThreadId,
   PullRequestOperationError,
   type PullRequestDetail,
   type DiffReviewGuide,
@@ -412,8 +413,14 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const settingsFor = (threadId: ThreadId | undefined) =>
+    threadId === undefined
+      ? serverSettings.settingsOfCaller
+      : serverSettings.settingsOfThread(threadId);
+
   const write = Effect.fn("PullRequestReviewGuideService.write")(function* (
     input: PullRequestRef,
+    threadId: ThreadId | undefined,
     threadModel: ModelSelection | undefined,
     key: ThreadPullRequestKey,
     workspaceRoot: string,
@@ -426,7 +433,7 @@ const make = Effect.gen(function* () {
     const [activity, settings, providers, stack] = yield* Effect.all(
       [
         pullRequests.activity(input),
-        serverSettings.getSettings,
+        settingsFor(threadId),
         providerRegistry.getProviders,
         pullRequests.stack(input).pipe(Effect.orElseSucceed(() => null)),
       ],
@@ -493,7 +500,7 @@ const make = Effect.gen(function* () {
   const generate: PullRequestReviewGuideService["Service"]["generate"] = Effect.fn(
     "PullRequestReviewGuideService.generate",
   )(function* (input) {
-    const settings = yield* serverSettings.getSettings.pipe(
+    const settings = yield* settingsFor(input.threadId).pipe(
       Effect.mapError(
         (cause) =>
           new PullRequestOperationError({
@@ -607,6 +614,7 @@ const make = Effect.gen(function* () {
     const runId = `${runCounter++}`;
     yield* write(
       input,
+      input.threadId,
       thread?.modelSelection,
       key,
       workspaceRoot,
@@ -646,7 +654,7 @@ const make = Effect.gen(function* () {
     const operation = "generateReviewGuide";
     const [thread, settings, providers] = yield* Effect.all([
       threads.getThreadShell(threadId),
-      serverSettings.getSettings,
+      serverSettings.settingsOfThread(threadId),
       providerRegistry.getProviders,
     ]).pipe(
       Effect.mapError(

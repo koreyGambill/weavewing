@@ -2026,7 +2026,7 @@ const make = Effect.gen(function* () {
   const projectDefaultModelSelection = Effect.fn(
     "OrchestratorMcpService.projectDefaultModelSelection",
   )(function* (project: Effect.Success<ReturnType<typeof requireProject>>) {
-    const settings = yield* serverSettings.getSettings.pipe(
+    const settings = yield* serverSettings.settingsOfCaller.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
     const selection =
@@ -4084,7 +4084,7 @@ const make = Effect.gen(function* () {
       const { parent, limits } = yield* loadCaller(scope, []);
       const providers = yield* loadProviders;
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
-      const settings = yield* serverSettings.getSettings.pipe(
+      const settings = yield* serverSettings.settingsOfCaller.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const inherited = parent?.thread.modelSelection;

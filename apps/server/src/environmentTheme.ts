@@ -405,7 +405,7 @@ const make = Effect.gen(function* () {
     "EnvironmentThemeService.read",
   )(function* (themeId) {
     const { themes } = yield* refresh;
-    const { defaultTheme } = yield* settings.getSettings;
+    const { defaultTheme } = yield* settings.settingsOfCaller;
     if (themeId === undefined) return { current: defaultTheme, themes };
     const theme = themes.find((candidate) => candidate.id === themeId);
     if (theme === undefined) {

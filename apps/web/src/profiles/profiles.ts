@@ -25,6 +25,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { serverEnvironment } from "../state/server";
+import { setOpenProfileOfWindow } from "./openProfileOfWindow";
 import { ofBrowser, ofWindow, readStored, writeStored } from "./profileStorage";
 import { firstProfile, homeOf, isShownIn } from "./profiles.logic";
 
@@ -114,6 +115,13 @@ export function readProfiles() {
   return { profiles, open: resolveOpen(profiles, useWindowProfiles.getState().open) };
 }
 
+/** Tells the requests of this window its profile. Only the primary computer has profiles. */
+export function tellRequestsOpenProfile() {
+  const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  const { open } = readProfiles();
+  setOpenProfileOfWindow(environmentId && open ? { environmentId, id: open.id } : null);
+}
+
 export const readLastPlace = (profile: Profile) =>
   useWindowProfiles.getState().last[profile.id] as ProfilePlace | undefined;
 
@@ -127,6 +135,7 @@ export function openProfile(profile: Profile, leaving: ProfilePlace | null) {
         ? last
         : { ...last, [open.id]: leaving },
   }));
+  tellRequestsOpenProfile();
   rememberWindowProfile();
 }
 

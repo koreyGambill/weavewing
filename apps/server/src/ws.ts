@@ -128,6 +128,7 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  splitServerSettingsPatch,
   WS_METHODS,
   CreateDesignDocumentError,
   DESIGN_DOCUMENT_STARTER,
@@ -348,6 +349,7 @@ import {
 import { isTelemetryIdHash } from "@weave/shared/telemetryId";
 import { sameUsageLimitCommandCoverage, withUsageLimitsCommands } from "@weave/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
+import { OpenProfile } from "./profiles/openProfile.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as AgentSessionProgress from "./project/AgentSessionProgress.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
@@ -974,7 +976,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
 ) {
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
   const settings = yield* ServerSettings.ServerSettingsService.use(
-    (service) => service.getSettings,
+    (service) => service.settingsOfCaller,
   );
   return yield* Effect.forEach(
     projects,
@@ -1416,7 +1418,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           );
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
           const settings = yield* ServerSettings.ServerSettingsService.use(
-            (service) => service.getSettings,
+            (service) => service.settingsOfCaller,
           );
           const changedProjects = (yield* projects.listShells({
             workspaceRoots: [...identities.keys()],
@@ -2454,8 +2456,10 @@ export const layerWsRpc = (
                 ),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) =>
-          Effect.annotateCurrentSpan({
+        [ORCHESTRATION_V2_WS_METHODS.launchThread]: Effect.fnUntraced(function* (input) {
+          // An app that names neither starts it in the first profile, where its settings are from.
+          const homeProfileId = input.homeProfileId ?? (yield* OpenProfile);
+          return yield* Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": input.commandId,
             "orchestration_v2.project_id": input.projectId,
           }).pipe(
@@ -2482,9 +2486,7 @@ export const layerWsRpc = (
                         ...(input.groupSource === undefined
                           ? {}
                           : { groupSource: input.groupSource }),
-                        ...(input.homeProfileId === undefined
-                          ? {}
-                          : { homeProfileId: input.homeProfileId }),
+                        ...(homeProfileId === undefined ? {} : { homeProfileId }),
                         ...(input.generateTitle === undefined
                           ? {}
                           : { generateTitle: input.generateTitle }),
@@ -2624,7 +2626,8 @@ export const layerWsRpc = (
                   }),
                 ),
             ),
-          ),
+          );
+        }),
         [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
           Stream.unwrap(subscribeOrchestrationV2Shell(input)),
         [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) => {
@@ -3105,18 +3108,26 @@ export const layerWsRpc = (
                 current,
                 providerInstanceMutation,
               );
+            const home = yield* serverSettings.homeOfCaller;
+            const { profile, computer } = splitServerSettingsPatch(nextPatch);
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch, authorize)
+              ? home === undefined
+                ? serverSettings.updateSettings(nextPatch, authorize)
+                : serverSettings.updateProfileSettings(home, nextPatch, authorize)
               : serverSettings.updateProviderInstance(
                   providerInstanceMutation,
-                  nextPatch,
+                  home === undefined ? nextPatch : computer,
                   authorize,
                   (current, input) =>
                     readCompactionReplacementPreview(sql, current, input).pipe(
                       Effect.map(({ fingerprint }) => fingerprint),
                     ),
                 );
-            return ServerSettings.redactServerSettingsForClient(settings);
+            return ServerSettings.redactServerSettingsForClient(
+              home === undefined || providerInstanceMutation === undefined
+                ? settings
+                : yield* serverSettings.updateProfileSettings(home, profile, authorize),
+            );
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),

@@ -818,7 +818,9 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
-    const settings = yield* serverSettingsService.getSettings;
+    const settings = yield* thread === null
+      ? serverSettingsService.settingsOfCaller
+      : serverSettingsService.settingsOfHome({ homeProfileId: thread.homeProfileId });
     if (!hasProjectSettingsOverrides(settings))
       return {
         settings: settingsForThread(settings, thread?.modelSelection),

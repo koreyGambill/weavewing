@@ -69,7 +69,7 @@ export const layer = HttpApiBuilder.group(
     const enrichProjectShells = Effect.fn("http.orchestration.enrichProjectShells")(function* (
       projects: ReadonlyArray<OrchestrationProjectShell>,
     ) {
-      const settings = yield* serverSettings.getSettings;
+      const settings = yield* serverSettings.settingsOfCaller;
       return yield* Effect.forEach(
         projects,
         (project) =>

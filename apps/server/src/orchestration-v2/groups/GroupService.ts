@@ -99,7 +99,7 @@ import {
   agentHome,
   groupsElsewhere,
   makeStoreReads,
-  storedHome,
+  askedHome,
   threadHome,
   threadsElsewhere,
 } from "../../profiles/homes.ts";
@@ -1067,7 +1067,7 @@ const make = Effect.gen(function* () {
                   ? undefined
                   : input.type === "dispatch" && input.actor.kind === "thread"
                     ? yield* threadHome(sql, input.actor.threadId)
-                    : yield* storedHome(sql, command.homeProfileId),
+                    : yield* askedHome(sql, command.homeProfileId),
             });
             if (failure !== undefined) return yield* failure;
           }

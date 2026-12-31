@@ -198,7 +198,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           project === undefined
             ? undefined
             : yield* ServerSettings.ServerSettingsService.pipe(
-                Effect.flatMap((settings) => settings.getSettings),
+                Effect.flatMap((settings) => settings.settingsOfCaller),
                 Effect.mapError(unavailable),
                 Effect.map(
                   (settings) => resolveProjectSettings(settings, projectId, project).settings,

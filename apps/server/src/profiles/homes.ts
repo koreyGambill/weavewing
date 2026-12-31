@@ -44,6 +44,22 @@ export const storedHome = Effect.fn("profiles.storedHome")(function* (
   return rows.length === 0 ? undefined : profileId;
 });
 
+/**
+ * The home that the user's app asks for, undefined for the first profile. One that does not exist
+ * is an error: the work would run in the first profile with what was chosen for another.
+ */
+export const askedHome = Effect.fn("profiles.askedHome")(function* (
+  sql: SqlClient.SqlClient,
+  profileId: ProfileId | undefined,
+) {
+  if (profileId === undefined) return undefined;
+  const [row] = yield* sql<{ readonly is_first: number }>`
+    SELECT is_first FROM profiles WHERE profile_id = ${profileId}
+  `;
+  if (row === undefined) return yield* new GroupError({ reason: "profile-not-found" });
+  return row.is_first === 1 ? undefined : profileId;
+});
+
 /** The profile a thread belongs to; undefined for the first one and for a thread that is unknown. */
 export const threadHome = Effect.fn("profiles.threadHome")(function* (
   sql: SqlClient.SqlClient,
@@ -248,7 +264,7 @@ export const settleThreadHomes = Effect.fnUntraced(function* (
               ? caller.homeProfileId
               : startedIn !== undefined
                 ? yield* groupHome(sql, startedIn)
-                : yield* storedHome(sql, asked);
+                : yield* askedHome(sql, asked);
         homes = home === undefined ? {} : { homeProfileId: home };
       } else homes = yield* homesOf(thread.id);
       settled.set(thread.id, homes ?? {});

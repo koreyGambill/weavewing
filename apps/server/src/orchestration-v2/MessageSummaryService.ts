@@ -88,7 +88,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
     "MessageSummaryService.execute",
   )(
     function* (input) {
-      const settings = yield* serverSettings.getSettings;
+      const settings = yield* serverSettings.settingsOfThread(input.threadId);
       if (!settings.incomingCardSummaries) return;
       const { thread, messages } = yield* threads.getThreadRecords(input.threadId, ["messages"], {
         messageIds: [input.messageId],

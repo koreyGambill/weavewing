@@ -394,7 +394,7 @@ export const layer = McpToolAccess.toLayer(
       weave_environment_read: McpToolAccess.reads(({ projectId }) =>
         Effect.gen(function* () {
           const { descriptor, settings } = yield* access;
-          const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+          const current = yield* settings.settingsOfCaller.pipe(Effect.mapError(unavailable));
           const host = yield* HostResources.HostResources;
           if (projectId !== undefined) yield* requireProject(projectId);
           const servers =
@@ -462,7 +462,7 @@ export const layer = McpToolAccess.toLayer(
                     error._tag === "ProjectInvalidError" ? invalid(error.detail) : unavailable(),
                   ),
                 );
-              const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+              const current = yield* settings.settingsOfCaller.pipe(Effect.mapError(unavailable));
               const inherited = Object.hasOwn(current.mcpServers, name)
                 ? current.mcpServers[name]
                 : undefined;

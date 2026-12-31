@@ -4,7 +4,9 @@ import type { KeybindingCommand, Profile, ScopedThreadRef } from "@weave/contrac
 import { toastManager } from "~/components/ui/toast";
 import type { AppRouter } from "~/router";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readThreadShells } from "~/state/entities";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import {
   buildDraftThreadRouteParams,
   buildThreadRouteParams,
@@ -19,12 +21,15 @@ import {
   livesElsewhere,
   openProfile,
   profileElsewhere,
+  profilesAtom,
   type ProfilePlace,
   readPlace,
   readLastPlace,
   readProfiles,
   rememberWindowProfile,
+  tellRequestsOpenProfile,
 } from "./profiles";
+import { setOpenProfileOfWindow } from "./openProfileOfWindow";
 import { ProfileTile } from "./profileLook";
 import { isShownIn } from "./profiles.logic";
 
@@ -195,6 +200,11 @@ export function startProfileSwitching(appRouter: AppRouter) {
       ),
     }),
   ];
+  stop.push(
+    appAtomRegistry.subscribe(profilesAtom, tellRequestsOpenProfile, { immediate: true }),
+    appAtomRegistry.subscribe(primaryEnvironmentIdAtom, tellRequestsOpenProfile),
+    () => setOpenProfileOfWindow(null),
+  );
   window.addEventListener("focus", rememberWindowProfile);
   return () => {
     for (const end of stop) end();

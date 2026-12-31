@@ -1,4 +1,7 @@
 import {
+  type EnvironmentId,
+  OPEN_PROFILE_HEADER,
+  type ProfileId,
   type ServerConfig,
   type ServerConfigStreamEvent,
   WsRpcGroup,
@@ -77,6 +80,8 @@ export interface RpcSessionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly pingInterval?: Duration.Input;
+  /** The profile open in this window on that computer, named with every request to it. */
+  readonly openProfile?: (environmentId: EnvironmentId) => ProfileId | null;
 }
 
 export class RpcSessionFactory extends Context.Service<
@@ -269,7 +274,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.map((protocol) => {
           // A span for each protocol message would duplicate request tracing.
           const send = Effect.fnUntraced(function* (...args: Parameters<typeof protocol.send>) {
-            const [, request] = args;
+            const [clientId, request, ...rest] = args;
             if (request._tag === "Request") {
               const rpc = WsRpcGroup.requests.get(request.tag);
               // Some subscriptions wait for an event before sending a first frame.
@@ -279,7 +284,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             } else if (Deferred.isDoneUnsafe(disconnected)) {
               return;
             }
-            yield* protocol.send(...args);
+            // Read for each request, as the user can switch while the socket stays open.
+            const open =
+              request._tag === "Request"
+                ? (options.openProfile?.(connection.environmentId) ?? null)
+                : null;
+            yield* request._tag !== "Request" || open === null
+              ? protocol.send(...args)
+              : protocol.send(
+                  clientId,
+                  { ...request, headers: [...request.headers, [OPEN_PROFILE_HEADER, open]] },
+                  ...rest,
+                );
           });
           return { ...protocol, send };
         }),

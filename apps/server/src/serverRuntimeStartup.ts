@@ -312,7 +312,8 @@ export const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     );
     if (existingThread === undefined) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
-      const settings = yield* serverSettings.getSettings;
+      // This first thread belongs to the first profile.
+      const settings = yield* serverSettings.settingsOfHome({ homeProfileId: undefined });
       const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
       const launched = yield* threadLaunch
         .launch({

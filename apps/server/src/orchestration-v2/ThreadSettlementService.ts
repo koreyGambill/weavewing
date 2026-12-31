@@ -347,8 +347,7 @@ export const make = Effect.gen(function* () {
   ) {
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
-    const settings = yield* settingsService.getSettings;
-    const automaticSettlementEnabled = autoSettlementConfigured(settings);
+    const settingsOf = yield* settingsService.settingsByThread;
     const threads = yield* projections.getSettlementCandidates(threadId);
     if (threads.length === 0) return;
     const projectShells = yield* projectStore.listShells();
@@ -358,17 +357,23 @@ export const make = Effect.gen(function* () {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
-    const candidates = threads.filter(
-      (thread) =>
-        (automaticSettlementEnabled || thread.lineage.relationshipToParent === "subagent") &&
+    const candidates = threads.flatMap((thread) => {
+      const settings = settingsOf(thread.id);
+      return settings !== undefined &&
+        (autoSettlementConfigured(settings) ||
+          thread.lineage.relationshipToParent === "subagent") &&
         isAutoSettlementCandidate(thread, nowMs, {
           waitingCardsEnabled: settings.waitingCardsEnabled,
-        }),
-    );
+        })
+        ? [thread]
+        : [];
+    });
 
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
+        // thread.auto-settle does not recheck settings, so read them per decision; reads are cached.
+        const settings = yield* settingsService.settingsOfThread(thread.id);
         if (thread.lineage.relationshipToParent === "subagent") {
           // The store returns a subagent only once its parent is done, so it
           // settles with the parent and never runs its own lookup.
@@ -382,11 +387,7 @@ export const make = Effect.gen(function* () {
           });
           return null;
         }
-        // thread.auto-settle does not recheck settings, so read them per decision; reads are cached.
-        const currentSettings = resolveProjectSettings(
-          yield* settingsService.getSettings,
-          thread.projectId,
-        ).settings;
+        const currentSettings = resolveProjectSettings(settings, thread.projectId).settings;
         const decisionNow = yield* DateTime.now;
         const settledAt = resolveAutoSettlementAt({
           thread,
@@ -425,6 +426,8 @@ export const make = Effect.gen(function* () {
       candidates,
       (thread) => {
         if (thread.lineage.relationshipToParent === "subagent") return settleThread(thread, null);
+        const settings = settingsOf(thread.id);
+        if (settings === undefined) return Effect.succeed(null);
         const projectSettings = resolveProjectSettings(settings, thread.projectId).settings;
         // Skip no-op decisions; actual settlement still reads fresh settings before dispatch.
         const settledAt = resolveAutoSettlementAt({
@@ -501,10 +504,12 @@ export const make = Effect.gen(function* () {
       group: ReadonlyArray<(typeof lookupCandidates)[number]>,
       pullRequest: SettlementPullRequest,
     ) {
-      const currentSettings = yield* settingsService.getSettings;
+      const currentSettings = yield* settingsService.settingsByThread;
       const decisionNow = yield* DateTime.now;
       return group.some((thread) => {
-        const { settings } = resolveProjectSettings(currentSettings, thread.projectId);
+        const own = currentSettings(thread.id);
+        if (own === undefined) return false;
+        const { settings } = resolveProjectSettings(own, thread.projectId);
         return (
           resolveAutoSettlementAt({
             thread,

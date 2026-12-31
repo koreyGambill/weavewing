@@ -331,7 +331,7 @@ export const make = Effect.gen(function* () {
       return { realPath, workspaceRoot, grant: "allowlist" as const };
     if (Option.isNone(serverSettings)) return null;
     if (!grantedEdits) return { realPath, workspaceRoot, grant: null };
-    const grants = yield* serverSettings.value.getSettings.pipe(
+    const grants = yield* serverSettings.value.settingsOfCaller.pipe(
       Effect.map((settings) => settings.outsideWorkspaceEditGrants),
       Effect.orElseSucceed((): ReadonlyArray<OutsideWorkspaceEditGrant> => []),
     );
@@ -362,9 +362,9 @@ export const make = Effect.gen(function* () {
     Option.isNone(serverSettings)
       ? Effect.die(new Error("Outside edit grants need server settings."))
       : grantUpdates.withPermits(1)(
-          serverSettings.value.getSettings.pipe(
+          serverSettings.value.settingsOfCaller.pipe(
             Effect.flatMap((settings) =>
-              serverSettings.value.updateSettings({
+              serverSettings.value.updateSettingsOfCaller({
                 outsideWorkspaceEditGrants: update(settings.outsideWorkspaceEditGrants),
               }),
             ),

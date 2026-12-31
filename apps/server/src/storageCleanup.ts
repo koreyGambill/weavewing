@@ -996,6 +996,16 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** A worktree is the computer's, so it is kept as soon as one profile's thread may go on in it. */
+  const cleanupSettings = Effect.gen(function* () {
+    const all = (yield* settingsService.settingsOfEveryProfile).map(({ settings }) => settings);
+    return {
+      ...all[0]!,
+      autoResumeLimitedThreads: all.some((settings) => settings.autoResumeLimitedThreads),
+      snoozeLimitedThreads: all.some((settings) => settings.snoozeLimitedThreads),
+    };
+  });
+
   const cleanWorktrees = Effect.fn("StorageCleanup.cleanWorktrees")(function* (
     serverSettings: ServerSettings,
     now: number,
@@ -1219,7 +1229,7 @@ const make = Effect.gen(function* () {
         const blockedSinceCheck = Effect.fnUntraced(function* () {
           const latestOwnership = yield* worktreeOwnership.ownerOf(worktreePath);
           if (latestOwnership !== null) return `owned by ${latestOwnership}`;
-          const currentSettings = yield* settingsService.getSettings;
+          const currentSettings = yield* cleanupSettings;
           if (
             currentSettings.autoResumeLimitedThreads !== serverSettings.autoResumeLimitedThreads ||
             currentSettings.snoozeLimitedThreads !== serverSettings.snoozeLimitedThreads ||
@@ -1684,7 +1694,7 @@ const make = Effect.gen(function* () {
     trigger: StorageCleanupReport["trigger"],
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const serverSettings = yield* settingsService.getSettings;
+    const serverSettings = yield* cleanupSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
     yield* cleanCheckpointRefs().pipe(

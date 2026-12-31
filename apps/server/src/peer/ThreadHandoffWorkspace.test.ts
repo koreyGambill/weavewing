@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the test computes the sha256 a sender would declare, and compresses a Codex rollout.
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 
@@ -290,7 +291,7 @@ const identityMocks = (
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () => Effect.succeed(identity),
     }),
-    Layer.mock(ServerSettings.ServerSettingsService)({
+    mockServerSettings({
       getSettings: Effect.succeed({
         ...DEFAULT_SERVER_SETTINGS,
         ...(projectRuntimeMode !== undefined && {

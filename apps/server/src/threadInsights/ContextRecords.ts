@@ -55,7 +55,7 @@ const make = Effect.gen(function* () {
           yield* sql`SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id=${input.threadId} AND deleted_at IS NULL`;
         if (!threads.length)
           return yield* new ThreadInsightsError({ message: "Thread context is unavailable." });
-        const watchers = yield* settings.getSettings.pipe(
+        const watchers = yield* settings.settingsOfThread(input.threadId).pipe(
           Effect.map((value) => value.loadWatchers),
           Effect.orElseSucceed(() => DEFAULT_LOAD_WATCHERS),
         );

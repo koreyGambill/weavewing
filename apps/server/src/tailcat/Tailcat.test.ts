@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the listener needs a Node HTTP server to hand connections to.
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ServerTailcatStatus } from "@weave/contracts";
@@ -18,7 +19,6 @@ import * as HostProcess from "@weave/shared/HostProcess";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ServerSettingsService from "../serverSettings.ts";
 import * as TailcatListener from "./TailcatListener.ts";
 
 import { isProcessAlive } from "../serverRuntimeState.ts";
@@ -179,7 +179,7 @@ describe("Tailcat", () => {
   }) =>
     Tailcat.layer.pipe(
       Layer.provide(
-        Layer.mock(ServerSettingsService.ServerSettingsService)({
+        mockServerSettings({
           getSettings: Effect.succeed(settingsWith(false)),
           subscribeChanges: Effect.succeed(Stream.fromQueue(input.changes)),
         }),

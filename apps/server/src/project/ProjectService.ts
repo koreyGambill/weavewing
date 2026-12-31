@@ -202,7 +202,7 @@ export const make = Effect.gen(function* () {
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
   const readSettings = (projectId?: ProjectId) =>
-    serverSettings.getSettings.pipe(
+    serverSettings.settingsOfCaller.pipe(
       Effect.mapError(
         (cause) =>
           new ProjectOperationError({

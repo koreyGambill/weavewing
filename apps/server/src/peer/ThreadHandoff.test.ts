@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the test names a conversation as its sender would.
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import * as NodeCrypto from "node:crypto";
 import * as NodeZlib from "node:zlib";
 
@@ -201,7 +202,7 @@ const layerFor = (options?: {
 }) => {
   const settings = options?.persistProjectDefaults
     ? ServerSettings.layerTest({ projectSettingsFolded: true })
-    : Layer.mock(ServerSettings.ServerSettingsService)({
+    : mockServerSettings({
         getSettings: Effect.succeed({
           ...DEFAULT_SERVER_SETTINGS,
           addProjectBaseDirectory: options?.addProjectBaseDirectory ?? "",
