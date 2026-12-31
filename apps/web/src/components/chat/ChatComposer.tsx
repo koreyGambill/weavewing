@@ -1056,6 +1056,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           providerInstanceEntries.filter(({ enabled }) => enabled).map(({ snapshot }) => snapshot),
         )
       : null;
+  const providerHint = showProviderUnavailable
+    ? (agentSetup ?? "Enable a provider in Settings")
+    : null;
   // Called before the derivation below: a hook between it and its uses stops React Compiler
   // from caching the mode options, and the footer then re-renders on every keystroke.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -2542,7 +2545,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (submissionBlocked || !appAtomRegistry.get(canSendOrQueueAtom(environmentId))) {
       event?.preventDefault();
-      if (agentSetup !== null) setTriedWithoutAgent(true);
+      if (providerHint !== null) setTriedWithoutAgent(true);
       return false;
     }
     // A send while a pasted image is still compressing would strand that image:
@@ -4011,8 +4014,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       contextRecords={composerContextRecords}
                       theme={resolvedTheme}
                     />
-                  ) : showProviderUnavailable ? (
-                    (agentSetup ?? "Enable a provider in Settings")
+                  ) : providerHint !== null ? (
+                    providerHint
                   ) : (
                     "Ask anything..."
                   )}
@@ -4225,8 +4228,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                 : "Type your own answer, or leave this blank to use the selected option"
                             : projectSelectionRequired
                               ? "Choose a project above to start a thread"
-                              : showProviderUnavailable
-                                ? `${agentSetup ?? "Enable a provider in Settings"} to send a message`
+                              : providerHint !== null
+                                ? `${providerHint} to send a message`
                                 : (offeredPromptSuggestion ?? DEFAULT_COMPOSER_PLACEHOLDER)
                     }
                     placeholderSuffix={
@@ -4479,9 +4482,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </ComposerSurface.Main>
       </div>
-      {agentSetup === null ? null : (
+      {providerHint === null || activePendingProgress ? null : (
         <AgentSetupReason
-          hint={agentSetup}
+          hint={providerHint}
           isShown={composerSendState.hasSendableContent}
           isStressed={triedWithoutAgent}
         />

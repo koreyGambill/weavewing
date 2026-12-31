@@ -17,7 +17,7 @@ export function AgentSetupReason(props: {
       key={String(isStressed)}
       role={isStressed ? "alert" : "status"}
       className={cn(
-        "px-4 pt-1.5 text-xs",
+        "px-4 pb-2.5 text-xs",
         isStressed ? "font-medium text-warning-foreground" : "text-muted-foreground",
         !isShown && "invisible",
       )}
