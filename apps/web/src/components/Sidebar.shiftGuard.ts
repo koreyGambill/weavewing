@@ -6,6 +6,9 @@ const MOVED_ROW_PRESS_DELAY_MS = 500;
 // hadRecentInput.
 const OWN_INPUT_WINDOW_MS = 500;
 
+/** Sent to a row of the list that moved, without the pointer or the row's own markup changing. */
+export const ROW_MOVED_EVENT = "sidebar-row-moved";
+
 const PRESS_FOLLOW_UPS = ["click", "auxclick", "dblclick", "contextmenu"] as const;
 
 // Editing text cannot move rows. Enter and modified keys in a field can, such as
@@ -115,6 +118,7 @@ export function createSidebarShiftGuard(list: HTMLElement) {
       for (const [row, top] of next) {
         const previous = tops.get(row);
         if (previous === top) continue;
+        if (previous !== undefined) row.dispatchEvent(new Event(ROW_MOVED_EVENT));
         // A nudge of under half a row, such as a header settling, still leaves the row the pointer
         // aimed at under it.
         if (previous !== undefined && Math.abs(top - previous) * 2 < row.offsetHeight) continue;
@@ -127,7 +131,10 @@ export function createSidebarShiftGuard(list: HTMLElement) {
     /** For a move of the whole list, which leaves each row's place in it as it was. */
     movedAll() {
       const now = performance.now();
-      for (const row of list.children) movedAt.set(row, now);
+      for (const row of list.children) {
+        movedAt.set(row, now);
+        row.dispatchEvent(new Event(ROW_MOVED_EVENT));
+      }
     },
     dispose() {
       view?.removeEventListener("pointerdown", onPointerDown, { capture: true });
