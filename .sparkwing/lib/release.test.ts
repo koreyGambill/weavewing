@@ -377,6 +377,38 @@ test("only the Linux app stays for the keyboard check, and only it goes with the
   assert.equal(Release.dropAppImage(Path.join(work.path, "gone"), "0.2.0"), false, "the whole folder is gone");
 });
 
+test("a new draft removes the Linux apps of older drafts of its channel, except the one promoted last", () => {
+  using work = FS.mkdtempDisposableSync(Path.join(OS.tmpdir(), "weavewing-older-"));
+  const run = (id: string) => Path.join(work.path, `run-${id}`);
+  const app = (id: string, version: string) => Path.join(run(id), "keyboard-check", `Weavewing-${version}-x86_64.AppImage`);
+  const draft = (id: string, version: string, channel?: string) => {
+    FS.mkdirSync(Path.join(run(id), "keyboard-check"), { recursive: true });
+    FS.writeFileSync(Path.join(run(id), "release.json"), JSON.stringify({ tag: `${Release.TAG_PREFIX}${version}`, ...(channel ? { channel } : {}) }));
+    FS.writeFileSync(app(id, version), "app");
+  };
+  const promotion = (id: string, of: string, at: number) => {
+    FS.mkdirSync(run(id));
+    const file = Path.join(run(id), "published.json");
+    FS.writeFileSync(file, JSON.stringify({ channel: "test", draftEvidence: run(of) }));
+    FS.utimesSync(file, at, at);
+  };
+  draft("a1", "0.2.0-nightly.20261201.1", "test");
+  draft("a2", "0.2.0-nightly.20261202.1", "test");
+  draft("a3", "0.2.0-nightly.20261203.1", "test");
+  draft("b1", "0.2.0");
+  draft("c1", "0.2.0-nightly.20261204.1", "test");
+  promotion("d1", "a1", 1_000);
+  promotion("d2", "a2", 2_000);
+  FS.mkdirSync(Path.join(work.path, "mine"));
+  assert.deepEqual(Release.dropOlderAppImages(run("c1"), "test").sort(), [run("a1"), run("a3")]);
+  assert.equal(FS.existsSync(app("a2", "0.2.0-nightly.20261202.1")), true, "its promotion may still be at it");
+  assert.equal(FS.existsSync(app("b1", "0.2.0")), true, "another channel");
+  assert.equal(FS.existsSync(app("c1", "0.2.0-nightly.20261204.1")), true, "the new draft itself");
+  assert.equal(FS.existsSync(Path.join(run("a3"), "release.json")), true, "the evidence stays");
+  assert.deepEqual(Release.dropOlderAppImages(run("c1"), "test"), [], "already gone");
+  assert.deepEqual(Release.dropOlderAppImages(Path.join(work.path, "mine"), "test"), [], "evidence kept elsewhere");
+});
+
 test("a promotion never removes a Linux app through a link", () => {
   using work = FS.mkdtempDisposableSync(Path.join(OS.tmpdir(), "weavewing-linked-"));
   const [evidence, elsewhere] = ["evidence", "elsewhere"].map((name) => Path.join(work.path, name)) as [string, string];

@@ -6,7 +6,7 @@ import * as Path from "node:path";
 import { ConcurrencyGroup, type Context, definePipeline, workDir } from "@sparkwing/sdk";
 
 import { checkout, checkoutArgs, checkoutAt, git, isCommittedCheckout, logged, type Checkout } from "../lib/checkout.ts";
-import { APPLE_SIGNING_SECRETS, assertCleanBundle, assertMacSigningNotes, assertPushedCommit, assertTagAbsent, assertUploaded, buildEnvironment, cliArchives, draftMacSigning, dropAppImage, expectedAssets, keepAppImage, macCleanup, macHost, macPreflight, normalizeArtifacts, PLATFORMS, recordReleaseInventory, RELEASE_REPOSITORY, releaseInputs, releaseFlags, releaseNotes, verifyChecksums, verifyPromotionAssets } from "../lib/release.ts";
+import { APPLE_SIGNING_SECRETS, assertCleanBundle, assertMacSigningNotes, assertPushedCommit, assertTagAbsent, assertUploaded, buildEnvironment, cliArchives, draftMacSigning, dropAppImage, dropOlderAppImages, expectedAssets, keepAppImage, macCleanup, macHost, macPreflight, normalizeArtifacts, PLATFORMS, recordReleaseInventory, RELEASE_REPOSITORY, releaseInputs, releaseFlags, releaseNotes, verifyChecksums, verifyPromotionAssets } from "../lib/release.ts";
 
 import { smokeCi, verifiedCi } from "../lib/release-ci.ts";
 
@@ -249,6 +249,12 @@ export const releasePipeline = definePipeline({
       await assertUploaded(dir, [...names, "SHA256SUMS"], (await findRelease(ctx, co))?.assets ?? []);
       const kept = keepAppImage(dir, co.evidence, version);
       if (kept) ctx.log.info(`Kept the Linux app for the keyboard check, until this version is promoted: ${kept}`);
+      try {
+        for (const dir of dropOlderAppImages(co.evidence, channel)) ctx.log.info(`Removed the Linux app of an older draft: ${dir}`);
+      } catch (error) {
+        // The draft is complete by now, so a file left behind must not turn the run red.
+        ctx.log.warn(`The Linux app of an older draft was not removed: ${error instanceof Error ? error.message : String(error)}`);
+      }
       return { commit, evidence: co.evidence };
     }).inline().cores(0.25).needs(preflight, ...ciDeps, localBuild, mac);
   },
