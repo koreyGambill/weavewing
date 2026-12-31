@@ -1,3 +1,4 @@
+import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import * as ThreadUndo from "@weave/client-runtime/state/thread-undo";
@@ -204,7 +205,7 @@ function confirmThreadDeletion(
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
   const title = "Delete thread?";
-  const message = `“${thread.title}” will be permanently deleted, including its terminal history.`;
+  const message = `Delete “${thread.title}” and its terminal history? ${threadDeletionText("thread")}`;
   Dialog.confirm({
     title,
     message,

@@ -1820,6 +1820,7 @@ export default function FilePreviewPanel({
         threadRef,
         filePath: absolutePath,
         workspaceRoot: cwd,
+        draft,
         httpBaseUrl: environmentHttpBaseUrl,
         createAssetUrl,
         openPreview,

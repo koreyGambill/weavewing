@@ -106,7 +106,9 @@ async function clickThread({ screen, router }: App, name: string) {
   const row = screen.getByRole("navigation", { name: "Threads" }).getByText(`Thread ${name}`);
   {
     // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
-    using _clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1e9);
+    // The clock runs on, or a row that moves during the click would count as moved just now.
+    let now = 1e12;
+    using _clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 1_000));
     await userEvent.click(row.first());
   }
   await arriveAt(router, `/${ENVIRONMENT_ID}/${name}`);

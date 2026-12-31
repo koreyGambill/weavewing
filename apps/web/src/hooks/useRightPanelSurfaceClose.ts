@@ -102,7 +102,7 @@ export function useRightPanelSurfaceClose(input: {
   const closeAfterAgentBrowserConfirmation = (
     toClose: readonly RightPanelSurface[],
     closeSurfaces: () => void,
-  ) => {
+  ): void | Promise<void> => {
     const message = agentControlledBrowserCloseConfirmation(toClose, previewState.desktopByTabId);
     if (!message) {
       closeSurfaces();
@@ -110,7 +110,7 @@ export function useRightPanelSurfaceClose(input: {
     }
     const localApi = readLocalApi();
     if (!localApi) return;
-    void localApi.dialogs.confirm(message, { variant: "destructive" }).then(
+    return localApi.dialogs.confirm(message, { variant: "destructive" }).then(
       (confirmed) => {
         if (confirmed) closeSurfaces();
       },
@@ -144,15 +144,12 @@ export function useRightPanelSurfaceClose(input: {
     terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId);
   const closeSurfaces = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;
-    closeAfterAgentBrowserConfirmation(toClose, () => finishClose(toClose));
+    return closeAfterAgentBrowserConfirmation(toClose, () => finishClose(toClose));
   };
 
-  const closeSurface = useStableCallback((surface: RightPanelSurface) => {
+  const closeSurface = useStableCallback((surface: RightPanelSurface): void | Promise<void> => {
     if (!threadRef) return;
-    if (surface.kind === "preview") {
-      closeSurfaces([surface]);
-      return;
-    }
+    if (surface.kind === "preview") return closeSurfaces([surface]);
     if (
       surface.kind !== "terminal" ||
       !readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
@@ -160,7 +157,7 @@ export function useRightPanelSurfaceClose(input: {
       finishClose([surface]);
       return;
     }
-    void confirmTerminalClose(threadRef, [
+    return confirmTerminalClose(threadRef, [
       { terminalId: surface.resourceId, label: labelFor(surface.resourceId) },
     ]).then((confirmed) => {
       if (confirmed) finishClose([surface]);

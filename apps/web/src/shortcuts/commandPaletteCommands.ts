@@ -5,7 +5,11 @@ import {
   isCommandPaletteMounted,
   useCommandPaletteStore,
 } from "../commandPaletteStore";
-import { overlayModeForCommand } from "../components/CommandPalette.logic";
+import {
+  type CommandPaletteUiAction,
+  overlayModeForCommand,
+} from "../components/CommandPalette.logic";
+import { openField } from "../lib/openField";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
@@ -20,13 +24,16 @@ function consume(event: KeyboardEvent): void {
   event.stopPropagation();
 }
 
+const openPalette = (action: CommandPaletteUiAction) =>
+  openField(() => dispatchCommandPalette(action), "[data-command-palette][data-open] input");
+
 const toggleOverlay =
   (command: Parameters<typeof overlayModeForCommand>[0]): CommandHandler =>
   (event) => {
     const mode = overlayModeForCommand(command);
     if (mode === null) return false;
     consume(event);
-    dispatchCommandPalette({ _tag: "ToggleMode", mode });
+    openPalette({ _tag: "ToggleMode", mode });
   };
 
 /**
@@ -80,7 +87,7 @@ export function installCommandPaletteCommands(
       "theme.select": (event) => {
         consume(event);
         if (event.repeat) return;
-        dispatchCommandPalette({ _tag: "OpenChangeTheme" });
+        openPalette({ _tag: "OpenChangeTheme" });
       },
       "themeEditor.toggle": (event) => {
         consume(event);

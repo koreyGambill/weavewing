@@ -1,3 +1,4 @@
+import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import { ForkHistoryStatus } from "./ThreadHistoryControls";
 import { SummaryHandoffAction } from "./SummaryHandoffAction";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
@@ -185,10 +186,7 @@ export default function SideChatPane(props: {
       if (!api) return;
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
-          [
-            `Delete side chat "${shell.title}"?`,
-            "This permanently clears its conversation history.",
-          ].join("\n"),
+          [`Delete side chat "${shell.title}"?`, threadDeletionText("side chat")].join("\n"),
           { variant: "destructive" },
         ),
       );
