@@ -3,6 +3,7 @@ import type { EnvironmentId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
 import { askForStartFolder, needsStartFolder } from "~/lib/startFolder";
+import { focusMessageBox } from "~/lib/focusMessageBox";
 import { canUseComputer } from "~/profiles/otherComputers";
 import { useEnvironments } from "~/state/environments";
 import { canCreateThreadAtom } from "~/state/threadCreation";
@@ -39,6 +40,9 @@ export function useStartNewThread() {
     readiness,
     /** The folder it opens in, or null while there is none to name. */
     folder: asksForFolder ? null : scratch.defaultPlaceLabel(place),
-    start: () => (asksForFolder ? askForStartFolder() : void scratch.startDefaultPlace()),
+    start: () => {
+      if (asksForFolder) askForStartFolder();
+      else void scratch.startDefaultPlace().then((opened) => opened && focusMessageBox());
+    },
   };
 }

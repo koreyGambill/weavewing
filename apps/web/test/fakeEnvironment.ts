@@ -817,6 +817,8 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** The folder used when the chosen default folder does not exist. */
+    readonly legacyScratchWorkspaceRoot?: string;
     /** Advertise where new projects go, so New project and cloning are offered. */
     readonly newProjectsRoot?: string;
     /** Advertise find in a thread. */
@@ -833,6 +835,9 @@ export function installFakeEnvironment(
     ...(options?.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
+    ...(options?.legacyScratchWorkspaceRoot === undefined
+      ? {}
+      : { legacyScratchWorkspaceRoot: options.legacyScratchWorkspaceRoot }),
     ...(options?.newProjectsRoot === undefined ? {} : { newProjectsRoot: options.newProjectsRoot }),
     ...(options?.threadFind ? { threadFind: true } : {}),
   };

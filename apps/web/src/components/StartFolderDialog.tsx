@@ -9,6 +9,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { updateClientSettings } from "../hooks/useSettings";
 import { defaultPlaceUpdate } from "../lib/defaultPlace.logic";
+import { focusMessageBox } from "../lib/focusMessageBox";
 import {
   closeStartFolderQuestion,
   startFolderChoices,
@@ -67,7 +68,7 @@ function StartFolderQuestion() {
 
   const startIn = async (projectRef: ScopedProjectRef) => {
     await updateClientSettings(defaultPlaceUpdate({ projectRef, isScratch: false }));
-    await openThread(projectRef);
+    if ((await openThread(projectRef)) !== null) focusMessageBox();
   };
   const start = async () => {
     setProblem(null);
