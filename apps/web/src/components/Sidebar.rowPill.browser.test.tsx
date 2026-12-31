@@ -112,19 +112,22 @@ it("lets go of its buttons when the row leaves the list under the pointer", asyn
 
 it("lets go of its buttons when the row moves away from a resting pointer", async () => {
   await using stack = new AsyncDisposableStack();
-  const { thread, threads } = await pointAtRow(stack);
-  const row = rowOf(thread)!;
+  const { threads } = await pointAtRow(stack);
+  const topOf = (each: FakeThread) => rowOf(each)!.getBoundingClientRect().top;
+  const [above, pointed, below] = threads.toSorted((a, b) => topOf(a) - topOf(b));
+  const row = rowOf(pointed!)!;
   const { x, y, width, height } = row.getBoundingClientRect();
-  const above = threads.find((each) => rowOf(each)!.getBoundingClientRect().top < y)!;
-  const below = threads.find((each) => rowOf(each)!.getBoundingClientRect().top > y)!;
   const at = DateTime.makeUnsafe("2026-03-18T00:00:00.000Z");
   const withButtons = () =>
     document
       .querySelector("[data-row-actions]:popover-open")
       ?.closest<HTMLElement>("[data-sidebar-row]");
 
+  await userEvent.hover(row);
+  await vi.waitFor(() => expect(withButtons()).toBe(row));
+
   await act(() =>
-    emitThreadShell({ ...above, shell: { settledOverride: "settled", settledAt: at } }),
+    emitThreadShell({ ...above!, shell: { settledOverride: "settled", settledAt: at } }),
   );
 
   await vi.waitFor(() => expect(row.getBoundingClientRect().top).toBeLessThan(y));
@@ -133,9 +136,9 @@ it("lets go of its buttons when the row moves away from a resting pointer", asyn
     document
       .elementFromPoint(x + width / 2, y + height / 2)
       ?.closest<HTMLElement>("[data-sidebar-row]");
-  await vi.waitFor(() => expect(under()).toBe(rowOf(below)));
-  await userEvent.hover(rowOf(below)!);
-  await vi.waitFor(() => expect(withButtons()).toBe(rowOf(below)));
+  await vi.waitFor(() => expect(under()).toBe(rowOf(below!)));
+  await userEvent.hover(rowOf(below!)!);
+  await vi.waitFor(() => expect(withButtons()).toBe(rowOf(below!)));
 });
 
 it("lets go of its buttons while the row is dragged", async () => {
