@@ -199,21 +199,24 @@ const OPTIONAL: Record<Unset<ServerSettingsValue> & ProfileServerSettingKey, unk
   usageModelFilter: { hiddenModels: [] },
 };
 
-it.effect.each([
-  { of: "the server", settings: layer() },
-  { of: "tests", settings: ServerSettings.layerTest({ idleCompaction: "onReturn" }) },
-])("leaves every setting of a profile out of what all share, in the settings of $of", (example) =>
-  Effect.gen(function* () {
-    const settings = yield* ServerSettings.ServerSettingsService;
-    yield* settings.updateSettings({ ...WORK, idleCompaction: "onReturn" });
-    const read = yield* settings.getSettings;
-    const inSnapshot = yield* settings.withSettingsSnapshot(Effect.succeed);
-    for (const key of [...PROFILE_SERVER_SETTING_KEYS, ...Object.keys(OPTIONAL)]) {
-      assert.notProperty(read, key);
-      assert.notProperty(inSnapshot, key);
-    }
-    assert.equal((yield* settings.settingsOfCaller).idleCompaction, "onReturn");
-  }).pipe(Effect.provide(example.settings)),
+const leavesOutEverySetting = Effect.gen(function* () {
+  const settings = yield* ServerSettings.ServerSettingsService;
+  yield* settings.updateSettings({ ...WORK, idleCompaction: "onReturn" });
+  const read = yield* settings.getSettings;
+  const inSnapshot = yield* settings.withSettingsSnapshot(Effect.succeed);
+  for (const key of [...PROFILE_SERVER_SETTING_KEYS, ...Object.keys(OPTIONAL)]) {
+    assert.notProperty(read, key);
+    assert.notProperty(inSnapshot, key);
+  }
+  assert.equal((yield* settings.settingsOfCaller).idleCompaction, "onReturn");
+});
+
+it.effect("leaves every setting of a profile out of what all share", () =>
+  leavesOutEverySetting.pipe(Effect.provide(layer())),
+);
+
+it.effect("leaves the same out of the settings that other tests use", () =>
+  leavesOutEverySetting.pipe(Effect.provide(ServerSettings.layerTest())),
 );
 
 it.effect("stores the accounts chosen for a profile together with it", () =>
