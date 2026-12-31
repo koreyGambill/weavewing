@@ -312,6 +312,20 @@ it.each<[string, (tiles: Tiles) => Promise<unknown>]>([
   expect(await tiles.typed()).toEqual({ terminal: "ls" });
 });
 
+it.each(["Close tile", "Minimize tile"])(
+  "types on in the terminal, the only tile left, after %s on the chat",
+  async (control) => {
+    const tiles = await chatWithTiles("terminal");
+    await using _workspace = tiles.workspace;
+    await press("Close tile")(tiles);
+    await page.getByRole("textbox", { name: "terminal" }).click();
+    const chatBar = page.getByRole("toolbar", { name: /^Move tile: (?!terminal)/ });
+    await chatBar.hover();
+    await chatBar.getByRole("button", { name: control, exact: true }).click();
+    expect(await tiles.typed()).toEqual({ terminal: "ls" });
+  },
+);
+
 it("types on in the terminal after the question about a running program beside it", async () => {
   const tiles = await chatWithTiles("terminal", true);
   await using _workspace = tiles.workspace;
