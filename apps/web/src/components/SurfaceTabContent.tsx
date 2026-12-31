@@ -70,7 +70,8 @@ export interface TileSurfaceActions {
   terminalLabelsById: ReadonlyMap<string, string>;
   onActivate: (surface: RightPanelSurface) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
-  onCloseSurface: (surface: RightPanelSurface) => void;
+  /** Settles once the surface is closed, or kept after a question. */
+  onCloseSurface: (surface: RightPanelSurface) => void | Promise<void>;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;

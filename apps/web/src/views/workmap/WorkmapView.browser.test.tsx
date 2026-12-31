@@ -491,6 +491,12 @@ async function activate(control: ReturnType<typeof page.getByRole>) {
   await userEvent.keyboard("{Enter}");
 }
 
+async function chooseOpenInWorkmap() {
+  // The menu takes the keyboard a frame after it is drawn, and would take it back from the line.
+  await expect.element(page.getByRole("menuitem", { name: "Pin", exact: true })).toHaveFocus();
+  await activate(page.getByRole("menuitem", { name: "Open in Workmap" }));
+}
+
 it("follows legacy Workmap and question links", async () => {
   await page.viewport(1280, 430);
   const { environment, helper, remote, initiatives } = workflowFixture();
@@ -601,7 +607,7 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
   expect(scrollTop).toBeGreaterThan(0);
 
   await activate(screen.getByRole("button", { name: `Thread actions for ${loose.title}` }));
-  await activate(page.getByRole("menuitem", { name: "Open in Workmap" }));
+  await chooseOpenInWorkmap();
   const panel = screen.getByRole("complementary", { name: "Side panel" });
   const canvas = panel.getByRole("group", { name: "Workmap canvas" });
   const target = (title: string) => canvas.getByRole("link", { name: title, exact: true });
@@ -626,7 +632,7 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
       .element()
       .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
   });
-  await activate(page.getByRole("menuitem", { name: "Open in Workmap" }));
+  await chooseOpenInWorkmap();
   await expect.element(target(lead.title)).toHaveAttribute("data-selected");
   await expect.element(target(loose.title)).not.toHaveAttribute("data-selected");
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`);
@@ -663,8 +669,10 @@ it("opens a thread in the Workmap panel from the thread menu, sidebar and palett
       params: { environmentId: ENVIRONMENT_ID, threadId: settled.id },
     }),
   );
+  // Opening a thread gives its message box the keyboard, which would take it back from the title.
+  await expect.element(screen.getByTestId("composer-editor")).toHaveFocus();
   await activate(screen.getByRole("button", { name: `Thread actions for ${settled.title}` }));
-  await activate(page.getByRole("menuitem", { name: "Open in Workmap" }));
+  await chooseOpenInWorkmap();
   await expect.element(target(settled.title)).toHaveAttribute("data-selected");
 
   await act(() =>

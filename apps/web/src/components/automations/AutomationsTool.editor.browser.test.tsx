@@ -455,6 +455,8 @@ it("fills the channel routing template, marks a missing channel inline, and save
   await userEvent.click(page.getByRole("option", { name: "Builds" }));
   await expect.element(channel).not.toHaveAttribute("aria-invalid");
   await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
+  // Before the list is open, Escape would close the whole editor.
+  await expect.element(page.getByRole("option", { name: "New thread each run" })).toBeVisible();
   await expect
     .element(page.getByRole("option", { name: "The thread that triggered the run" }))
     .not.toBeInTheDocument();

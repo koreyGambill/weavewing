@@ -18,6 +18,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { isTerminalFocused } from "../lib/terminalFocus";
+import { typeAhead } from "../lib/typeAhead";
 import { type CommandHandler, registerCommands } from "./dispatcher";
 import { APP_BASE_NAME } from "~/branding";
 
@@ -78,13 +79,13 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     event.stopPropagation();
   };
 
-  const startDefaultPlace = () => void scratch.startDefaultPlace();
-
   const startNewLocal: CommandHandler = (event) => {
     claim(event);
-    void startNewThreadFromContext(readThreadContext()).then((started) => {
-      if (!started) startDefaultPlace();
-    });
+    typeAhead(
+      startNewThreadFromContext(readThreadContext()).then(
+        (started) => started || scratch.startDefaultPlace(),
+      ),
+    );
   };
 
   const previewCommand =
@@ -99,7 +100,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     "chat.newLocal": startNewLocal,
     "chat.new": ((event) => {
       claim(event);
-      startDefaultPlace();
+      typeAhead(scratch.startDefaultPlace());
     }) satisfies CommandHandler,
   };
   const onChatRoute = () =>

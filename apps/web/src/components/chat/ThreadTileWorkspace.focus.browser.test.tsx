@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { installMiddleClickPasteGuard } from "../../lib/middleClickPaste";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
   selectThreadRightPanelState,
@@ -41,6 +42,8 @@ async function renderWorkspace(
     readonly panels: Partial<WorkspaceProps["panels"]>;
     readonly renderSurface: WorkspaceProps["renderSurface"];
     readonly runningTerminalIds?: WorkspaceProps["runningTerminalIds"];
+    /** The question before a terminal closes, which is asked even with nothing to say. */
+    readonly confirmTerminal?: () => Promise<boolean>;
   },
 ) {
   await using stack = new AsyncDisposableStack();
@@ -92,7 +95,26 @@ async function renderWorkspace(
           desktopByTabId: {},
           terminalLabelsById: new Map(),
           onActivate: (surface) => store.activateSurface(threadRef, surface.id),
-          onCloseSurface: (surface) => store.closeSurface(threadRef, surface.id),
+          onCloseSurface: (surface) => {
+            const close = () => {
+              const before = selectThreadRightPanelState(
+                useRightPanelStore.getState().byThreadKey,
+                threadRef,
+              ).activeSurfaceId;
+              store.closeSurface(threadRef, surface.id);
+              const next = selectThreadRightPanelState(
+                useRightPanelStore.getState().byThreadKey,
+                threadRef,
+              );
+              const terminal = next.surfaces.find(({ id }) => id === next.activeSurfaceId);
+              if (terminal?.kind === "terminal" && terminal.id !== before)
+                props.panels.onActivate?.(terminal);
+            };
+            if (surface.kind !== "terminal") return close();
+            return (props.confirmTerminal ?? (async () => true))().then((confirmed) => {
+              if (confirmed) close();
+            });
+          },
           onCloseOtherSurfaces: noop,
           onCloseSurfacesToRight: noop,
           onCloseAllSurfaces: noop,
@@ -125,6 +147,8 @@ async function renderWorkspace(
       </div>,
     ),
   );
+  // The app guards its whole window, and a middle click here closes tabs.
+  stack.defer(installMiddleClickPasteGuard(window));
   const focus = createWorkspaceFocusController(document);
   stack.defer(focus.dispose);
   const resources = stack.move();
@@ -223,7 +247,11 @@ const labelOf = (surface: { readonly kind: string; readonly resourceId?: string 
  * A chat whose Files tile stands beside the terminal, with the keyboard in `inUse`. The Files tile
  * can also hold a terminal that is running something.
  */
-async function chatWithTiles(inUse: "chat" | "terminal" | "files", withBuild = false) {
+async function chatWithTiles(
+  inUse: "chat" | "terminal" | "files",
+  withBuild = false,
+  confirmTerminal?: () => Promise<boolean>,
+) {
   const threadRef = {
     environmentId: EnvironmentId.make("tiles"),
     threadId: ThreadId.make("neighbor-focus"),
@@ -266,6 +294,7 @@ async function chatWithTiles(inUse: "chat" | "terminal" | "files", withBuild = f
       },
       renderSurface: (surface) => <textarea aria-label={labelOf(surface)} className="size-full" />,
       runningTerminalIds: withBuild ? ["term-2"] : [],
+      ...(confirmTerminal ? { confirmTerminal } : {}),
     },
   );
   const field = (name: string) => page.getByRole("textbox", { name });
@@ -336,6 +365,51 @@ it("types on in the terminal after the question about a running program beside i
   expect(await tiles.typed()).toEqual({ terminal: "ls" });
 });
 
+it.each([
+  ["closes at once", true],
+  ["is kept after all", false],
+])(
+  "types on in the terminal when another one beside it, closed in its menu, %s",
+  async (_what, confirmed) => {
+    const tiles = await chatWithTiles("terminal", true, async () => confirmed);
+    await using _workspace = tiles.workspace;
+    // The build is alone in its tile.
+    await tiles.filesBar.getByRole("tab", { name: "files" }).click({ button: "middle" });
+    await page.getByRole("textbox", { name: "terminal" }).click();
+    await page
+      .getByRole("toolbar", { name: "Move tile: terminal" })
+      .last()
+      .click({ button: "right" });
+    await page.getByRole("menuitem", { name: /^Close tab/ }).click();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await expect
+      .poll(() => page.getByRole("textbox", { name: "build" }).elements().length)
+      .toBe(confirmed ? 0 : 1);
+    expect(await tiles.typed()).toEqual({ terminal: "ls" });
+  },
+);
+
+it("types on in the message box after a middle click closes a tile", async () => {
+  const tiles = await chatWithTiles("chat");
+  await using _workspace = tiles.workspace;
+  await tiles.filesBar.getByRole("tab").click({ button: "middle" });
+  await expect.element(tiles.filesBar).not.toBeInTheDocument();
+  expect(await tiles.typed()).toEqual({ "Chat composer": "ls" });
+});
+
+it.each([
+  ["the X", press("Close tile")],
+  ["its menu", fromMenu(/^Close all tabs in tile/)],
+])("types on in the terminal after %s and Cancel in the question", async (_way, close) => {
+  const tiles = await chatWithTiles("terminal", true);
+  await using _workspace = tiles.workspace;
+  await close(tiles);
+  const question = page.getByRole("alertdialog");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(question).not.toBeInTheDocument();
+  expect(await tiles.typed()).toEqual({ terminal: "ls" });
+});
+
 it("goes on in the tile in use now, not in one from before the closed tile was used", async () => {
   const tiles = await chatWithTiles("terminal");
   await using _workspace = tiles.workspace;
@@ -359,3 +433,22 @@ it("goes to the message box when the closed tile was itself in use", async () =>
   await press("Close tile")(tiles);
   expect(await tiles.typed()).toEqual({ "Chat composer": "ls" });
 });
+
+it.each(["terminal", "chat"] as const)(
+  "pastes nothing into the %s when a middle click closes a tab",
+  async (inUse) => {
+    const tiles = await chatWithTiles(inUse);
+    await using _workspace = tiles.workspace;
+    const source = document.body.appendChild(document.createElement("textarea"));
+    using _source = { [Symbol.dispose]: () => source.remove() };
+    source.value = "selected before";
+    await userEvent.click(source);
+    await userEvent.keyboard("{Control>}a{/Control}");
+    const field = page.getByRole("textbox", { name: inUse === "chat" ? "Chat composer" : inUse });
+    await field.click();
+    await tiles.filesBar.getByRole("tab").click({ button: "middle" });
+    await expect.element(tiles.filesBar).not.toBeInTheDocument();
+    await userEvent.keyboard("ls");
+    await expect.element(field).toHaveValue("ls");
+  },
+);

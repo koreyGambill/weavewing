@@ -1344,13 +1344,25 @@ export function ThreadTileWorkspace(props: {
       });
     }
     const surface = props.panels.surfaces.find((entry) => entry.id === tabId);
-    if (surface) props.panels.onCloseSurface(surface);
-    else if (!closeLastChooser(tabId)) apply({ type: "close-tab", tabId });
-    const after = currentLayout();
-    const stays = owner && getTileGroups(after).some((group) => group.id === owner.id);
-    if (holdsFocus) focus(stays ? owner.id : (next ?? after.focusedGroupId));
-    // The tile's menu had the keyboard, and goes with the tile.
-    else if (!stays && next && active?.closest('[role="menu"]')) goOnIn(next);
+    const inMenu = active?.closest('[role="menu"]') != null;
+    const goOn = () => {
+      const after = currentLayout();
+      const groups = getTileGroups(after);
+      const stays = owner && groups.some((group) => group.id === owner.id);
+      const isKept = groups.some((group) => group.tabs.includes(tabId));
+      if (isKept && owner && (holdsFocus || inMenu)) goOnIn(next ?? owner.id);
+      else if (holdsFocus) goOnIn(stays ? owner.id : (next ?? after.focusedGroupId));
+      else if (inMenu) {
+        // The menu had the keyboard, and goes with the tile.
+        if (!stays && next) goOnIn(next);
+      } else if (active instanceof HTMLElement && active !== document.activeElement)
+        active.focus({ preventScroll: true });
+    };
+    // A terminal closes only after its question, even when there is nothing to ask.
+    const closing = surface ? props.panels.onCloseSurface(surface) : undefined;
+    if (!surface && !closeLastChooser(tabId)) apply({ type: "close-tab", tabId });
+    if (closing) void closing.then(goOn);
+    else goOn();
   };
   const offerConversationBack = (before: ThreadTileLayout) => {
     const { threadRef } = props;
@@ -3796,7 +3808,9 @@ export function ThreadTileWorkspace(props: {
       <AlertDialog
         open={closeConfirm !== null}
         onOpenChange={(open) => {
-          if (!open) setCloseConfirm(null);
+          if (open || !closeConfirm) return;
+          setCloseConfirm(null);
+          goOnIn(usedBeside(closeConfirm.groupId) ?? closeConfirm.groupId);
         }}
       >
         <AlertDialogPopup>
