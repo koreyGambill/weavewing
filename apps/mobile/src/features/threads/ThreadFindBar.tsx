@@ -33,7 +33,6 @@ import {
   readThreadFindView,
   THREAD_FIND_CLEARANCE,
   threadFindMatchAt,
-  threadFindShare,
   threadFindStepIndex,
   type ThreadFindCounts,
 } from "./threadFindPosition";
@@ -146,11 +145,10 @@ function OpenThreadFind({
       markThreadFound(threadKey, null);
       return;
     }
-    const { entryId } = activeMatch;
-    markThreadFound(threadKey, { entryId, share: threadFindShare(feed, query, activeMatch) });
+    markThreadFound(threadKey, { match: activeMatch, query });
     // What the reader can see already stays where it is.
     if (!readView().shows(activeMatch))
-      requestThreadMessageJump(threadKey, MessageId.make(entryId));
+      requestThreadMessageJump(threadKey, MessageId.make(activeMatch.entryId));
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native list to the match a step led to
   useEffect(() => {

@@ -7,7 +7,7 @@ import type {
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { THREAD_END_VIEW, type ThreadFindView } from "./threadFindPosition";
+import { THREAD_END_VIEW, type ThreadFindSpot, type ThreadFindView } from "./threadFindPosition";
 import { pendingThreadMessageJump } from "./threadMessageJump";
 
 /** Where the search counts from. Typing and scrolling keep to the screen; only a step leaves it. */
@@ -44,11 +44,10 @@ const newThreadFind = (threadKey: string): ThreadFind => ({
   end: null,
 });
 
-/** The message, plan or answer that holds the match the reader is at. */
+/** The match the reader is at. Its message, plan or answer is marked. */
 export interface ThreadFound {
-  readonly entryId: string;
-  /** How far down it the match about stands, from 0 to 1. */
-  readonly share: number;
+  readonly match: ThreadFindSpot;
+  readonly query: string;
 }
 
 const findAtom = Atom.make<ThreadFind | null>(null).pipe(Atom.keepAlive);

@@ -310,7 +310,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import { fileRoutePathSegments, isAbsolutePath } from "../files/filePath";
 import { noteThreadFindScroll, useThreadFound } from "./threadFind";
-import { THREAD_FIND_CLEARANCE, threadFindRowOffset } from "./threadFindPosition";
+import { landOnThreadFindMatch, THREAD_FIND_CLEARANCE } from "./threadFindPosition";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
@@ -3943,7 +3943,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the committed list holds the target row with end maintenance off.
   const { jumpToEntryId } = props;
   const found = useThreadFound(feedThreadKey);
-  const foundEntryId = found === null ? null : jumpTargetEntryId(props.feed, found.entryId);
+  const foundEntryId = found === null ? null : jumpTargetEntryId(props.feed, found.match.entryId);
   const jumpReady = !!jumpToEntryId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToEntryId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToEntryId }));
@@ -4048,27 +4048,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         list.scrollToIndex({ index, animated: false, viewPosition: 0.2 }),
       ).then(() => list);
     // With a keyboard open a fifth of the way down can lie under the search bar.
-    const matchOffset = () => {
-      const state = list.getState();
-      const room =
-        state.scrollLength -
-        (usesNativeAutomaticInsets ? anchorTopInset : 0) -
-        THREAD_FIND_CLEARANCE -
-        contentInsetEndAdjustment.get();
-      return threadFindRowOffset(state.sizeAtIndex(index), found.share, Math.max(0, room));
-    };
-    const land = (viewOffset: number) =>
-      Promise.resolve(list.scrollToIndex({ index, animated: false, viewPosition: 0, viewOffset }));
-    const viewOffset = matchOffset();
-    // A row that was not drawn before has its real height only now.
-    return land(viewOffset)
-      .then(() => {
-        const measured = matchOffset();
-        return !cancelled.aborted && Math.abs(measured - viewOffset) > 1
-          ? land(measured)
-          : undefined;
-      })
-      .then(() => list);
+    return landOnThreadFindMatch({
+      list,
+      index,
+      feed: props.feed,
+      query: found.query,
+      match: found.match,
+      room: () =>
+        Math.max(
+          0,
+          list.getState().scrollLength -
+            (usesNativeAutomaticInsets ? anchorTopInset : 0) -
+            THREAD_FIND_CLEARANCE -
+            contentInsetEndAdjustment.get(),
+        ),
+      cancelled,
+    }).then(() => list);
   });
   const finishJump = useEffectEvent((list: LegendListRef) => {
     if (listRef.current === list) props.onJumpedToMessage?.();
@@ -4082,8 +4077,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       if (!landing.signal.aborted) finishJump(list);
     });
     return () => landing.abort();
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
-  }, [jumpToEntryId, jumpIndex]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump, as must a match in it that the search names only now.
+  }, [jumpToEntryId, jumpIndex, found]);
 
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);

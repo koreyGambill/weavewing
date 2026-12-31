@@ -78,6 +78,7 @@ import {
   useThreadFindOpen,
 } from "./threadFind";
 import {
+  landOnThreadFindMatch,
   THREAD_END_VIEW,
   THREAD_FIND_CLEARANCE,
   threadFindRowOffset,
@@ -491,6 +492,32 @@ it("places matches by what text, code and tables take", () => {
   const [inTable] = threadFindShares("| a | b |\n|---|---|\n| c | d |\n| release | e |", "release");
   expect(inTable).toBeCloseTo(5 / 6, 2);
   expect(threadFindShares("[a lantern](https://example.com/lantern)", "lantern")).toHaveLength(1);
+});
+
+it("lands on the match in a long message the list measures only after drawing it", async () => {
+  vi.useRealTimers();
+  let size: number | undefined;
+  const offsets: number[] = [];
+  const list = {
+    getState: () => ({ sizeAtIndex: () => size }),
+    scrollToIndex: async ({ viewOffset }: { viewOffset: number }) => {
+      offsets.push(viewOffset);
+      requestAnimationFrame(() => (size = 2000));
+    },
+  };
+  await landOnThreadFindMatch({
+    list: list as never,
+    index: 0,
+    feed: [{ type: "message", id: "long", message: { text: longText } }] as never,
+    query: "release",
+    match: { entryId: "long", occurrence: 2 },
+    room: () => 400,
+    cancelled: new AbortController().signal,
+  });
+  expect(offsets).toHaveLength(2);
+  expect(offsets[0]).toBe(THREAD_FIND_CLEARANCE);
+  // The third match stands in the 17th of 24 paragraphs.
+  expect(THREAD_FIND_CLEARANCE + 200 - offsets[1]!).toBeCloseTo((2000 * 16.15) / 24, -2);
 });
 
 it("brings a match to the middle of the screen, and a short message from its start", () => {

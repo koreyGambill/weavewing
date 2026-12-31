@@ -4,7 +4,7 @@ import type { OrchestrationV2SearchThreadResult } from "@weave/contracts";
 
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 
-type ThreadFindSpot = Pick<ThreadFindMatch, "entryId" | "occurrence">;
+export type ThreadFindSpot = Pick<ThreadFindMatch, "entryId" | "occurrence">;
 
 /** What the reader has in front of them, by where each match about stands. */
 export interface ThreadFindView {
@@ -214,7 +214,7 @@ export function readThreadFindView(
 }
 
 /** How far down its message `match` about stands, from 0 to 1. */
-export const threadFindShare = (
+const threadFindShare = (
   feed: ReadonlyArray<ThreadFeedEntry>,
   query: string,
   { entryId, occurrence }: ThreadFindSpot,
@@ -231,6 +231,45 @@ export function threadFindRowOffset(
   room: number,
 ): number {
   return THREAD_FIND_CLEARANCE + Math.min(0, room / 2 - (rowSize ?? 0) * share);
+}
+
+// The list measures a row it has not drawn before within a frame or two of drawing it.
+const MEASURE_FRAMES = 20;
+
+/**
+ * Scrolls to where a match stands in its row. `feed` is read now, not when the match was named: a
+ * thread that has just opened can get to know the match before it has the message.
+ */
+export async function landOnThreadFindMatch({
+  list,
+  index,
+  feed,
+  query,
+  match,
+  room,
+  cancelled,
+}: {
+  readonly list: Pick<LegendListRef, "getState" | "scrollToIndex">;
+  readonly index: number;
+  readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly query: string;
+  readonly match: ThreadFindSpot;
+  /** The height left free below the search bar. */
+  readonly room: () => number;
+  readonly cancelled: AbortSignal;
+}): Promise<void> {
+  const share = threadFindShare(feed, query, match);
+  const sizeOf = (): number | undefined => list.getState().sizeAtIndex(index);
+  const land = async () => {
+    const viewOffset = threadFindRowOffset(sizeOf(), share, room());
+    await list.scrollToIndex({ index, animated: false, viewPosition: 0, viewOffset });
+    return viewOffset;
+  };
+  const landedAt = await land();
+  for (let frame = 0; sizeOf() === undefined && frame < MEASURE_FRAMES; frame += 1)
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  if (cancelled.aborted) return;
+  if (Math.abs(threadFindRowOffset(sizeOf(), share, room()) - landedAt) > 1) await land();
 }
 
 /** How many matches lie each way. `here` runs from the first on screen to the last. */
