@@ -1,7 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { isMacPlatform } from "@weave/shared/keybindings";
+import { ProjectId, WEAVE_PROJECT_FILE_NAME, WS_METHODS } from "@weave/contracts";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -12,8 +14,11 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
 import { getRouter } from "~/router";
+import { typeAhead } from "~/lib/typeAhead";
+import { installChatRouteCommands } from "~/shortcuts/chatRouteCommands";
 import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
 import {
+  answerRpc,
   ENVIRONMENT_ID,
   type FakeDriver,
   installFakeEnvironment,
@@ -33,6 +38,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 const HALF = "half a message";
 const MOD = isMacPlatform(navigator.platform) ? 4 : 2;
 const SHIFT = 8;
+const SCRATCH_ID = ProjectId.make("scratch");
 
 interface Key {
   readonly key: string;
@@ -77,8 +83,26 @@ async function openThread(slowdown: number) {
   stack.use(
     installFakeEnvironment([threadWithHistory("keys", 2), threadWithHistory("training", 1)], {
       threadFind: true,
+      scratchWorkspaceRoot: "/workspace/scratch",
+      extraProjects: [{ id: SCRATCH_ID, title: "scratch" }],
     }),
   );
+  stack.use(
+    answerRpc(WS_METHODS.projectsReadFile, () =>
+      Effect.succeed({
+        relativePath: WEAVE_PROJECT_FILE_NAME,
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      }),
+    ),
+  );
+  let prepareNewThread = () => {};
+  const defaultFolder = new Promise<{ readonly projectId: ProjectId }>((resolve) => {
+    prepareNewThread = () => resolve({ projectId: SCRATCH_ID });
+  });
+  stack.use(answerRpc(WS_METHODS.projectsEnsureScratch, () => Effect.promise(() => defaultFolder)));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -87,6 +111,7 @@ async function openThread(slowdown: number) {
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   stack.defer(installCommandPaletteCommands(router));
+  stack.defer(installChatRouteCommands(router));
   const box = page.getByTestId("composer-editor");
   await expect.element(box).toBeVisible();
   (box.element() as HTMLElement).focus();
@@ -101,7 +126,7 @@ async function openThread(slowdown: number) {
     "keydown",
     (event) => {
       if (event.ctrlKey || event.metaKey) return;
-      if (event.target instanceof HTMLInputElement) {
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
         if (event.key === "Enter") wordAtEnter = event.target.value;
       } else reachedPage.push(event.key);
     },
@@ -116,6 +141,8 @@ async function openThread(slowdown: number) {
     router,
     box,
     reachedPage,
+    /** A new thread in the default folder waits for this. */
+    prepareNewThread,
     wordAtEnter: () => wordAtEnter,
     /** What is written and unsent. Sending empties the message box. */
     unsent: () =>
@@ -185,4 +212,53 @@ it("takes a word from an input method right after the shortcut", async () => {
   ]);
   await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveValue("検索");
   await expect.element(app.box).toHaveTextContent(HALF);
+});
+
+it.each([
+  { name: "New thread", open: chord("n", MOD) },
+  { name: "New thread in this project", open: chord("n", MOD | SHIFT) },
+])("keeps what is typed right after $name for the new thread", async ({ open }) => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  await press([open, ...[..."newx"].map(letter), BACKSPACE, ENTER]);
+  await vi.waitFor(() => expect(app.wordAtEnter() ?? app.reachedPage.at(-1)).toBeDefined());
+  expect(app.unsent()).toContain(HALF);
+  app.prepareNewThread();
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+  const written = () => app.box.query()?.textContent;
+  await expect.poll(written).toBe("new");
+  await expect.element(app.box).toHaveFocus();
+  await userEvent.keyboard("er");
+  await expect.poll(written).toBe("newer");
+  expect(app.unsent()).toContain(HALF);
+});
+
+it("takes a word from an input method for the new thread", async () => {
+  const app = await openThread(4);
+  await using _app = app.stack;
+  await Promise.all([
+    press([chord("n", MOD)]),
+    cdp().send("Input.imeSetComposition", { text: "けん", selectionStart: 2, selectionEnd: 2 }),
+    cdp().send("Input.insertText", { text: "検索" }),
+  ]);
+  app.prepareNewThread();
+  await expect.poll(() => app.box.query()?.textContent).toBe("検索");
+  expect(app.unsent()).toContain(HALF);
+});
+
+it("gives the message box the keyboard back when no new thread comes", async () => {
+  const app = await openThread(1);
+  await using _app = app.stack;
+  let giveUp = () => {};
+  typeAhead(
+    new Promise<void>((resolve) => {
+      giveUp = resolve;
+    }),
+  );
+  await press([letter("x"), ENTER]);
+  await vi.waitFor(() => expect(app.wordAtEnter()).toBe("x"));
+  giveUp();
+  await expect.element(app.box).toHaveFocus();
+  await userEvent.keyboard("!");
+  await expect.element(app.box).toHaveTextContent(`${HALF}!`);
 });
