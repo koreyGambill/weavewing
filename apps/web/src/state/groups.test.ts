@@ -20,6 +20,7 @@ const atoms = vi.hoisted(() => ({
   session: null as unknown,
   shell: null as unknown,
   connection: null as unknown,
+  refused: null as unknown,
 }));
 type SessionAtom = Atom.Writable<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
 

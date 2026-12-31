@@ -53,7 +53,6 @@ import {
   earlyMachine,
   knownEarlyMachine,
   mayOpenConnections,
-  mayShowEarly,
   type EarlyMachine,
 } from "../environments/primary/earlyStart";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
@@ -875,9 +874,8 @@ const layerPlatformConnectionSource = Layer.effect(
 
     // A starting backend can hold its first answer back for seconds, and nothing waits for it.
     const announceStarting = Effect.gen(function* () {
-      const early = yield* Effect.promise(earlyMachine).pipe(
-        Effect.raceFirst(Effect.as(mayConnect, null)),
-      );
+      yield* Effect.raceFirst(Effect.promise(earlyMachine), mayConnect);
+      const early = knownEarlyMachine();
       const topologyRead = readDesktopSecondaryBootstrapsResult();
       if (topologyRead._tag === "Failure") return [];
       const cached = yield* Ref.get(cacheRef);
@@ -887,7 +885,9 @@ const layerPlatformConnectionSource = Layer.effect(
         return startingConnectionRegistration(bootstrap) ?? [];
       });
       const own =
-        early !== null && mayShowEarly() && !cached.has(PRIMARY_LOCAL_ENVIRONMENT_ID)
+        early !== null &&
+        hasConfirmedSignIn(early.environmentId) &&
+        !cached.has(PRIMARY_LOCAL_ENVIRONMENT_ID)
           ? [earlyRegistration(early)]
           : [];
       if (own.length + starting.length === 0) return [];
