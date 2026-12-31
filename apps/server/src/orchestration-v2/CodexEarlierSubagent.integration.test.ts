@@ -717,8 +717,25 @@ describe("a Codex subagent from before a restart", () => {
             providerThread,
             ...overrides,
           })(helper);
+        const another = ThreadId.make("thread:another");
+        const delegating = ThreadId.make("thread:delegating");
+        for (const id of [another, delegating])
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create ${id}`),
+            threadId: id,
+            projectId: ProjectId.make("project:codex-earlier-subagent"),
+            title: id,
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
         assert.equal((yield* find())?.lastProviderTurnOrdinal, 1);
-        assert.isUndefined(yield* find({ threadId: ThreadId.make("thread:another") }));
+        assert.isUndefined(yield* find({ threadId: another }));
         assert.isUndefined(
           yield* find({
             providerThread: {
@@ -728,7 +745,6 @@ describe("a Codex subagent from before a restart", () => {
           }),
         );
         const { thread } = yield* orchestrator.getThreadProjection(threadId);
-        const delegating = ThreadId.make("thread:delegating");
         yield* eventSink.write({
           events: [
             {

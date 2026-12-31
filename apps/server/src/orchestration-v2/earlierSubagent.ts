@@ -8,7 +8,7 @@ import type * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import type { ProviderAdapterV2EarlierSubagent } from "@weave/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 
-import { actingFor, theServer } from "../profiles/callerHome.ts";
+import { actingFor } from "../profiles/callerHome.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 /**
@@ -82,7 +82,7 @@ export const makeFindEarlierSubagent = (input: {
   });
   return (nativeThreadId: string) =>
     find(nativeThreadId).pipe(
-      actingFor(theServer("finds a subagent below the thread whose turn it starts")),
+      actingFor({ threadId: input.threadId }),
       Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.undefined }),
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not look up an earlier subagent.", { cause }).pipe(
