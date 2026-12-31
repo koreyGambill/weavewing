@@ -149,11 +149,12 @@ export function useThreadSearch(
   const ready =
     settledQuery !== null &&
     (!result.isLoading || result.matches.length > 0 || result.rows.length > 0)
-      ? { query: settledQuery, matches: result.matches }
+      ? { query: settledQuery, matches: result.matches, awaitsOthers: result.awaitsOthers }
       : null;
   // Kept from earlier renders: React's pattern for information from previous renders.
   const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
-  if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
+  if (ready !== null && !ready.awaitsOthers && previous?.matches !== ready.matches)
+    setPrevious(ready);
   const visible = canSearch
     ? visibleThreadSearch(normalizedQuery, ready, previous)
     : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };

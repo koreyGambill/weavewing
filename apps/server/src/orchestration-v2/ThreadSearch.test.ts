@@ -1378,13 +1378,13 @@ it.layer(layerTest)("ThreadSearch for one profile of several", (it) => {
           ${DateTime.formatIso(at(5))}, json_object('text', 'plover again')
         FROM n
       `;
-      const found = (profileId?: ProfileId) =>
-        Effect.map(
-          search.search({ query: "plover", ...(profileId === undefined ? {} : { profileId }) }),
-          ({ matches }) => matches.map((match) => match.threadId),
+      const found = (profileId?: ProfileId, elsewhere?: boolean) =>
+        Effect.map(search.search({ query: "plover", profileId, elsewhere }), ({ matches }) =>
+          matches.map((match) => match.threadId),
         );
       // With one profile the name changes nothing.
       assert.deepEqual(yield* found(personal), [id("busy")]);
+      assert.deepEqual(yield* found(personal, true), []);
 
       for (const [place, profile] of [work, personal].entries())
         yield* sql`INSERT INTO profiles VALUES (${profile}, ${profile}, 'home', 'indigo', ${place},
@@ -1396,22 +1396,26 @@ it.layer(layerTest)("ThreadSearch for one profile of several", (it) => {
       yield* set("mine", "$.homeProfileId", '"personal"');
       yield* set("mine-titled", "$.homeProfileId", '"personal"');
       yield* set("visitor", "$.shownInProfileIds", '["personal"]');
-      assert.sameMembers(yield* found(personal), [id("mine"), id("visitor"), id("busy")]);
-      assert.sameMembers(yield* found(work), [id("busy"), id("mine")]);
+      assert.sameMembers(yield* found(personal), [id("mine"), id("visitor")]);
+      assert.deepEqual(yield* found(personal, true), [id("busy")]);
+      assert.deepEqual(yield* found(work), [id("busy")]);
+      assert.deepEqual(yield* found(work, true), [id("mine")]);
       assert.deepEqual(yield* found(), [id("busy")]);
 
-      const older = (profileId?: ProfileId) =>
+      const older = (profileId?: ProfileId, elsewhere?: boolean) =>
         search.searchOlderSettled({
           query: "plover",
           before: DateTime.formatIso(at(30)),
           messageThreadIds: [],
-          ...(profileId === undefined ? {} : { profileId }),
+          profileId,
+          elsewhere,
         });
       assert.notInclude(yield* older(), id("mine-titled"));
-      for (const profile of [work, personal]) {
-        const ids = yield* older(profile);
-        assert.include(ids, id("mine-titled"));
-        assert.lengthOf(ids, 16);
+      assert.deepEqual(yield* older(personal), [id("mine-titled")]);
+      assert.deepEqual(yield* older(work, true), [id("mine-titled")]);
+      for (const ids of [yield* older(work), yield* older(personal, true)]) {
+        assert.lengthOf(ids, 15);
+        assert.notInclude(ids, id("mine-titled"));
       }
     }),
   );
