@@ -41,6 +41,16 @@ export const sidebarFolderEdge = (depth: SidebarFolderDepth, above = "before:-to
 export const SIDEBAR_ARC_LINE =
   "after:pointer-events-none after:absolute after:-top-0.5 after:bottom-0 after:start-1 after:z-10 after:w-0.75 after:bg-sidebar-arc-line";
 
+/** The open thread's outline, dotted, on the other selected ones. The list sets its color. */
+export const SELECTED_THREAD_OUTLINE =
+  "outline-1 -outline-offset-1 outline-dotted outline-(--open-thread-outline)";
+
+/** On the list, so the rows need not draw again each time the color changes. */
+export const OPEN_THREAD_OUTLINE_COLOR = {
+  green: "[--open-thread-outline:var(--weavewing-green)]",
+  yellow: "[--open-thread-outline:var(--weavewing-yellow)]",
+};
+
 export function activeThreadBorder(color: "green" | "yellow" | undefined) {
   if (color === undefined) return;
   return cn(
