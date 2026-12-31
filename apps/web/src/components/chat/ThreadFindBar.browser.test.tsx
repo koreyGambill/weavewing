@@ -97,6 +97,28 @@ it("shows its arrows while it still counts, and says how many matches are here",
   await expect.element(page.getByText("3 here")).toBeVisible();
 });
 
+it("says that it counts only once that takes a moment, and shows no number until then", async () => {
+  await using screen = await render(<Bar counts={null} status="loading" />);
+  // Not at once, or each letter typed would let it flicker.
+  expect(page.getByText("Counting…").query()).toBeNull();
+  await expect.element(page.getByText("Counting…")).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Go to the match above", exact: true }))
+    .toBeEnabled();
+  await screen.rerender(<Bar counts={counts(14, 0)} />);
+  await expect.element(page.getByRole("button", { name: /14 above/ })).toBeVisible();
+});
+
+it("says at once that it counts when an arrow has to wait, and until it has counted", async () => {
+  await using screen = await render(<Bar counts={null} status="loading" stepWaits />);
+  expect(page.getByText("Counting…").query()).not.toBeNull();
+  // The arrow has gone to the nearest match; the count goes on.
+  await screen.rerender(<Bar counts={null} status="loading" />);
+  expect(page.getByText("Counting…").query()).not.toBeNull();
+  await screen.rerender(<Bar counts={counts(3, 0)} />);
+  await expect.element(page.getByText("Counting…")).not.toBeInTheDocument();
+});
+
 it("keeps the word of an opened result when the reader types", async () => {
   await using screen = await render(<Bar focusSelects={false} />);
   const input = page.getByRole("searchbox").element() as HTMLInputElement;

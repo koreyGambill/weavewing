@@ -62,4 +62,4 @@ A post keeps the profile its author was in when it was written. An agent of anot
 
 ## What stays open on purpose
 
-Lists that say who else uses a checkout (`getShellSnapshot`, `readShellSnapshot`) are not limited, because the server must see every user of a folder before it removes one. No agent tool returns them. A profile does not protect files: an agent that may run commands can read any file on the computer.
+Lists that say who else uses a checkout (`getShellSnapshot`, `readShellSnapshot`) are not limited, because the server must see every user of a folder before it removes one. No agent tool returns them. A profile is not a lock: an agent that may run commands can read any file on the computer, and can use the command line to give itself a sign-in with the rights of a paired device, which reaches every profile.

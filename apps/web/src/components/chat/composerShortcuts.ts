@@ -20,7 +20,7 @@ export function composerShortcutCommands(
       if (event.repeat) return;
       openField(
         () => composerRef.current?.toggleModelPicker(),
-        '[data-slot="popover-popup"][data-open] [data-model-picker-content] input',
+        '[data-slot="popover-popup"][data-open]:has([data-model-picker-content])',
       );
     },
     "composer.increaseEffort": ({ event }) => {

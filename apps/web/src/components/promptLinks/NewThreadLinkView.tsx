@@ -27,7 +27,7 @@ import {
   promptLinkPullRequestUrl,
 } from "@weave/shared/promptLinks";
 import { useAtomValue } from "@effect/atom-react";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -36,6 +36,7 @@ import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { newProjectId } from "~/lib/utils";
+import { watchPage } from "~/lib/watchPage";
 import { useProjects, useThreadShells, waitForProject } from "~/state/entities";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
@@ -117,6 +118,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const handleNewThread = useNewThreadHandler();
+  const router = useRouter();
   const { scratchEnvironmentChoice, openScratchProject } = useScratchProject();
   const preferredEnvironmentId = usePreferredEnvironmentId();
   const preferredUnavailableMessage = (environmentId: EnvironmentId) =>
@@ -189,6 +191,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   };
 
   const openScratchDraft = async () => {
+    const isStillHere = watchPage(router);
     const choice = scratchEnvironmentChoice(lastActiveEnvironmentId());
     const project =
       choice.kind === "chosen" ? await openScratchProject(choice.environmentId) : null;
@@ -202,6 +205,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       });
       return;
     }
+    if (!isStillHere()) return;
     await openDraft(
       project,
       link.kind === "pull-request" ? promptLinkPullRequestUrl(link.pullRequest) : undefined,
@@ -214,6 +218,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   };
 
   const cloneRepository = async (repository: PromptLinkRepository) => {
+    const isStillHere = watchPage(router);
     const choice = chooseWorkEnvironment({
       preferred: preferredEnvironmentId,
       isKnown: (id) => environments.some((entry) => entry.environmentId === id),
@@ -293,7 +298,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       });
       return;
     }
-    await openDraft(project);
+    if (isStillHere()) await openDraft(project);
   };
 
   const localPullRequestThread =

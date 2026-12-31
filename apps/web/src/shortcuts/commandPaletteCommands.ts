@@ -25,7 +25,7 @@ function consume(event: KeyboardEvent): void {
 }
 
 const openPalette = (action: CommandPaletteUiAction) =>
-  openField(() => dispatchCommandPalette(action), "[data-command-palette][data-open] input");
+  openField(() => dispatchCommandPalette(action), "[data-command-palette][data-open]");
 
 const toggleOverlay =
   (command: Parameters<typeof overlayModeForCommand>[0]): CommandHandler =>

@@ -1,5 +1,11 @@
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
-import { type ComponentProps, type ReactNode, type RefObject } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
@@ -64,6 +70,12 @@ export function CommandPaletteContent({
   testId,
   ...commandProps
 }: CommandPaletteContentProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const isDisabled = inputProps?.disabled === true;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a disabled field cannot hold DOM focus, so it takes the keyboard once it can
+  useLayoutEffect(() => {
+    if (!isDisabled && inputRef.current) claimFocusInOpenDialog(inputRef.current);
+  }, [isDisabled]);
   return (
     <div className="contents" data-testid={testId}>
       <Command {...commandProps}>
@@ -72,6 +84,7 @@ export function CommandPaletteContent({
             autoFocus={false}
             {...inputProps}
             ref={(input) => {
+              inputRef.current = input;
               if (!input) return;
               restorePendingSelection(input, pendingSelectionRef);
               claimFocusInOpenDialog(input);

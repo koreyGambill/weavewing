@@ -305,13 +305,23 @@ it("goes to a step an open group shows without scrolling the group", async () =>
     ...steps,
     message("reply", "assistant", "Found it.", run),
   ]);
-  const { screen, container, says } = shown;
+  const { screen, container, viewport, says } = shown;
   await openWork(screen, /^Ran 30 commands/);
   await vi.waitFor(() => expect(stepIn(container, "step-8")).not.toBeNull());
   const top = () => Math.round(stepIn(container, "step-8").getBoundingClientRect().top);
   // The group shows its first twelve steps; the matches in 17 and 26 are scrolled out of it.
   find("marmalade");
   await expect.element(says).toHaveTextContent("0 above, 1 here, 2 below, at nothing");
+  // The list still glides for a moment after the group opened.
+  let last = NaN;
+  await vi.waitFor(
+    () => {
+      const from = last;
+      last = viewport.scrollTop;
+      expect(last).toBe(from);
+    },
+    { interval: 100 },
+  );
   const before = top();
   await screen.getByText("Go down").click();
   await expect.element(says).toHaveTextContent("0 above, 0 here, 2 below, at step-8");

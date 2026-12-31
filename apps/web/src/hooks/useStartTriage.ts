@@ -7,6 +7,7 @@ import {
 import type { EnvironmentId } from "@weave/contracts";
 import { CLI_INSTALL_GUIDE_URL } from "@weave/shared/releaseIdentity";
 import { useRouter } from "@tanstack/react-router";
+import { watchPage } from "../lib/watchPage";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { currentClientMetadata } from "~/connection/platform";
@@ -85,7 +86,7 @@ export function useStartTriage() {
       fail("This machine cannot start threads without a project.");
       return;
     }
-    const requestingRouteHref = router.state.location.href;
+    const isStillHere = watchPage(router);
     // The palette is already closed, and a slow network can hold up the source
     // lookup, so say something when the draft does not open at once.
     const loading: { toastId?: ReturnType<typeof toastManager.add> } = {};
@@ -96,10 +97,7 @@ export function useStartTriage() {
         timeout: 0,
       });
     }, 400);
-    await openTriageDraft(
-      environmentId,
-      () => router.state.location.href !== requestingRouteHref,
-    ).finally(() => {
+    await openTriageDraft(environmentId, () => !isStillHere()).finally(() => {
       clearTimeout(pendingTimer);
       if (loading.toastId !== undefined) toastManager.close(loading.toastId);
     });

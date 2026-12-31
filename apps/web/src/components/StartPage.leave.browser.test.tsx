@@ -1,5 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProjectId, WEAVE_PROJECT_FILE_NAME, WS_METHODS } from "@weave/contracts";
+import {
+  type Profile,
+  ProfileId,
+  ProjectId,
+  WEAVE_PROJECT_FILE_NAME,
+  WS_METHODS,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 import { isMacPlatform } from "@weave/shared/keybindings";
@@ -16,6 +22,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
 import { readWeaveProjectFile } from "~/lib/weaveProjectFileDefaults";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { openProfile } from "~/profiles/profiles";
 import { getRouter } from "~/router";
 import { installCommandPaletteCommands } from "~/shortcuts/commandPaletteCommands";
 import { projectEnvironment } from "~/state/projects";
@@ -28,6 +35,7 @@ import {
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { runningClock } from "../../test/runningClock";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -42,7 +50,7 @@ const SCRATCH_ID = ProjectId.make("scratch");
 const threadPath = `/${ENVIRONMENT_ID}/picked`;
 
 /** The app on a page, with a server that takes its time to give the default folder. */
-async function openApp(path: string) {
+async function openApp(path: string, profiles: ReadonlyArray<Profile> = []) {
   await using stack = new AsyncDisposableStack();
   const size = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(size.width, size.height));
@@ -51,12 +59,19 @@ async function openApp(path: string) {
   stack.defer(() => {
     useComposerDraftStore.setState(drafts, true);
   });
+  const further = profiles[1];
+  const picked = {
+    ...threadWithHistory("picked", 1),
+    ...(further ? { shell: { homeProfileId: further.id } } : {}),
+  };
   stack.use(
-    installFakeEnvironment([threadWithHistory("picked", 1), threadWithHistory("other", 1)], {
+    installFakeEnvironment([picked, threadWithHistory("other", 1)], {
+      profiles,
       scratchWorkspaceRoot: "/workspace/scratch",
       extraProjects: [{ id: SCRATCH_ID, title: "scratch" }],
     }),
   );
+  if (profiles[0]) openProfile(profiles[0], null);
   let giveFolder: (folder: { readonly projectId: ProjectId }) => void = () => {};
   const folder = new Promise<{ readonly projectId: ProjectId }>((resolve) => {
     giveFolder = resolve;
@@ -105,10 +120,7 @@ type App = Awaited<ReturnType<typeof openApp>>;
 async function clickThread({ screen, router }: App, name: string) {
   const row = screen.getByRole("navigation", { name: "Threads" }).getByText(`Thread ${name}`);
   {
-    // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
-    // The clock runs on, or a row that moves during the click would count as moved just now.
-    let now = 1e12;
-    using _clock = vi.spyOn(performance, "now").mockImplementation(() => (now += 1_000));
+    using _clock = runningClock();
     await userEvent.click(row.first());
   }
   await arriveAt(router, `/${ENVIRONMENT_ID}/${name}`);
@@ -185,9 +197,102 @@ it("opens no new thread over another that the user went to meanwhile", async () 
   expect(useComposerDraftStore.getState().draftThreadsByThreadKey).toEqual({});
 });
 
+const PROFILES: ReadonlyArray<Profile> = [
+  { id: ProfileId.make("work"), name: "Work", symbol: "briefcase", color: "indigo", first: true },
+  {
+    id: ProfileId.make("personal"),
+    name: "Personal",
+    symbol: "home",
+    color: "emerald",
+    first: false,
+  },
+];
+
+it.each(["Switch to Personal", "Stay in Work"])(
+  "opens no draft over the question about another profile's thread: %s",
+  async (answer) => {
+    const app = await openApp("/", PROFILES);
+    await using _app = app.stack;
+    void act(() => app.router.navigate({ href: threadPath }));
+    const question = page.getByRole("alertdialog", { name: "This thread is in Personal" });
+    await expect.element(question).toBeVisible();
+
+    await app.giveFolder();
+    await expect.element(question).toBeVisible();
+    expect(useComposerDraftStore.getState().draftThreadsByThreadKey).toEqual({});
+
+    await question.getByRole("button", { name: answer }).click();
+    if (answer === "Stay in Work") await arriveAtDraft(app.router);
+    else {
+      await arriveAt(app.router, threadPath);
+      await expect.element(app.screen.getByRole("tab", { name: "Main chat" })).toBeVisible();
+      expect(app.router.state.location.pathname).toBe(threadPath);
+      expect(useComposerDraftStore.getState().draftThreadsByThreadKey).toEqual({});
+    }
+    expect(page.getByText("Couldn’t start a new thread").elements()).toEqual([]);
+  },
+);
+
 it("opens the draft for a user who waits on the start page", async () => {
   const app = await openApp("/");
   await using _app = app.stack;
   await app.giveFolder();
   await arriveAtDraft(app.router);
+});
+
+it("lists the draft it opened by itself only once something is typed, moving no row before", async () => {
+  const app = await openApp("/");
+  await using _app = app.stack;
+  const list = app.screen.getByRole("navigation", { name: "Threads" });
+  const draftRow = list.getByTestId("sidebar-draft-row");
+  const thread = list.getByText("Thread picked").first();
+  await expect.element(thread).toBeVisible();
+  const topOf = () => thread.element().closest("li")!.offsetTop;
+  const top = topOf();
+
+  await app.giveFolder();
+  await arriveAtDraft(app.router);
+  const draftPath = app.router.state.location.pathname;
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(draftRow).not.toBeInTheDocument();
+  expect(topOf()).toBe(top);
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("h");
+  await expect.element(draftRow).toBeVisible();
+  // Deleting it all again hides no row while the draft is open.
+  await userEvent.keyboard("{Backspace}");
+  await expect.element(editor).toHaveTextContent("");
+  await expect.element(draftRow).toBeVisible();
+
+  // Left empty, it goes as any draft does; left with text, it stays and can be opened again.
+  await clickThread(app, "picked");
+  await expect.element(draftRow).not.toBeInTheDocument();
+  await act(() => app.router.history.back());
+  await arriveAt(app.router, draftPath);
+  await expect.element(draftRow).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("hello");
+  await clickThread(app, "picked");
+  await expect.element(draftRow.getByText("hello")).toBeVisible();
+  await userEvent.click(draftRow);
+  await arriveAt(app.router, draftPath);
+  await expect.element(draftRow).toBeVisible();
+  await expect.element(editor).toHaveTextContent("hello");
+});
+
+it("lists the draft it opened by itself when the user asks for a new thread", async () => {
+  const app = await openApp("/");
+  await using _app = app.stack;
+  const list = app.screen.getByRole("navigation", { name: "Threads" });
+  await app.giveFolder();
+  await arriveAtDraft(app.router);
+  const draftPath = app.router.state.location.pathname;
+  const draftRow = list.getByTestId("sidebar-draft-row");
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await expect.element(draftRow).not.toBeInTheDocument();
+  await userEvent.click(app.screen.getByRole("button", { name: /^New thread/ }).first());
+  await expect.element(draftRow).toBeVisible();
+  expect(app.router.state.location.pathname).toBe(draftPath);
 });

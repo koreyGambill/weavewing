@@ -404,6 +404,7 @@ import {
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import { useUnaskedDraft } from "../lib/unaskedDraft";
 import { SidebarDraftBlock } from "./sidebar/SidebarDraftBlock";
 import { isSidebarDraftInScope } from "./sidebar/SidebarDraftBlock.logic";
 import {
@@ -2047,10 +2048,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         },
   );
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
+  const unaskedDraftId = useUnaskedDraft((state) => state.draftId);
   const visibleDraftSessionCount = useComposerDraftStore((store) => {
     let count = 0;
     for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
-      if (session.promotedTo != null) {
+      if (session.promotedTo != null || draftKey === unaskedDraftId) {
         continue;
       }
       if (

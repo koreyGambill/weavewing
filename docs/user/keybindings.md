@@ -262,15 +262,16 @@ thread, including older messages. Thread search requires server support; update 
 enable it. Select **Retry** if a search fails. It defaults to `mod+f` outside terminals and
 previews.
 
-Typing leaves the thread where it is and marks the matches on screen. The bar counts the matches
-above, below and here. **Here** covers everything from the first match on screen to the last, with the
-work folded away between them. Press **Enter** to go to the nearest match below and **Shift+Enter** to go to the
-nearest one above. A match already on screen comes first. If you scroll away, the next step starts
-from what you see. Find stops at the first and last match instead of starting over. To jump to the
-first or last match of the thread, press **Ctrl+Home** or **Ctrl+End** in the find field (**Cmd+Up**
-or **Cmd+Down** on macOS), or use the button that appears when you reach an end. New messages change
-the counts but do not move you. Press **Escape** to close find and stay where you are. In a
-side chat's own pane, find searches that side chat when you start it from its message field.
+Typing leaves the thread where it is and marks the matches on screen. The bar counts the matches above,
+below and here. **Here** covers everything from the first match on screen to the last, with the work
+folded away between them. Press **Enter** to go to the nearest match below and **Shift+Enter** to go to
+the nearest one above. A match already on screen comes first. In a long thread the bar says
+**Counting…** until its numbers are complete; the keys already go to the nearest match. If you scroll
+away, the next step starts from what you see. Find stops at the first and last match instead of starting
+over. To jump to the first or last match of the thread, press **Ctrl+Home** or **Ctrl+End** in the find
+field (**Cmd+Up** or **Cmd+Down** on macOS), or use the button that appears when you reach an end. New
+messages change the counts but do not move you. Press **Escape** to close find and stay where you are.
+In a side chat's own pane, find searches that side chat when you start it from its message field.
 
 On mobile, choose **Find in this thread** in the thread's menu. It searches messages and plans, and
 follows the same rules: typing leaves the thread where it is, the bar counts the matches above, here

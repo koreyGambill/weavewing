@@ -54,7 +54,7 @@ export function StartPage() {
   const action = startPageAction(place, canCreateThread);
   const hasStartTarget = action === "start";
   const attempt = startState.retryRequest;
-  const startDraft = useEffectEvent(() => scratch.startDefaultPlace({ replace: true }));
+  const startDraft = useEffectEvent(() => scratch.startDefaultPlace({ unasked: true }));
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- starts a draft thread in the default place and navigates to it while still on the index
   useEffect(() => {

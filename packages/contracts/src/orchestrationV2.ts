@@ -6634,6 +6634,18 @@ export const OrchestrationV2SearchThreadResult = Schema.Struct({
   totalMatches: NonNegativeInt,
   activeIndex: NonNegativeInt,
   match: Schema.NullOr(OrchestrationV2ThreadFindMatch),
+  /**
+   * On an incomplete answer: the nearest match each way from where the search starts, sent before
+   * the counts. Null says that none lies that way; a side that is missing is still being looked for.
+   * The match the search starts at is neither, unless `offset` is -1: then the start is the lower
+   * edge of the screen, and a match right there lies below.
+   */
+  nearest: Schema.optionalKey(
+    Schema.Struct({
+      above: Schema.optionalKey(Schema.NullOr(OrchestrationV2ThreadFindMatch)),
+      below: Schema.optionalKey(Schema.NullOr(OrchestrationV2ThreadFindMatch)),
+    }),
+  ),
   navigation: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

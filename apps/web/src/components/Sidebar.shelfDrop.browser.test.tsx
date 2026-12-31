@@ -23,6 +23,7 @@ import {
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { runningClock } from "../../test/runningClock";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -118,9 +119,7 @@ it("pins a thread dragged to the top of the list without groups", async () => {
   using _release = {
     [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
   };
-  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load;
-  // a far-future clock puts that window behind them.
-  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+  using _clock = runningClock();
   // The lower row, so the drag has room to travel up to Pinned.
   const pinned = threads[2]!;
   await dragOnto(
@@ -141,7 +140,7 @@ it("settles a thread dragged onto the Settled header without groups", async () =
   using _release = {
     [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
   };
-  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+  using _clock = runningClock();
   const settled = threads[1]!;
   await dragOnto(settled, () => {
     const bounds = document
@@ -168,7 +167,7 @@ it.each([
   using _release = {
     [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
   };
-  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+  using _clock = runningClock();
   await dragOnto(thread, pinnedTop);
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
@@ -182,7 +181,7 @@ it("unpins a thread dragged from Pinned back among the arcs", async () => {
   using _release = {
     [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
   };
-  using _clock = vi.spyOn(performance, "now").mockReturnValue(1e12);
+  using _clock = runningClock();
   const kept = threads[6]!;
   await dragOnto(kept, () => {
     const bounds = row(threads[0]!).getBoundingClientRect();

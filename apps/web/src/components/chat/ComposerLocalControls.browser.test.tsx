@@ -1381,7 +1381,9 @@ it("keeps a pinned quick look through leaving the thread and coming back", async
   // Unpinned, leaving the thread closes it.
   await press(area("Tasks in this thread").getByRole("button", { name: "Unpin" }));
   await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${busy.id}` }));
-  await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
+  // The app keeps the last conversation, hidden, until the next one is drawn. Coming back before
+  // that would not have left it.
+  await vi.waitFor(() => expect(document.querySelector("[data-composer-local-area]")).toBeNull());
   await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${current.id}` }));
   await expect.element(tasks()).toBeVisible();
   await new Promise<void>((resolve) => {

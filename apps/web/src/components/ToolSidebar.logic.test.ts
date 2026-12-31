@@ -797,6 +797,10 @@ describe("Artifacts inside Library", () => {
     expect(restoreSideArea({ ...stored, view: "links", libraryView: "links:links" })).toMatchObject(
       { view: "links", revealSection: null },
     );
+    expect(restoreSideArea({ ...stored, view: "artifacts" })).toMatchObject({
+      view: "links",
+      revealSection: "links:artifacts",
+    });
   });
 
   it("opens Context on a revealed tab, keeps a picked tab, and reopens on the remembered one", () => {
