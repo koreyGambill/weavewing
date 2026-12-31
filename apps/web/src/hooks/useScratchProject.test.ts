@@ -37,6 +37,7 @@ function actions(
     lastUsedProjectKey: () => null,
     registry: AtomRegistry.make(),
     handleNewThread: async () => null,
+    currentHref: () => "/",
   });
 }
 
@@ -111,6 +112,7 @@ describe("default place consumers", () => {
         opened.push(projectRef);
         return null;
       },
+      currentHref: () => "/",
     });
     const place = scratch.defaultPlace();
     expect(place).toEqual({

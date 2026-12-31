@@ -16,6 +16,7 @@ import {
 } from "@weave/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
 import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
+import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import type { AtomRegistry } from "effect/reactivity";
 import { useContext } from "react";
 
@@ -133,6 +134,8 @@ export function createScratchProjectActions(
     DefaultPlaceSources & {
       readonly registry: AtomRegistry.AtomRegistry;
       readonly handleNewThread: NewThreadHandler;
+      /** The page on screen now, which tells whether the user left while the folder was opening. */
+      readonly currentHref: () => string;
     },
 ) {
   const lookup = createScratchLookup(input);
@@ -156,8 +159,9 @@ export function createScratchProjectActions(
   };
 
   const startScratchThread = async (environmentId: EnvironmentId) => {
+    const requestedFrom = input.currentHref();
     const project = await openScratchProject(environmentId);
-    if (project) {
+    if (project && input.currentHref() === requestedFrom) {
       await input
         .handleNewThread(scopeProjectRef(project.environmentId, project.id))
         .catch((error: unknown) =>
@@ -208,17 +212,22 @@ export function createScratchProjectActions(
         ? (lookup.scratchWorkspaceLabelFor(place.environmentId) ?? "the default folder")
         : null;
 
-  /** Opens a new thread in the default place: the opened draft, or null when nothing usable is left. */
+  /**
+   * Opens a new thread in the default place: the opened draft, or null when nothing usable is left
+   * or the user went elsewhere meanwhile.
+   */
   const openDefaultPlace = async (options?: { readonly replace?: boolean }) => {
     const place = defaultPlace();
     if (place.kind === "none") return null;
+    const requestedFrom = input.currentHref();
     const projectRef =
       place.kind === "project"
         ? place.projectRef
         : await openScratchProject(place.environmentId).then((project) =>
             project ? scopeProjectRef(project.environmentId, project.id) : null,
           );
-    if (projectRef === null) return null;
+    // The handler only notices a user who leaves after this point.
+    if (projectRef === null || input.currentHref() !== requestedFrom) return null;
     return input
       .handleNewThread(projectRef, options?.replace ? { replace: true } : undefined)
       .catch((error: unknown) => {
@@ -262,6 +271,7 @@ export function useDefaultFolderEnvironmentId(environments: readonly Environment
 export function readScratchProjectActions(
   registry: AtomRegistry.AtomRegistry,
   handleNewThread: NewThreadHandler,
+  router: AnyRouter,
 ) {
   return createScratchProjectActions({
     environments: readEnvironments,
@@ -273,6 +283,7 @@ export function readScratchProjectActions(
     lastUsedProjectKey: readLastUsedProjectKey,
     registry,
     handleNewThread,
+    currentHref: () => router.state.location.href,
   });
 }
 
@@ -290,6 +301,7 @@ export function useScratchProject() {
   );
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();
+  const router = useRouter();
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primaryEnvironmentId,
@@ -300,6 +312,7 @@ export function useScratchProject() {
     lastUsedProjectKey: () => lastUsedProjectKey,
     registry,
     handleNewThread,
+    currentHref: () => router.state.location.href,
   });
 }
 
