@@ -28,32 +28,12 @@ const newcomerConfigsAtom = createNewcomerConfigsAtom({
   threads: environmentThreadShells.threadShellsAtom,
 });
 const quiet = { reportFailure: false } as const;
+const SHRINKS = { flexGrow: 0, flexShrink: 1 } as const;
 
 /**
- * Keeps the notice between the header and the message box. Large text would push it over the
- * header, so its words scroll there while its buttons stay.
+ * Explains full access once, before somebody's very first message, and never holds one up. In a
+ * tight place its words scroll and its buttons stay.
  */
-export function FullAccessNoticeRoom(props: {
-  readonly children: ReactNode;
-  /** The screen between the header and the keyboard. */
-  readonly viewportHeight: number;
-  /** All that covers the bottom of it, the notice included. */
-  readonly composerHeight: number;
-}) {
-  const [height, setHeight] = useState(0);
-  const room = props.viewportHeight - (props.composerHeight - height);
-  return (
-    <View
-      className="px-1 pb-2"
-      style={{ maxHeight: Math.max(room, 0) }}
-      onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
-    >
-      {props.children}
-    </View>
-  );
-}
-
-/** Explains full access once, before somebody's very first message, and never holds one up. */
 export function useFullAccessNotice(input: {
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
@@ -75,7 +55,7 @@ export function useFullAccessNotice(input: {
     explainsFullAccess({ ...input, configs, isRetry });
   const outcome =
     result === null ? null : <Notice message={result} onDismiss={() => setResult(null)} />;
-  if (!isShown) return outcome === null ? null : <ScrollView>{outcome}</ScrollView>;
+  if (!isShown) return outcome === null ? null : <ScrollView style={SHRINKS}>{outcome}</ScrollView>;
 
   const give = async (asksFirst: boolean) => {
     setAnswer("given");
@@ -103,11 +83,7 @@ export function useFullAccessNotice(input: {
   return (
     <View className="shrink gap-2">
       <View className="shrink gap-2 rounded-2xl border border-border bg-card px-3.5 py-3">
-        <ScrollView
-          style={{ flexGrow: 0, flexShrink: 1 }}
-          keyboardShouldPersistTaps="handled"
-          nestedScrollEnabled
-        >
+        <ScrollView style={SHRINKS} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
           {outcome}
           <Text className="text-sm">
             <Text className="font-weave-medium text-sm">{text.title}</Text> {text.body}

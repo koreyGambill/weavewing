@@ -21,14 +21,8 @@ const mocks = await vi.hoisted(async () => {
     Atom,
   };
 });
-type Layout = (event: { nativeEvent: { layout: { height: number } } }) => void;
-const layouts = vi.hoisted(() => ({ report: (_height: number): void => {} }));
 vi.mock("react-native", () => ({
-  View: (props: { children: ReactNode; style?: object; onLayout?: Layout }) => {
-    const { onLayout } = props;
-    if (onLayout) layouts.report = (height) => onLayout({ nativeEvent: { layout: { height } } });
-    return <div style={props.style}>{props.children}</div>;
-  },
+  View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children: ReactNode }) => <div data-scrolls="">{children}</div>,
 }));
 vi.mock("../../components/ui/AppText", () => ({
@@ -71,7 +65,7 @@ vi.mock("../../state/use-atom-command", () => ({
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { RegistryContext } from "@effect/atom-react";
-import { FullAccessNoticeRoom, useFullAccessNotice } from "./useFullAccessNotice";
+import { useFullAccessNotice } from "./useFullAccessNotice";
 
 function Screen({ provider }: { provider: object }) {
   const [mode, setMode] = useState<RuntimeMode>("full-access");
@@ -197,25 +191,4 @@ it("scrolls a long text and keeps the buttons outside of it", () => {
   expect(scrolling.textContent).toContain("A-very-long-computer-name");
   expect(scrolling.querySelector("button")).toBeNull();
   expect(screen.container.querySelectorAll("button")).toHaveLength(2);
-});
-
-it("takes the room between the header and the message box, however tall it wants to be", () => {
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  // 500 points of screen, of which the message box and its line take 200.
-  const show = (noticeHeight: number) =>
-    act(() => {
-      root.render(
-        <FullAccessNoticeRoom viewportHeight={500} composerHeight={200 + noticeHeight}>
-          notice
-        </FullAccessNoticeRoom>,
-      );
-      if (noticeHeight > 0) layouts.report(noticeHeight);
-    });
-  for (const height of [0, 640, 300]) {
-    show(height);
-    show(height);
-    expect((container.firstElementChild as HTMLElement).style.maxHeight).toBe("300px");
-  }
-  act(() => root.unmount());
 });

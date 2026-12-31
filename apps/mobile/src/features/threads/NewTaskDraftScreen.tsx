@@ -73,7 +73,7 @@ import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { FullAccessNoticeRoom, useFullAccessNotice } from "./useFullAccessNotice";
+import { useFullAccessNotice } from "./useFullAccessNotice";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import {
   describeUnavailableModelSelection,
@@ -974,12 +974,18 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number, composerHeight: number) => (
-    <View className="pb-1">
-      {fullAccessNotice === null ? null : (
-        <FullAccessNoticeRoom viewportHeight={viewportHeight} composerHeight={composerHeight}>
-          {fullAccessNotice}
-        </FullAccessNoticeRoom>
+  const draftControls = (viewportHeight: number, composerHeight: number | null) => (
+    <View
+      className="pb-1"
+      // Large text would push the notice over the header, so there it shrinks to the room left.
+      style={
+        fullAccessNotice === null || composerHeight === null
+          ? undefined
+          : { maxHeight: Math.max(viewportHeight - composerHeight, 0) }
+      }
+    >
+      {fullAccessNotice === null || composerHeight === null ? null : (
+        <View className="shrink px-1 pb-2">{fullAccessNotice}</View>
       )}
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
