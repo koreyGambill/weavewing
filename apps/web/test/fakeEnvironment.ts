@@ -817,6 +817,8 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** Advertise where new projects go, so New project and cloning are offered. */
+    readonly newProjectsRoot?: string;
     /** Advertise find in a thread. */
     readonly threadFind?: boolean;
     /** The session's grants; the standard client grants when omitted. */
@@ -831,6 +833,7 @@ export function installFakeEnvironment(
     ...(options?.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
+    ...(options?.newProjectsRoot === undefined ? {} : { newProjectsRoot: options.newProjectsRoot }),
     ...(options?.threadFind ? { threadFind: true } : {}),
   };
   // The subscription outlives a test, and would keep the last test's profiles.

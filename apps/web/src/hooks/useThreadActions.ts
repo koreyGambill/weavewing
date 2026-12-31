@@ -39,6 +39,7 @@ import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
+import { watchPage } from "../lib/watchPage";
 import { announce } from "../lib/announce";
 import { readLocalApi } from "../localApi";
 import {
@@ -360,6 +361,7 @@ export function useThreadActions() {
 
   const unarchiveThread = async (target: ScopedThreadRef, opts: { navigate?: boolean } = {}) => {
     ThreadUndo.invalidate("archive", scopedThreadKey(target));
+    const isStillHere = watchPage(router);
     const result = await unarchiveThreadMutation({
       environmentId: target.environmentId,
       input: { threadId: target.threadId },
@@ -368,7 +370,7 @@ export function useThreadActions() {
       return result;
     }
     refreshArchivedThreadsForEnvironment(target.environmentId);
-    if (opts.navigate) {
+    if (opts.navigate && isStillHere()) {
       return settlePromise(() =>
         router.navigate({
           to: "/$environmentId/$threadId",
