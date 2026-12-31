@@ -320,7 +320,10 @@ export function SnapShotCoordinator() {
     const created = projectRef
       ? await handleNewThread(projectRef)
       : await scratch.openDefaultPlace();
-    if (!created) return null;
+    if (!created) {
+      // A thread the user opened meanwhile takes the capture.
+      return readLastRouteTarget() === routeTarget ? null : resolveTarget();
+    }
     settleTarget(routeTarget, created.draftId);
     return created.draftId;
   };
