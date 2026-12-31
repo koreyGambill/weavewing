@@ -122,7 +122,10 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
-  const environmentThreadShells = usePickableThreadShells(isPathTrigger);
+  const environmentThreadShells = usePickableThreadShells(
+    isPathTrigger,
+    activeThreadId === null ? null : { environmentId, threadId: activeThreadId },
+  );
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(

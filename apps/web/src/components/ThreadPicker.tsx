@@ -9,18 +9,22 @@ import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 
 export function ThreadPicker({
   environmentId,
-  excludeThreadId,
+  forThreadId,
   unavailableReason,
   pending = false,
   onSelect,
 }: {
   environmentId: EnvironmentId;
-  excludeThreadId?: ThreadId;
+  /** The thread the pick is for: left out, and its profile says which others are offered. */
+  forThreadId?: ThreadId;
   unavailableReason?: (thread: EnvironmentThreadShell) => string | undefined;
   pending?: boolean;
   onSelect: (threadId: ThreadId) => void;
 }) {
-  const threads = usePickableThreadShells();
+  const threads = usePickableThreadShells(
+    true,
+    forThreadId === undefined ? null : { environmentId, threadId: forThreadId },
+  );
   const projects = useProjects();
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
@@ -36,7 +40,7 @@ export function ThreadPicker({
       (thread) =>
         thread.environmentId === environmentId &&
         thread.archivedAt === null &&
-        thread.id !== excludeThreadId &&
+        thread.id !== forThreadId &&
         `${thread.title} ${projectNames.get(thread.projectId) ?? ""}`
           .toLocaleLowerCase()
           .includes(search),
