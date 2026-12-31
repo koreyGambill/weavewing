@@ -17,7 +17,7 @@ import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import "~/index.css";
-import { closeStartFolderQuestion } from "~/lib/startFolder";
+import { askForStartFolder, closeStartFolderQuestion } from "~/lib/startFolder";
 import { newProjectId } from "~/lib/utils";
 import { getRouter } from "~/router";
 import {
@@ -70,13 +70,16 @@ async function openEmptyApp(options: {
     installFakeEnvironment([], {
       scratchWorkspaceRoot: options.folderExists ? CODE : "/workspace/hidden",
       legacyScratchWorkspaceRoot: "/workspace/hidden",
+      homeDirectory: "/workspace",
       extraProjects: [
         { id: MADE, title: "No project" },
         { id: HIDDEN, title: "hidden" },
       ],
     }),
   );
-  const mutate = vi.fn((_input: unknown) => Effect.succeed({ sequence: 1 }));
+  const mutate = vi.fn((_input: unknown): Effect.Effect<unknown> =>
+    Effect.succeed({ sequence: 1 }),
+  );
   stack.use(answerRpc(WS_METHODS.projectsMutate, mutate as never));
   stack.use(
     answerRpc(WS_METHODS.projectsEnsureScratch, () =>
@@ -237,4 +240,87 @@ it("says why instead of offering a thread to a connection that can only read", a
     .element(screen.getByText("This connection can view threads but not start them."))
     .toBeVisible();
   await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+});
+
+/** Types a first message and presses Send, which brings up the question. */
+async function sendFirstMessage() {
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByRole("button", { name: "No folder chosen yet" })).toBeVisible();
+  await userEvent.click(editor);
+  await userEvent.keyboard("fix the build{Enter}");
+  await expect.element(question()).toBeVisible();
+  return editor;
+}
+const startHere = () => userEvent.click(question().getByRole("button", { name: "Start here" }));
+const expectSentOnce = (app: Awaited<ReturnType<typeof openEmptyApp>>) =>
+  vi.waitFor(
+    () => {
+      expect(app.launches).toHaveLength(1);
+      expect(JSON.stringify(app.launches)).toContain("fix the build");
+    },
+    { timeout: 8_000 },
+  );
+
+it("keeps the text after a try that failed, and sends it with the next", async () => {
+  const app = await openEmptyApp({ folderExists: false });
+  await using _app = app.stack;
+  const editor = await sendFirstMessage();
+  app.mutate.mockImplementationOnce(() => Effect.die(new Error("The disk is full.")) as never);
+  await startHere();
+  await expect.element(question().getByRole("alert")).toBeVisible();
+  await expect.element(editor).toHaveTextContent("fix the build");
+  expect(app.launches).toEqual([]);
+
+  await startHere();
+  await expectSentOnce(app);
+});
+
+it("goes on with a folder that an earlier try had made already", async () => {
+  const app = await openEmptyApp({ folderExists: false });
+  await using _app = app.stack;
+  // The entry of this folder is there, so asking for it again would be refused.
+  setFakeServerSettings({ scratchStartDirectory: "~/No project" });
+  await sendFirstMessage();
+  await expect.element(question().getByText("~/No project")).toBeVisible();
+  await startHere();
+  await expectSentOnce(app);
+  expect(app.mutate).not.toHaveBeenCalled();
+});
+
+it("sends nothing once the question is closed while it still starts", async () => {
+  const app = await openEmptyApp({ folderExists: false });
+  await using _app = app.stack;
+  const editor = await sendFirstMessage();
+  let finish: () => void = () => {};
+  const made = new Promise<void>((resolve) => (finish = resolve));
+  app.mutate.mockImplementationOnce(() =>
+    Effect.promise(() => made).pipe(Effect.as({ sequence: 1 })),
+  );
+  await startHere();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(question()).not.toBeInTheDocument();
+  finish();
+  // Asked and answered anew, exactly one message goes out: the late answer sent none.
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(question()).toBeVisible();
+  expect(app.saved).toEqual([]);
+  expect(app.launches).toEqual([]);
+  await startHere();
+  await expectSentOnce(app);
+});
+
+it("changes nothing on a computer whose folder is in use, and says when the thread fails", async () => {
+  const app = await openEmptyApp({ folderExists: true });
+  await using _app = app.stack;
+  await expect.element(app.list.getByRole("button", { name: "Start new thread" })).toBeVisible();
+  askForStartFolder({
+    environmentId: ENVIRONMENT_ID,
+    onChosen: () => Promise.reject(new Error("The connection was lost.")),
+  });
+  await expect.element(question().getByText("~/code")).toBeVisible();
+  await startHere();
+  await expect.element(page.getByText("The connection was lost.").first()).toBeVisible();
+  expect(app.mutate).not.toHaveBeenCalled();
+  expect(app.saved).toEqual([]);
 });

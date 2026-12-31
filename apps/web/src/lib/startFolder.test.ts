@@ -1,7 +1,13 @@
 import type { EnvironmentId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { needsStartFolder, startFolderChoices, type StartFolderEnvironment } from "./startFolder";
+import {
+  expandHomeFolder,
+  needsStartFolder,
+  pickStartFolderChoice,
+  startFolderChoices,
+  type StartFolderEnvironment,
+} from "./startFolder";
 
 const id = (name: string) => name as EnvironmentId;
 const computer = (
@@ -50,4 +56,31 @@ it("suggests a missing folder to be made, but not a refused one", () => {
     ["missing", "~/work"],
     ["refused", "~/code"],
   ]);
+});
+
+it("keeps the folder a computer uses already, so an answer overwrites nothing there", () => {
+  const [choice] = startFolderChoices(
+    [computer("tower", { root: "/home/me/work", setting: "~/work" })],
+    () => true,
+  );
+  expect(choice).toMatchObject({ folder: "~/work", isInUse: true });
+});
+
+it("begins with the computer of the thread, not with this app's own", () => {
+  const choices = startFolderChoices(
+    [computer("own", { root: "/home/me/code" }), computer("tower", { root: "/data/scratch" })],
+    () => true,
+  );
+  const begin = (...ids: Array<string | null>) =>
+    pickStartFolderChoice(choices, ...ids.map((name) => (name === null ? null : id(name))))?.label;
+  expect(begin(null, "tower", "own")).toBe("tower");
+  expect(begin("own", "tower", "own")).toBe("own");
+  expect(begin(null, null, "own")).toBe("own");
+  expect(begin(null, "gone", null)).toBe("own");
+});
+
+it("finds a folder's entry under its full path", () => {
+  expect(expandHomeFolder("~/code", "/home/me")).toBe("/home/me/code");
+  expect(expandHomeFolder("~/code", undefined)).toBe("~/code");
+  expect(expandHomeFolder("/srv/code", "/home/me")).toBe("/srv/code");
 });

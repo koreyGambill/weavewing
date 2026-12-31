@@ -189,9 +189,12 @@ export function ComposerWhereLine({
       <ComposerControl
         size="xs"
         onClick={() =>
-          askForStartFolder(async (chosen) => {
-            selection.selectProject(await waitForProject(chosen));
-            onComposerFocusRequest?.();
+          askForStartFolder({
+            environmentId,
+            onChosen: async (chosen) => {
+              selection.selectProject(await waitForProject(chosen));
+              onComposerFocusRequest?.();
+            },
           })
         }
       >

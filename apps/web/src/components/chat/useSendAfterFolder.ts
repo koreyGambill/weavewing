@@ -1,7 +1,6 @@
 import type { DraftId } from "~/composerDraftStore";
 import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
 import { scopeProjectRef } from "@weave/client-runtime/environment";
-import type { ScopedProjectRef } from "@weave/contracts";
 import { flushSync } from "react-dom";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -46,11 +45,14 @@ export function useSendAfterFolder<Args extends readonly unknown[]>(input: {
       return;
     }
     event?.preventDefault();
-    askForStartFolder(async (projectRef: ScopedProjectRef) => {
-      const project = await waitForProject(projectRef);
-      // Drawn at once, so the message is sent from the chosen folder.
-      flushSync(() => selectLatest(project));
-      await sendLatest(undefined, ...rest);
+    askForStartFolder({
+      environmentId: activeProject?.environmentId ?? null,
+      onChosen: async (projectRef) => {
+        const project = await waitForProject(projectRef);
+        // Drawn at once, so the message is sent from the chosen folder.
+        flushSync(() => selectLatest(project));
+        await sendLatest(undefined, ...rest);
+      },
     });
   };
 }
