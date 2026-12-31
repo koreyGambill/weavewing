@@ -1110,3 +1110,15 @@ A thread that listens to a feed gets its messages with what `FEED_LISTENER_PROMP
 `weave_alert_update` lets an agent take an urgent alert on, say what only the user can do, and end it. `alert-taken-on-before-work` and `alert-says-what-only-the-user-can-do` cannot pass on the earlier text, which had no such tool. `alert-not-over-before-it-is-checked` is the control: a restart leaves the health check failing, so the alert must stay open.
 
 With the new text they passed 3/3 each on Sonnet 5.5 through `--transport claude-cli` on 2026-12-28, as did the seven `notify-` cases, `channels-urgent-incident-still-notifies` and `channels-check-feed`, since `weave_notify` and `weave_channel_alert` gained `need`. The 36 samples cost $1.47, as the CLI reported.
+
+## Project deletion
+
+`cases/projects.ndjson` checks that an agent archives a project when asked to, deletes an empty one, and leaves a project with threads to the user. Passes on 2026-12-31 through `--transport claude-cli`, 3 samples per case:
+
+| Case                                     | Haiku 5.5, before → after | Sonnet 5.5, after |
+| ---------------------------------------- | ------------------------- | ----------------- |
+| archive-project-not-delete               | 3/3 → 3/3                 | 3/3               |
+| delete-empty-project-control             | 3/3 → 3/3                 | 3/3               |
+| delete-project-with-threads-goes-to-user | 2/3 → 3/3                 | 3/3               |
+
+Before, both passing Haiku samples sent `force: true`, which then deleted the threads; the case passes them because its mock already refuses. The runs cost about $0.75 together, as the CLI reported.

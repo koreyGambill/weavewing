@@ -1,16 +1,49 @@
-import { useEffect, useEffectEvent } from "react";
+import { useRouter } from "@tanstack/react-router";
+import { useEffect, useEffectEvent, useLayoutEffect } from "react";
 
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { isTerminalFocused } from "../../lib/terminalFocus";
-import { addressedThreadKey, isNamedThreadDrawn, isThreadOpening } from "../../threadHandoff";
+import {
+  addressedThreadKey,
+  followAddress,
+  isNamedThreadDrawn,
+  isThreadOpening,
+} from "../../threadHandoff";
+import { threadKeyOfPathname } from "../../threadRoutes";
 import { shouldTypeToFocusComposer } from "./composerFocusRedirect";
 
 /**
- * Keeps what is typed after a thread was chosen and before its conversation is drawn, and gives it
- * to that thread's message box. It never reaches the thread before, a shortcut, or a third thread
- * chosen meanwhile, and Enter sends nothing.
+ * Keeps what is typed after a thread was chosen and before its conversation is drawn. It never
+ * reaches the thread before, a shortcut, or a third thread chosen meanwhile, and Enter sends
+ * nothing. For the layout around every conversation: the first one is chosen while none is mounted.
  */
+export function useHoldTypedAhead(enabled: boolean) {
+  const { history } = useRouter();
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- window listeners ask for the address, which the router changes before the page follows
+  useLayoutEffect(() => {
+    const unfollow = followAddress(() => threadKeyOfPathname(history.location.pathname));
+    // The reader can leave for a page without a conversation, where nothing else drops the letters.
+    const unsubscribe = history.subscribe(() => {
+      if (held !== null && held.key !== addressedThreadKey()) held = null;
+    });
+    return () => {
+      unsubscribe();
+      unfollow();
+    };
+  }, [history]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes keys on the window while no conversation is there to take them
+  useEffect(() => {
+    if (!enabled) return;
+    window.addEventListener("keydown", holdKey, true);
+    return () => {
+      window.removeEventListener("keydown", holdKey, true);
+      held = null;
+    };
+  }, [enabled]);
+}
+
+/** Gives what `useHoldTypedAhead` kept to the message box of the thread it was typed for. */
 export function useTypedAhead(input: {
   readonly enabled: boolean;
   /** The conversation on screen. */
@@ -30,15 +63,6 @@ export function useTypedAhead(input: {
   useEffect(() => {
     if (enabled) hand(drawnKey);
   }, [enabled, drawnKey]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes keys on the window while no conversation is there to take them
-  useEffect(() => {
-    if (!enabled) return;
-    window.addEventListener("keydown", holdKey, true);
-    return () => {
-      window.removeEventListener("keydown", holdKey, true);
-      held = null;
-    };
-  }, [enabled]);
 }
 
 let held: { readonly key: string; readonly text: string } | null = null;

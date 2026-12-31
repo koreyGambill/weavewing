@@ -1026,7 +1026,42 @@ it.effect("deleting a project through MCP also discards its clone record", () =>
   }),
 );
 
-it.effect("an agent cannot delete the built-in scratch project, even with force", () =>
+it.effect("an agent cannot delete a project with threads, also when it still sends force", () =>
+  Effect.gen(function* () {
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mergeAll(
+        // As the service does: only `force` lets the threads go too.
+        Layer.mock(Project.ProjectService)({
+          delete: ({ projectId, force }) =>
+            force === true
+              ? Effect.succeed(deletedProject(projectId))
+              : Effect.fail(new Project.ProjectNotEmptyError({ projectId })),
+        }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          keepsProject: () => Effect.succeed(null),
+        }),
+        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ discard: () => Effect.void }),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const older = { projectId: harness.projectId, force: true };
+    const refused = yield* toolkit
+      .handle("weave_project_delete", older)
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    expect(refused.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("Only the user can delete it"),
+    });
+  }),
+);
+
+it.effect("an agent cannot delete the built-in scratch project", () =>
   Effect.gen(function* () {
     const deleted: Array<ProjectId> = [];
     const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
@@ -1057,7 +1092,7 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
     );
 
     const refused = yield* toolkit
-      .handle("weave_project_delete", { projectId: harness.projectId, force: true })
+      .handle("weave_project_delete", { projectId: harness.projectId })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(deleted).toEqual([]);
@@ -1068,7 +1103,7 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
   }),
 );
 
-it.effect("an agent cannot delete a project whose thread listens to a feed, even with force", () =>
+it.effect("an agent cannot delete a project whose thread listens to a feed", () =>
   Effect.gen(function* () {
     const deleted: Array<ProjectId> = [];
     const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
@@ -1101,7 +1136,7 @@ it.effect("an agent cannot delete a project whose thread listens to a feed, even
     );
     const remove = (projectId: ProjectId) =>
       toolkit
-        .handle("weave_project_delete", { projectId, force: true })
+        .handle("weave_project_delete", { projectId })
         .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     const refused = yield* remove(harness.projectId);

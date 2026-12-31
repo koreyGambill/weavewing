@@ -31,16 +31,19 @@ type Environment = ReturnType<typeof environment>;
 function makeHarness(input: {
   primaryEnvironmentId?: EnvironmentId | null;
   primaryConfig?: ServerConfig | null;
+  startingConfig?: ServerConfig | null;
   environments?: ReadonlyArray<readonly [EnvironmentId, Environment]>;
 }) {
   const primaryEnvironmentIdAtom = Atom.make(input.primaryEnvironmentId ?? null);
   const primaryConfigAtom = Atom.make(input.primaryConfig ?? null);
+  const startingConfigAtom = Atom.make(input.startingConfig ?? null);
   const environmentsAtom = Atom.make<ReadonlyMap<EnvironmentId, Environment>>(
     new Map(input.environments ?? []),
   );
   const keybindingsAtom = createShortcutKeybindingsAtom({
     primaryEnvironmentIdAtom,
     primaryConfigAtom,
+    startingConfigAtom,
     environmentsAtom,
   });
   const registry = AtomRegistry.make();
@@ -68,6 +71,18 @@ afterEach(() => {
 });
 
 describe("createShortcutKeybindingsAtom", () => {
+  it("uses the saved shortcuts of this computer while its server starts, before a connected one's", () => {
+    const harness = makeHarness({
+      startingConfig: config(SWAPPED),
+      environments: [[A, environment("connected", config(STALE))]],
+    });
+    expect(harness.cmdN()).toBe("chat.newLocal");
+    // Its server has answered.
+    harness.registry.set(harness.primaryConfigAtom, config([]));
+    harness.registry.set(harness.primaryEnvironmentIdAtom, PRIMARY);
+    expect(harness.cmdN()).toBe("chat.new");
+  });
+
   it("updates shortcuts from the first connected, configured environment without a primary", () => {
     const harness = makeHarness({});
     const aConfig = config(STALE);

@@ -96,7 +96,7 @@ button and the eye button close them either way.
   A dot marks a field you changed, and **Reset** puts them all back. **Titles** sets their size:
   **Normal**, **Small** or **Extra small**, which also draws the rows closer together.
 
-In Detailed, the line under the title starts with the computer, then names the project and the branch. Its
+In Detailed, a thread's own symbol is as tall as its title and the line under it. That line starts with the computer, then names the project and the branch. Its
 symbols and the time are at the right end; point at a symbol to read what it means. An arc's name stands
 on the line below, behind the ring that closes as its goals get done, with the labels beside it.
 
@@ -109,8 +109,8 @@ Point at a sign to read the questions, the approval, the error or the start of t
 list itself, turn on **What it needs** or **Unread reply** under **Fields**. While you point at the list or
 scroll it, those lines stay as they are, so no row moves under the pointer.
 
-Point at a row to settle or snooze its thread: the buttons appear over the time and reach a little past the
-list. The row's card still shows the time. To discard an unsent draft, click the pen before the title.
+Point at a row to settle its thread: the button appears over the time, which the row's card still shows. To
+snooze a thread, right-click it. To discard an unsent draft, click the pen before the title.
 
 **Save view** keeps the group, folders, density, order, and fields under a name. Choose a
 saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
@@ -1233,7 +1233,9 @@ or **Settled** to drag a parked thread back into either live section. Each drop 
 saves the order, so it survives a refresh and appears on your other connected devices.
 
 To move several threads at once, Ctrl-click (Cmd-click on Mac) or Shift-click to select them,
-then drag one of them. In folders, the selected active threads land together where you drop.
+then drag one of them. The first Ctrl-click also selects the open thread, unless one of the two is pinned or
+otherwise listed apart; Ctrl-click it to take it out. Selected threads are filled, and all but the open one
+have a dotted outline. In folders, the selected active threads land together where you drop.
 
 When the list is grouped by project and its order is **Fixed**, project
 folders stay where you put them instead of following recent activity. Drag a folder header to

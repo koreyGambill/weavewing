@@ -8,13 +8,19 @@ import {
 } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { afterEach, vi } from "vite-plus/test";
 import { ClientCapabilities, PlatformConnectionSource } from "@weave/client-runtime/platform";
-import { ConnectionBlockedError, ConnectionTransientError } from "@weave/client-runtime/connection";
+import {
+  ConnectionBlockedError,
+  ConnectionTransientError,
+  type PlatformConnectionRegistration,
+} from "@weave/client-runtime/connection";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
@@ -525,57 +531,151 @@ describe("primary topology cache", () => {
   });
 });
 
+let own: () => Promise<Response>;
+let wsl: () => Promise<Response>;
+/** One for all tests, as the HTTP client keeps the first it finds. */
+async function fetchLocal(input: Request | URL | string) {
+  const url = new URL(input instanceof Request ? input.url : input);
+  if (url.pathname === "/oauth/token")
+    return Response.json({
+      access_token: "bearer-token",
+      issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+      token_type: "Bearer",
+      expires_in: 3600,
+      scope: AuthStandardClientScopes.join(" "),
+    });
+  return url.port === "3201" ? own() : wsl();
+}
+
+/** The desktop app with this computer and WSL. `own` answers for this computer. */
+function setUpLocalComputers(options: {
+  readonly token?: () => Promise<string>;
+  readonly own?: () => Promise<Response>;
+  readonly wsl?: () => Promise<Response>;
+}) {
+  const machine = (id: string, port: number) => ({
+    id,
+    label: id,
+    httpBaseUrl: `http://127.0.0.1:${port}/`,
+    wsBaseUrl: `ws://127.0.0.1:${port}/`,
+    bootstrapToken: "token",
+  });
+  let listener: (() => void) | null = null;
+  vi.stubGlobal("window", {
+    location: new URL("http://localhost/"),
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    desktopBridge: {
+      getClientPlatform: () => "win32",
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [
+        machine(PRIMARY_LOCAL_ENVIRONMENT_ID, 3201),
+        machine("wsl:Ubuntu", 3202),
+      ],
+      getLocalEnvironmentBearerToken: options.token ?? (async () => "token"),
+      onLocalEnvironmentReady: (next: () => void) => {
+        listener = next;
+        return () => {};
+      },
+    },
+  });
+  own = options.own ?? (async () => describes("3201"));
+  wsl = options.wsl ?? (async () => describes("3202"));
+  vi.stubGlobal("fetch", fetchLocal);
+  return {
+    reportReady: () =>
+      vi.waitFor(() => {
+        expect(listener).not.toBeNull();
+        listener?.();
+      }),
+  };
+}
+
+const describes = (name: string) =>
+  Response.json({
+    environmentId: `environment-${name}`,
+    label: name,
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "1.0.0",
+    capabilities: { repositoryIdentity: true },
+  });
+
+const localComputers = PlatformConnectionSource.PlatformConnectionSource.pipe(
+  Effect.map(({ registrations }) => registrations),
+  Effect.provide(layer.pipe(Layer.provide(Runtime.layer))),
+);
+const idsOf = (all: ReadonlyArray<{ readonly target: { readonly environmentId: string } }>) =>
+  all.map(({ target }) => target.environmentId);
+
 it.live.each([
   ["has not come yet", () => new Promise<string>(() => {})],
   ["could not be had", () => Promise.reject(new Error("The backend stopped."))],
 ])("finds this computer and WSL while the token of this computer %s", ([, token]) =>
   Effect.gen(function* () {
-    const machine = (id: string, port: number) => ({
-      id,
-      label: id,
-      httpBaseUrl: `http://127.0.0.1:${port}/`,
-      wsBaseUrl: `ws://127.0.0.1:${port}/`,
-      bootstrapToken: "token",
-    });
-    vi.stubGlobal("window", {
-      location: new URL("http://localhost/"),
-      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-      desktopBridge: {
-        getClientPlatform: () => "win32",
-        getLocalEnvironmentEnabled: () => true,
-        getLocalEnvironmentBootstraps: () => [
-          machine(PRIMARY_LOCAL_ENVIRONMENT_ID, 3201),
-          machine("wsl:Ubuntu", 3202),
-        ],
-        getLocalEnvironmentBearerToken: token,
-      },
-    });
-    vi.stubGlobal("fetch", async (input: Request | URL | string) => {
-      const url = new URL(input instanceof Request ? input.url : input);
-      return url.pathname === "/oauth/token"
-        ? Response.json({
-            access_token: "bearer-token",
-            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-            token_type: "Bearer",
-            expires_in: 3600,
-            scope: AuthStandardClientScopes.join(" "),
-          })
-        : Response.json({
-            environmentId: `environment-${url.port}`,
-            label: url.port,
-            platform: { os: "linux", arch: "x64" },
-            serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: true },
-          });
-    });
-    const source = yield* PlatformConnectionSource.PlatformConnectionSource.pipe(
-      Effect.provide(layer.pipe(Layer.provide(Runtime.layer))),
-    );
-    const found = yield* source.registrations.pipe(
-      Stream.map((all) => all.map(({ target }) => target.environmentId)),
+    setUpLocalComputers({ token: token as () => Promise<string> });
+    const found = yield* (yield* localComputers).pipe(
+      Stream.map(idsOf),
       Stream.filter((ids) => ids.length === 2),
       Stream.runHead,
     );
     expect(Option.getOrNull(found)).toEqual(["environment-3201", "environment-3202"]);
+  }),
+);
+
+it.live("asks this computer again when its server is ready, and leaves WSL alone", () =>
+  Effect.gen(function* () {
+    // Another server is on the address first; then nobody; then this computer's own.
+    const answers = [
+      async () => describes("other"),
+      async () => new Response(null, { status: 503 }),
+      async () => describes("own"),
+    ];
+    let asked = 0;
+    const { reportReady } = setUpLocalComputers({
+      own: () => answers[Math.min(asked++, answers.length - 1)]!(),
+    });
+    const lists = yield* Queue.unbounded<ReadonlyArray<PlatformConnectionRegistration>>();
+    yield* (yield* localComputers).pipe(
+      Stream.runForEach((all) => Queue.offer(lists, all)),
+      Effect.forkScoped,
+    );
+    const first = yield* Queue.take(lists);
+    expect(idsOf(first)).toEqual(["environment-other", "environment-3202"]);
+
+    // Lists that say the same again leave every connection alone.
+    const nextDifferent = (from: typeof first) =>
+      Queue.take(lists).pipe(Effect.repeat({ until: (all) => !Equal.equals(all, from) }));
+    yield* Effect.promise(reportReady);
+    yield* Effect.promise(() => vi.waitFor(() => expect(asked).toBe(2)));
+    yield* Effect.promise(reportReady);
+    const last = yield* nextDifferent(first);
+    expect(idsOf(last)).toEqual(["environment-own", "environment-3202"]);
+    expect(last[1]).toBe(first[1]);
+
+    const asks = asked;
+    yield* Effect.promise(reportReady);
+    yield* Effect.promise(() => vi.waitFor(() => expect(asked).toBeGreaterThan(asks)));
+    yield* Effect.promise(reportReady);
+    yield* Effect.promise(() => vi.waitFor(() => expect(asked).toBeGreaterThan(asks + 1)));
+    expect((yield* Queue.takeAll(lists)).every((all) => Equal.equals(all, last))).toBe(true);
+  }),
+);
+
+it.live("finds WSL as soon as it is ready, also after its description has failed", () =>
+  Effect.gen(function* () {
+    let asked = 0;
+    const { reportReady } = setUpLocalComputers({
+      wsl: async () => (asked++ === 0 ? new Response(null, { status: 503 }) : describes("3202")),
+    });
+    const lists = yield* Queue.unbounded<ReadonlyArray<PlatformConnectionRegistration>>();
+    yield* (yield* localComputers).pipe(
+      Stream.runForEach((all) => Queue.offer(lists, all)),
+      Effect.forkScoped,
+    );
+    const first = yield* Queue.take(lists);
+    expect(idsOf(first)).toEqual(["environment-3201"]);
+    yield* Effect.promise(reportReady);
+    const next = yield* Queue.take(lists);
+    expect(idsOf(next)).toEqual(["environment-3201", "environment-3202"]);
+    expect(next[0]).toBe(first[0]);
   }),
 );
