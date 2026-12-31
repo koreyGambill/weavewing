@@ -357,9 +357,14 @@ describe("V2 thread find", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["rendered text", "source text"] as const)(
-    "does not retain rendered snapshots over the %s budget",
-    (limit) =>
+  it.effect.each([
+    ["rendered text", 1, "keeps"],
+    ["source text", 1, "keeps"],
+    ["rendered text", 16, "drops"],
+    ["source text", 16, "drops"],
+  ] as const)(
+    "with much %s (%i times 2 MB) between two words %s what it rendered",
+    ([limit, times, outcome]) =>
       Effect.gen(function* () {
         const projection = yield* setup;
         yield* putItems(
@@ -368,8 +373,8 @@ describe("V2 thread find", () => {
               `message:${i}`,
               i,
               limit === "rendered text"
-                ? "needle ".repeat(2500)
-                : `needle ![image](data:image/png;base64,${"a".repeat(35000)})`,
+                ? "needle ".repeat(2500 * times)
+                : `needle ![image](data:image/png;base64,${"a".repeat(35_000 * times)})`,
             ),
           ),
         );
@@ -382,7 +387,8 @@ describe("V2 thread find", () => {
           .searchThread({ threadId, query: "need" })
           .pipe(Effect.withTracer(loads.tracer));
         assert.equal(second.totalMatches, first.totalMatches);
-        assert.equal(loads.batches(), initialBatches * 2);
+        assert.isAbove(initialBatches, 0);
+        assert.equal(loads.batches(), outcome === "keeps" ? initialBatches : initialBatches * 2);
       }).pipe(Effect.provide(layerTest)),
   );
 
