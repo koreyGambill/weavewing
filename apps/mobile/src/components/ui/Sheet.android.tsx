@@ -15,7 +15,7 @@ export function Sheet(props: SheetProps) {
   return (
     <FormSheet
       isOpen={isOpen && props.open !== false}
-      detents={props.fullHeight ? [0.9] : [0.5, 0.9]}
+      detents={props.fullHeight ? [0.9] : [props.initialHeight ?? 0.5, 0.9]}
       prefersGrabberVisible={false}
       preventNativeDismiss={props.dismissDisabled}
       nativeContainerStyle={containerStyle}
@@ -26,16 +26,18 @@ export function Sheet(props: SheetProps) {
         <RoutedFormSheetContext value={false}>
           {/* Android FormSheet does not bound flex children. */}
           <View collapsable={false} className="absolute inset-0 bg-header">
-            <AppBar
-              sheet
-              title={props.title}
-              {...(props.action === undefined ? {} : { actions: [props.action] })}
-              {...(props.menu === undefined ? {} : { menus: [props.menu] })}
-              onBack={
-                props.dismissDisabled ? undefined : (props.onBack ?? (() => setIsOpen(false)))
-              }
-              hideBottomBorder
-            />
+            {props.hideBar ? null : (
+              <AppBar
+                sheet
+                title={props.title}
+                {...(props.action === undefined ? {} : { actions: [props.action] })}
+                {...(props.menu === undefined ? {} : { menus: [props.menu] })}
+                onBack={
+                  props.dismissDisabled ? undefined : (props.onBack ?? (() => setIsOpen(false)))
+                }
+                hideBottomBorder
+              />
+            )}
             <ScreenContent>{props.children}</ScreenContent>
             <View
               pointerEvents="none"

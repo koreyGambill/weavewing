@@ -49,7 +49,11 @@ export function Sheet(props: SheetProps) {
   return (
     <FormSheet
       isOpen={isOpen && props.open !== false}
-      detents={props.fullHeight ? fullHeightSheetDetents(0.9) : formSheetDetents(0.5, 0.9)}
+      detents={
+        props.fullHeight
+          ? fullHeightSheetDetents(0.9)
+          : formSheetDetents(props.initialHeight ?? 0.5, 0.9)
+      }
       prefersGrabberVisible
       preventNativeDismiss={props.dismissDisabled}
       // The header holds the close button, so the Duo needs no rail inside this sheet.
@@ -72,6 +76,7 @@ export function Sheet(props: SheetProps) {
           >
             <HeaderHeightContext value={headerHeight}>{props.children}</HeaderHeightContext>
             <NativeHeader
+              hidden={props.hideBar === true}
               backgroundColor="rgba(0,0,0,0)"
               tintColorClassName="accent-foreground"
               hideBackButton

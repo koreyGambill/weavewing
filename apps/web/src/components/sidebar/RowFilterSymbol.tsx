@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useSidebarFilter } from "./SidebarFilterContext";
-import { pressedFilterMode, type SidebarFilterKindId } from "./sidebarFilters";
+import { type SidebarFilterKindId } from "@weave/client-runtime/state/sidebar-filters";
+import { pressedFilterMode } from "./pressedFilterMode";
 
 /** What a press does now. The arcs' filter cannot leave one out. */
 function filterHint(kind: SidebarFilterKindId, mode: "only" | "hide" | null) {

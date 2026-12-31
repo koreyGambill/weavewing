@@ -20,7 +20,6 @@ import {
   type SidebarThreadOrder,
 } from "@weave/client-runtime/state/sidebar-grouping";
 import { sortWorkingThreadsBySend } from "@weave/client-runtime/state/thread-inbox";
-import { resolveThreadProviderStack } from "@weave/client-runtime/state/models";
 import {
   threadSearchMatchKey,
   threadSearchSubject,
@@ -35,9 +34,7 @@ import {
 } from "@weave/client-runtime/state/thread-sort";
 import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@weave/contracts";
 import type { SnoozePresetSetting } from "@weave/contracts/settings";
-import type { MenuAction } from "@react-native-menu/menu";
 
-import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
@@ -48,22 +45,6 @@ import {
   reconcilePendingThreadOrder,
   type PendingThreadOrder,
 } from "./threadOrder";
-
-export function resolveThreadListV2ProviderDrivers(
-  thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
-  providers: ReadonlyArray<ThreadListProvider> | undefined,
-): ReadonlyArray<string> {
-  if (providers === undefined) return [];
-  const stack = resolveThreadProviderStack(thread);
-  const drivers = stack.flatMap((instanceId) => {
-    const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
-    return driver === undefined ? [] : [driver];
-  });
-  const currentDriver = providers.find(
-    (provider) => provider.instanceId === stack[stack.length - 1],
-  )?.driver;
-  return currentDriver === undefined ? [] : drivers;
-}
 
 export type ThreadListV2Status =
   | "approval"
@@ -139,42 +120,6 @@ export function resolveThreadListV2SwipeActions(input: {
     primary,
     secondary: input.snoozeSupported && input.snoozable ? "snooze" : null,
   };
-}
-
-// Nested keeps iOS menus short: UIKit scrolls a taller menu, and that scroll
-// cancels press-drag-release selection.
-export function layoutThreadListV2RowMenuActions(input: {
-  readonly nested: boolean;
-  readonly direct: readonly MenuAction[];
-  readonly reorder: readonly MenuAction[];
-  readonly pin: readonly MenuAction[];
-  readonly secondary: readonly MenuAction[];
-}): MenuAction[] {
-  if (!input.nested) {
-    return [...input.direct, ...input.reorder, ...input.pin, ...input.secondary];
-  }
-  return [
-    ...input.direct,
-    ...input.pin,
-    {
-      id: "more",
-      title: "More",
-      image: "ellipsis.circle",
-      subactions: [
-        ...(input.reorder.length > 1
-          ? [
-              {
-                id: "arrange-menu",
-                title: "Arrange",
-                image: "arrow.up.arrow.down",
-                subactions: [...input.reorder],
-              },
-            ]
-          : input.reorder),
-        ...input.secondary,
-      ],
-    },
-  ];
 }
 
 export function resolveThreadListV2SnoozeGateExpiryMs(
@@ -264,7 +209,7 @@ export function resolveThreadListV2WokeAt(
     : null;
 }
 
-function isListedChat(thread: EnvironmentThreadShell): boolean {
+export function isListedChat(thread: EnvironmentThreadShell): boolean {
   return thread.archivedAt === null && isListedThreadLineage(thread.lineage);
 }
 
@@ -393,24 +338,12 @@ export function getThreadListV2OrderedSection(input: {
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
-  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const threads = input.threads.filter((thread) => {
-    if (!isListedChat(thread)) return false;
-    if (
-      (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      thread.settledOverride === "settled" &&
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true
-    ) {
-      return false;
-    }
-    if (
-      (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      effectiveSnoozed(thread, { now: input.now })
-    ) {
-      return false;
-    }
-    return (thread.pinnedAt != null) === (input.section === "pinned");
-  });
+  const threads = input.threads.filter(
+    (thread) =>
+      isListedChat(thread) &&
+      threadShelf(thread, input) === "open" &&
+      (thread.pinnedAt != null) === (input.section === "pinned"),
+  );
   const ordered =
     input.section === "pinned"
       ? sortPinnedThreadsByOrderKey(threads)
@@ -430,6 +363,10 @@ export interface ThreadListV2Item {
   readonly wokeAt: string | null;
   readonly isLast: boolean;
 }
+
+/** Whether the listed threads run on more than one computer, so that each row says which. */
+export const hasSeveralComputers = (items: readonly Pick<ThreadListV2Item, "thread">[]) =>
+  items.some(({ thread }) => thread.environmentId !== items[0]!.thread.environmentId);
 
 export interface ThreadListV2Layout {
   readonly items: ThreadListV2Item[];
@@ -599,13 +536,9 @@ function resolveThreadListV2ItemTimeLabel(
 ): string {
   const { thread, variant, snoozed } = item;
   if (showSnoozeWakeLabel) return "";
-  if (
-    variant === "card" &&
-    (resolveThreadListV2RowStatus(thread) !== "ready" ||
-      item.wokeAt !== null ||
-      threadHasUnseenCompletion(thread))
-  )
-    return "";
+  // These rows count up on their own, so a new minute must not redraw them.
+  const status = resolveThreadListV2RowStatus(thread);
+  if (variant === "card" && (status === "working" || status === "waiting")) return "";
   const settledTimestamp =
     variant === "slim" && !snoozed ? resolveSettledThreadTimestamp(thread) : null;
   return relativeTime(
@@ -840,6 +773,29 @@ function sortSettledThreadsReusingLast(
   return lastSettledOutput;
 }
 
+/** Where the list keeps a thread: among the pinned and active ones, snoozed, or settled. */
+export function threadShelf(
+  thread: EnvironmentThreadShell,
+  input: {
+    readonly now: string;
+    readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+    readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+    /** A thread with a message still to send stays open. */
+    readonly queuedThreadKeys?: ReadonlySet<string> | undefined;
+  },
+): "open" | "snoozed" | "settled" {
+  if (
+    (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
+    effectiveSnoozed(thread, { now: input.now })
+  )
+    return "snoozed";
+  return (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
+    thread.settledOverride === "settled" &&
+    input.queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true
+    ? "settled"
+    : "open";
+}
+
 export function buildThreadListV2Items(input: {
   readonly order?: SidebarThreadOrder | undefined;
   readonly pendingOrder?: PendingThreadOrder | null;
@@ -887,7 +843,6 @@ export function buildThreadListV2Items(input: {
   const settled: EnvironmentThreadShell[] = [];
   const snoozed: EnvironmentThreadShell[] = [];
   let nextSnoozeWakeAt: string | null = null;
-  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const listedThreads = input.threads.filter(
     (thread) =>
       isListedChat(thread) &&
@@ -918,9 +873,8 @@ export function buildThreadListV2Items(input: {
       if (input.matchedThreadKeys?.has(key) !== true) continue;
       contentOnlyThreadKeys.add(key);
     }
-    const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
-    const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
-    if (supportsSnooze && effectiveSnoozed(thread, { now })) {
+    const shelf = threadShelf(thread, input);
+    if (shelf === "snoozed") {
       snoozed.push(thread);
       if (
         thread.snoozedUntil != null &&
@@ -932,9 +886,7 @@ export function buildThreadListV2Items(input: {
       }
       continue;
     }
-    const hasQueuedMessages =
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) === true;
-    if (supportsSettlement && thread.settledOverride === "settled" && !hasQueuedMessages) {
+    if (shelf === "settled") {
       settled.push(thread);
     } else if (thread.pinnedAt != null) {
       pinned.push(thread);

@@ -818,6 +818,10 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** The folder used when the chosen default folder does not exist. */
+    readonly legacyScratchWorkspaceRoot?: string;
+    /** The home folder of the computer's user. */
+    readonly homeDirectory?: string;
     /** Advertise where new projects go, so New project and cloning are offered. */
     readonly newProjectsRoot?: string;
     /** Advertise find in a thread. */
@@ -834,6 +838,10 @@ export function installFakeEnvironment(
     ...(options?.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: options.scratchWorkspaceRoot }),
+    ...(options?.legacyScratchWorkspaceRoot === undefined
+      ? {}
+      : { legacyScratchWorkspaceRoot: options.legacyScratchWorkspaceRoot }),
+    ...(options?.homeDirectory === undefined ? {} : { homeDirectory: options.homeDirectory }),
     ...(options?.newProjectsRoot === undefined ? {} : { newProjectsRoot: options.newProjectsRoot }),
     ...(options?.threadFind ? { threadFind: true } : {}),
   };
@@ -1138,9 +1146,14 @@ export function setFakeServerSettings(
   settings: Partial<ServerConfig["settings"]>,
   /** Those of further profiles, which start with the defaults. */
   ofProfiles?: Readonly<Record<string, Partial<ServerConfig["settings"]>>>,
+  /** The default folder that these settings lead to; undefined when it is refused. */
+  folder: Pick<ServerConfig, "scratchWorkspaceRoot"> = baseServerConfig,
 ) {
+  const { scratchWorkspaceRoot: _previous, ...config } = baseServerConfig;
+  const { scratchWorkspaceRoot } = folder;
   baseServerConfig = {
-    ...baseServerConfig,
+    ...config,
+    ...(scratchWorkspaceRoot === undefined ? {} : { scratchWorkspaceRoot }),
     settings: { ...baseServerConfig.settings, ...settings },
     ...(ofProfiles === undefined
       ? {}

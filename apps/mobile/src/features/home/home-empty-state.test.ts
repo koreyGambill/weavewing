@@ -53,8 +53,7 @@ describe("home empty state", () => {
         connectionState: "reconnecting",
         connectionError: RETAINED_FAILURE,
       }),
-      1,
-      { title: "Connecting to environment", loading: true, showsAddEnvironment: false },
+      { title: "Connecting to environment", loading: true, button: null },
     ],
     [
       "waits for a connected environment's first shell snapshot",
@@ -63,8 +62,7 @@ describe("home empty state", () => {
         hasPendingShellSnapshot: true,
         hasSyncingConnectedEnvironment: true,
       }),
-      0,
-      { title: "Loading threads", loading: true, showsAddEnvironment: false },
+      { title: "Loading threads", loading: true, button: null },
     ],
     [
       "waits while another environment is still connecting after one loaded empty",
@@ -74,14 +72,12 @@ describe("home empty state", () => {
         connectingEnvironments: [reconnecting],
         connectionError: RETAINED_FAILURE,
       }),
-      0,
-      { title: "Loading threads", loading: true, showsAddEnvironment: false },
+      { title: "Loading threads", loading: true, button: null },
     ],
     [
       "reports no threads once every environment has resolved",
       workspaceState(),
-      1,
-      { title: "No threads yet", loading: false, showsAddEnvironment: false },
+      { title: "No threads yet", loading: false, button: "start" },
     ],
     [
       "does not wait on retries while the device is offline",
@@ -93,8 +89,7 @@ describe("home empty state", () => {
         connectionState: "offline",
         networkStatus: "offline",
       }),
-      1,
-      { title: "No threads yet", loading: false, showsAddEnvironment: true },
+      { title: "No threads yet", loading: false, button: "add" },
     ],
     [
       "names an expired session instead of an unavailable environment",
@@ -104,11 +99,11 @@ describe("home empty state", () => {
         connectionState: "session-expired",
         connectionError: "This device's session expired. Pair this device again.",
       }),
-      0,
-      { title: "Session expired", loading: false, showsAddEnvironment: true },
+      { title: "Session expired", loading: false, button: "add" },
     ],
-  ] as const)("%s", (_name, state, projectCount, expected) => {
-    const { title, loading, showsAddEnvironment } = deriveHomeEmptyState(state, projectCount);
-    expect({ title, loading, showsAddEnvironment }).toEqual(expected);
+  ] as const)("%s", (_name, state, expected) => {
+    const { title, loading, showsAddEnvironment, showsStartThread } = deriveHomeEmptyState(state);
+    const button = showsAddEnvironment ? "add" : showsStartThread ? "start" : null;
+    expect({ title, loading, button }).toEqual(expected);
   });
 });
