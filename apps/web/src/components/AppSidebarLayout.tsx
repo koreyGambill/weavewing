@@ -519,6 +519,7 @@ export function AppSidebarLayout({
                 {...sidebarArea}
                 role="navigation"
                 aria-label="Threads"
+                data-takes-typing="composer"
                 resizable={{
                   maxWidth: sidebarMaximumWidth,
                   minWidth: sidebarMinimumWidth,
