@@ -667,7 +667,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ? null
       : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
         "this environment");
-  const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length);
+  const emptyState = deriveHomeEmptyState(props.catalogState);
 
   const listControls = (
     <ListFilterMenu
@@ -702,8 +702,20 @@ export function HomeScreen(props: HomeScreenProps) {
               <EmptyState
                 title={emptyState.title}
                 detail={emptyState.detail}
-                actionLabel={emptyState.showsAddEnvironment ? "Add environment" : undefined}
-                onAction={emptyState.showsAddEnvironment ? props.onAddConnection : undefined}
+                actionLabel={
+                  emptyState.showsAddEnvironment
+                    ? "Add environment"
+                    : emptyState.showsStartThread
+                      ? "Start new thread"
+                      : undefined
+                }
+                onAction={
+                  emptyState.showsAddEnvironment
+                    ? props.onAddConnection
+                    : emptyState.showsStartThread
+                      ? props.onStartNewTask
+                      : undefined
+                }
                 action={
                   Platform.OS === "android" && emptyState.showsAddEnvironment ? (
                     <FloatingActionButton
@@ -794,7 +806,9 @@ export function HomeScreen(props: HomeScreenProps) {
     ) : (
       <EmptyState
         title="No threads yet"
-        detail="Create a task to start a new coding session."
+        detail="Start one and say what you want done."
+        actionLabel="Start new thread"
+        onAction={props.onStartNewTask}
         variant={Platform.OS === "android" ? "plain" : undefined}
       />
     );

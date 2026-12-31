@@ -10,8 +10,7 @@ import { defaultPlaceEnvironmentId, startPageAction } from "~/lib/defaultPlace.l
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { useAllEnvironmentShellsBootstrapped } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
-import { orchestrationEnvironment } from "~/state/orchestration";
-import { environmentSession } from "~/state/session";
+import { canCreateThreadAtom } from "~/state/threadCreation";
 import { NoProjectsHero } from "./NoProjectsHero";
 import { Button } from "./ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -20,21 +19,6 @@ import { SidebarInset } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 const NO_ENVIRONMENT_ATOM = Atom.make<boolean | "pending">("pending");
-
-/** Whether this connection may create a thread on a machine, once its session has settled. */
-const canCreateThreadAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): boolean | "pending" => {
-    const session = get(environmentSession.sessionStateAtom(environmentId));
-    if (session._tag === "Initial") return "pending";
-    // A session that failed to load proves nothing, so the start is tried and reports its own error.
-    if (session._tag === "Failure") return true;
-    return get(
-      orchestrationEnvironment.v2.dispatchCommand.permissionAtom(environmentId, {
-        type: "thread.create",
-      }),
-    );
-  }),
-);
 
 /** The start page: opens a draft in the default place, or says why it cannot. */
 export function StartPage() {
