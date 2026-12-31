@@ -28,6 +28,7 @@ const layer = Profiles.layer.pipe(
     Layer.mock(ServerSettingsService, {
       hasProfileSettings: () => Effect.succeed(false),
       createProfileSettings: () => Effect.void,
+      announceProfileSettings: Effect.void,
     }),
   ),
   Layer.provideMerge(Sqlite.layerMemory),

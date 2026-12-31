@@ -12,10 +12,12 @@ import {
   type ServerSettings as ServerSettingsValue,
   type ServerSettingsPatch,
 } from "@weave/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -220,4 +222,37 @@ it.effect("offers a new sign-in only in the profile where it is added", () =>
     yield* offerOnlyToCaller([]).pipe(asPersonal);
     assert.equal(yield* readFile(settingsPath), before);
   }).pipe(open, Effect.provide(layer())),
+);
+
+it.effect("sends open apps a new profile's settings before they learn of the profile", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const profiles = yield* Profiles.Profiles;
+    const told: string[] = [];
+    yield* settings.streamChanges.pipe(
+      Stream.runForEach(() =>
+        Effect.map(settings.settingsOfEveryProfile, (all) =>
+          told.push(`settings of ${all.length}`),
+        ),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const listed = yield* Deferred.make<void>();
+    yield* profiles.subscribe().pipe(
+      Stream.filter((list) => list.length > 0),
+      Stream.runForEach((list) => {
+        told.push(`list of ${list.length}`);
+        return Deferred.succeed(listed, undefined);
+      }),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* profiles.update({
+      _tag: "create",
+      first: { name: "Work", symbol: "briefcase", color: "indigo" },
+      profile: { name: "Personal", symbol: "home", color: "emerald" },
+      settings: "fresh",
+    });
+    yield* Deferred.await(listed);
+    assert.deepEqual(told, ["settings of 2", "list of 2"]);
+  }).pipe(open, Effect.scoped, Effect.provide(layer())),
 );

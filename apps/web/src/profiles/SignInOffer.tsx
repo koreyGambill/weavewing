@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProviderInstanceId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import type { ReactNode } from "react";
 
 import { SettingsRow } from "../components/settings/settingsLayout";
 import { Switch } from "../components/ui/switch";
@@ -17,13 +18,30 @@ function useSignInOffer(environmentId: EnvironmentId, instanceId: ProviderInstan
   return { profile: open, withheld, isOffered: !withheld.includes(instanceId) };
 }
 
-/** Says in the list of sign-ins that the open profile leaves one out. */
-export function SignInNotOffered(props: {
+/** A sign-in's state in the list, or that the open profile leaves it out: there is no room for both. */
+export function OfferedSignIn(props: {
+  readonly environmentId: EnvironmentId | undefined;
+  readonly instanceId: ProviderInstanceId;
+  readonly children: ReactNode;
+}) {
+  return props.environmentId === undefined ? (
+    props.children
+  ) : (
+    <OfferedOn {...props} environmentId={props.environmentId} />
+  );
+}
+
+function OfferedOn(props: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
+  readonly children: ReactNode;
 }) {
   const offer = useSignInOffer(props.environmentId, props.instanceId);
-  return offer === null || offer.isOffered ? null : <> · Not offered in {offer.profile.name}</>;
+  return offer === null || offer.isOffered ? (
+    props.children
+  ) : (
+    <>Not offered in {offer.profile.name}</>
+  );
 }
 
 export function SignInOfferRow(props: {

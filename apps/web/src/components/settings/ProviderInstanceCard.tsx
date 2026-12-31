@@ -39,7 +39,7 @@ import {
   readCustomModelEntries,
   toCustomModelSetting,
 } from "@weave/shared/model";
-import { SignInNotOffered, SignInOfferRow } from "../../profiles/SignInOffer";
+import { OfferedSignIn, SignInOfferRow } from "../../profiles/SignInOffer";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -1203,13 +1203,10 @@ export function ProviderInstanceCard({
                   {updateProgress ? (
                     `Updating · ${updateProgress}`
                   ) : (
-                    <>
+                    <OfferedSignIn environmentId={environmentId} instanceId={instanceId}>
                       {summary.headline}
                       {needsAttention && inlineStatusDetail ? ` · ${inlineStatusDetail}` : null}
-                      {environmentId ? (
-                        <SignInNotOffered environmentId={environmentId} instanceId={instanceId} />
-                      ) : null}
-                    </>
+                    </OfferedSignIn>
                   )}
                 </span>
               </ProviderStatusDiagnostic>

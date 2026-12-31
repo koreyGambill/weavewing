@@ -168,6 +168,8 @@ const make = Effect.gen(function* () {
       const now = yield* sql
         .withTransaction(Effect.andThen(change(input), list))
         .pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(failed(cause)) }));
+      // First its settings: an app that knew the profile without them would use the first one's.
+      if (input._tag === "create") yield* settings.announceProfileSettings;
       yield* PubSub.publish(changes, now);
       return now;
     }, oneAtATime.withPermit),

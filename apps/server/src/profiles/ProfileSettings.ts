@@ -94,6 +94,8 @@ export interface ProfileSettings {
     id: ProfileId,
     from: Extract<ProfilesUpdateInput, { readonly _tag: "create" }>["settings"],
   ) => Effect.Effect<void, ServerSettingsError>;
+  /** Sends open apps the settings of every profile, once a new one is stored. */
+  readonly announceProfileSettings: Effect.Effect<void>;
   /** Whether a file for this profile is there, also from a profile that is gone. */
   readonly hasProfileSettings: (id: ProfileId) => Effect.Effect<boolean, ServerSettingsError>;
 }
@@ -116,6 +118,7 @@ export const oneProfileSettings = (
   updateProfileSettings: () => Effect.die("These test settings have one profile."),
   offerOnlyToCaller: () => Effect.void,
   createProfileSettings: () => Effect.die("These test settings have one profile."),
+  announceProfileSettings: Effect.void,
   hasProfileSettings: () => Effect.succeed(false),
 });
 
@@ -359,6 +362,7 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
     updateProfileSettings: update,
     offerOnlyToCaller,
     createProfileSettings: create,
+    announceProfileSettings: computer.changed,
     hasProfileSettings: Effect.fn("ProfileSettings.has")((id) =>
       fs.exists(fileOf(id)).pipe(Effect.mapError(failed(fileOf(id), "check-exists"))),
     ),
