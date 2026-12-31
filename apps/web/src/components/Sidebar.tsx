@@ -376,7 +376,6 @@ import {
   NOTHING_HIDDEN,
   OTHER_COMPUTERS,
   passesFilter,
-  pressedFilterMode,
   type SidebarFilterChoices,
   type SidebarFilterKindId,
   sidebarFilterMode,
@@ -385,7 +384,8 @@ import {
   storedFilterIds,
   THIS_COMPUTER,
   toggleFilterChoice,
-} from "./sidebar/sidebarFilters";
+} from "@weave/client-runtime/state/sidebar-filters";
+import { pressedFilterMode } from "./sidebar/pressedFilterMode";
 import { SidebarFilterProvider } from "./sidebar/SidebarFilterContext";
 import { createSidebarRowPlace } from "./sidebar/sidebarRowPlace";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";

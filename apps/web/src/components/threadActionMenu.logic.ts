@@ -1,7 +1,10 @@
 import type { ContextMenuItem, KeybindingCommand, ScopedThreadRef } from "@weave/contracts";
 import type { SnoozePreset } from "@weave/client-runtime/state/thread-settled";
 
-import type { SidebarFilterKindId, SidebarFilterMode } from "./sidebar/sidebarFilters";
+import type {
+  SidebarFilterKindId,
+  SidebarFilterMode,
+} from "@weave/client-runtime/state/sidebar-filters";
 
 export type ThreadActionMenuId =
   | "find"

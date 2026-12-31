@@ -10,9 +10,22 @@ reduced motion. A dot on the thread's glyph marks an unread reply or a request
 that still needs attention. System notifications and sounds have separate controls.
 
 On mobile, each chat has the same glyph as on desktop. An orbit around it shows
-that its agent is working. The chat stays in its group while it runs. Its row
-shows the computer name and, when available, the worktree, provider,
-automation, active terminal, pull request, and unsent draft indicators.
+that its agent is working. The chat stays in its group while it runs. Its row has two lines: the
+title with how the chat is doing, then the project and one symbol each for its arc, labels,
+provider and computer, which keep their places from row to row. A pull request, working agents and
+an automation show beside the project. The computer shows while the list has chats from two or more.
+
+Touch and hold a chat to open its actions in a sheet: **Labels**, **Settle**, **Snooze**,
+**Unread**, **Rename** and **Delete** on top, everything else as a list below. **Filter by** in the
+same sheet leaves only the chats that share this one's arc, label, project, provider or computer.
+Open a linked pull request there, or dismiss the notice that a snoozed chat woke up. On a connection
+that can only read, the sheet offers filtering, copying and the pull request.
+**Filter** above the list offers the same for every chat, on Android and on an iPad's sidebar from
+the filter button in the header. Each filter that is on shows as a chip above the list. Tap a chip to
+remove that filter, or **Clear** to remove them all. The line below says how many chats are left and
+whether a hidden one needs you. You can choose several labels, providers and arcs, and one project
+and one computer.
+
 After going back to Chats, tap the top-right forward arrow to return to the last
 chat you opened. Touch and hold either arrow to open Recent chats. Inside a
 chat, tap **Thread actions and details** to open Terminal, Git controls, Files,
@@ -20,7 +33,7 @@ or Waiting and history.
 
 On mobile, open **View** in Chats to group active chats by folder, project, computer, provider,
 model, or label. Choose **Ungrouped** to see one list. **Recency** orders them by the latest
-message you sent. **Fixed** keeps their saved order and lets you move chats from the row menu. In
+message you sent. **Fixed** keeps their saved order and lets you move chats from their actions. In
 **Folders**, choose **New folder** to create one. Touch and hold a chat to move it to a folder, or
 touch and hold a folder heading to manage it. Tap a heading to collapse the group.
 A collapsed heading shows how many of its chats need you. Folders are the same ones that web and
@@ -32,7 +45,8 @@ the chats says so.
 
 To label a thread, open its [menu](#the-thread-menu) and choose **Labels**. On web and desktop it is
 the tag at the top: choose a label to set it or take it off, as many as you like while the menu is
-open, or **New label…** to write one. On mobile the labels appear at the bottom of its row. On web and desktop, turn
+open, or **New label…** to write one. On mobile, touch and hold the thread and tap **Labels**, which
+works the same way. Its row there shows the first label's color and how many more there are. On web and desktop, turn
 on **Labels** under Fields: Detailed shows them in their colors on a line of their own, with a number for those that
 do not fit, and Compact shows small colored tags beside the title while the list is wide enough. A new label gets a color that your
 other labels do not have, as long as there are enough colors, and keeps it on this device. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
@@ -1203,11 +1217,11 @@ thread is over takes the accent color. Section labels also
 identify empty sections and a collapsed settled shelf.
 
 On web and desktop, drag within the pinned section to change its order. Active threads
-use recent-message order. On mobile, open a thread's menu and choose **Arrange threads**. Drag a handle within or between
+use recent-message order. On mobile, touch and hold a thread and choose **Arrange → Arrange threads**. Drag a handle within or between
 **Pinned** and **Active** to reorder, pin, or unpin. Drop onto the **Settled** divider to
 settle a thread. The dragged card shows the action before you release it. Expand **Snoozed**
 or **Settled** to drag a parked thread back into either live section. Each drop saves; close the sheet to return to the thread list.
-**Move up** and **Move down** are also available in the thread menu. The server
+**Move up** and **Move down** are also available in the thread menu, on mobile under **Arrange**. The server
 saves the order, so it survives a refresh and appears on your other connected devices.
 
 To move several threads at once, Ctrl-click (Cmd-click on Mac) or Shift-click to select them,
@@ -1281,7 +1295,7 @@ own placement in that section.
 
 On web and desktop, open **Settings → General → Thread row items** to choose which details
 appear and where they go. Turn on **Details line** to show items such as the branch and worktree
-below the title. On mobile, use **Thread rows** in the project grouping settings. Each device keeps its own choices.
+below the title. On mobile, use **Thread rows** in the project grouping settings, with a switch for each item. Each device keeps its own choices.
 
 ### Group threads by project (beta)
 
@@ -1385,8 +1399,8 @@ and copying a thread reference. A copied reference uses the thread's pull reques
 link when available, otherwise a link to the thread, which opens it from anywhere
 you paste it and pastes into a composer as a thread chip (see
 [sharing a thread](./prompt-links.md#share-a-thread)). To copy the thread even
-when it has a PR, choose **Copy → Thread** from its context menu, or **Copy
-thread** from its long-press menu on mobile.
+when it has a PR, choose **Copy → Thread** from its context menu, or from
+its actions on mobile.
 **Thread ID** copies the bare ID for scripts and the `weavewing` CLI. See
 [keybindings](./keybindings.md) for custom configuration.
 

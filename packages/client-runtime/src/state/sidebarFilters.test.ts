@@ -1,5 +1,5 @@
 import type { SidebarFilters } from "@weave/contracts/settings";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
   computerFilterValues,
@@ -12,7 +12,7 @@ import {
   type SidebarFilterChoices,
   THIS_COMPUTER,
   toggleFilterChoice,
-} from "./sidebarFilters";
+} from "./sidebarFilters.ts";
 
 const nothing: SidebarFilterChoices = { only: NO_FILTER_VALUES, hide: NO_FILTER_VALUES };
 const show = { automation: "show", remoteSubagents: "hide" } as const;

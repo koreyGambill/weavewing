@@ -36,7 +36,16 @@ export function preferencesWithoutEnvironment(
       ? {}
       : { overrideReceiptsSeenThrough: others(overrideReceiptsSeenThrough) }),
     ...(lastThreadProject?.environmentId === environmentId ? { lastThreadProject: undefined } : {}),
-    ...(threadListFilters?.environmentId === environmentId ? { threadListFilters: undefined } : {}),
+    ...(threadListFilters?.environmentId === environmentId
+      ? { threadListFilters: undefined }
+      : threadListFilters?.arcs === undefined
+        ? {}
+        : {
+            threadListFilters: {
+              ...threadListFilters,
+              arcs: threadListFilters.arcs.filter((arc) => !arc.startsWith(`${environmentId}:`)),
+            },
+          }),
     ...(pullRequestListFilters === undefined
       ? {}
       : {
