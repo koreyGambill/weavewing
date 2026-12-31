@@ -283,6 +283,7 @@ const CodexBackgroundTerminalsListResponse = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
       processId: Schema.String,
+      itemId: Schema.optional(Schema.String),
     }),
   ),
   nextCursor: Schema.NullOr(Schema.String),
@@ -3359,10 +3360,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
         });
 
-        const backgroundTerminalRuns = Effect.fn("CodexAdapterV2.backgroundTerminalRuns")(
-          function* (nativeThreadId: string, processId?: string) {
+        const listBackgroundTerminals = Effect.fn("CodexAdapterV2.listBackgroundTerminals")(
+          function* (nativeThreadId: string) {
+            const terminals: Array<CodexBackgroundTerminalsListPage["data"][number]> = [];
             let cursor: string | null = null;
-            while (true) {
+            do {
               const response: unknown = yield* client.raw.request(
                 "thread/backgroundTerminals/list",
                 {
@@ -3372,17 +3374,58 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
               const page: CodexBackgroundTerminalsListPage =
                 yield* decodeCodexBackgroundTerminalsListResponse(response);
-              if (
-                page.data.some(
-                  (terminal) => processId === undefined || terminal.processId === processId,
-                )
-              )
-                return true;
-              if (page.nextCursor === null) return false;
+              terminals.push(...page.data);
               cursor = page.nextCursor;
-            }
+            } while (cursor !== null);
+            return terminals;
           },
         );
+
+        const backgroundTerminalRuns = (nativeThreadId: string, processId?: string) =>
+          listBackgroundTerminals(nativeThreadId).pipe(
+            Effect.map((terminals) =>
+              terminals.some(
+                (terminal) => processId === undefined || terminal.processId === processId,
+              ),
+            ),
+          );
+
+        /**
+         * Codex names no process for a command that waited for approval, not even once it runs, so
+         * Stop looks it up by the command's item.
+         */
+        const findUnnamedProcesses = Effect.fn("CodexAdapterV2.findUnnamedProcesses")(function* (
+          nativeTurnId: string,
+          nativeThreadId: string,
+        ) {
+          const unnamed = [
+            ...((yield* Ref.get(runningCommandItemsByTurn)).get(nativeTurnId)?.values() ?? []),
+          ].filter((item) => item.processId === undefined);
+          if (unnamed.length === 0) return;
+          const terminals = yield* listBackgroundTerminals(nativeThreadId).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration-v2.codex-stop-process-lookup-failed", {
+                nativeTurnId,
+                providerSessionId: input.providerSessionId,
+                cause,
+              }).pipe(Effect.as([])),
+            ),
+          );
+          for (const item of unnamed) {
+            const terminal = terminals.find(({ itemId }) => itemId === item.id);
+            if (terminal === undefined) continue;
+            yield* Ref.update(runningCommandItemsByTurn, (current) => {
+              const items = current.get(nativeTurnId);
+              const running = items?.get(item.id);
+              if (items === undefined || running === undefined) return current;
+              return new Map(current).set(
+                nativeTurnId,
+                new Map(items).set(item.id, { ...running, processId: terminal.processId }),
+              );
+            });
+          }
+        });
 
         const terminateBackgroundTerminal = Effect.fn("CodexAdapterV2.terminateBackgroundTerminal")(
           function* (nativeThreadId: string, processId: string) {
@@ -10003,9 +10046,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     string,
                     { readonly nativeThreadId: string; readonly processId: string }
                   >();
-                  const runningItems = yield* Ref.get(runningCommandItemsByTurn);
                   for (const target of targets) {
                     const nativeThreadId = yield* getNativeThreadId(target.context.providerThread);
+                    yield* findUnnamedProcesses(target.context.nativeTurnId, nativeThreadId);
+                    const runningItems = yield* Ref.get(runningCommandItemsByTurn);
                     const items = runningItems.get(target.context.nativeTurnId);
                     for (const item of items?.values() ?? []) {
                       if (item.processId !== undefined) {

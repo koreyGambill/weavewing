@@ -334,32 +334,42 @@ describe("a Codex subagent from before a restart", () => {
     ).pipe(Effect.scoped, Effect.provide(layerBase)),
   );
 
-  it.live("ends its running command on Stop", () =>
+  it.live("ends its running command and the lead's on Stop, though Codex named no process", () =>
     restarted((codex, { orchestrator, until }) =>
       Effect.gen(function* () {
         yield* activity(codex, "interacted", { id: "again" });
         yield* turn(codex, "started", "helper-2");
-        yield* until(
-          (event) =>
-            event.type === "turn-item.updated" && event.payload.type === "command_execution",
-          codex.notify("item/started", {
-            threadId: helper,
-            turnId: "helper-2",
-            startedAtMs: 1782622442000,
-            item: {
-              type: "commandExecution",
-              id: "long-command",
-              command: "sleep 600",
-              cwd: "/workspace",
-              processId: "42",
-              source: "agent",
-              status: "inProgress",
-              commandActions: [{ type: "unknown", command: "sleep 600" }],
-              aggregatedOutput: null,
-              exitCode: null,
-              durationMs: null,
-            },
-          }),
+        for (const [native, turnId, id] of [
+          [lead, codex.turnIds[0]!, "lead-command"],
+          [helper, "helper-2", "helper-command"],
+        ] as const) {
+          yield* until(
+            (event) =>
+              event.type === "turn-item.updated" && event.payload.type === "command_execution",
+            codex.notify("item/started", {
+              threadId: native,
+              turnId,
+              startedAtMs: 1782622442000,
+              item: {
+                type: "commandExecution",
+                id,
+                command: "sleep 600",
+                cwd: "/workspace",
+                processId: null,
+                source: "agent",
+                status: "inProgress",
+                commandActions: [{ type: "unknown", command: "sleep 600" }],
+                aggregatedOutput: null,
+                exitCode: null,
+                durationMs: null,
+              },
+            }),
+          );
+        }
+        codex.terminals.push(
+          { threadId: lead, itemId: "lead-command", processId: "41" },
+          { threadId: helper, itemId: "helper-command", processId: "42" },
+          { threadId: helper, itemId: "server-from-another-turn", processId: "43" },
         );
         const { runs } = yield* orchestrator.getThreadProjection(threadId);
         yield* until(
@@ -379,6 +389,10 @@ describe("a Codex subagent from before a restart", () => {
             { threadId: lead, turnId: codex.turnIds[0] },
             { threadId: helper, turnId: "helper-2" },
           ],
+        );
+        assert.deepEqual(
+          codex.terminals.map(({ itemId }) => itemId),
+          ["server-from-another-turn"],
         );
         const { subagents } = yield* orchestrator.getThreadProjection(threadId);
         const child = yield* orchestrator.getThreadProjection(subagents[0]!.childThreadId!);

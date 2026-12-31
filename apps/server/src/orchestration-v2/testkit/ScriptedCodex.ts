@@ -75,7 +75,7 @@ interface CodexRequest {
  * An app-server that answers every request at once and starts the turns it is asked for. The
  * test sends the turn's items itself, so it decides when a call or a turn completes. `refuse`
  * names the error a request gets instead of its answer. `turnPrefix` keeps the turn IDs of two
- * processes apart.
+ * processes apart. `terminals` holds the running processes, which only a request to terminate ends.
  */
 export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (options: {
   readonly nativeThreadId: string;
@@ -91,6 +91,7 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
     Queue.offer(inbound, encoder.encode(`${JSON.stringify(frame)}\n`));
   const notify = (method: string, params: unknown) => emit({ method, params });
   const requests: Array<CodexRequest> = [];
+  const terminals: Array<{ threadId: string; itemId: string; processId: string }> = [];
   const turnIds: Array<string> = [];
   const answer = (request: CodexRequest): unknown => {
     switch (request.method) {
@@ -120,6 +121,17 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
           nextCursor: null,
         };
       case "thread/backgroundTerminals/list":
+        return {
+          data: terminals.filter(({ threadId }) => threadId === request.params.threadId),
+          nextCursor: null,
+        };
+      case "thread/backgroundTerminals/terminate": {
+        const index = terminals.findIndex(
+          ({ threadId, processId }) =>
+            threadId === request.params.threadId && processId === request.params.processId,
+        );
+        return { terminated: index >= 0 && terminals.splice(index, 1).length > 0 };
+      }
       case "mcpServerStatus/list":
         return { data: [], nextCursor: null };
       default:
@@ -192,5 +204,5 @@ export const makeScriptedCodex = Effect.fn("makeScriptedCodex")(function* (optio
     });
   const completeTurn = (turnId: string) =>
     notify("turn/completed", { threadId: nativeThreadId, turn: codexTurn(turnId, "completed") });
-  return { client, requests, turnIds, notify, ask, completeItem, completeTurn };
+  return { client, requests, terminals, turnIds, notify, ask, completeItem, completeTurn };
 });
