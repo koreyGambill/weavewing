@@ -152,6 +152,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -597,7 +598,10 @@ function OpenCommandPaletteDialog(props: {
   });
   const { query, views: viewStack } = searchState;
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
-  const deferredQuery = useDeferredValue(query);
+  /** The text Enter was pressed on before the list had caught up with it. */
+  const [enteredQuery, setEnteredQuery] = useState<string | null>(null);
+  const laggingQuery = useDeferredValue(query);
+  const deferredQuery = enteredQuery === query ? query : laggingQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
@@ -3812,10 +3816,18 @@ function OpenCommandPaletteDialog(props: {
 
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-      const highlightedItem = findHighlightedCommandPaletteItem(
-        displayedGroups,
-        highlightedItemValue ?? firstItemValue ?? null,
-      );
+      if (autoHighlightsFirstRow && deferredQuery !== query) {
+        // The list still shows what an earlier text found, so its rows are not what Enter means.
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventDefault();
+        event.stopPropagation();
+        flushSync(() => setEnteredQuery(query));
+        runFirstMatch();
+        return;
+      }
+      const highlightedItem =
+        findHighlightedCommandPaletteItem(displayedGroups, highlightedItemValue) ??
+        findHighlightedCommandPaletteItem(displayedGroups, firstItemValue ?? null);
       if (highlightedItem) {
         (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
         event.preventDefault();
@@ -3849,6 +3861,14 @@ function OpenCommandPaletteDialog(props: {
       );
     });
   }
+
+  const runFirstMatch = useStableCallback(() => {
+    const match = findHighlightedCommandPaletteItem(
+      displayedGroups,
+      resultRows.itemValues[0] ?? null,
+    );
+    if (match) executeItem(match);
+  });
 
   const handleOpenProjectFromFileManager = async () => {
     if (!canOpenProjectFromFileManager || isPickingProjectFolder) {
