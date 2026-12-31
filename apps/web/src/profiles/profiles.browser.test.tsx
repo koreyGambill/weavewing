@@ -571,7 +571,9 @@ it("keeps the hits of another profile closed in the thread list's search", async
   await expect.element(results.getByText("Nothing in Work")).toBeVisible();
   expect(trip.query()).toBeNull();
   await line.click();
-  await trip.click();
+  await expect.element(trip).toBeVisible();
+  // The field still has the keys.
+  await userEvent.keyboard("{ArrowDown}{Enter}");
   const dialog = page.getByRole("alertdialog", { name: "This thread is in Personal" });
   await dialog.getByRole("button", { name: "Switch to Personal" }).click();
   await expect.poll(at).toBe("trip");

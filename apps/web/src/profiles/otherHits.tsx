@@ -83,6 +83,8 @@ export function OtherHitsRow(props: {
       aria-selected={props.isHighlighted}
       aria-expanded={props.isOpen}
       onMouseMove={props.onHighlight}
+      // The search field keeps the focus, and with it the arrow keys.
+      onMouseDown={(event) => event.preventDefault()}
       onClick={props.onToggle}
       className={cn(
         "flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground",
