@@ -69,38 +69,32 @@ const outcomeOf = (signIn: SignIn) =>
 const outcomeOfError = (error: unknown) => (isRefusal(error) ? "refused" : "unanswered");
 
 const RETRY_AFTER_MS = [1_000, 2_000, 4_000];
-/**
- * For all further tries together, from the end of the first. A slow computer can need longer than this
- * for the first alone, and a server that breaks off then needs the time to come back.
- */
-const RETRY_UNTIL_MS = 15_000;
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const RETRY_EVERY_MS = 5_000;
 
 /**
- * A sign-in behind a list that already shows. A server that restarts in the middle breaks it off
- * without refusing, so it is tried again before the list goes for an error page.
+ * A sign-in behind a list that already shows. Only an answer takes the list away, so it goes on for
+ * as long as there is none, and asks at once when the desktop app reports its server.
  */
 async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
-  let answered = first;
-  await first.catch(() => {});
-  const end = Date.now() + RETRY_UNTIL_MS;
-  for (const delay of RETRY_AFTER_MS) {
-    const outcome = await answered.then(outcomeOf, outcomeOfError);
-    if (outcome !== "unanswered" || Date.now() + delay >= end) break;
-    await wait(delay);
-    const attempt = resolveInitialServerAuthGateState(location);
-    const inTime = await Promise.race([
-      attempt.then(
-        () => true,
-        () => true,
-      ),
-      wait(end - Date.now()).then(() => false),
-    ]);
-    if (!inTime) break;
-    answered = attempt;
+  let endPause = () => {};
+  const stopListening = window.desktopBridge?.onLocalEnvironmentReady?.(() => endPause());
+  try {
+    let attempt = first;
+    for (let tries = 0; ; tries += 1) {
+      const outcome = await attempt.then(outcomeOf, outcomeOfError);
+      if (outcome !== "unanswered") return await attempt;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, RETRY_AFTER_MS[tries] ?? RETRY_EVERY_MS);
+        endPause = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      attempt = resolveInitialServerAuthGateState(location);
+    }
+  } finally {
+    stopListening?.();
   }
-  return answered;
 }
 
 /** Lets the gate have its routes asked again when a sign-in ends behind a drawn list. */

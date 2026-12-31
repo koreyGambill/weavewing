@@ -51,7 +51,12 @@ function setUp(options: {
     removeItem: (key: string) => void stored.delete(key),
   };
   vi.stubGlobal("localStorage", storage);
+  let serverReady = () => {};
   const bridge = {
+    onLocalEnvironmentReady: (listener: () => void) => {
+      serverReady = listener;
+      return () => {};
+    },
     getLocalEnvironmentEnabled: () => true,
     getHostEnvironmentId: async () => (options.home === undefined ? home : options.home),
     getLocalEnvironmentBootstraps: () => [],
@@ -86,7 +91,7 @@ function setUp(options: {
   const connected = vi.fn();
   void mayOpenConnections().then(connected);
   const askedAgain = new Promise<void>((resolve) => startSignInGate(resolve));
-  return { answer, fail, signIn, connected, askedAgain, storage };
+  return { answer, fail, signIn, connected, askedAgain, storage, serverReady: () => serverReady() };
 }
 
 const confirming = () => appAtomRegistry.get(confirmingSignInAtom);
@@ -212,34 +217,6 @@ it("asks again behind the list when the server restarts in the middle of the sig
   expect(signIn).toHaveBeenCalledTimes(3);
 });
 
-it("takes the list away and keeps the note when the sign-in keeps failing", async () => {
-  vi.useFakeTimers();
-  const { answer, signIn, connected, askedAgain } = setUp({});
-  await resolveAuthGate(start);
-  signIn.mockResolvedValue(failure);
-  answer(failure);
-  await vi.advanceTimersByTimeAsync(7_000);
-  await askedAgain;
-  expect(await resolveAuthGate(start)).toBe(failure);
-  expect(hasConfirmedSignIn(home)).toBe(true);
-  // As in every other start, they come back by themselves.
-  expect(connected).toHaveBeenCalledOnce();
-});
-
-it("keeps the note when no server answers, and reports that as before", async () => {
-  vi.useFakeTimers();
-  const { fail, signIn, connected, askedAgain } = setUp({});
-  await resolveAuthGate(start);
-  signIn.mockImplementation(() => Promise.reject(new Error("No answer")));
-  fail(new Error("No answer"));
-  await vi.advanceTimersByTimeAsync(7_000);
-  await askedAgain;
-  await expect(resolveAuthGate(start)).rejects.toThrow("No answer");
-  expect(hasConfirmedSignIn(home)).toBe(true);
-  // The error page waits for a connection to come back.
-  expect(connected).toHaveBeenCalledOnce();
-});
-
 it.each([
   ["nothing readable was saved", { threads: 0 }],
   ["another server lies in the app's home", { home: EnvironmentId.make("environment-other") }],
@@ -255,21 +232,37 @@ it.each([
   expect(await gate).toEqual({ status: "authenticated" });
 });
 
-it("stops asking after 15 seconds, also in the middle of a try", async () => {
+it("keeps the list and the note for as long as no server answers", async () => {
   vi.useFakeTimers();
-  const { fail, signIn, connected, askedAgain } = setUp({});
+  const { fail, signIn, askedAgain } = setUp({});
   await resolveAuthGate(start);
-  // As when the desktop app waits a minute for its server.
-  signIn.mockReturnValue(new Promise(() => {}));
+  signIn.mockImplementation(() => Promise.reject(new Error("No answer")));
   fail(new Error("No answer"));
-  await vi.advanceTimersByTimeAsync(14_000);
-  expect(confirming()).toBe(true);
-  await vi.advanceTimersByTimeAsync(1_000);
-  await askedAgain;
-  await expect(resolveAuthGate(start)).rejects.toThrow("No answer");
-  expect(confirming()).toBe(false);
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
   expect(hasConfirmedSignIn(home)).toBe(true);
-  expect(connected).toHaveBeenCalledOnce();
+  // After 1, 2 and 4 seconds, and then every five.
+  expect(signIn.mock.calls.length).toBeGreaterThan(100);
+  expect(signIn.mock.calls.length).toBeLessThan(130);
+
+  signIn.mockResolvedValue({ status: "authenticated" });
+  await vi.advanceTimersByTimeAsync(5_000);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+});
+
+it("tries at once when the desktop app reports its server", async () => {
+  vi.useFakeTimers();
+  const { fail, signIn, serverReady, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  signIn.mockResolvedValue({ status: "authenticated" });
+  fail(new Error("HTTP 500"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signIn).toHaveBeenCalledOnce();
+  serverReady();
+  await vi.advanceTimersByTimeAsync(0);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
 });
 
 it("waits for a slow first sign-in as long as a start without a list", async () => {
