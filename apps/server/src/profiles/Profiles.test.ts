@@ -1,37 +1,125 @@
 import { assert, it } from "@effect/vitest";
-import { ProfileId } from "@weave/contracts";
+import { ProfileId, type ProfilesUpdateInput } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as SqlClient from "effect/sql/SqlClient";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 import * as Profiles from "./Profiles.ts";
 
-it.effect("lists the profiles in the user's order, and nothing before there is a second one", () =>
+const work = { name: "Work", symbol: "briefcase", color: "indigo" } as const;
+const personal = { name: "Personal", symbol: "home", color: "emerald" } as const;
+
+/** The first id asked about has a page already. */
+const layer = Profiles.layer.pipe(
+  Layer.provideMerge(
+    Layer.effect(
+      ThreadNotes.ThreadNotes,
+      Effect.gen(function* () {
+        const isFirst = yield* Ref.make(true);
+        return ThreadNotes.ThreadNotes.of({
+          hasPage: () => Ref.getAndSet(isFirst, false),
+        } as unknown as ThreadNotes.ThreadNotes["Service"]);
+      }),
+    ),
+  ),
+  Layer.provideMerge(Sqlite.layerMemory),
+);
+const open = Effect.provideService(Profiles.MayCreate, true);
+const names = Effect.map((list: ReadonlyArray<{ readonly name: string }>) =>
+  list.map(({ name }) => name),
+);
+const refusal = (input: ProfilesUpdateInput) =>
   Effect.gen(function* () {
+    const { update } = yield* Profiles.Profiles;
+    const error = yield* Effect.flip(update(input));
+    return error._tag === "ProfilesRefusedError" ? error.reason : error._tag;
+  });
+
+it.effect("makes no profile while that is shut", () =>
+  Effect.gen(function* () {
+    assert.equal(yield* refusal({ _tag: "create", first: work, profile: personal }), "closed");
     const { subscribe } = yield* Profiles.Profiles;
-    const first = Stream.runHead(subscribe()).pipe(Effect.flatMap(Effect.fromOption));
-    assert.deepEqual(yield* first, []);
-    const at = "2026-12-30T09:00:00.000Z";
-    yield* (yield* SqlClient.SqlClient)`INSERT INTO profiles VALUES
-      ('personal', 'Personal', 'home', 'emerald', 1, 0, ${at}, ${at}),
-      ('work', 'Work', 'briefcase', 'indigo', 0, 1, ${at}, ${at})`;
-    assert.deepEqual(yield* first, [
-      {
-        id: ProfileId.make("work"),
-        name: "Work",
-        symbol: "briefcase",
-        color: "indigo",
-        first: true,
-      },
-      {
-        id: ProfileId.make("personal"),
-        name: "Personal",
-        symbol: "home",
-        color: "emerald",
-        first: false,
-      },
+    assert.deepEqual(
+      yield* Stream.runHead(subscribe()).pipe(Effect.flatMap(Effect.fromOption)),
+      [],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("makes, changes and orders profiles, and tells every window", () =>
+  Effect.gen(function* () {
+    const { subscribe, update } = yield* Profiles.Profiles;
+    const seen = yield* subscribe().pipe(Stream.take(4), Stream.runCollect, Effect.forkScoped);
+    yield* Effect.yieldNow;
+
+    const made = yield* update({ _tag: "create", first: work, profile: personal });
+    assert.deepEqual(
+      made.map(({ id: _, ...profile }) => profile),
+      [
+        { ...work, first: true },
+        { ...personal, first: false },
+      ],
+    );
+    const [first, second] = made as [(typeof made)[0], (typeof made)[0]];
+    // The id names the notes file, so it is plain and stays through a new name.
+    assert.match(first.id, /^work-[a-z0-9]{6}$/);
+    assert.match(second.id, /^personal-[a-z0-9]{6}$/);
+
+    const edited = yield* update({ _tag: "edit", id: second.id, name: "Home", color: "sky" });
+    assert.deepEqual(edited[1], {
+      ...personal,
+      name: "Home",
+      color: "sky",
+      id: second.id,
+      first: false,
+    });
+    assert.deepEqual(yield* names(update({ _tag: "order", ids: [second.id, first.id] })), [
+      "Home",
+      "Work",
     ]);
-  }).pipe(Effect.provide(Profiles.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)))),
+    assert.deepEqual(
+      (yield* Fiber.join(seen)).map((list) => list.map(({ name }) => name)),
+      [[], ["Work", "Personal"], ["Work", "Home"], ["Home", "Work"]],
+    );
+  }).pipe(open, Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("refuses what would confuse two profiles or was decided on an old list", () =>
+  Effect.gen(function* () {
+    const { update } = yield* Profiles.Profiles;
+    const look = { symbol: "book", color: "rose" } as const;
+    assert.equal(yield* refusal({ _tag: "create", profile: personal }), "changed");
+    assert.equal(
+      yield* refusal({ _tag: "create", first: work, profile: { ...look, name: "WORK" } }),
+      "name-taken",
+    );
+    const [first, second] = yield* update({ _tag: "create", first: work, profile: personal });
+    assert.equal(
+      yield* refusal({ _tag: "create", first: work, profile: { ...look, name: "Third" } }),
+      "changed",
+    );
+    assert.equal(
+      yield* refusal({ _tag: "create", profile: { ...look, name: "personal" } }),
+      "name-taken",
+    );
+    assert.equal(yield* refusal({ _tag: "edit", id: second!.id, name: "work" }), "name-taken");
+    assert.equal(
+      yield* refusal({ _tag: "edit", id: ProfileId.make("gone"), name: "New" }),
+      "changed",
+    );
+    assert.equal(yield* refusal({ _tag: "order", ids: [first!.id] }), "changed");
+    assert.equal(yield* refusal({ _tag: "order", ids: [first!.id, first!.id] }), "changed");
+    // Its own name in other letters is no other profile's.
+    yield* update({ _tag: "edit", id: second!.id, name: "PERSONAL" });
+    for (let number = 3; number <= 9; number++)
+      yield* update({ _tag: "create", profile: { ...look, name: `Number ${number}` } });
+    assert.equal(
+      yield* refusal({ _tag: "create", profile: { ...look, name: "Tenth" } }),
+      "too-many",
+    );
+  }).pipe(open, Effect.provide(layer)),
 );

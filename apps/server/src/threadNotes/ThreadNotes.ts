@@ -41,6 +41,8 @@ export class ThreadNotes extends Context.Service<
   ThreadNotes,
   {
     readonly get: (input: ThreadNotesGetInput) => Effect.Effect<ThreadNote, ThreadNotesError>;
+    /** Whether a file for this profile's page is there, also from a profile that is gone. */
+    readonly hasPage: (profileId: ProfileId) => Effect.Effect<boolean, ThreadNotesError>;
     readonly save: (input: ThreadNotesSaveInput) => Effect.Effect<ThreadNote, ThreadNotesError>;
     readonly settings: () => Effect.Effect<ThreadNotesSettings, ThreadNotesError>;
     readonly updateSettings: (
@@ -161,6 +163,12 @@ const make = Effect.gen(function* () {
         message:
           "Notes files cannot be symbolic links. Choose a directory with regular Markdown files.",
       });
+  });
+  const hasPage = Effect.fn("ThreadNotes.hasPage")(function* (profileId: ProfileId) {
+    const { directory } = yield* settings();
+    return yield* fs
+      .exists(path.join(directory, pageFile(profileId)))
+      .pipe(Effect.mapError(storage));
   });
   /** The profile, or undefined for the first one, whose page has no name in its file. */
   const furtherProfile = Effect.fn("ThreadNotes.furtherProfile")(function* (profileId: ProfileId) {
@@ -430,6 +438,6 @@ const make = Effect.gen(function* () {
     }
     return { notePath: note.path, path: `${folder}/${fileName}` } satisfies ThreadNotesSavedImage;
   });
-  return ThreadNotes.of({ get, save, settings, updateSettings, saveImage, sendSelection });
+  return ThreadNotes.of({ get, hasPage, save, settings, updateSettings, saveImage, sendSelection });
 });
 export const layer = Layer.effect(ThreadNotes, make);
