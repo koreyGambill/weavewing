@@ -87,6 +87,8 @@ it.each(["info", "warning", "error", undefined] as const)(
     expect(activity?.icon).toBe(level === "info" ? "zap" : "warning");
     expect(activity?.summary).toBe(item.message);
     expect(workEntryRowLabel(activity!.workEntry)).toBe(item.message);
+    expect(activity?.getFullDetail()).toBe(item.message);
+    expect(activity?.getCopyText()).toBe(item.message);
   },
 );
 

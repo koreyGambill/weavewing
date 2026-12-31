@@ -984,7 +984,9 @@ function toFeedActivity(
         ? readPaths.join("\n") || null
         : item.type === "notification"
           ? notificationDetail(item)
-          : formatItemFullDetail(row, item),
+          : item.type === "system_notice"
+            ? item.message
+            : formatItemFullDetail(row, item),
   );
   const getCopyText = memoizeValue(() =>
     item.type === "proposed_plan"
