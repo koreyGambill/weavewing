@@ -26,6 +26,7 @@ import {
   NativeWorkspaceTabActivityContext,
   WorkspaceColumnMetricsContext,
   WorkspaceSlotOptionsContext,
+  useWorkspaceSlotOptions,
 } from "../../../native/v5-workspace-context";
 import type { NativeLayoutMetrics } from "../../../lib/reserved-regions";
 import {
@@ -85,13 +86,8 @@ function RetainedWorkspaceTab(props: {
     isActive,
     headerOnly: content?.headerOnly === true,
   };
-  const [optionsByRoute, setOptionsByRoute] = useState<ReadonlyMap<string, object>>(new Map());
-  // Stable, so writers and the cleanups that depend on them don't re-run on every write.
-  const setRouteOptions = (routeKey: string, options: object) =>
-    setOptionsByRoute((current) =>
-      new Map(current).set(routeKey, { ...current.get(routeKey), ...options }),
-    );
-  const slotOptions = { byRoute: optionsByRoute, set: setRouteOptions };
+  const slotOptions = useWorkspaceSlotOptions();
+  const optionsByRoute = slotOptions.byRoute;
   const mounted = content !== null && !content.headerOnly;
   const headerOnly = content?.headerOnly === true;
   const { slot, setMountedSlots, setPrewarmRequests } = props;
