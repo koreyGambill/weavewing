@@ -409,6 +409,8 @@ it.effect("keeps a page for each profile, and the one from before for the first"
 
     // A deleted profile leaves its file, and its text never lands on another page.
     yield* sql`DELETE FROM profiles WHERE profile_id = ${personal}`;
+    expect(yield* h.service.hasPage(personal)).toBe(true);
+    expect(yield* h.service.hasPage(ProfileId.make("nobody"))).toBe(false);
     const late = yield* Effect.result(save("too late", personal));
     expect(Result.isFailure(late) && late.failure.code).toBe("invalid");
     expect(yield* h.fs.readFileString(h.path.join(directory, "Notes-personal-k3x9f2.md"))).toBe(

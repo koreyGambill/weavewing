@@ -16,6 +16,8 @@ import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
+import { useRouter } from "@tanstack/react-router";
+import { watchPage } from "~/lib/watchPage";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error && error.message.trim().length > 0
@@ -29,6 +31,7 @@ export function useNewProject() {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const router = useRouter();
 
   const publishNewRepository = async (input: {
     readonly environmentId: EnvironmentId;
@@ -72,6 +75,7 @@ export function useNewProject() {
     readonly name: string;
     readonly publishTo: NewProjectPublishTarget | null;
   }): Promise<boolean> => {
+    const isStillHere = watchPage(router);
     const result = await createNew({
       environmentId: input.environmentId,
       input: { name: input.name },
@@ -121,7 +125,7 @@ export function useNewProject() {
       );
       return null;
     });
-    if (project === null) return true;
+    if (project === null || !isStillHere()) return true;
     await handleNewThread(projectRef).catch((error: unknown) => {
       toastManager.add(
         stackedThreadToast({

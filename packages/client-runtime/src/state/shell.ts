@@ -2,6 +2,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
   type ExecutionEnvironmentDescriptor,
+  type GroupProjection,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
@@ -30,6 +31,7 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import { loadSavedGroupOutline } from "./groupList.ts";
 import { subscribeDynamicWithSession, subscriptionRetryDelay } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { canResumeOnBuild, serverBuild } from "./resumeOrigin.ts";
@@ -61,6 +63,11 @@ export interface EnvironmentShellState {
   readonly generation: number;
   /** Sequences of the thread removals applied since the latest authoritative snapshot. */
   readonly removedAt: ReadonlyMap<ThreadId, number>;
+  /**
+   * The folders and arcs saved with the cached threads. They come in one state, so a list drawn from
+   * the cache has its threads in place at once. Only for clients that ask for them.
+   */
+  readonly savedGroups?: GroupProjection;
 }
 
 const EMPTY_REMOVALS: ReadonlyMap<ThreadId, number> = new Map();
@@ -165,13 +172,20 @@ interface LiveShell {
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
 
-export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+export interface EnvironmentShellOptions {
+  /** Also reads the saved folders and arcs, for a client that lists threads under them. */
+  readonly savedGroups?: boolean;
+}
+
+export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* (
+  options: EnvironmentShellOptions = {},
+) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const environmentId = supervisor.target.environmentId;
-  const cached = yield* cache.loadShell(environmentId).pipe(
+  const loadCached = cache.loadShell(environmentId).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Could not load cached environment shell.").pipe(
         Effect.annotateLogs({
@@ -182,6 +196,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       ),
     ),
   );
+  const [cached, savedGroups] = yield* Effect.all(
+    [loadCached, options.savedGroups ? loadSavedGroupOutline(environmentId) : Effect.succeed(null)],
+    { concurrency: "unbounded" },
+  );
   const cachedOrigin = Option.isSome(cached) ? cached.value.origin : undefined;
   const cachedSnapshot = Option.map(cached, ({ origin: _origin, ...rows }) =>
     withoutDeferredPullRequests(rows),
@@ -190,6 +208,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     ...EMPTY_SHELL_STATE,
     snapshot: cachedSnapshot,
     status: shellStatusForSnapshot(cachedSnapshot),
+    ...(savedGroups !== null && Option.isSome(cachedSnapshot) ? { savedGroups } : {}),
   });
   const awaitingCompletion = yield* Ref.make(false);
   const activeSubscription = yield* Ref.make<ShellSubscription | null>(null);
@@ -381,6 +400,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       );
       if (authoritative) receivedAuthoritativeSnapshot = true;
       next = {
+        ...next,
         snapshot: Option.some(nextSnapshot),
         status:
           fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
@@ -755,10 +775,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   return state;
 });
 
-function shellStateChanges(environmentId: EnvironmentId) {
+function shellStateChanges(environmentId: EnvironmentId, options: EnvironmentShellOptions) {
   return followStreamInEnvironment(
     environmentId,
-    Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+    Stream.unwrap(makeEnvironmentShellState(options).pipe(Effect.map(SubscriptionRef.changes))),
   );
 }
 
@@ -884,9 +904,10 @@ export function createEnvironmentShellAtoms<R, E>(
     | R,
     E
   >,
+  options: EnvironmentShellOptions = {},
 ) {
   const stateAtom = Atom.family((environmentId: EnvironmentId) =>
-    runtime.atom(shellStateChanges(environmentId), {
+    runtime.atom(shellStateChanges(environmentId, options), {
       initialValue: EMPTY_SHELL_STATE,
     }),
   );

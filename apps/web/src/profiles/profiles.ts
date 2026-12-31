@@ -219,3 +219,24 @@ export function askToCross(thread: ScopedThreadRef) {
     useCrossing.setState({ thread, title, home: profileElsewhere(thread), asking: true, answer }),
   );
 }
+
+let deciding: Promise<boolean> | null = null;
+
+/** Keeps `staysHere` waiting until a way to a thread is decided: true when the user stays. */
+export function decideWay(stays: Promise<boolean>) {
+  deciding = stays;
+  const isOver = () => {
+    if (deciding === stays) deciding = null;
+  };
+  stays.then(isOver, isOver);
+  return stays;
+}
+
+/**
+ * Whether the user stays on this page. Waits while the app looks up whose thread they opened, and
+ * while it asks them, since a page that opens by itself would dismiss the question.
+ */
+export async function staysHere(): Promise<boolean> {
+  while (deciding !== null) if (!(await deciding)) return false;
+  return true;
+}

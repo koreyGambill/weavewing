@@ -26,6 +26,7 @@ import {
   Settings2Icon,
   LockKeyholeIcon,
   SmartphoneIcon,
+  UsersRoundIcon,
   WrenchIcon,
   XIcon,
 } from "lucide-react";
@@ -93,6 +94,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/connections": ServerIcon,
   "/settings/privacy": LockKeyholeIcon,
   "/settings/secrets": KeyRoundIcon,
+  "/settings/profiles": UsersRoundIcon,
   "/settings/calendar": CalendarDaysIcon,
   "/settings/maintenance": WrenchIcon,
   "/settings/labs": FlaskConicalIcon,

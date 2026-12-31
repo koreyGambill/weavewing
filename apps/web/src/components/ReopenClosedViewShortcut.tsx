@@ -5,7 +5,7 @@ import {
   scopeThreadRef,
 } from "@weave/client-runtime/environment";
 import { WORKSPACE_TILE_KEYBINDING_COMMANDS, type ScopedThreadRef } from "@weave/contracts";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
@@ -15,6 +15,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { effectiveShortcutsForCommand, resolveShortcutCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
+import { watchPage } from "../lib/watchPage";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { planNextReopen, reopenClosedView } from "../reopenClosedView";
@@ -64,6 +65,7 @@ const isGlobalPullRequests = (ref: ScopedThreadRef) =>
 
 export function ReopenClosedViewShortcut() {
   const navigate = useNavigate();
+  const router = useRouter();
   const params = useParams({ strict: false });
   const target = resolveThreadRouteTarget(params);
   const draft = useComposerDraftStore((state) =>
@@ -119,6 +121,7 @@ export function ReopenClosedViewShortcut() {
     });
     for (const entry of drop) useClosedViewStore.getState().remove(entry.id);
     if (!restore) return;
+    const isStillHere = watchPage(router);
 
     const workOwner = pullRequestWorkOwner(restore.threadRef);
     const ref = workOwner ?? restore.threadRef;
@@ -137,6 +140,7 @@ export function ReopenClosedViewShortcut() {
       return;
     }
     useClosedViewStore.getState().remove(restore.id);
+    if (!isStillHere()) return;
     if (globalPullRequests || workOwner) {
       const followsSelection =
         workOwner && selected && scopedThreadKey(workOwner) === scopedThreadKey(selected);

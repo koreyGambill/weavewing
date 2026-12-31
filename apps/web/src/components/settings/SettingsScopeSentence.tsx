@@ -59,6 +59,8 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
   // Privacy picks its environment on the page itself.
   "/settings/privacy",
   "/settings/about",
+  // Profiles are of this computer, whatever project or machine is chosen elsewhere.
+  "/settings/profiles",
 ]);
 
 interface SettingsScopeMenuProps {

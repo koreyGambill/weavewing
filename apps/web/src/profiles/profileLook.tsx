@@ -1,4 +1,4 @@
-import type { Profile } from "@weave/contracts";
+import type { Profile, ProfileLook } from "@weave/contracts";
 import {
   BookOpenIcon,
   BriefcaseIcon,
@@ -24,6 +24,25 @@ const SYMBOLS: Record<string, LucideIcon> = {
   wrench: WrenchIcon,
   globe: GlobeIcon,
   heart: HeartIcon,
+};
+/** What a picker calls them. */
+export const PROFILE_SYMBOL_NAMES: Record<ProfileLook["symbol"], string> = {
+  briefcase: "Briefcase",
+  home: "House",
+  book: "Book",
+  music: "Music",
+  sprout: "Plant",
+  wrench: "Wrench",
+  globe: "Globe",
+  heart: "Heart",
+};
+export const PROFILE_COLOR_NAMES: Record<ProfileLook["color"], string> = {
+  indigo: "Indigo",
+  emerald: "Green",
+  rose: "Red",
+  sky: "Blue",
+  amber: "Brown",
+  violet: "Violet",
 };
 const INDIGO = {
   fill: "bg-indigo-600 text-white",

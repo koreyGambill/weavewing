@@ -9,6 +9,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useUnaskedDraft } from "~/lib/unaskedDraft";
 import { cn } from "~/lib/utils";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -163,6 +164,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     sessions: draftThreadsByThreadKey,
     composers: draftsByThreadKey,
     routeDraftId: props.routeDraftId,
+    unaskedDraftId: useUnaskedDraft((state) => state.draftId),
     frozen: frozenActive,
     scopedProjectKeys: props.scopedProjectKeys,
     environmentScope: props.environmentScope,

@@ -91,7 +91,7 @@ describe("StartPage", () => {
   it("starts a draft where the connection may create threads", async () => {
     setup([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
     await using screen = await renderStartPage();
-    await vi.waitFor(() => expect(testState.start).toHaveBeenCalledWith({ replace: true }));
+    await vi.waitFor(() => expect(testState.start).toHaveBeenCalledWith({ unasked: true }));
     expect(screen.container.textContent).not.toContain("Choose a thread to read");
   });
 });

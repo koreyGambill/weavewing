@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
@@ -62,7 +63,9 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
   };
 }
 
-const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
+const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* (options?: {
+  readonly threadSession: Option.Option<RpcSession.RpcSession>;
+}) {
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(AVAILABLE_CONNECTION_STATE);
   const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.none(),
@@ -73,6 +76,7 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
     target: TARGET,
     state,
     session: activeSession,
+    ...(options ? { threadSession: yield* SubscriptionRef.make(options.threadSession) } : {}),
     prepared,
     connect: Effect.void,
     disconnect: Effect.void,
@@ -115,6 +119,53 @@ describe("environment RPC", () => {
       yield* Queue.offer(firstEvents, UPDATE_INSTALLING);
 
       expect(yield* Fiber.join(resultFiber)).toEqual([UPDATE_DOWNLOADING, UPDATE_INSTALLING]);
+    }),
+  );
+
+  it.effect("holds answers back in order, then takes no more than its consumer wants", () =>
+    Effect.gen(function* () {
+      const answers = yield* Queue.unbounded<number>();
+      const client = {
+        [WS_METHODS.subscribeTerminalMetadata]: () => Stream.fromEffectRepeat(Queue.take(answers)),
+      } as unknown as WsRpcProtocolClient;
+      const opening = Option.some(session(client));
+      const { activeSession, supervisor } = yield* makeHarness({ threadSession: opening });
+      const offer = (from: number, to: number) =>
+        Effect.forEach(
+          Array.from({ length: to - from }, (_, index) => from + index),
+          (answer) => Queue.offer(answers, answer),
+          { discard: true },
+        );
+      // Lets everything that can run now run.
+      const settled = Effect.yieldNow.pipe(Effect.repeat({ times: 2_000 }));
+      const seen: Array<unknown> = [];
+      const more = yield* Semaphore.make(0);
+      yield* subscribe(
+        WS_METHODS.subscribeTerminalMetadata,
+        {},
+        { beforeConfig: Effect.succeed(true) },
+      ).pipe(
+        Stream.runForEach((answer) =>
+          more.take(1).pipe(Effect.andThen(Effect.sync(() => seen.push(answer)))),
+        ),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.forkScoped,
+      );
+      yield* offer(0, 40);
+      yield* settled;
+      expect(yield* Queue.size(answers)).toBe(0);
+
+      yield* SubscriptionRef.set(activeSession, opening);
+      yield* settled;
+      yield* offer(40, 1_000);
+      yield* settled;
+      // The consumer has finished nothing yet. The layers between hold a few answers each.
+      expect(yield* Queue.size(answers)).toBeGreaterThan(900);
+      expect(seen).toEqual([]);
+
+      yield* more.release(1_000);
+      yield* settled;
+      expect(seen).toEqual(Array.from({ length: 1_000 }, (_, index) => index));
     }),
   );
 

@@ -734,6 +734,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   // Reads projects and Git from the layers below; Sparkwing through its own process runner.
   Throughput.layer.pipe(Layer.provide(ProcessRunner.layer)),
+  Profiles.layer.pipe(Layer.provide(layerPersistence)),
   Bitwing.layer.pipe(
     Layer.provide(ProcessRunner.layer),
     Layer.provide(RuntimeLayer.layerWingToolsProvided),
@@ -826,7 +827,6 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
       Layer.provide(SecretResolver.layer.pipe(Layer.provide(layerServerSettings))),
     ),
   ),
-  Layer.provideMerge(Profiles.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
   Layer.provideMerge(layerResourceDiagnostics),

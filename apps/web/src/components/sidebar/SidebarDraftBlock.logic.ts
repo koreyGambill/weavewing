@@ -77,13 +77,15 @@ export function isSidebarDraftInScope(input: {
 }
 
 /**
- * The open draft is listed from the moment it opens, even empty. Any other draft is listed only once
+ * The open draft is listed from the moment it opens, even empty, unless the app opened it by itself
+ * and nothing is in it (`unaskedDraftId`). Any other draft is listed only once
  * it holds composer content or a terminal the user worked in, so leaving an untouched draft drops its row.
  */
 export function selectSidebarDraftRows(input: {
   readonly sessions: Readonly<Record<string, DraftSessionState>>;
   readonly composers: Readonly<Record<string, ComposerThreadDraftState | undefined>>;
   readonly routeDraftId: string | null;
+  readonly unaskedDraftId: string | null;
   readonly frozen: FrozenRouteDraftRow;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly environmentScope: ReadonlySet<string> | null;
@@ -91,7 +93,7 @@ export function selectSidebarDraftRows(input: {
 }): SidebarDraftRowData[] {
   const rows: SidebarDraftRowData[] = [];
   for (const [draftKey, session] of Object.entries(input.sessions)) {
-    if (session.promotedTo != null) continue;
+    if (session.promotedTo != null || draftKey === input.unaskedDraftId) continue;
     if (
       !isSidebarDraftInScope({
         session,

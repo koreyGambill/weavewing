@@ -33,6 +33,7 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { runningClock } from "../../test/runningClock";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -111,9 +112,6 @@ async function dragRowAbove(
   target: () => HTMLElement,
   beforeRelease?: () => void,
 ) {
-  // The shift guard ignores presses on rows that moved in the last 500ms; rows that settled after
-  // the clock was frozen would count as just moved.
-  vi.mocked(performance.now).mockReturnValue(performance.now() + 1e9);
   const from = source().getBoundingClientRect();
   const x = from.x + 40;
   const targetY = () => target().getBoundingClientRect().top + 4;
@@ -273,8 +271,7 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1440, 900);
-  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
-  stack.use(vi.spyOn(performance, "now").mockReturnValue(1e12));
+  stack.use(runningClock());
   stack.defer(() => {
     document.dispatchEvent(pointer("pointerup", -100, 100));
   });

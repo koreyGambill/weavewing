@@ -319,8 +319,10 @@ it("loads the next page when a busy browser reports the places before and after 
 
 it("loads a picture's preview when a busy browser reports the places before and after a scroll at once", async () => {
   const reported = reportPlacesTogether();
+  // One that loads, since a picture that fails to is taken out again at once.
+  const preview = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=";
   using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
-    Effect.succeed({ relativeUrl: "/preview.png", expiresAt: 0 }),
+    Effect.succeed({ relativeUrl: preview, expiresAt: 0 }),
   );
   const picture: LibraryEntry = {
     key: "picture:last",
@@ -345,7 +347,7 @@ it("loads a picture's preview when a busy browser reports the places before and 
 
   const list = results.element();
   list.scrollTop = list.scrollHeight;
-  await vi.waitFor(() => expect(list.querySelector('img[src*="preview.png"]')).not.toBeNull());
+  await vi.waitFor(() => expect(list.querySelector("img")?.src).toBe(preview));
 });
 
 it("shows only the answer to the text in the field, whichever arrives last", async () => {

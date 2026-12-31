@@ -22,6 +22,7 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+import { runningClock } from "../../test/runningClock";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -202,8 +203,7 @@ it("drags the row by a symbol, without filtering", async () => {
       clientX: x,
       clientY: y + by,
     });
-  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
-  using _clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1e9);
+  using _clock = runningClock();
   await act(() => {
     symbol.dispatchEvent(pointer("pointerdown", 0));
     document.dispatchEvent(pointer("pointermove", 20));
