@@ -16,6 +16,7 @@ import {
   resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
   type ServerSettings,
+  type SharedServerSettings,
   type WeaveProjectFile,
   type ThreadEnvMode,
   type WorktreeCleanupRules,
@@ -57,6 +58,14 @@ export interface LegacyProjectSettingsFields {
   readonly defaultModelSelection?: ModelSelection | null | undefined;
   readonly defaultThreadEnvMode?: ThreadEnvMode | null | undefined;
 }
+
+/** Whether a project's threads go on after a server update. Both choices are the computer's. */
+export const continuesAfterServerUpdate = (
+  settings: Pick<ServerSettings, "projectSettingsOverrides" | "continueThreadsAfterServerUpdate">,
+  projectId: ProjectId,
+) =>
+  settings.projectSettingsOverrides[projectId]?.continueThreadsAfterServerUpdate ??
+  settings.continueThreadsAfterServerUpdate;
 
 export function resolveProjectSettings(
   settings: ServerSettings,
@@ -286,10 +295,12 @@ export function clearProjectSettingsOverrides(
 }
 
 export function resolveWorktreeCleanup(
-  settings: ServerSettings,
+  settings: SharedServerSettings,
   projectId: ProjectId | null,
 ): WorktreeCleanupRules {
-  const policy = resolveProjectSettings(settings, projectId).settings.worktreeCleanup;
+  const own =
+    projectId === null ? undefined : settings.projectSettingsOverrides[projectId]?.worktreeCleanup;
+  const policy = own === undefined ? settings.worktreeCleanup : own;
   if (policy?.mode === "custom") return policy.rules;
   if (policy?.mode === "off")
     return {

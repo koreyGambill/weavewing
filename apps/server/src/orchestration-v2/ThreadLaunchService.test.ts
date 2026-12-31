@@ -155,7 +155,7 @@ interface HarnessOptions {
   readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
-  readonly getLaunchSettings?: ServerSettings.ServerSettingsService["Service"]["getSettings"];
+  readonly getLaunchSettings?: ServerSettings.ServerSettingsService["Service"]["settingsOfCaller"];
   /** What the settings service reports as the worktree policy alongside `getLaunchSettings`. */
   readonly launchWorktreeProvider?: "weave" | "xwing" | "off";
   readonly providers?: ReadonlyArray<ServerProvider>;

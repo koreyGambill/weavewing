@@ -497,7 +497,12 @@ const make = Effect.gen(function* () {
   const plansSwitched = settings.subscribeChanges.pipe(
     Effect.map((changes) =>
       changes.pipe(
-        Stream.map(({ goalPlansEnabled }) => goalPlansEnabled),
+        Stream.mapEffect(() =>
+          settings.settingsOfEveryProfile.pipe(
+            Effect.map((all) => all.map((entry) => entry.settings.goalPlansEnabled).join()),
+            Effect.orElseSucceed(() => ""),
+          ),
+        ),
         Stream.changes,
       ),
     ),

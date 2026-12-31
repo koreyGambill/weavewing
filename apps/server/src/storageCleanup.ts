@@ -12,6 +12,7 @@ import type {
   OrchestrationV2ThreadShell,
   ProjectId,
   ServerSettings,
+  SharedServerSettings,
   ServerSettingsError,
   TerminalSummary,
   StorageCleanupRemoval,
@@ -146,16 +147,19 @@ function cleanupFailureReason(error: { readonly message: string }) {
     : (error.message.split(/\r?\n/)[0] ?? error.message);
 }
 
-const cleanupDays = (settings: ServerSettings, projectId: ProjectId | null) =>
+const cleanupDays = (settings: SharedServerSettings, projectId: ProjectId | null) =>
   worktreeCleanupDays(resolveWorktreeCleanup(settings, projectId));
 
-const anyWorktreeCleanup = (settings: ServerSettings) =>
+const anyWorktreeCleanup = (settings: SharedServerSettings) =>
   cleanupDays(settings, null) !== null ||
   Object.keys(settings.projectSettingsOverrides).some(
     (projectId) => cleanupDays(settings, projectId as ProjectId) !== null,
   );
 
-function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings): boolean {
+function sameProjectWorktreePolicies(
+  left: SharedServerSettings,
+  right: SharedServerSettings,
+): boolean {
   return [
     ...new Set([
       ...Object.keys(left.projectSettingsOverrides),

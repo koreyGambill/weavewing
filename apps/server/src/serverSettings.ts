@@ -19,6 +19,8 @@ import {
   ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  PROFILE_SERVER_SETTING_KEYS,
+  type SharedServerSettings,
   type WorktreeProvider,
   type ManagedPolicySummary,
   globalIdleCompaction,
@@ -46,6 +48,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
 import { redactConfiguredUrl } from "@weave/shared/httpObservability";
@@ -351,7 +354,7 @@ function ensureSecretProviderWritesAllowed(
 }
 
 function ensureProviderInstanceMutationAllowed(
-  settings: ServerSettings,
+  settings: SharedServerSettings,
   mutation: ProviderInstanceMutation,
   settingsPath: string,
 ): Effect.Effect<void, ServerSettingsError> {
@@ -508,7 +511,11 @@ export class ServerSettingsService extends Context.Service<
     /** The administrator's policy as clients see it; absent when unmanaged. */
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
-    readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+    /**
+     * The computer's settings. A profile's own are not in here: read those by thread, by home or
+     * for whoever asks, see `ProfileSettings`.
+     */
+    readonly getSettings: Effect.Effect<SharedServerSettings, ServerSettingsError>;
 
     /**
      * Who may create isolated checkouts, read without secrets. A settings file that cannot be read
@@ -549,13 +556,17 @@ export class ServerSettingsService extends Context.Service<
     ) => Effect.Effect<void, ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
-      use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
+      use: (settings: SharedServerSettings) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
 
-    readonly streamChanges: Stream.Stream<ServerSettings>;
+    readonly streamChanges: Stream.Stream<SharedServerSettings>;
 
     /** Subscribe before reading a snapshot to retain changes before lazy stream startup. */
-    readonly subscribeChanges: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
+    readonly subscribeChanges: Effect.Effect<
+      Stream.Stream<SharedServerSettings>,
+      never,
+      Scope.Scope
+    >;
   } & ProfileSettings
 >()("weave/serverSettings/ServerSettingsService") {
   static readonly layerTest = (
@@ -570,7 +581,7 @@ type CompactionReplacementConfirmation = (
 ) => Effect.Effect<string, ServerSettingsError>;
 
 export function validateCompactionReplacement(
-  current: ServerSettings,
+  current: SharedServerSettings,
   input: ProviderCompactionReplacement,
 ) {
   return ensureProviderInstanceMutationAllowed(
@@ -1616,8 +1627,9 @@ const make = Effect.gen(function* () {
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
   ) => writeSemaphore.withPermits(1)(persistSettingsUpdate(patch, update));
 
-  const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
-    writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
+  const withSettingsSnapshot = <A, E, R>(
+    use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
+  ) => writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
 
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -1729,13 +1741,25 @@ const make = Effect.gen(function* () {
   const profileSettings = yield* makeProfileSettings({
     getSettings: getMaterializedSettings,
     updateSettings,
+    changed: getSettingsFromCache.pipe(Effect.flatMap(emitChange), Effect.ignore),
   });
+
+  // What a profile set is left out at run time too, so code past the compiler finds nothing there
+  // instead of the first profile's.
+  const sharedParts = new WeakMap<ServerSettings, SharedServerSettings>();
+  const sharedOf = (settings: ServerSettings): SharedServerSettings => {
+    const known = sharedParts.get(settings);
+    if (known !== undefined) return known;
+    const shared = Struct.omit(settings, PROFILE_SERVER_SETTING_KEYS);
+    sharedParts.set(settings, shared);
+    return shared;
+  };
 
   return {
     managedPolicy,
     start,
     ready: Deferred.await(startedDeferred),
-    getSettings: getMaterializedSettings,
+    getSettings: Effect.map(getMaterializedSettings, sharedOf),
     worktreeProvider: getSettingsFromCache.pipe(
       Effect.map((settings) => settings.worktreeProvider),
       Effect.orElseSucceed((): WorktreeProvider => lastKnownWorktreeProvider ?? "off"),
@@ -1781,13 +1805,15 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(pruneProjectOverrides(current, status)),
       ).pipe(Effect.asVoid),
-    withSettingsSnapshot,
+    withSettingsSnapshot: (use) => withSettingsSnapshot((settings) => use(sharedOf(settings))),
     get streamChanges() {
-      return materializeChanges(Stream.fromPubSub(changesPubSub));
+      return materializeChanges(Stream.fromPubSub(changesPubSub)).pipe(Stream.map(sharedOf));
     },
     get subscribeChanges() {
       return PubSub.subscribe(changesPubSub).pipe(
-        Effect.map((subscription) => materializeChanges(Stream.fromSubscription(subscription))),
+        Effect.map((subscription) =>
+          materializeChanges(Stream.fromSubscription(subscription)).pipe(Stream.map(sharedOf)),
+        ),
       );
     },
   } satisfies ServerSettingsService["Service"];

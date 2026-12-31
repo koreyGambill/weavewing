@@ -18,7 +18,7 @@ import * as SourceControlHost from "@weave/source-control-core/server/SourceCont
 import { readSourceControlHostSettings } from "@weave/source-control-core/shared/definition";
 import {
   requireSettingsSecretLiteral,
-  type ServerSettings,
+  type SharedServerSettings,
   type SettingsSecretUnresolvedError,
 } from "@weave/contracts";
 
@@ -186,7 +186,7 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-  const readSettings = (settings: ServerSettings) =>
+  const readSettings = (settings: SharedServerSettings) =>
     readSourceControlHostSettings(
       GitHubClient.settings,
       settings.sourceControlHosts[GitHubClient.definition.kind],

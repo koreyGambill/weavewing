@@ -295,18 +295,25 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const lifecycleLock = yield* Semaphore.make(1);
+  const settingsFailed = (cause: unknown) =>
+    new DeviceOperationError({ operation: "settings", reason: "settings_failed", cause });
   const readDeviceSettings = settings.getSettings.pipe(
     Effect.map((value) => ({
       enabled: value.enableDeviceSupport,
-      agentAccessEnabled: value.enableAgentDeviceAccess,
       onboardingCompleted: value.deviceOnboardingCompleted,
     })),
-    Effect.mapError(
-      (cause) =>
-        new DeviceOperationError({ operation: "settings", reason: "settings_failed", cause }),
-    ),
+    Effect.mapError(settingsFailed),
+  );
+  /** Whether agents may use devices, which each profile decides for its own. */
+  const readAgentAccess = settings.settingsOfCaller.pipe(
+    Effect.map((value) => value.enableAgentDeviceAccess),
+    Effect.mapError(settingsFailed),
   );
   const initialSettings = yield* readDeviceSettings;
+  const initialAgentAccess = yield* settings.settingsOfHome({ homeProfileId: undefined }).pipe(
+    Effect.map((value) => value.enableAgentDeviceAccess),
+    Effect.mapError(settingsFailed),
+  );
 
   const statePubSub = yield* PubSub.unbounded<DeviceServiceState>();
   const initialHosts = yield* Effect.forEach(hosts.values(), (host) => host.summary);
@@ -324,7 +331,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       devices: [],
       sessions: [],
       onboardingCompleted: initialSettings.onboardingCompleted,
-      agentAccessEnabled: initialSettings.agentAccessEnabled,
+      agentAccessEnabled: initialAgentAccess,
       hubBasePath: DEVICE_HUB_ROUTE_PREFIX,
       revision: 0,
     },
@@ -511,7 +518,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const agentReadinessIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] =
     Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId) {
       const deviceSettings = yield* readDeviceSettings;
-      if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
+      if (!deviceSettings.enabled || !(yield* readAgentAccess)) return null;
       const host = yield* resolveHost(hostId);
       const summary = yield* host.summary;
       if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
@@ -701,11 +708,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     function* (input) {
       const currentSettings = yield* readDeviceSettings;
       const nextEnabled = input.enabled ?? currentSettings.enabled;
-      const nextAgentAccess = input.agentAccessEnabled ?? currentSettings.agentAccessEnabled;
+      const nextAgentAccess = input.agentAccessEnabled ?? (yield* readAgentAccess);
       yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
           yield* settings
-            .updateSettings({
+            .updateSettingsOfCaller({
               ...(input.enabled === undefined ? {} : { enableDeviceSupport: input.enabled }),
               ...(input.agentAccessEnabled === undefined
                 ? {}
@@ -726,7 +733,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             );
           if (!nextEnabled) {
             yield* Effect.forEach(hosts.values(), (host) => host.stop, { discard: true });
-          } else if (input.agentAccessEnabled === false) {
+          } else if (
+            input.agentAccessEnabled === false &&
+            !(yield* settings.settingsOfEveryProfile.pipe(
+              Effect.map((all) => all.some((entry) => entry.settings.enableAgentDeviceAccess)),
+              Effect.orElseSucceed(() => false),
+            ))
+          ) {
             yield* Effect.forEach(hosts.values(), (host) => host.stopAgent, { discard: true });
           }
           yield* publish((state) => ({

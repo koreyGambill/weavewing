@@ -318,6 +318,15 @@ const fixture = Effect.fn("fixture")(function* (
       starts.push("stop");
     }),
   };
+  const updateSettings: ServerSettings.ServerSettingsService["Service"]["updateSettingsOfCaller"] =
+    (patch) =>
+      Ref.updateAndGet(settings, (current) => ({
+        ...current,
+        enableDeviceSupport: patch.enableDeviceSupport ?? current.enableDeviceSupport,
+        enableAgentDeviceAccess: patch.enableAgentDeviceAccess ?? current.enableAgentDeviceAccess,
+        deviceOnboardingCompleted:
+          patch.deviceOnboardingCompleted ?? current.deviceOnboardingCompleted,
+      }));
   const service = yield* DeviceService.makeWithHosts(
     new Map([[host.id, host]]),
     undefined,
@@ -334,20 +343,12 @@ const fixture = Effect.fn("fixture")(function* (
         start: Effect.void,
         ready: Effect.void,
         getSettings: Ref.get(settings),
-        ...oneProfileSettings(Ref.get(settings)),
+        ...oneProfileSettings(Ref.get(settings), updateSettings),
         worktreeProvider: Effect.succeed("weave"),
         updateProjectMcpServer: () => Effect.die("Unexpected MCP settings write"),
         withProjectDefaultsWrite: () => Effect.die("Unexpected project defaults write"),
         pruneProjectSettingsOverrides: () => Effect.die("Unexpected project defaults cleanup"),
-        updateSettings: (patch) =>
-          Ref.updateAndGet(settings, (current) => ({
-            ...current,
-            enableDeviceSupport: patch.enableDeviceSupport ?? current.enableDeviceSupport,
-            enableAgentDeviceAccess:
-              patch.enableAgentDeviceAccess ?? current.enableAgentDeviceAccess,
-            deviceOnboardingCompleted:
-              patch.deviceOnboardingCompleted ?? current.deviceOnboardingCompleted,
-          })),
+        updateSettings,
         streamChanges: Stream.empty,
         subscribeChanges: Effect.succeed(Stream.empty),
       }),

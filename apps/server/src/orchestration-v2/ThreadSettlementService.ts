@@ -818,8 +818,10 @@ export const make = Effect.gen(function* () {
     const settingsChanges = yield* settingsService.subscribeChanges;
     const mergedPullRequests = yield* pullRequests.subscribeMerges;
     const events = orchestrator.streamDomainEvents;
-    const initialSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
-    let lastSettlementSettings = autoSettlementSettingsKey(initialSettings);
+    const settlementKey = settingsService.settingsOfEveryProfile.pipe(
+      Effect.map((all) => all.map(({ settings }) => autoSettlementSettingsKey(settings)).join()),
+    );
+    let lastSettlementSettings = yield* settlementKey.pipe(Effect.orDie);
     yield* forkParked(
       Effect.gen(function* () {
         yield* enqueueFullSweep();
@@ -827,14 +829,14 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.repeat(Schedule.spaced("1 minute")), Effect.asVoid),
     );
     yield* forkParked(
-      Stream.runForEach(settingsChanges, (settings) => {
-        const key = autoSettlementSettingsKey(settings);
-        if (key === lastSettlementSettings) {
-          return Effect.void;
-        }
-        lastSettlementSettings = key;
-        return enqueueFullSweep();
-      }),
+      Stream.runForEach(settingsChanges, () =>
+        Effect.gen(function* () {
+          const key = yield* settlementKey.pipe(Effect.orElseSucceed(() => lastSettlementSettings));
+          if (key === lastSettlementSettings) return;
+          lastSettlementSettings = key;
+          yield* enqueueFullSweep();
+        }),
+      ),
     );
     yield* forkParked(Stream.runForEach(mergedPullRequests, (event) => runSweep(event)));
     yield* forkParked(Stream.runForEach(pullRequests.subscribeRefreshes, pauseQuietReads));

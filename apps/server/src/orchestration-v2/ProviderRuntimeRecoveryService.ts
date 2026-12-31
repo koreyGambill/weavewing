@@ -1,10 +1,8 @@
 import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import { continuesAfterServerUpdate } from "@weave/shared/projectSettings";
+import { resolveProjectProviderInstanceEnabled } from "@weave/contracts/settings";
 import {
-  resolveProjectProviderInstanceEnabled,
-  type ServerSettings as Settings,
-} from "@weave/contracts/settings";
-import {
+  type SharedServerSettings,
   CommandId,
   isProviderNativeSubagentThread,
   type MessageId,
@@ -530,15 +528,13 @@ export const make = Effect.gen(function* () {
     function* (
       stored: ProjectionStore.ProjectionRuntimeRecoveryState,
       trigger: "startup" | "shutdown",
-      enabled: Settings | null,
+      enabled: SharedServerSettings | null,
       stoppedThisPass: ReadonlyMap<string, RecoverySession>,
       expectedThreadSequence: number,
     ) {
       const now = yield* DateTime.now;
       const continueAfterRestart =
-        enabled !== null &&
-        resolveProjectSettings(enabled, stored.thread.projectId).settings
-          .continueThreadsAfterServerUpdate;
+        enabled !== null && continuesAfterServerUpdate(enabled, stored.thread.projectId);
       // The server stores "running" before it hands a prompt to a provider, so only a run stored as
       // starting was certainly never sent. Read before the rewind below, which hides that.
       const neverSentRunIds = new Set(
@@ -1632,11 +1628,7 @@ export const make = Effect.gen(function* () {
       (threadId) =>
         Effect.gen(function* () {
           const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
-          if (
-            !resolveProjectSettings(enabled, projection.thread.projectId).settings
-              .continueThreadsAfterServerUpdate
-          )
-            return;
+          if (!continuesAfterServerUpdate(enabled, projection.thread.projectId)) return;
           const rewound = yield* rewindUnacceptedRuns(projection);
           const run = restartContinuationRun(rewound, yield* DateTime.now);
           if (!run || (yield* findUnconfirmedRun(rewound))?.id === run.id) return;

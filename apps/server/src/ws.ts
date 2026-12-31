@@ -1987,6 +1987,23 @@ export const layerWsRpc = (
           ),
         );
 
+      /** Every profile's settings, so that a switch in the app needs no request. */
+      const settingsForApp = Effect.map(
+        serverSettings.settingsOfEveryProfile,
+        ([first, ...further]) => ({
+          settings: ServerSettings.redactServerSettingsForClient(first!.settings),
+          ...(further.length === 0
+            ? {}
+            : {
+                profileSettings: Object.fromEntries(
+                  further.map(({ homeProfileId, settings }) => [
+                    homeProfileId!,
+                    ServerSettings.redactServerSettingsForClient(settings),
+                  ]),
+                ),
+              }),
+        }),
+      );
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2006,9 +2023,7 @@ export const layerWsRpc = (
               options.catalogDigests,
             )
           : commandProviders;
-        const settings = ServerSettings.redactServerSettingsForClient(
-          yield* serverSettings.getSettings,
-        );
+        const settings = yield* settingsForApp;
         const environment = yield* serverEnvironment.getDescriptor;
         const auth = yield* serverAuth.getDescriptor();
         const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
@@ -2072,7 +2087,7 @@ export const layerWsRpc = (
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
           },
-          settings,
+          ...settings,
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
@@ -3983,13 +3998,13 @@ export const layerWsRpc = (
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
                 // The default folder follows its setting, so its resolved root travels with it.
-                Stream.mapEffect((settings) =>
-                  managedFolders.scratchRoot.pipe(
-                    Effect.map((root) => ({
+                Stream.mapEffect(() =>
+                  Effect.all([managedFolders.scratchRoot, settingsForApp]).pipe(
+                    Effect.map(([root, settings]) => ({
                       version: 1 as const,
                       type: "settingsUpdated" as const,
                       payload: {
-                        settings: ServerSettings.redactServerSettingsForClient(settings),
+                        ...settings,
                         scratchWorkspaceRoot: Option.getOrNull(root),
                       },
                     })),

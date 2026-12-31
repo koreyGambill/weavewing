@@ -91,7 +91,7 @@ export interface ProfileSettings {
 
 /** The profile's part of the settings service for tests in which there is one profile. */
 export const oneProfileSettings = (
-  getSettings: ServerSettingsService["Service"]["getSettings"],
+  getSettings: Effect.Effect<ServerSettings, ServerSettingsError>,
   updateSettings: ProfileSettings["updateSettingsOfCaller"] = () =>
     Effect.die("These test settings are only read."),
 ): ProfileSettings => ({
@@ -113,9 +113,12 @@ export const oneProfileSettings = (
 const OWN_KEYS = [...PROFILE_SERVER_SETTING_KEYS, "compactIdleThreads"] as const;
 
 /** `computer` is `settings.json`: the first profile's settings and the computer's. */
-export const makeProfileSettings = Effect.fnUntraced(function* (
-  computer: Pick<ServerSettingsService["Service"], "getSettings" | "updateSettings">,
-) {
+export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
+  readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+  readonly updateSettings: ServerSettingsService["Service"]["updateSettings"];
+  /** Tells who follows the settings that a profile\'s own have changed. */
+  readonly changed: Effect.Effect<void>;
+}) {
   const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -281,7 +284,10 @@ export const makeProfileSettings = Effect.fnUntraced(function* (
       Object.keys(parts.computer).length === 0
         ? current
         : yield* computer.updateSettings(parts.computer);
-    if (Object.keys(parts.profile).length > 0) yield* write(id, vetted.settings, stored);
+    if (Object.keys(parts.profile).length > 0) {
+      yield* write(id, vetted.settings, stored);
+      yield* computer.changed;
+    }
     return effective(shared, vetted.settings);
   }, oneAtATime.withPermit);
 
