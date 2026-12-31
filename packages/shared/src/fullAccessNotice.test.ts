@@ -79,6 +79,7 @@ describe("fullAccessNoticeText", () => {
       { displayName: "Cursor", supportedRuntimeModes: ["auto", "full-access"] as const },
     ])
       expect(fullAccessNoticeText(agent, null)).toMatchObject({
+        title: "The agent might not ask first.",
         body: expect.stringContaining("Cursor decides by itself when to ask."),
         ask: null,
       });
