@@ -1833,6 +1833,72 @@ describe("MessagesTimeline messages", () => {
     expect(onLoadEarlier).toHaveBeenCalledTimes(2);
   });
 
+  it("goes back in one jump to a row the reader left far up", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-left-far-up`;
+    Object.assign(props, { liveFollowEnabled: false });
+    const all = [
+      ...Array.from({ length: 40 }, (_, index) =>
+        message(
+          `Far ${index} ${"history ".repeat(80)}`,
+          { role: index % 10 === 0 ? "user" : "assistant" },
+          `far-${index}`,
+        ),
+      ),
+      ...entries,
+    ];
+    await using screen = await renderElement(timeline({ threadKey, items: all }));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await waitForHistoryListLoaded(viewport);
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+    await act(() => props.listRef.current!.scrollToIndex({ index: 25, animated: false }));
+    await vi.waitFor(() =>
+      expect(readTimelinePosition(threadKey)).toMatchObject({
+        atEnd: false,
+        throughEntryId: "far-20",
+      }),
+    );
+    const { rowId, offsetWithinRow } = readTimelinePosition(threadKey)!;
+
+    const jump = pendingHistoryLoad();
+    onLoadEarlier.mockClear();
+    onLoadEarlier.mockReturnValue(jump.promise);
+    await screen.rerender(timeline());
+    await screen.rerender(timeline({ threadKey }));
+    await vi.waitFor(() => expect(onLoadEarlier.mock.calls).toEqual([["far-20"]]));
+    await screen.rerender(timeline({ threadKey, items: all }));
+    await act(() => jump.finish());
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector(`[data-timeline-row-id="${rowId}"]`);
+      expect(
+        viewport.getBoundingClientRect().top - (row?.getBoundingClientRect().top ?? Infinity),
+      ).toBeCloseTo(offsetWithinRow, -0.5);
+    });
+    expect(onLoadEarlier).toHaveBeenCalledOnce();
+  });
+
+  it.each(["notFound", "stopped"])(
+    "loads nothing more for a row the reader left once the jump there ends with %s",
+    async (ending) => {
+      const { props, timeline, onLoadEarlier } = historyScrollFixture();
+      const threadKey = `${props.routeThreadKey}-jump-${ending}`;
+      const place = { rowId: "entry-far-5", offsetWithinRow: 24, scrollOffset: 0 };
+      rememberTimelinePosition(
+        threadKey,
+        { ...place, throughEntryId: "far-0", atEnd: false },
+        false,
+      );
+      onLoadEarlier.mockResolvedValue({ _tag: "Success", value: { _tag: ending } } as never);
+      using painted = recordPaintedRows(props.listRef);
+      await using screen = await renderElement(timeline({ threadKey }));
+      await vi.waitFor(() => expect(onLoadEarlier.mock.calls).toEqual([["far-0"]]));
+      await screen.rerender(timeline({ threadKey, history: { loading: true } }));
+      await screen.rerender(timeline({ threadKey }));
+      await painted.next(12);
+      expect(onLoadEarlier).toHaveBeenCalledOnce();
+    },
+  );
+
   it("keeps a reader's scroll in a thread that still loads back to the row they left", async () => {
     const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
     const threadKey = `${props.routeThreadKey}-scrolled-while-loading`;

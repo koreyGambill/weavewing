@@ -13,6 +13,7 @@ describe("stored timeline positions", () => {
     const reading: RememberedTimelinePosition = {
       rowId: "message-7",
       rowCreatedAt: "2026-12-26T10:00:00.000Z",
+      throughEntryId: "message-6",
       offsetWithinRow: 41.5,
       scrollOffset: 900,
       atEnd: false,

@@ -42,7 +42,7 @@ export type TimelineHistorySearchStep =
   | { readonly _tag: "load" };
 
 /** How loading through an entry ended without it, or null when the search goes on. */
-function jumpEnding(result: unknown): "notFound" | "stopped" | null {
+export function jumpEnding(result: unknown): "notFound" | "stopped" | null {
   if (!Predicate.hasProperty(result, "value")) return null;
   if (Predicate.isTagged(result.value, "notFound")) return "notFound";
   return Predicate.isTagged(result.value, "stopped") ? "stopped" : null;

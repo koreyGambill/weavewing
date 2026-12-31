@@ -21,7 +21,11 @@ import {
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
 import { use, useCallback, useRef, useState, type ComponentProps } from "react";
-import { WorkspaceSlotOptionsContext, slotScreenOptions } from "./v5-workspace-context";
+import {
+  SlotOptionsLifetime,
+  WorkspaceSlotOptionsContext,
+  slotScreenOptions,
+} from "./v5-workspace-context";
 import { StyleSheet, View } from "react-native";
 import { Stack } from "react-native-screens";
 import { NativeScrollEdgeEffectsContext } from "./NativeScrollViewMarker";
@@ -240,6 +244,7 @@ export function V5CardStackView(
                 });
               }}
             >
+              <SlotOptionsLifetime routeKey={route.key} />
               <NavigationContext value={descriptor.navigation}>
                 <NavigationRouteContext value={descriptor.route}>
                   <V5StackHeader
