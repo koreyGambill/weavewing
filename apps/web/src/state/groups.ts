@@ -6,6 +6,7 @@ import {
 import { keepLastKnownGroups } from "@weave/client-runtime/goals";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
 import { sessionDeniesScope } from "@weave/client-runtime/state/session";
+import { AVAILABLE_CONNECTION_STATE } from "@weave/client-runtime/connection";
 import { knownGroups } from "@weave/client-runtime/thread-activity";
 import {
   createGroupEnvironmentAtoms,
@@ -65,10 +66,22 @@ const savedGroupsAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
+/** Whether the first try to reach the computer is still going on. */
+const isStartingAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const state = AsyncResult.getOrElse(
+      get(environmentCatalog.stateAtom(environmentId)),
+      () => AVAILABLE_CONNECTION_STATE,
+    );
+    return state.lastFailure === null && state.phase !== "offline" && state.phase !== "blocked";
+  }),
+);
+
 /**
  * Those of the sidebar, which keeps the last known groups of a computer that stops answering, so its
  * rows stay where they are over a short interruption, and starts with those of the earlier run, so
- * no row moves when the first answer says the same. Until access is refused.
+ * no row moves when the first answer says the same. Those look as ever unless the computer cannot be
+ * reached. Until access is refused.
  */
 export const sidebarGroupProjectionsAtom = Atom.make((get) => {
   const before = new Map(
@@ -82,7 +95,9 @@ export const sidebarGroupProjectionsAtom = Atom.make((get) => {
     if (saved !== null && saved !== "refused" && !before.has(id)) before.set(id, saved);
     const state = connected.includes(id) ? get(groupReadStateAtom(id)) : null;
     const answer = state?.kind === "readable" ? state.result : null;
-    return [id, answer?._tag === "Success" ? answer.value : null] as const;
+    if (answer?._tag === "Success") return [id, answer.value] as const;
+    const starting = before.get(id) === saved && answer?._tag !== "Failure";
+    return [id, starting && get(isStartingAtom(id)) ? "starting" : null] as const;
   });
   return keepLastKnownGroups(before, now);
 });

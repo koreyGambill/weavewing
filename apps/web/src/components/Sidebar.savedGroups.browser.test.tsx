@@ -97,6 +97,7 @@ const answer: GroupProjection = {
     group(1, "Planning", {}),
     group(2, "Launch", { kind: "initiative", status: "active", notes: "Words" }),
     group(3, "Ship it", { kind: "goal", parentId: groupId(2) }),
+    group(5, "Plan it", { kind: "goal", parentId: groupId(2), status: "done" }),
     group(4, "Private", { homeProfileId: PROFILES[1]!.id }),
   ],
   memberships: [member(1, three), member(2, two), member(4, one)],
@@ -144,12 +145,17 @@ async function opensBeforeTheAnswer() {
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${two}`));
 
   const tops = () => [one, two, three].map((id) => row(id)?.offsetTop);
-  const before = tops();
+  const arc = list.getByTestId("sidebar-arc-heading");
+  const look = () => arc.element().innerHTML;
+  await expect.element(arc).toHaveTextContent("Launch");
+  const [before, drawn] = [tops(), look()];
   await act(() => void publishGroups(answer));
   await vi.waitFor(() =>
     expect(appAtomRegistry.get(sidebarGroupProjectionsAtom).get(ENVIRONMENT_ID)).toBe(answer),
   );
   expect(tops()).toEqual(before);
+  // Its name has its color, and its ring how far it is, from the start.
+  expect(look()).toBe(drawn);
   await expect.element(list.getByText("Private")).not.toBeInTheDocument();
 }
 

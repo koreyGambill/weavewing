@@ -273,7 +273,7 @@ it.effect("shows nothing any longer once the server refuses to let it read", () 
   }),
 );
 
-it.effect("gives a list to draw the saved folders and arcs, without goals and notes", () =>
+it.effect("gives a list to draw the saved folders and arcs, with their goals but no notes", () =>
   Effect.gen(function* () {
     const device = yield* makeDevice();
     expect(yield* device.outline).toBeNull();
@@ -291,10 +291,11 @@ it.effect("gives a list to draw the saved folders and arcs, without goals and no
       status: "paused",
       homeProfileId: "work" as NonNullable<Group["homeProfileId"]>,
     };
-    yield* Queue.offer(answers, list(4, { ...arc, notes: "Private words" }, goal(1)));
+    const asking: Group = { ...goal(1), parentId: arc.id, status: "needs_you" };
+    yield* Queue.offer(answers, list(4, { ...arc, notes: "Private words" }, asking));
     yield* Queue.take(shown);
     yield* TestClock.adjust("11 seconds");
-    expect(yield* device.outline).toEqual(list(4, arc));
+    expect(yield* device.outline).toEqual(list(4, arc, { ...asking, status: "active" }));
 
     device.stored.set("groups", "{}");
     expect(yield* device.outline).toBeNull();

@@ -1,3 +1,7 @@
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type SupervisorConnectionState,
+} from "@weave/client-runtime/connection";
 import { isLastKnown } from "@weave/client-runtime/goals";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@weave/client-runtime/state/shell";
 import {
@@ -12,7 +16,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { sidebarGroupProjectionsAtom } from "./groups";
 
 const environmentId = EnvironmentId.make("local");
-const atoms = vi.hoisted(() => ({ session: null as unknown, shell: null as unknown }));
+const atoms = vi.hoisted(() => ({
+  session: null as unknown,
+  shell: null as unknown,
+  connection: null as unknown,
+}));
 type SessionAtom = Atom.Writable<AsyncResult.AsyncResult<AuthSessionState, unknown>>;
 
 vi.mock(import("./session"), async (original) => {
@@ -38,13 +46,15 @@ vi.mock(import("./shell"), async (original) => {
 });
 vi.mock(import("../connection/catalog"), async (original) => {
   const actual = await original();
-  const { Atom } = await import("effect/reactivity");
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  atoms.connection = Atom.make(AsyncResult.initial());
   const catalog = { isReady: true, entries: new Map([["local", { enabled: true }]]) };
   return {
     ...actual,
     environmentCatalog: {
       ...actual.environmentCatalog,
       catalogValueAtom: Atom.make(catalog) as never,
+      stateAtom: () => atoms.connection as never,
     },
   };
 });
@@ -60,7 +70,7 @@ vi.mock(import("./presentation"), async (original) => {
   };
 });
 
-it("starts with the saved folders as last known, and drops them for good once refused", () => {
+it("starts with the saved folders, last known once a try fails, and drops them for good once refused", () => {
   const savedGroups = {
     sequence: 1,
     groups: [{ name: "Planning", status: null }],
@@ -77,10 +87,22 @@ it("starts with the saved folders as last known, and drops them for good once re
   registry.set(shell, { ...EMPTY_SHELL_STATE, savedGroups });
   const first = shown();
   expect(first?.groups.map(({ name }) => name)).toEqual(["Planning"]);
-  expect(first?.groups.every(isLastKnown)).toBe(true);
+  expect(first?.groups.some(isLastKnown)).toBe(false);
   // Threads that stream leave the folders the same object.
   registry.set(shell, { ...EMPTY_SHELL_STATE, savedGroups, status: "synchronizing" });
   expect(shown()).toBe(first);
+
+  const connection = atoms.connection as Atom.Writable<
+    AsyncResult.AsyncResult<SupervisorConnectionState>
+  >;
+  const connecting = { ...AVAILABLE_CONNECTION_STATE, phase: "connecting" as const };
+  registry.set(connection, AsyncResult.success(connecting));
+  expect(shown()).toBe(first);
+  registry.set(connection, AsyncResult.success({ ...connecting, phase: "offline" }));
+  expect(shown()?.groups.every(isLastKnown)).toBe(true);
+  // The next try says nothing new yet.
+  registry.set(connection, AsyncResult.success(connecting));
+  expect(shown()?.groups.every(isLastKnown)).toBe(true);
 
   registry.set(
     session,

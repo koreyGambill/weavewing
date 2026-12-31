@@ -33,8 +33,9 @@ const savedGroups = persistQuery(
 );
 const { id, name, parentId, homeProject, homeProfileId, kind, order, status, leadThread } =
   Group.fields;
+const { statusChangedAt, statusReason, waitsForGoalId, reportedAt } = Group.fields;
 const { createdAt, updatedAt } = Group.fields;
-/** What places threads under folders and arcs. Everything else in the saved copy stays unread. */
+/** What a list draws of folders, arcs and their goals. Notes and the rest stay unread. */
 const savedOutline = persistQuery(
   Schema.Struct({
     projection: Schema.Struct({
@@ -50,6 +51,10 @@ const savedOutline = persistQuery(
           order,
           status,
           leadThread,
+          statusChangedAt,
+          statusReason,
+          waitsForGoalId,
+          reportedAt,
           createdAt,
           updatedAt,
         }),
@@ -60,8 +65,9 @@ const savedOutline = persistQuery(
 );
 
 /**
- * The folders and arcs of an earlier run, without goals and notes, for a list that is drawn before
- * the server answers. Null when there are none.
+ * The folders and arcs of an earlier run, with how far their goals are but no notes, for a list that
+ * is drawn before the server answers. Null when there are none. A goal that asked for the user then
+ * may have its answer by now, so it asks for nothing.
  */
 export const loadSavedGroupOutline = Effect.fn("loadSavedGroupOutline")(function* (
   environmentId: EnvironmentId,
@@ -69,15 +75,14 @@ export const loadSavedGroupOutline = Effect.fn("loadSavedGroupOutline")(function
   const saved = Option.getOrNull(yield* savedOutline.load(environmentId, SAVED_KEY));
   if (saved === null) return null;
   const { sequence, groups, memberships } = saved.projection;
-  const shown = groups.filter((group) => group.kind !== "goal");
-  if (shown.length === 0) return null;
+  if (groups.every((group) => group.kind === "goal")) return null;
   return {
     sequence,
-    groups: shown.map((group) => ({
+    groups: groups.map((group) => ({
       ...group,
+      status: group.status === "needs_you" ? "active" : group.status,
       notes: "",
       notesEditedAt: null,
-      statusChangedAt: null,
       briefRef: null,
       trackerLinks: [],
     })),
