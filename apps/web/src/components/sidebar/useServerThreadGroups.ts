@@ -22,6 +22,7 @@ import { LEGACY_THREAD_GROUPS_KEY } from "../../hooks/carryOverSidebar";
 import { updateSidebarSetting } from "../../hooks/useSidebarList";
 import {
   groupEnvironment,
+  groupProjectionsAtom,
   sidebarGroupProjectionsAtom,
   importableGroupEnvironmentsAtom,
   writableGroupEnvironmentsAtom,
@@ -96,6 +97,7 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
     EMPTY_SIDEBAR_THREAD_GROUPS,
     SidebarThreadGroups,
   );
+  const answers = useAtomValue(groupProjectionsAtom);
   // The arcs of a computer that answers go first, before those of a copy with the same ids.
   const projections = new Map(
     [...useAtomValue(sidebarGroupProjectionsAtom)].toSorted(
@@ -114,7 +116,7 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
     if (legacy.groups.length === 0) return;
     for (const environmentId of importable) {
       const groups = projections.get(environmentId)?.groups;
-      if (!groups || groups.some(isLastKnown)) continue;
+      if (!groups || !answers.has(environmentId) || groups.some(isLastKnown)) continue;
       const key = `weave:sidebar:groups-import:v1:${environmentId}`;
       const receipt = localStorage.getItem(key);
       if (receipt === "done" || importInFlight.has(environmentId)) continue;
@@ -144,7 +146,7 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
         }
       });
     }
-  }, [importable, legacy.groups, projects, projections, runImport]);
+  }, [answers, importable, legacy.groups, projects, projections, runImport]);
 
   function send(environmentId: EnvironmentId, commands: readonly GroupCommand[]) {
     if (commands.length === 0 || !writable.has(environmentId)) return;

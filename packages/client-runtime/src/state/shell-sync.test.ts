@@ -32,6 +32,7 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -885,6 +886,79 @@ describe("environment shell synchronization", () => {
       const state = yield* SubscriptionRef.get(shellState);
       expect(Option.getOrThrow(state.snapshot).snapshotSequence).toBe(4);
       expect(Option.getOrThrow(state.snapshot).projects[0]?.title).toBe("Server reset");
+    }),
+  );
+
+  it.effect("gives the saved folders in the same state as the saved threads", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+      const client = {
+        [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+      } as unknown as WsRpcProtocolClient;
+      const folder = {
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "Planning",
+        parentId: null,
+        homeProject: { environmentId: TARGET.environmentId, projectId: v2Project.id },
+        kind: "group",
+        order: 0,
+        status: null,
+        statusChangedAt: null,
+        leadThread: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      };
+      const payload = JSON.stringify({
+        projection: { sequence: 1, groups: [folder], memberships: [] },
+      });
+      const start = Effect.fnUntraced(function* (hasThreads: boolean, savedGroups: boolean) {
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+        const cache = {
+          loadShell: () =>
+            hasThreads ? Effect.succeedSome(LIVE_SHELL_SNAPSHOT) : Effect.succeedNone,
+          saveShell: () => Effect.void,
+        } as unknown as Persistence.EnvironmentCacheStore["Service"];
+        return yield* makeEnvironmentShellState({ savedGroups }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+          Effect.provideService(EnvironmentQueryStore, {
+            load: () => Effect.succeedSome(payload),
+            save: () => Effect.void,
+          }),
+          Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, {
+            load: () => Effect.succeedNone,
+          }),
+        );
+      });
+
+      const shellState = yield* start(true, true);
+      const first = yield* SubscriptionRef.get(shellState);
+      expect(Option.isSome(first.snapshot)).toBe(true);
+      expect(first.savedGroups?.groups.map(({ name }) => name)).toEqual(["Planning"]);
+      // The server's own thread list may come before its folders.
+      yield* Queue.offer(events, {
+        kind: "snapshot",
+        snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 9 },
+      });
+      const next = yield* SubscriptionRef.changes(shellState).pipe(
+        Stream.filter(
+          ({ snapshot }) => Option.isSome(snapshot) && snapshot.value.snapshotSequence === 9,
+        ),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      expect(next.savedGroups).toBe(first.savedGroups);
+
+      expect((yield* SubscriptionRef.get(yield* start(false, true))).savedGroups).toBeUndefined();
+      expect((yield* SubscriptionRef.get(yield* start(true, false))).savedGroups).toBeUndefined();
     }),
   );
 

@@ -1,4 +1,10 @@
-import { GroupProjection, WS_METHODS } from "@weave/contracts";
+import {
+  type EnvironmentId,
+  Group,
+  GroupMembership,
+  GroupProjection,
+  WS_METHODS,
+} from "@weave/contracts";
 import { applyGroupItem } from "@weave/shared/groupChanges";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -25,6 +31,65 @@ const savedGroups = persistQuery(
     projection: GroupProjection,
   }),
 );
+const { id, name, parentId, homeProject, homeProfileId, kind, order, status, leadThread } =
+  Group.fields;
+const { statusChangedAt, statusReason, waitsForGoalId, reportedAt } = Group.fields;
+const { createdAt, updatedAt } = Group.fields;
+/** What a list draws of folders, arcs and their goals. Notes and the rest stay unread. */
+const savedOutline = persistQuery(
+  Schema.Struct({
+    projection: Schema.Struct({
+      sequence: GroupProjection.fields.sequence,
+      groups: Schema.Array(
+        Schema.Struct({
+          id,
+          name,
+          parentId,
+          homeProject,
+          homeProfileId,
+          kind,
+          order,
+          status,
+          leadThread,
+          statusChangedAt,
+          statusReason,
+          waitsForGoalId,
+          reportedAt,
+          createdAt,
+          updatedAt,
+        }),
+      ),
+      memberships: Schema.Array(GroupMembership),
+    }),
+  }),
+);
+
+/**
+ * The folders and arcs of an earlier run, with how far their goals are but no notes, for a list that
+ * is drawn before the server answers. Null when there are none. A goal that asked for the user then
+ * may have its answer by now, so it asks for nothing.
+ */
+export const loadSavedGroupOutline = Effect.fn("loadSavedGroupOutline")(function* (
+  environmentId: EnvironmentId,
+) {
+  const saved = Option.getOrNull(yield* savedOutline.load(environmentId, SAVED_KEY));
+  if (saved === null) return null;
+  const { sequence, groups, memberships } = saved.projection;
+  if (groups.every((group) => group.kind === "goal")) return null;
+  return {
+    sequence,
+    groups: groups.map((group) => ({
+      ...group,
+      status: group.status === "needs_you" ? "active" : group.status,
+      notes: "",
+      notesEditedAt: null,
+      briefRef: null,
+      trackerLinks: [],
+    })),
+    memberships,
+  } satisfies GroupProjection;
+});
+
 type Held = {
   readonly origin: (ServerBuild & { readonly snapshotAt: number }) | null;
   readonly projection: GroupProjection;
@@ -34,7 +99,8 @@ const NO_GROUPS: GroupProjection = { sequence: 0, groups: [], memberships: [] };
 
 /**
  * An environment's arcs and goals. The server sends a full list only when what this client holds
- * cannot be continued. The copy from an earlier run is shown only once the server has confirmed it.
+ * cannot be continued. The copy from an earlier run is given out only once the server has confirmed
+ * it; until then a list can draw its outline, `loadSavedGroupOutline`.
  */
 export const groupList = Stream.unwrap(
   Effect.gen(function* () {

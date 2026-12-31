@@ -684,16 +684,21 @@ const lastKnownGroups = (projection: GroupProjection): GroupProjection => {
 /**
  * What each computer says of its groups now, or where it says nothing (null) the ones it had, marked
  * as last known. An answer from before it went silent is no new one: a subscription still holds it
- * after a reconnect. One that refuses, or is no longer listed, loses them.
+ * after a reconnect. One that refuses, or is no longer listed, loses them. One that is still being
+ * asked for the first time ("starting") keeps those of the earlier run unmarked.
  */
 export function keepLastKnownGroups(
   before: ReadonlyMap<EnvironmentId, GroupProjection>,
-  now: Iterable<readonly [EnvironmentId, GroupProjection | "refused" | null]>,
+  now: Iterable<readonly [EnvironmentId, GroupProjection | "refused" | "starting" | null]>,
 ): ReadonlyMap<EnvironmentId, GroupProjection> {
   const result = new Map<EnvironmentId, GroupProjection>();
   for (const [environmentId, said] of now) {
     const kept = before.get(environmentId);
     if (said === "refused") continue;
+    if (said === "starting") {
+      if (kept) result.set(environmentId, kept);
+      continue;
+    }
     if (said !== null && (!kept || answerOf.get(kept) !== said)) result.set(environmentId, said);
     else if (kept)
       result.set(environmentId, kept.groups.some(isLastKnown) ? kept : lastKnownGroups(kept));
