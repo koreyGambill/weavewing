@@ -5,7 +5,6 @@ import { arcKey } from "@weave/client-runtime/state/thread-standings";
 import { threadAsks, withThreadActivity } from "@weave/client-runtime/thread-activity";
 import { isLastKnown } from "@weave/client-runtime/goals";
 import { LAST_KNOWN, threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
-import * as Equal from "effect/Equal";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
   type DragEvent,
@@ -21,6 +20,7 @@ import {
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { observeResize } from "~/lib/observeResize";
+import { sameProps } from "~/lib/sameProps";
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -632,7 +632,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
       </div>
     </li>
   );
-}, Equal.equals);
+}, sameProps);
 
 export interface SidebarArcLinkGroup {
   /** The arc the rows are in, as two can share a name, or the section. */
@@ -699,7 +699,7 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
       ))}
     </li>
   );
-}, Equal.equals);
+}, sameProps);
 
 function FolderNameInput(props: {
   name: string;
@@ -943,7 +943,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       ) : null}
     </li>
   );
-}, Equal.equals);
+}, sameProps);
 
 /** Rounds off the edge of an open folder, and of one in it beside the outer edge going on. */
 export function SidebarAreaEnd({ id, nested }: { id: string; nested: boolean }) {
