@@ -75,6 +75,7 @@ const ADAPTIVE_COLORS: Readonly<Record<string, readonly [light: string, dark: st
     color("black", undefined, 0.025),
     color("white", undefined, 0.025),
   ],
+  "--color-adaptive-cyan-600-400": [color("cyan", 600), color("cyan", 400)],
   "--color-adaptive-emerald-500-a12-a16": [
     color("emerald", 500, 0.12),
     color("emerald", 500, 0.16),

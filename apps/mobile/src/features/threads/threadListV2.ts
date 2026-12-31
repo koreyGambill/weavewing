@@ -20,7 +20,6 @@ import {
   type SidebarThreadOrder,
 } from "@weave/client-runtime/state/sidebar-grouping";
 import { sortWorkingThreadsBySend } from "@weave/client-runtime/state/thread-inbox";
-import { resolveThreadProviderStack } from "@weave/client-runtime/state/models";
 import {
   threadSearchMatchKey,
   threadSearchSubject,
@@ -37,7 +36,6 @@ import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@weav
 import type { SnoozePresetSetting } from "@weave/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
-import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
 
 import { relativeTime } from "../../lib/time";
@@ -48,22 +46,6 @@ import {
   reconcilePendingThreadOrder,
   type PendingThreadOrder,
 } from "./threadOrder";
-
-export function resolveThreadListV2ProviderDrivers(
-  thread: Pick<EnvironmentThreadShell, "providerInstanceHistory" | "modelSelection" | "runtime">,
-  providers: ReadonlyArray<ThreadListProvider> | undefined,
-): ReadonlyArray<string> {
-  if (providers === undefined) return [];
-  const stack = resolveThreadProviderStack(thread);
-  const drivers = stack.flatMap((instanceId) => {
-    const driver = providers.find((provider) => provider.instanceId === instanceId)?.driver;
-    return driver === undefined ? [] : [driver];
-  });
-  const currentDriver = providers.find(
-    (provider) => provider.instanceId === stack[stack.length - 1],
-  )?.driver;
-  return currentDriver === undefined ? [] : drivers;
-}
 
 export type ThreadListV2Status =
   | "approval"
@@ -599,13 +581,9 @@ function resolveThreadListV2ItemTimeLabel(
 ): string {
   const { thread, variant, snoozed } = item;
   if (showSnoozeWakeLabel) return "";
-  if (
-    variant === "card" &&
-    (resolveThreadListV2RowStatus(thread) !== "ready" ||
-      item.wokeAt !== null ||
-      threadHasUnseenCompletion(thread))
-  )
-    return "";
+  // These rows count up on their own, so a new minute must not redraw them.
+  const status = resolveThreadListV2RowStatus(thread);
+  if (variant === "card" && (status === "working" || status === "waiting")) return "";
   const settledTimestamp =
     variant === "slim" && !snoozed ? resolveSettledThreadTimestamp(thread) : null;
   return relativeTime(

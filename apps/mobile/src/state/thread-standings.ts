@@ -25,3 +25,8 @@ export function useThreadActivity({ environmentId, id }: ThreadIdentity) {
 export function useOpenGoals({ environmentId, id }: ThreadIdentity) {
   return useAtomValue(threadStandings.openGoalsAtom(scopeThreadRef(environmentId, id)));
 }
+
+/** The arcs the thread is in, with how far each is. */
+export function useThreadArcs({ environmentId, id }: ThreadIdentity) {
+  return useAtomValue(threadStandings.arcsAtom(scopeThreadRef(environmentId, id)));
+}

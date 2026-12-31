@@ -1683,7 +1683,6 @@ describe("thread list Woke marker", () => {
     const after = list(isoAt(BASE_MS + 37_500))[0]!;
     expect(before.type === "v2-thread" && before.item.wokeAt).toBeNull();
     expect(after.type === "v2-thread" && after.item.wokeAt).toBe(waking.snoozedUntil);
-    expect(after.type === "v2-thread" && after.timeLabel).toBe("");
     expect(threadListV2ListItemsAreEqual(before, after)).toBe(false);
   });
 });
