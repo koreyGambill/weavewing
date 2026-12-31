@@ -380,7 +380,8 @@ export const splitTests = (tests: Iterable<string>) => {
 // IMPORTING_TEST_LIMIT, so a migration change would otherwise leave to CI these
 // two, which migrate to the latest migration.
 const MIGRATION = /^apps\/server\/src\/persistence\/Migrations(?:\.ts$|\/)/;
-// Guards that read files the import scan cannot see, by what they read.
+// Guards that read files the import scan cannot see, by what they read. A test that lists a folder of
+// the repository belongs here, or a new file in that folder breaks it unnoticed.
 const SOURCE_GUARDS: ReadonlyArray<readonly [reads: RegExp, test: string]> = [
   [
     /(?:^|\/)(?:package\.json|(?:vite|vitest)\.config\.[cm]?[jt]s)$|^(?:pnpm-workspace\.yaml|vite-test\.config\.ts|\.github\/scripts\/ci-changes\.cjs)$/,
@@ -393,6 +394,12 @@ const SOURCE_GUARDS: ReadonlyArray<readonly [reads: RegExp, test: string]> = [
   [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/themeCssHooks.test.ts"],
   [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/cssHasSelectors.browser.test.ts"],
   [/^apps\/server\/src\/.*\.ts$/, "apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
+  [/^apps\/server\/src\/.*\.ts$/, "apps/server/src/profiles/callers.test.ts"],
+  // A migration that Migrations.ts does not import yet.
+  [
+    /^apps\/server\/src\/persistence\/Migrations\/.*\.ts$/,
+    "apps/server/src/persistence/Migrations.test.ts",
+  ],
   [/^apps\/mobile\/(?:babel|metro)\.config\.js$/, "apps/mobile/src/reactCompilerCoverage.test.ts"],
   [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/dependency-graph.test.ts"],
   [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/features/threads/remoteMediaWiring.test.ts"],

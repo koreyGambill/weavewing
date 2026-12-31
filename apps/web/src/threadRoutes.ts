@@ -20,6 +20,20 @@ export function threadRouteTargetKey(target: ThreadRouteTarget | null): string |
   return target.kind === "server" ? scopedThreadKey(target.threadRef) : target.draftId;
 }
 
+/** The key of the thread or draft that an address names, or null for any other page. */
+export function threadKeyOfPathname(pathname: string): string | null {
+  const parts = pathname.replace(/\/$/, "").split("/");
+  if (parts.length !== 3 || parts[0] !== "") return null;
+  try {
+    const [first, second] = [decodeURIComponent(parts[1]!), decodeURIComponent(parts[2]!)];
+    return first === "draft"
+      ? second
+      : scopedThreadKey(scopeThreadRef(first as EnvironmentId, second as ThreadId));
+  } catch {
+    return null;
+  }
+}
+
 type DraftThreadRouteState = {
   environmentId: EnvironmentId;
   threadId: ThreadId;

@@ -1,3 +1,4 @@
+import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "../components/chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -370,10 +371,7 @@ export function useThreadActionMenu(input: {
           // Always asked here, whatever the setting says: the symbol is one careless click away.
           const confirmed = await settlePromise(() =>
             api.dialogs.confirm(
-              [
-                `Delete thread "${thread.title}"?`,
-                "This permanently clears conversation history for this thread.",
-              ].join("\n"),
+              [`Delete thread "${thread.title}"?`, threadDeletionText("thread")].join("\n"),
               { variant: "destructive" },
             ),
           );
