@@ -21,10 +21,17 @@ import { shouldTypeToFocusComposer } from "./composerFocusRedirect";
 export function useHoldTypedAhead(enabled: boolean) {
   const { history } = useRouter();
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- window listeners ask for the address, which the router changes before the page follows
-  useLayoutEffect(
-    () => followAddress(() => threadKeyOfPathname(history.location.pathname)),
-    [history],
-  );
+  useLayoutEffect(() => {
+    const unfollow = followAddress(() => threadKeyOfPathname(history.location.pathname));
+    // The reader can leave for a page without a conversation, where nothing else drops the letters.
+    const unsubscribe = history.subscribe(() => {
+      if (held !== null && held.key !== addressedThreadKey()) held = null;
+    });
+    return () => {
+      unsubscribe();
+      unfollow();
+    };
+  }, [history]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes keys on the window while no conversation is there to take them
   useEffect(() => {
     if (!enabled) return;
