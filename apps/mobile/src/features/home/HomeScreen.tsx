@@ -1,3 +1,4 @@
+import { useThreadActionSheet } from "../threads/ThreadActionSheet";
 import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
 import {
   findAppBarMenuItem,
@@ -279,6 +280,7 @@ export function HomeScreen(props: HomeScreenProps) {
     openSwipeableRef.current?.close();
   };
   const openThreadPullRequests = useOpenThreadPullRequests();
+  const threadActions = useThreadActionSheet(sidebarThreadLabels(props.threads));
   const handleOpenThreadPullRequests = (
     thread: EnvironmentThreadShell,
     pr: ThreadPrPresentation,
@@ -594,6 +596,7 @@ export function HomeScreen(props: HomeScreenProps) {
         }
         searchQuery={threadSearch.query}
         onSelectThread={selectThread}
+        onOpenActions={threadActions.open}
         onOpenThreadPullRequests={handleOpenThreadPullRequests}
         onDeleteThread={handleDeleteThread}
         onArchiveThread={props.onArchiveThread}
@@ -896,6 +899,7 @@ export function HomeScreen(props: HomeScreenProps) {
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
+          {threadActions.sheet}
         </View>
       </ScreenContent>
     </View>

@@ -1,3 +1,4 @@
+import { useThreadActionSheet } from "./ThreadActionSheet";
 import { sidebarThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
 import { useSidebarThreadGrouping } from "./useSidebarThreadGrouping";
 import { useActiveNewTask } from "../../state/active-new-task";
@@ -335,6 +336,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   // Destructure callback props; capturing all props would invalidate these row-closing handlers on unrelated changes.
   const { onSelectThread, onOpenThreadPullRequests } = props;
+  const threadActions = useThreadActionSheet(sidebarThreadLabels(threads));
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
@@ -476,6 +478,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             }
             fullSwipeWidth={props.width - 20}
             onSelectThread={handleSelectThread}
+            onOpenActions={threadActions.open}
             onOpenThreadPullRequests={handleOpenThreadPullRequests}
             onDeleteThread={confirmDeleteThread}
             onArchiveThread={archiveThread}
@@ -693,6 +696,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
+          {threadActions.sheet}
           <ThreadUndoNotice visible={props.visible} />
         </View>
       </>
@@ -750,6 +754,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         )}
       </View>
       {header}
+      {threadActions.sheet}
       <ThreadUndoNotice visible={props.visible} />
     </View>
   );

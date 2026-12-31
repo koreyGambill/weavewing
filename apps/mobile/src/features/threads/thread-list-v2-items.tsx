@@ -1,27 +1,21 @@
 import { threadLabelAccent } from "@weave/client-runtime/thread-label-colors";
 import { useThreadLabelColors } from "../../state/thread-label-colors";
-import { handleThreadLabelAction } from "./threadLabelActions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import * as Haptics from "expo-haptics";
 import type { ThreadActionSource } from "./ThreadActionSheet";
 import { ThreadRowContent, useThreadRowState } from "./ThreadRowContent";
 import type { ThreadArc } from "@weave/client-runtime/state/thread-standings";
-import * as Dialog from "../../components/ui/Dialog";
-import { useMarkThreadUnread } from "./useMarkThreadUnread";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
   THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME,
   THREAD_LIST_V2_ROW_DIVIDERS,
   selectedThreadRowColors,
-  getThreadListV2NewBranchMenuTitle,
   getThreadListV2RowAppearance,
 } from "./thread-list-v2-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { EnvironmentAccentEdge } from "../../components/EnvironmentAccent";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { snoozeFromMenu } from "./snoozeFromMenu";
-import { appAtomRegistry } from "../../state/atom-registry";
-import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -32,7 +26,6 @@ import { resolveThreadActivityTimestamp } from "@weave/client-runtime/state/thre
 import { AuthOrchestrationOperateScope, type EnvironmentMachineKind } from "@weave/contracts";
 import type { SnoozePresetSetting } from "@weave/contracts/settings";
 import { canSnooze, CUT_OFF_TEXT } from "@weave/client-runtime/state/thread-settled";
-import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
@@ -53,8 +46,6 @@ import { providerInstanceNameLabel } from "../../components/ProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { relativeTime } from "../../lib/time";
 import { cn } from "../../lib/cn";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useEnvironmentScope } from "../../state/session";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -65,20 +56,13 @@ import {
 import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
-import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import {
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozePresets,
   resolveThreadListV2SwipeActions,
-  layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
 } from "./threadListV2";
-import {
-  SETTLE_FINISHED_DELEGATES_TITLE,
-  useCanSettleDelegates,
-  useSettleFinishedDelegates,
-} from "./settleFinishedDelegates";
 import { waitingBadgeLabel } from "./waiting/waitingStrip.logic";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
@@ -97,14 +81,6 @@ const threadProviderIconUrl = (
     ({ instanceId }) =>
       instanceId === (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId),
   )?.iconUrl;
-
-/** What the row says after its title, for the sheet that carries the title itself. */
-const threadRowSummary = (label: string, title: string) =>
-  label
-    .slice(title.length)
-    .split(", ")
-    .filter((part) => part !== "")
-    .join(" · ");
 
 /** Adds the labels and arcs that the row shows as symbols to what it says. */
 const withRowGroups = (
@@ -741,6 +717,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       input: { threadId: thread.id, visitedAt: props.wokeAt },
     });
   }, [props.wokeAt, thread.environmentId, thread.id, visitThread]);
+  const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   // VoiceOver cannot focus buttons inside the accessible row.
   const rowAccessibilityActions = useMemo(
     () => [
@@ -752,7 +729,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
-  const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const handleSettle = useCallback(() => onSettleThread(thread), [onSettleThread, thread]);
   const [customSnoozeOpen, setCustomSnoozeOpen] = useState(false);
   // Recycling changes identity without remounting; clear local UI directly because equality may skip the render closure.
@@ -770,7 +746,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleUnsettle = useCallback(() => onUnsettleThread(thread), [onUnsettleThread, thread]);
   const handleArchive = useCallback(() => onArchiveThread(thread), [onArchiveThread, thread]);
 
-  const canUnsettle = variant === "slim";
   // The gate's only time-dependent edge is the queued-turn grace window, so its
   // expiry is known without a clock: evaluate at the message's own timestamp.
   // A gate held by runtime status has no expiry, and no clock tick opens it.
@@ -817,7 +792,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         onSnooze: handleSnooze,
       });
     },
-    [handleSnooze, snoozePresets, props.snoozePresets],
+    [handleSnooze, setCustomSnoozeOpen, snoozePresets, props.snoozePresets],
   );
   const primaryAction = useMemo(() => {
     if (swipeActions.primary === "archive") {
@@ -879,7 +854,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     props.onOpenActions({
       ...props,
       pr,
-      summary: threadRowSummary(rowAccessibilityLabel, thread.title),
+      summary: [
+        (snoozedRow ? props.snoozeWakeLabelText : statusLabel?.accessibilityLabel) ?? timeLabel,
+        props.project?.title,
+        props.environmentLabel,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       onDismissWoke: showsWoke ? handleAcknowledgeWoke : null,
       onCustomSnooze: () => setCustomSnoozeOpen(true),
     });

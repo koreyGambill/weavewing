@@ -34,7 +34,6 @@ import {
 } from "@weave/client-runtime/state/thread-sort";
 import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@weave/contracts";
 import type { SnoozePresetSetting } from "@weave/contracts/settings";
-import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadMoveAvailability } from "./threadOrder";
 
