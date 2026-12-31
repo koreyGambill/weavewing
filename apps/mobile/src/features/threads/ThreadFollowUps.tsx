@@ -44,6 +44,8 @@ type UndoableMark = {
   readonly mark: MessageFollowUp;
   readonly undone: "done" | "remind";
 };
+/** Older servers give marks no ID of their own. */
+const followUpKey = (item: MessageFollowUp) => item.id ?? item.messageId;
 export type MessageMarkKind = "bookmark" | "todo";
 const markKinds = ["bookmark", "todo"] as const;
 /**
@@ -289,6 +291,13 @@ export function ThreadFollowUpsSheet(
     // Without a time, "remind" ends the snooze.
     if (await change(mark, undone === "done" ? "reopen" : "remind")) setUndoable(null);
   };
+  // A mark back in the list, such as one whose snooze has ended, has nothing left to undo.
+  const offeredUndo =
+    activeOnly &&
+    undoable?.thread === thread &&
+    !items.some((item) => followUpKey(item) === followUpKey(undoable.mark))
+      ? undoable
+      : null;
   const canRemind = reminders && canWrite;
   const editReminder = (item: MessageFollowUp) => {
     if (item.remindAt === undefined || activeOnly) {
@@ -336,7 +345,7 @@ export function ThreadFollowUpsSheet(
             const itemEdit = editing !== null && editing.bookmarkId === item.id ? editing : null;
             const tooLong = (itemEdit?.text.length ?? 0) > MESSAGE_BOOKMARK_NOTE_MAX_LENGTH;
             return (
-              <View key={item.id ?? item.messageId} className="border-b border-border-subtle">
+              <View key={followUpKey(item)} className="border-b border-border-subtle">
                 <View className="flex-row items-center gap-2">
                   <Pressable
                     accessibilityRole="button"
@@ -492,21 +501,21 @@ export function ThreadFollowUpsSheet(
             );
           })
         )}
-        {activeOnly && undoable?.thread === thread ? (
+        {offeredUndo !== null ? (
           <View className="min-h-11 flex-row items-center gap-3">
             <AppText
               accessibilityLiveRegion="polite"
               className="min-w-0 flex-1 text-sm text-foreground-muted"
               numberOfLines={2}
             >
-              {undoable.undone === "done" ? "Done" : "Snoozed"}:{" "}
-              {undoable.mark.excerpt || "Message without text"}
+              {offeredUndo.undone === "done" ? "Done" : "Snoozed"}:{" "}
+              {offeredUndo.mark.excerpt || "Message without text"}
             </AppText>
             <Button
               label="Undo"
               size="compact"
               disabled={changeDisabled}
-              onPress={() => void undo(undoable)}
+              onPress={() => void undo(offeredUndo)}
             />
           </View>
         ) : null}

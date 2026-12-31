@@ -144,7 +144,7 @@ vi.mock("./ThreadQuestionCard", () => ({
               : harness.inComposer.set(props.questionId, "answer")
           }
         >
-          {staged ? "Cancel" : "Add to message"}
+          {staged ? "Take out" : "Add to message"}
         </button>
         {staged && props.send ? (
           <button type="button" disabled={props.send.sending} onClick={props.send.onSend}>
@@ -282,7 +282,7 @@ it("stays on a question once it is added, until the arrows or a swipe move on", 
   await using queue = await renderQueue({});
   await queue.press("Add to message");
   expect(queue.cards()).toEqual(["Q2"]);
-  expect(queue.button("Cancel")).toBeDefined();
+  expect(queue.button("Take out")).toBeDefined();
   expect(queue.container.textContent).toContain("1 of 3");
   expect(queue.container.textContent).toContain("1 in message · 2 open");
   await queue.press("Next question");
@@ -293,10 +293,10 @@ it("stays on a question once it is added, until the arrows or a swipe move on", 
   expect(queue.onSend).not.toHaveBeenCalled();
 });
 
-it("keeps the question shown when Cancel takes its answer back out", async () => {
+it("keeps the question shown when Take out removes its answer", async () => {
   await using queue = await renderQueue({});
   await queue.press("Add to message");
-  await queue.press("Cancel");
+  await queue.press("Take out");
   expect(queue.cards()).toEqual(["Q2"]);
   expect(harness.inComposer.size).toBe(0);
   expect(queue.container.textContent).toContain("3 open");
@@ -454,7 +454,7 @@ it("swipes past the last question to the review and back, and still sends from i
   expect(queue.container.textContent).toContain("Ready to send");
   await queue.swipe("previous");
   expect(queue.cards()).toEqual(["Q5"]);
-  expect(queue.button("Cancel")).toBeDefined();
+  expect(queue.button("Take out")).toBeDefined();
   await queue.press("Review answers");
   expect(queue.disabled("Next question")).toBe(true);
   await queue.press("Send 1 answer");

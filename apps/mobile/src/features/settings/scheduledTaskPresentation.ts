@@ -23,19 +23,29 @@ export function formatScheduledTaskInterval(everyMs: number): string {
   return `Every ${parts.join(" ")}`;
 }
 
-function localCalendarDay(date: Date): number {
+function calendarDay(date: Date, timeZone: string | undefined): number {
   // Compare calendar days, not 24-hour spans: DST days can have 23 or 25 hours.
-  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY;
+  const part = (options: Intl.DateTimeFormatOptions) =>
+    Number(new Intl.DateTimeFormat("en-US", { ...options, timeZone }).format(date));
+  return (
+    Date.UTC(part({ year: "numeric" }), part({ month: "numeric" }) - 1, part({ day: "numeric" })) /
+    DAY
+  );
 }
 
-export function formatNextScheduledTaskRun(nextRunAt: string, now: number): string {
+/** `timeZone` is the one the schedule beside it is written in; without it, the phone's. */
+export function formatNextScheduledTaskRun(
+  nextRunAt: string,
+  now: number,
+  timeZone?: string,
+): string {
   const next = new Date(nextRunAt);
   const current = new Date(now);
   const remaining = next.getTime() - now;
   if (!Number.isFinite(remaining)) return "Next run unavailable";
   if (remaining <= 0) return "Next run due";
 
-  const days = localCalendarDay(next) - localCalendarDay(current);
+  const days = calendarDay(next, timeZone) - calendarDay(current, timeZone);
   if (days === 0) {
     if (remaining < MINUTE) return "Next run in less than a minute";
     const minutes = Math.round(remaining / MINUTE);
@@ -44,15 +54,16 @@ export function formatNextScheduledTaskRun(nextRunAt: string, now: number): stri
     return `Next run in ${count} ${unit}${count === 1 ? "" : "s"}`;
   }
 
-  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone });
   if (days === 1) return `Next run tomorrow at ${time}`;
   // The same weekday a week on would read as today, so it gets its date.
   if (days < 7) {
-    return `Next run ${next.toLocaleDateString([], { weekday: "long" })} at ${time}`;
+    return `Next run ${next.toLocaleDateString([], { weekday: "long", timeZone })} at ${time}`;
   }
   const date = next.toLocaleDateString([], {
     month: "short",
     day: "numeric",
+    timeZone,
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
   });
   return `Next run ${date} at ${time}`;

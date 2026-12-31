@@ -7,7 +7,7 @@ import {
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { getTerminalLabel } from "@weave/shared/terminalLabels";
-import { closeDropdownPage } from "../browser/dropdownPageCloses";
+import { closeWithDropdownTile } from "../dropdownCloses";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
 import { closePreviewSession } from "../components/preview/closePreviewSession";
 import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
@@ -54,8 +54,11 @@ export function useRightPanelSurfaceClose(input: {
   );
 
   const releaseSurfaceResources = (ref: ScopedThreadRef, surface: RightPanelSurface) => {
-    if (surface.kind === "preview" && isDropdownTerminalThreadId(ref.threadId)) {
-      if (surface.resourceId) closeDropdownPage(ref, surface.resourceId);
+    if (
+      (surface.kind === "preview" || surface.kind === "device") &&
+      isDropdownTerminalThreadId(ref.threadId)
+    ) {
+      closeWithDropdownTile(ref, surface);
       return;
     }
     // Without preview access, server state remains until an authorized close or restart.

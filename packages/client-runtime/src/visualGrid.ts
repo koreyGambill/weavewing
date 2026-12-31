@@ -14,14 +14,14 @@ const SVG_PAINT = /\s(?:fill|stroke)\s*=\s*(["'])([\s\S]*?)\1/gi;
 const SVG_STYLED_PAINT =
   /\s(?:style|class|color)\s*=|<(?:style|image|foreignObject|linearGradient|radialGradient|pattern|filter|animate|set)\b/i;
 
-function isDarkNeutralPaint(paint: string) {
+function isDarkPaint(paint: string) {
   const value = paint.trim().toLowerCase();
   if (value === "none" || value === "transparent" || value === "black") return true;
   if (/^rgb\(\s*0(?:\s*,\s*|\s+)0(?:\s*,\s*|\s+)0\s*\)$/.test(value)) return true;
-  const channels = /^#([0-9a-f])\1\1$/.exec(value) ?? /^#([0-9a-f]{2})\1\1$/.exec(value);
-  if (!channels?.[1]) return false;
-  const hex = channels[1];
-  return Number.parseInt(hex.length === 1 ? hex.repeat(2) : hex, 16) <= 0x44;
+  const hex = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(value) ? value.slice(1) : "";
+  const channels = hex.length === 3 ? [...hex].map((digit) => digit + digit) : hex.match(/../g);
+  // Every channel, so ink with a tint, such as #111827, counts as dark too.
+  return channels?.every((channel) => Number.parseInt(channel, 16) <= 0x44) ?? false;
 }
 
 /** A light surface for fixed dark ink. Leave authored styles, colored paint and theme-aware ink alone. */
@@ -34,7 +34,7 @@ export function gridDrawingBackground(
   const svg = designGridSvg(template, drawing);
   if (!SVG_ROOT.test(svg) || SVG_STYLED_PAINT.test(svg)) return undefined;
   for (const [, , paint] of svg.matchAll(SVG_PAINT)) {
-    if (paint === undefined || !isDarkNeutralPaint(paint)) return undefined;
+    if (paint === undefined || !isDarkPaint(paint)) return undefined;
   }
   return "#f3f4f6";
 }

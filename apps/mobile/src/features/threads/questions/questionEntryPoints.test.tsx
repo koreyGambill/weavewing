@@ -355,7 +355,7 @@ it("takes the answer and an older Discuss reference out once a pane dismisses th
   expect(onDone).not.toHaveBeenCalled();
 });
 
-it("adds a pane's answer and Cancel takes it back out, without closing the pane", async () => {
+it("adds a pane's answer and Take out removes it again, without closing the pane", async () => {
   setWorkspace([question("Q1")]);
   const onDone = vi.fn();
   await using card = await pane("Q1", onDone);

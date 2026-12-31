@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 
 /** How far the first button reaches into the row, over the time at its end. */
 const OVER_ROW = 32;
-const EDGE = 4;
+/** What stays free between it and the edge of the window. */
+const EDGE = 2;
 
 /**
  * The buttons of the row it is in, on a small raised pill that reaches past the list's edge. The
@@ -20,7 +21,7 @@ export function SidebarRowPill({
   const pillRef = useRef<HTMLSpanElement>(null);
   const heldRef = useRef(held);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- follows the pointer, the focus and the list's scrolling, which React does not hold
-  useEffect(() => {
+  useLayoutEffect(() => {
     const pill = pillRef.current;
     const row = pill?.closest<HTMLElement>("[data-sidebar-row]");
     const anchor = pill?.parentElement;
@@ -31,11 +32,11 @@ export function SidebarRowPill({
     const place = () => {
       const { right } = row.getBoundingClientRect();
       const { top, height } = anchor.getBoundingClientRect();
-      const width = pill.offsetWidth;
-      const left =
-        right - OVER_ROW + width + EDGE > window.innerWidth
-          ? list.getBoundingClientRect().right - width - EDGE
-          : right - OVER_ROW;
+      const space = window.innerWidth - EDGE - (right - OVER_ROW);
+      // Narrower buttons rather than ones that cover the sign beside the time.
+      pill.toggleAttribute("data-tight", false);
+      pill.toggleAttribute("data-tight", pill.offsetWidth > space);
+      const left = right - OVER_ROW - Math.max(0, pill.offsetWidth - space);
       const next = `translate(${Math.round(left)}px, ${Math.round(top + (height - pill.offsetHeight) / 2)}px)`;
       if (pill.style.transform === next) return false;
       pill.style.transform = next;
@@ -82,6 +83,8 @@ export function SidebarRowPill({
     row.addEventListener("focusout", onBlur, { signal });
     list.addEventListener("scroll", hide, { signal, passive: true });
     if (row.matches(":hover")) show();
+    // In a layout effect this runs before the pill leaves the page. The rename field that takes its
+    // place takes the focus at once, which would show a pill that is no longer there.
     return () => {
       listening.abort();
       hide();
@@ -115,4 +118,4 @@ export function SidebarRowPill({
 
 /** One of its buttons: the first is as wide as the time it covers. */
 export const rowPillButtonClass = (first: boolean) =>
-  `inline-flex h-full cursor-pointer items-center justify-center outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${first ? "w-7" : "w-6"}`;
+  `inline-flex h-full cursor-pointer items-center justify-center outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${first ? "w-7" : "w-6"} in-data-tight:w-5`;

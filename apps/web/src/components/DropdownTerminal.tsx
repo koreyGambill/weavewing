@@ -41,7 +41,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { closeDropdownPage } from "../browser/dropdownPageCloses";
+import { closeWithDropdownTile } from "../dropdownCloses";
 import {
   clampDropdownTerminalHeight,
   DROPDOWN_TERMINAL_DEFAULT_HEIGHT,
@@ -150,6 +150,10 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 const PreviewPanel = lazy(() =>
   import("./preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
+);
+
+const DevicePanel = lazy(() =>
+  import("./device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 
 const HEIGHT_STORAGE_KEY = "weave:dropdown-terminal-height";
@@ -719,7 +723,7 @@ function useCloseDropdownWorkspaces(environmentId: EnvironmentId | null) {
     for (const { ref, terminals, areas } of workspaces) {
       for (const area of areas) {
         store.closeSurface(ref, area.id);
-        if (area.kind === "preview" && area.resourceId) closeDropdownPage(ref, area.resourceId);
+        closeWithDropdownTile(ref, area);
       }
       for (const { surfaceId, terminalId, sessionId } of terminals) {
         store.closeTerminal(ref, surfaceId, terminalId);
@@ -1066,6 +1070,7 @@ function DropdownTerminalPanel() {
   const sideAreaOpen = useToolSidebarStore((state) => state.open);
   const sideAreaBeside = useMediaQuery(SIDE_AREA_WIDE_MEDIA_QUERY);
   const sideSheetOpen = sideAreaOpen && !sideAreaBeside;
+  const [minimizedTilesBar, setMinimizedTilesBar] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Opening the drop-down asks the side area, a separate store, to make room for it.
   useEffect(() => makeRoomBesideSideArea(), []);
   const [pinned, setPinned] = useLocalStorage(PIN_STORAGE_KEY, false, Schema.Boolean);
@@ -1425,6 +1430,7 @@ function DropdownTerminalPanel() {
           />
         )}
         <div className="ml-auto flex shrink-0 items-center">
+          <div ref={setMinimizedTilesBar} className="contents" />
           {workspace && target && root !== null ? (
             <DropdownAreasButton
               key={workspace.id}
@@ -1486,6 +1492,7 @@ function DropdownTerminalPanel() {
             themes={themes}
             sessionTheme={sessionTheme}
             covered={sideSheetOpen}
+            minimizedTilesBar={minimizedTilesBar}
           />
         </ChosenViewEnvironment>
       ) : activeTab === null ? (
@@ -1608,6 +1615,7 @@ function DropdownTerminalWorkspace({
   themes,
   sessionTheme,
   covered,
+  minimizedTilesBar,
 }: {
   sessionId: string;
   tabId: string;
@@ -1618,6 +1626,7 @@ function DropdownTerminalWorkspace({
   sessionTheme: ThemeDefinition | undefined;
   /** The side panel's sheet hides the drop-down, but a page is drawn over the window. */
   covered: boolean;
+  minimizedTilesBar: HTMLElement | null;
 }) {
   const { resolvedTheme } = useTheme();
   const [themeRules] = useTerminalThemeRules();
@@ -1815,6 +1824,7 @@ function DropdownTerminalWorkspace({
         renderChooserQuestion={question}
         onCloseLastTile={removeWorkspace}
         overlay
+        minimizedTilesBar={minimizedTilesBar}
         onMaximizeOnlyTile={() => useDropdownTerminalStore.getState().toggleExpanded()}
         renderTerminalTabActions={(terminalId) => {
           const matchKey = terminalThemeMatchKey(ref.environmentId, ref.threadId, terminalId);
@@ -1856,6 +1866,21 @@ function DropdownTerminalWorkspace({
                   layoutVersion={layoutVersion}
                 />
               </Suspense>
+            );
+          if (surface.kind === "device")
+            return (
+              <DropdownAreaFrame area="device" theme={workspaceTheme ?? sessionTheme}>
+                <Suspense fallback={null}>
+                  <DevicePanel
+                    mode="embedded"
+                    threadRef={ref}
+                    surface={surface}
+                    visible={visible}
+                    onDismissSetup={() => close.closeSurface(surface)}
+                    onClose={() => close.closeSurface(surface)}
+                  />
+                </Suspense>
+              </DropdownAreaFrame>
             );
           if (surface.kind === "files" || surface.kind === "file")
             return (

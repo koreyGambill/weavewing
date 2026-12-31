@@ -2696,7 +2696,12 @@ function EnvironmentTasks({
                 {!task.enabled
                   ? " · Paused"
                   : task.nextRunAt
-                    ? ` · ${formatNextScheduledTaskRun(task.nextRunAt, now)}`
+                    ? ` · ${formatNextScheduledTaskRun(
+                        task.nextRunAt,
+                        now,
+                        // Only a daily schedule names a time in the computer's own zone.
+                        task.schedule.type === "fixed_time" ? tasks.data?.timeZone : undefined,
+                      )}`
                     : ""}
               </Text>
               {task.blockedByPolicy ? (

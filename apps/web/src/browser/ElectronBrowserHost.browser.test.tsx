@@ -63,11 +63,7 @@ import { appAtomRegistry, AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
 import { environmentSession } from "~/state/session";
 import { environmentShell } from "~/state/shell";
-import {
-  closeDropdownPage,
-  startDropdownPageCloses,
-  useDropdownPageCloses,
-} from "./dropdownPageCloses";
+import { closeDropdownPage, startDropdownCloses, useDropdownCloses } from "~/dropdownCloses";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
 
 const threadRef = scopeThreadRef(
@@ -151,8 +147,8 @@ function dropdownPageOn(name: string) {
       return AsyncResult.success(undefined);
     }) as never),
   );
-  stack.defer(startDropdownPageCloses());
-  stack.defer(() => useDropdownPageCloses.setState({ pages: [] }));
+  stack.defer(startDropdownCloses());
+  stack.defer(() => useDropdownCloses.setState({ pages: [] }));
   const owned = stack.move();
   return {
     ref,
@@ -175,7 +171,7 @@ function dropdownPageOn(name: string) {
   };
 }
 
-const waitingCloses = () => useDropdownPageCloses.getState().pages.map(({ tabId }) => tabId);
+const waitingCloses = () => useDropdownCloses.getState().pages.map(({ tabId }) => tabId);
 
 describe("ElectronBrowserHost", () => {
   it("drops a drop-down page with its tab while its computer is away, and closes it on return", async () => {

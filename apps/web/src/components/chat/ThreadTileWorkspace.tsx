@@ -28,6 +28,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Columns2,
   ArrowRightFromLine,
@@ -106,6 +107,7 @@ import {
   tileResizeJunctions,
   type TileResizeSplit,
   tileGeometry,
+  tilesOverlap,
   tileDropOrder,
   visibleTileGroups,
   type TileRect,
@@ -196,7 +198,7 @@ import {
 } from "../../savedTileLayouts";
 import { SaveTileLayoutDialog } from "./TileLayoutDialog";
 import { WorkspaceMenu } from "./WorkspaceMenu";
-import { MinimizedTileStack } from "./MinimizedTileStack";
+import { MinimizedTilesBarButton, MinimizedTileStack } from "./MinimizedTileStack";
 import { WorkspaceStripControls } from "../WorkspaceTitlebar";
 import { fitOverflowCount } from "../../workspaceControlFit";
 import { moveViewToSidePanel, placeDroppedView } from "./viewTileActions";
@@ -495,6 +497,8 @@ export function ThreadTileWorkspace(props: {
   renderTerminalTabActions?: (terminalId: string) => ReactNode;
   /** Runs instead of the maximize command when there is only one tile to maximize. */
   onMaximizeOnlyTile?: () => void;
+  /** Where the button for minimized tiles goes; without it, a corner above the tiles. */
+  minimizedTilesBar?: HTMLElement | null;
   /** Mounted over another workspace: takes tile keys and menu actions only while it holds focus. */
   overlay?: boolean;
 }) {
@@ -964,6 +968,19 @@ export function ThreadTileWorkspace(props: {
         })),
       ];
   const geometry = { groups: visibleGroups, splits: compact ? [] : dockedGeometry.splits };
+  /** A web page is drawn over a whole overlay workspace, so it has to give way to such a tile. */
+  const isUnderFloatedTile = (group: TileGroup) => {
+    const index = visibleGroups.findIndex(({ id }) => id === group.id);
+    const covered = visibleGroups[index];
+    if (!covered || (group.floating && layout.focusedGroupId === group.id)) return false;
+    return visibleGroups.some(
+      ({ id, rect }, other) =>
+        id !== group.id &&
+        floatingGroups.some((floated) => floated.id === id) &&
+        (!group.floating || layout.focusedGroupId === id || other > index) &&
+        tilesOverlap(rect, covered.rect),
+    );
+  };
   const resizeGrid = (line: TileResizeSplit) => {
     if (!dockedRoot || layout.maximizedGroupId) return null;
     const displayed = separateTileDivider(dockedRoot, line.id);
@@ -2243,6 +2260,11 @@ export function ThreadTileWorkspace(props: {
     handle.addEventListener("pointercancel", stop, { once: true });
     handle.addEventListener("lostpointercapture", stop, { once: true });
   };
+  const minimizedTiles = {
+    groups: minimizedGroups.map((group) => ({ id: group.id, title: title(group.activeTabId) })),
+    onRestore: restoreMinimized,
+    buttonRef: minimizedStackRef,
+  };
   const dropRect = dropTarget
     ? visibleGroups.find((group) => group.id === dropTarget.groupId)?.rect
     : undefined;
@@ -3411,7 +3433,10 @@ export function ThreadTileWorkspace(props: {
               visible &&
               !(
                 surface?.kind === "preview" &&
-                (dragging !== null || resizing || gestureResize !== null)
+                (dragging !== null ||
+                  resizing ||
+                  gestureResize !== null ||
+                  (props.overlay && group && isUnderFloatedTile(group)))
               );
             return (
               <TileContent
@@ -3679,16 +3704,11 @@ export function ThreadTileWorkspace(props: {
               <div className="size-full rounded-(--tile-corner-radius) border border-ring/70 bg-ring/14" />
             </div>
           )}
-          {minimizedGroups.length > 0 && (
-            <MinimizedTileStack
-              groups={minimizedGroups.map((group) => ({
-                id: group.id,
-                title: title(group.activeTabId),
-              }))}
-              onRestore={restoreMinimized}
-              buttonRef={minimizedStackRef}
-            />
-          )}
+          {minimizedGroups.length === 0 ? null : props.minimizedTilesBar === undefined ? (
+            <MinimizedTileStack {...minimizedTiles} />
+          ) : props.minimizedTilesBar ? (
+            createPortal(<MinimizedTilesBarButton {...minimizedTiles} />, props.minimizedTilesBar)
+          ) : null}
         </div>
       </div>
       {sharedTitlebar ? (

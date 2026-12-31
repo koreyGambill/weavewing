@@ -13,13 +13,15 @@ import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -36,39 +38,14 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-const providers = vi.hoisted(() => new Map<string, string>());
-// A symbol of the row that filters by the thread's provider.
-vi.mock(import("./ThreadGlyph"), async (original) => {
-  const { useSidebarFilter } = await import("./sidebar/SidebarFilterContext");
-  const { pressedFilterMode } = await import("./sidebar/sidebarFilters");
-  return {
-    ...(await original()),
-    ThreadGlyph: ({ threadId }) => {
-      const { mode, toggle } = useSidebarFilter("provider", providers.get(threadId) ?? "none");
-      return (
-        <button
-          type="button"
-          data-symbol={threadId}
-          data-mode={mode ?? "off"}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            toggle(pressedFilterMode(event), event.currentTarget);
-          }}
-        >
-          ·
-        </button>
-      );
-    },
-  };
-});
+const providers = new Map<string, string>();
 
 const keyOf = (thread: FakeThread) => scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
 const rowOf = (thread: FakeThread) =>
   document.querySelector<HTMLElement>(`li[data-thread-item="${CSS.escape(keyOf(thread))}"]`);
 const topOf = (thread: FakeThread) => Math.round(rowOf(thread)!.getBoundingClientRect().top);
-const symbolOf = (thread: FakeThread) =>
-  rowOf(thread)!.querySelector<HTMLElement>("button[data-symbol]")!;
+const symbolOf = (thread: FakeThread, kind = "provider") =>
+  rowOf(thread)!.querySelector<HTMLElement>(`button[data-row-filter="${kind}"]`)!;
 
 /** Presses a row's symbol, and says where the row was at that moment. */
 async function press(thread: FakeThread) {
@@ -79,17 +56,25 @@ async function press(thread: FakeThread) {
   return top;
 }
 
-async function openList(stack: AsyncDisposableStack) {
+async function openList(
+  stack: AsyncDisposableStack,
+  isClaude = (index: number) => index % 2 === 0,
+) {
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
   stack.defer(() => localStorage.clear());
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    sidebarList: { ...DEFAULT_SIDEBAR_LIST, group: "none", order: "fixed" },
+    sidebarList: {
+      ...DEFAULT_SIDEBAR_LIST,
+      group: "none",
+      order: "fixed",
+      changes: { compact: { provider: true }, detailed: {} },
+    },
   });
   const threads = Array.from({ length: 14 }, (_, index) => {
-    const instanceId = index % 2 === 0 ? "claudeAgent" : "codex";
+    const instanceId = isClaude(index) ? "claudeAgent" : "codex";
     const base = threadWithHistory(`thread ${index}`, 1);
     const thread = threadWithHistory(`thread ${index}`, 1, {
       ...base.modelSelection!,
@@ -98,7 +83,12 @@ async function openList(stack: AsyncDisposableStack) {
     providers.set(thread.id, instanceId);
     return thread;
   });
-  stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
+  stack.use(
+    installFakeEnvironment(threads, {
+      acceptCommands: true,
+      providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+    }),
+  );
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1440, 900);
@@ -131,7 +121,7 @@ it("filters by a pressed symbol, and takes the filter off at the same spot", asy
   const top = await press(pressed);
   await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
   expect(topOf(pressed)).toBe(top);
-  expect(symbolOf(pressed).dataset.mode).toBe("only");
+  expect(symbolOf(pressed).ariaPressed).toBe("true");
   await expect
     .element(page.getByRole("button", { name: "Clear provider filter Claude" }))
     .toBeVisible();
@@ -140,6 +130,31 @@ it("filters by a pressed symbol, and takes the filter off at the same spot", asy
   await vi.waitFor(() => expect(shown()).toEqual(all));
   expect(topOf(pressed)).toBe(top);
   expect(app.router.state.location.pathname).toBe(path);
+});
+
+it("holds a row that the line of filters pushes down, though the list is too short to scroll", async () => {
+  await using stack = new AsyncDisposableStack();
+  // The one row that goes away is below, so nothing makes up for the line.
+  const { mount, of, shown } = await openList(stack, (index) => index !== 5);
+  await using _app = await mount();
+  const byPlace = shown().toSorted((a, b) => topOf(a) - topOf(b));
+  const pressed = byPlace[2]!;
+  const top = await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  expect(topOf(pressed)).toBe(top);
+  await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
+  await vi.waitFor(() => expect(topOf(pressed)).toBeGreaterThan(top));
+});
+
+it("keeps the first row in view where the line of filters takes its place", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack, (index) => index !== 5);
+  await using _app = await mount();
+  const first = shown().toSorted((a, b) => topOf(a) - topOf(b))[0]!;
+  await press(first);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  const viewport = rowOf(first)!.closest("[data-slot=scroll-area-viewport]")!;
+  expect(topOf(first)).toBeGreaterThanOrEqual(Math.round(viewport.getBoundingClientRect().top));
 });
 
 it("gives back the space above the pressed row once the pointer leaves the list", async () => {
@@ -151,6 +166,56 @@ it("gives back the space above the pressed row once the pointer leaves the list"
   await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
   await userEvent.hover(page.getByRole("button", { name: /^Filter threads/ }));
   await vi.waitFor(() => expect(topOf(pressed)).toBeLessThan(top));
+});
+
+it("adds no Tab stop to a row, and leaves the focus where it is", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  const composer = page.getByTestId("composer-editor");
+  await userEvent.click(composer);
+  const focused = document.activeElement;
+  const pressed = of("claudeAgent")[0]!;
+  expect(symbolOf(pressed).tabIndex).toBe(-1);
+  await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  expect(document.activeElement).toBe(focused);
+});
+
+it("drags the row by a symbol, without filtering", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, shown } = await openList(stack);
+  await using _app = await mount();
+  const all = shown();
+  const symbol = symbolOf(all[2]!);
+  const from = symbol.getBoundingClientRect();
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  const pointer = (type: string, by: number) =>
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      isPrimary: true,
+      pointerId: 1,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y + by,
+    });
+  // The shift guard ignores presses on rows that moved in the last 500ms, as these did on load.
+  using _clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 1e9);
+  await act(() => {
+    symbol.dispatchEvent(pointer("pointerdown", 0));
+    document.dispatchEvent(pointer("pointermove", 20));
+  });
+  // Rows let go of the pointer while one of them is dragged.
+  await vi.waitFor(() => expect(getComputedStyle(symbol).pointerEvents).toBe("none"));
+  await act(() => {
+    document.dispatchEvent(pointer("pointerup", 20));
+    symbol.click();
+  });
+  expect(shown()).toHaveLength(all.length);
+  expect(symbolOf(all[2]!).ariaPressed).toBe("false");
 });
 
 it("leaves no empty space for a symbol pressed with the keyboard", async () => {
@@ -185,6 +250,36 @@ it("says that nothing is left, and offers to clear the filters", async () => {
   await vi.waitFor(() =>
     expect(shown()).toHaveLength(of("claudeAgent").length + of("codex").length),
   );
+});
+
+it("shares its filter with the thread's menu, which opens on a symbol too", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of, shown } = await openList(stack);
+  await using app = await mount();
+  const path = app.router.state.location.pathname;
+  const all = shown();
+  const pressed = of("claudeAgent").toSorted((a, b) => topOf(a) - topOf(b))[2]!;
+  const inMenu = async (name: string) => {
+    await userEvent.click(symbolOf(pressed), { button: "right" });
+    await userEvent.click(page.getByRole("menuitem", { name: "Filter by" }));
+    return page.getByRole("menuitem", { name, exact: true });
+  };
+
+  await userEvent.click(await inMenu("Provider, Claude"));
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  expect(symbolOf(pressed).ariaPressed).toBe("true");
+  await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(all));
+
+  await press(pressed);
+  await vi.waitFor(() => expect(shown()).toEqual(of("claudeAgent")));
+  await userEvent.click(await inMenu("Provider, Claude, shown only"));
+  await vi.waitFor(() => expect(shown()).toEqual(all));
+  expect(symbolOf(pressed).ariaPressed).toBe("false");
+
+  await userEvent.click(await inMenu("Provider, Claude"), { modifiers: ["ControlOrMeta"] });
+  await vi.waitFor(() => expect(shown()).toEqual(of("codex")));
+  expect(app.router.state.location.pathname).toBe(path);
 });
 
 it("leaves a value out with the modifier, and remembers it", async () => {

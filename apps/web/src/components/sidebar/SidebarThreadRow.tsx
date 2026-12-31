@@ -163,7 +163,9 @@ import {
 import { SidebarArcChoice } from "./SidebarArcChoice";
 import { ArcRing } from "./SidebarHeadingMarks";
 import { SidebarCutOffSign, SidebarNeedSigns } from "./SidebarNeedSigns";
+import { RowFilterSymbol } from "./RowFilterSymbol";
 import { RowSymbol } from "./RowSymbol";
+import { OTHER_COMPUTERS, THIS_COMPUTER } from "./sidebarFilters";
 import { rowPillButtonClass, SidebarRowPill } from "./SidebarRowPill";
 import type { ThreadArc } from "@weave/client-runtime/state/thread-standings";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
@@ -644,6 +646,8 @@ type SidebarThreadRowProps = {
   waitingCardsEnabled: boolean;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
+  /** What the project filter knows its project by; null where it does not offer it. */
+  projectFilterId: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
   onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
@@ -1395,34 +1399,36 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       />
     ) : null;
   const namedArc = props.namesArc ? arcs[0] : undefined;
+  const otherArcNames = arcs.slice(1).map(({ name }) => name);
+  const namedArcText =
+    `Arc: ${namedArc?.name}` +
+    (otherArcNames.length > 0 ? `, also in ${otherArcNames.join(", ")}` : "");
   const arcNames =
     !fields.arc || compact ? null : namedArc ? (
-      <span className="flex min-w-0 items-center gap-1">
+      <RowFilterSymbol
+        kind="arc"
+        value={namedArc.id}
+        name={namedArcText}
+        className="min-w-0 shrink gap-1"
+      >
         <ArcRing goals={namedArc.goals} lastKnown={isLastKnown(namedArc)} className="size-3" />
         <span className="truncate">{namedArc.name}</span>
         {arcs.length > 1 ? <span className="shrink-0">+{arcs.length - 1}</span> : null}
-      </span>
+      </RowFilterSymbol>
     ) : (
       arcChoice("name")
     );
-  const arcNamesText = arcs.map(({ name }) => name).join(", ");
   const arcRing =
     !fields.arc || !compact ? null : namedArc ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <span
-              role="img"
-              aria-label={`In ${arcNamesText}`}
-              className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-sidebar-muted-foreground"
-            />
-          }
-        >
-          <ArcRing goals={namedArc.goals} lastKnown={isLastKnown(namedArc)} className="size-3" />
-          {arcs.length > 1 ? <span>+{arcs.length - 1}</span> : null}
-        </TooltipTrigger>
-        <TooltipPopup side="top">{arcNamesText}</TooltipPopup>
-      </Tooltip>
+      <RowFilterSymbol
+        kind="arc"
+        value={namedArc.id}
+        name={namedArcText}
+        className="gap-0.5 text-2xs text-sidebar-muted-foreground"
+      >
+        <ArcRing goals={namedArc.goals} lastKnown={isLastKnown(namedArc)} className="size-3" />
+        {arcs.length > 1 ? <span>+{arcs.length - 1}</span> : null}
+      </RowFilterSymbol>
     ) : (
       arcChoice("ring")
     );
@@ -1448,45 +1454,76 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     fields.machine || showsArrow ? (
       <span className="flex shrink-0 gap-0.5">
         {fields.machine ? (
-          <RowSymbol name={props.environmentLabel ?? "Computer"}>
+          <RowFilterSymbol
+            kind="computer"
+            value={thread.environmentId}
+            name={`Computer: ${props.environmentLabel ?? "unknown"}`}
+            className={showsArrow ? "-me-0.25 pe-0.25" : undefined}
+          >
             <ComputerSymbol
               machine={props.environmentMachine}
               onThisComputer={props.onThisComputer}
             />
-          </RowSymbol>
+          </RowFilterSymbol>
         ) : null}
         {showsArrow && props.onThisComputer !== null ? (
-          <RowSymbol name={localityLabel}>
+          // It filters by every other computer, so it names none of them.
+          <RowFilterSymbol
+            kind="computer"
+            value={props.onThisComputer ? THIS_COMPUTER : OTHER_COMPUTERS}
+            name={sidebarComputerLocalityLabel(props.onThisComputer)}
+            className={fields.machine ? "-ms-0.25 ps-0.25" : undefined}
+          >
             <ComputerArrow onThisComputer={props.onThisComputer} />
-          </RowSymbol>
+          </RowFilterSymbol>
         ) : null}
       </span>
     ) : null;
-  const projectMark = (named: boolean) =>
-    showsProject && props.project ? (
-      <RowSymbol
-        name={props.projectDisplayName ?? props.project.title}
-        className={named ? "min-w-3.5 shrink gap-1 overflow-hidden" : undefined}
-      >
+  const projectMark = (named: boolean) => {
+    if (!showsProject || !props.project) return null;
+    const name = `Project: ${props.projectDisplayName ?? props.project.title}`;
+    const mark = (
+      <>
         <ProjectFavicon project={props.project} className="size-3.5 shrink-0" />
         {named ? (
           <span className="truncate @max-[11rem]/thread-list:hidden">{projectDisplayName}</span>
         ) : null}
+      </>
+    );
+    return props.projectFilterId === null ? (
+      <RowSymbol
+        name={name}
+        className={named ? "min-w-3.5 shrink gap-1 overflow-hidden" : undefined}
+      >
+        {mark}
       </RowSymbol>
-    ) : null;
-  const providerText = [modelLabel, providerEntry?.displayName].filter(Boolean).join(" · ");
+    ) : (
+      <RowFilterSymbol
+        kind="project"
+        value={props.projectFilterId}
+        name={name}
+        className={named ? "min-w-5 shrink gap-1 overflow-hidden" : undefined}
+      >
+        {mark}
+      </RowFilterSymbol>
+    );
+  };
   const icons = (
     <>
       {arcRing}
       {arcCount}
       {compact && shownLabels.length > 0 ? <ThreadLabelMarks labels={shownLabels} /> : null}
-      {fields.provider ? (
-        <RowSymbol name={providerText}>
+      {fields.provider && providerEntry ? (
+        <RowFilterSymbol
+          kind="provider"
+          value={providerEntry.driverKind}
+          name={`Provider: ${providerEntry.displayName} · ${modelLabel}`}
+        >
           <SidebarProviderStack
             stack={resolveThreadProviderStack(thread)}
             providerEntryByInstanceId={props.providerEntryByInstanceId}
           />
-        </RowSymbol>
+        </RowFilterSymbol>
       ) : null}
       {fields.automation ? automationMarker : null}
       {fields.terminal && runningTerminalIds.length > 0 ? terminalStatusIcon : null}
@@ -1559,7 +1596,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         "flex h-5 shrink-0 items-center justify-end tabular-nums",
         detailText,
         // With no time to cover, what stands at the end makes room for the pill only while it shows.
-        timeText === null && "-ms-1.5 group-data-row-pill/sidebar-row:w-7",
+        timeText === null
+          ? "-ms-1.5 group-data-row-pill/sidebar-row:w-7"
+          : "@max-[11rem]/thread-list:group-data-row-pill/sidebar-row:w-7",
       )}
     >
       {timeText}
@@ -1791,6 +1830,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   "flex h-5 min-w-0 items-center whitespace-nowrap gap-1.5 overflow-hidden text-sidebar-muted-foreground empty:hidden",
                   detailText,
                   fields.extraSmall ? "-my-1" : "-my-0.5",
+                  // As tall as the lines are apart, so none reaches into the line below.
+                  fields.extraSmall ? "**:data-row-filter:h-4" : "**:data-row-filter:h-4.5",
                   textIndent,
                 )}
               >
@@ -1800,6 +1841,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 <div
                   className={cn(
                     "flex h-5 min-w-0 items-center gap-1.5 whitespace-nowrap text-2xs text-sidebar-muted-foreground",
+                    fields.extraSmall ? "**:data-row-filter:h-4" : "**:data-row-filter:h-4.5",
                     thirdLineLabels.length === 0 && "-my-0.5",
                     textIndent,
                   )}
