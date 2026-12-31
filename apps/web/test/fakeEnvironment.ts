@@ -1063,6 +1063,18 @@ export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);
 }
 
+/** Adds a project, as the server does once it is created. */
+export async function emitProject(added: Pick<OrchestrationProjectShell, "id" | "workspaceRoot">) {
+  if (shellSubscriber === null) throw new Error("No live shell subscription");
+  await Effect.runPromise(
+    Queue.offer(shellSubscriber, {
+      kind: "project.updated",
+      sequence: ++sequence,
+      project: { ...project, title: added.id, ...added },
+    }),
+  );
+}
+
 export async function emitThreadShell(thread: FakeThread): Promise<void> {
   if (shellSubscriber === null) throw new Error("No live shell subscription");
   await Effect.runPromise(

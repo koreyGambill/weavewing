@@ -206,7 +206,8 @@ function OpenContentSearchDialog(props: {
       }
       inputProps={{
         className: "pe-30",
-        disabled: !search.canReadFiles,
+        // Usable while the right to read is still being checked, so letters typed early are kept.
+        disabled: !search.canReadFiles && !search.isCheckingAccess,
         placeholder: `Search in ${target.projectName}`,
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
