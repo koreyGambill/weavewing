@@ -215,6 +215,66 @@ export async function verifyChecksums(dir: string, names: readonly string[], che
     if (parsed.get(asset.name) !== asset.sha256) throw new Error(`Checksum mismatch: ${asset.name}`);
 }
 
+/** Compares what GitHub stored, by the digest it reports for each file, with the files that were uploaded. */
+export async function assertUploaded(dir: string, names: readonly string[], uploaded: readonly { name: string; digest?: string | null }[]) {
+  for (const asset of await assetInventory(dir, names)) {
+    const digest = uploaded.find(({ name }) => name === asset.name)?.digest;
+    if (digest !== `sha256:${asset.sha256}`) throw new Error(`The uploaded ${asset.name} differs from the built one: ${digest ?? "no digest"}`);
+  }
+}
+
+const appImage = (evidence: string, version: string) => Path.join(evidence, "keyboard-check", `Weavewing-${version}-x86_64.AppImage`);
+
+/**
+ * Keeps the packaged Linux app beside a draft's evidence for the keyboard check before promotion, so
+ * nothing else of the build is needed for it. A draft without a Linux build keeps nothing.
+ */
+export function keepAppImage(dir: string, evidence: string, version: string): string | undefined {
+  const kept = appImage(evidence, version);
+  const built = Path.join(dir, Path.basename(kept));
+  if (!FS.existsSync(built)) return undefined;
+  FS.mkdirSync(Path.dirname(kept), { recursive: true });
+  FS.copyFileSync(built, kept);
+  FS.chmodSync(kept, 0o755);
+  return kept;
+}
+
+/** Removes the app that keepAppImage kept, and nothing else. One that is already gone is fine. */
+export function dropAppImage(evidence: string, version: string): boolean {
+  const kept = appImage(evidence, version);
+  const folder = Path.dirname(kept);
+  const stat = FS.lstatSync(kept, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (!stat.isFile() || FS.realpathSync(folder) !== Path.join(FS.realpathSync(evidence), Path.basename(folder)))
+    throw new Error(`${kept} is reached through a link or is no file, so it stays`);
+  FS.unlinkSync(kept);
+  if (FS.readdirSync(folder).length === 0) FS.rmdirSync(folder);
+  return true;
+}
+
+/**
+ * Removes the apps that older drafts of the channel kept, since only the newest draft still gets a
+ * keyboard check. The draft promoted last is left to its own promotion, which may still be at it.
+ */
+export function dropOlderAppImages(evidence: string, channel: ReleaseChannel): string[] {
+  const run = /^run-[0-9a-f]+$/;
+  // Only runs side by side in the pipeline's own evidence folder are known to be drafts of ours.
+  if (!run.test(Path.basename(evidence))) return [];
+  const runs = Path.dirname(evidence);
+  const others = FS.readdirSync(runs).filter((name) => run.test(name) && name !== Path.basename(evidence)).map((name) => Path.join(runs, name));
+  const read = (file: string) => (FS.existsSync(file) ? JSON.parse(FS.readFileSync(file, "utf8")) : undefined);
+  const promotions = others
+    .map((dir) => Path.join(dir, "published.json"))
+    .filter((file) => read(file)?.channel === channel)
+    .sort((a, b) => FS.statSync(b).mtimeMs - FS.statSync(a).mtimeMs);
+  const promotedLast = promotions[0] && read(promotions[0]).draftEvidence;
+  return others.filter((dir) => {
+    const draft = read(Path.join(dir, "release.json"));
+    if (dir === promotedLast || !draft || (draft.channel ?? "stable") !== channel) return false;
+    return dropAppImage(dir, String(draft.tag).slice(TAG_PREFIX.length));
+  });
+}
+
 /** Verifies a draft's uploaded assets against its evidence and returns the recorded signing of its Mac assets. */
 export async function verifyPromotionAssets(download: string, names: readonly string[], evidence: string, tag: string, commit: string, channel: ReleaseChannel = "stable", options: { appleSigningConfigured?: boolean; receipts?: string } = {}) {
   const release = JSON.parse(FS.readFileSync(Path.join(evidence, "release.json"), "utf8"));
