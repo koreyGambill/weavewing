@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds real worktree layouts on disk.
+// @effect-diagnostics nodeBuiltinImport:off - reads parts of the docs as sample messages.
 import * as NodeFS from "node:fs";
 import { EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
