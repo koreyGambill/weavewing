@@ -1,6 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProjectId, WEAVE_PROJECT_FILE_NAME, WS_METHODS } from "@weave/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  WEAVE_PROJECT_FILE_NAME,
+  WS_METHODS,
+} from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
@@ -20,6 +25,7 @@ import {
   ENVIRONMENT_ID,
   type FakeDriver,
   installFakeEnvironment,
+  setFakeServerSettings,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 import { StartNewThread } from "./StartNewThread";
@@ -38,8 +44,18 @@ vi.mock("~/lib/utils", { spy: true });
 // The fake server knows this project from the start, as it does not add one on request.
 const MADE = ProjectId.make("made");
 
-/** The app of somebody without threads, whose default folder does or does not exist. */
-async function openEmptyApp(options: { readonly folderExists: boolean }) {
+// The fake server puts each project in a folder of its own name.
+const CODE = "/workspace/No project";
+const HIDDEN = ProjectId.make("hidden");
+
+/**
+ * The app of somebody without threads, whose default folder does or does not exist. The server takes
+ * a chosen folder, or refuses it as it does a Git checkout.
+ */
+async function openEmptyApp(options: {
+  readonly folderExists: boolean;
+  readonly refusesFolder?: boolean;
+}) {
   await using stack = new AsyncDisposableStack();
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
@@ -52,15 +68,40 @@ async function openEmptyApp(options: { readonly folderExists: boolean }) {
   vi.mocked(newProjectId).mockReturnValue(MADE);
   stack.use(
     installFakeEnvironment([], {
-      scratchWorkspaceRoot: options.folderExists ? "/home/me/code" : "/data/scratch",
-      legacyScratchWorkspaceRoot: "/data/scratch",
-      extraProjects: [{ id: MADE, title: "code" }],
+      scratchWorkspaceRoot: options.folderExists ? CODE : "/workspace/hidden",
+      legacyScratchWorkspaceRoot: "/workspace/hidden",
+      extraProjects: [
+        { id: MADE, title: "No project" },
+        { id: HIDDEN, title: "hidden" },
+      ],
     }),
   );
   const mutate = vi.fn((_input: unknown) => Effect.succeed({ sequence: 1 }));
   stack.use(answerRpc(WS_METHODS.projectsMutate, mutate as never));
-  const ensured = vi.fn(() => Effect.succeed({ projectId: MADE }));
-  stack.use(answerRpc(WS_METHODS.projectsEnsureScratch, ensured));
+  stack.use(
+    answerRpc(WS_METHODS.projectsEnsureScratch, () =>
+      Effect.succeed({ projectId: options.folderExists ? MADE : HIDDEN }),
+    ),
+  );
+  const launches: unknown[] = [];
+  stack.use(
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, ((input: unknown) => {
+      launches.push(input);
+      return Effect.interrupt;
+    }) as never),
+  );
+  const saved: string[] = [];
+  const saveSettings = (input: { readonly patch: { readonly scratchStartDirectory: string } }) =>
+    Effect.sync(() => {
+      const { scratchStartDirectory } = input.patch;
+      saved.push(scratchStartDirectory);
+      setFakeServerSettings(
+        { scratchStartDirectory },
+        options.refusesFolder ? {} : { scratchWorkspaceRoot: CODE },
+      );
+      return { ...DEFAULT_SERVER_SETTINGS, scratchStartDirectory };
+    });
+  stack.use(answerRpc(WS_METHODS.serverUpdateSettings, saveSettings as never));
   stack.use(
     answerRpc(WS_METHODS.projectsReadFile, () =>
       Effect.succeed({
@@ -81,7 +122,7 @@ async function openEmptyApp(options: { readonly folderExists: boolean }) {
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await router.navigate({ to: "/" });
   const list = page.getByRole("navigation", { name: "Threads" });
-  return { stack: stack.move(), router, list, mutate };
+  return { stack: stack.move(), router, list, mutate, saved, launches };
 }
 
 const question = () => page.getByRole("dialog", { name: "Where should new threads work?" });
@@ -100,10 +141,6 @@ it("asks once for a folder, makes it the default and opens a thread to type in",
     workspaceRoot: "~/code",
     createWorkspaceRootIfMissing: true,
   });
-  expect(getClientSettings().defaultProject).toEqual({
-    environmentId: ENVIRONMENT_ID,
-    projectId: MADE,
-  });
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor).toHaveFocus();
   await userEvent.keyboard("hello");
@@ -111,6 +148,63 @@ it("asks once for a folder, makes it the default and opens a thread to type in",
   await expect
     .element(page.getByRole("heading", { name: "What should we work on?" }))
     .toBeVisible();
+  // The computer keeps it for every device, and nothing names a project.
+  expect(app.saved).toEqual(["~/code"]);
+  expect(getClientSettings().defaultProject).toBeNull();
+  await expect
+    .element(
+      page
+        .getByRole("navigation", { name: "Thread breadcrumb" })
+        .getByRole("button", { name: /^New thread in / }),
+    )
+    .not.toBeInTheDocument();
+});
+
+it("keeps a folder on this device that its computer refuses", async () => {
+  const app = await openEmptyApp({ folderExists: false, refusesFolder: true });
+  await using _app = app.stack;
+  await userEvent.click(app.list.getByRole("button", { name: "Start new thread" }));
+  await userEvent.click(question().getByRole("button", { name: "Start here" }));
+  await vi.waitFor(
+    () =>
+      expect(getClientSettings().defaultProject).toEqual({
+        environmentId: ENVIRONMENT_ID,
+        projectId: MADE,
+      }),
+    { timeout: 8_000 },
+  );
+  // The computer's own setting is as it was.
+  expect(app.saved.at(-1)).toBe(DEFAULT_SERVER_SETTINGS.scratchStartDirectory);
+});
+
+it("asks before the first message goes to a folder nobody chose, then sends it", async () => {
+  const app = await openEmptyApp({ folderExists: false });
+  await using _app = app.stack;
+  await expect.element(page.getByRole("button", { name: "No folder chosen yet" })).toBeVisible();
+  await expect.element(page.getByText("/workspace/hidden")).not.toBeInTheDocument();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("fix the build{Enter}");
+  await expect.element(question()).toBeVisible();
+
+  // Closed without an answer, nothing goes out and the text stays.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(question()).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("fix the build");
+  expect(app.launches).toEqual([]);
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(question().getByRole("button", { name: "Start here" }));
+  await vi.waitFor(
+    () => {
+      const sent = JSON.stringify(app.launches);
+      expect(sent).toContain("fix the build");
+      expect(sent).toContain(`"projectId":"${MADE}"`);
+      expect(sent).not.toContain(HIDDEN);
+    },
+    { timeout: 8_000 },
+  );
 });
 
 it("opens the thread without a question where the folder exists", async () => {

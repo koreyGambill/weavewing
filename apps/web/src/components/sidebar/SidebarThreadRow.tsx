@@ -1444,9 +1444,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     lineLabels.length > 0 || arcNames !== null ? lineLabels.join("\n") : null,
   );
   const thirdLineLabels = thirdLine ? thirdLine.split("\n") : [];
-  // Outside a project, the folder is the only thing that says where a thread works.
+  // Outside a project, the folder is the only thing that says where a thread works. The one that all
+  // new threads share says nothing.
   const showsProject =
-    props.project !== null && (fields.project || props.marksProject || scratchFolder !== null);
+    scratchFolder !== null ||
+    (props.project !== null &&
+      props.project.isScratch !== true &&
+      (fields.project || props.marksProject));
   const showsArrow =
     fields.locality && props.showsLocality === true && props.onThisComputer !== null;
   // First in its line and as wide in every row, so the arrows stand under each other.
@@ -2067,7 +2071,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             environmentId={thread.environmentId}
             selected={props.isHighlighted || props.isRouteActive}
           />
-          {props.showProjectIcon !== false && props.project ? (
+          {props.showProjectIcon !== false && props.project && !props.project.isScratch ? (
             <ProjectFavicon project={props.project} className="size-4 shrink-0" />
           ) : null}
           <span className="flex min-w-0 flex-1 flex-col">

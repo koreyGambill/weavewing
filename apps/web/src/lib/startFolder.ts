@@ -1,5 +1,5 @@
 import { scratchWorkspaceStatus } from "@weave/client-runtime/operations/projects";
-import type { EnvironmentId } from "@weave/contracts";
+import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@weave/contracts/settings";
 import { create } from "zustand";
 
@@ -28,11 +28,15 @@ export function startFolderChoices(
     if (connection.phase !== "connected" || serverConfig === null || !canStartOn(environmentId))
       return [];
     // A refused folder is no suggestion; one that is only missing will be made.
-    const isMissing = scratchWorkspaceStatus(serverConfig) === "fallback";
+    const isMissing = worksInHiddenFolder(serverConfig);
     const folder = (isMissing && serverConfig.settings.scratchStartDirectory) || PRESET;
     return [{ environmentId, label, folder }];
   });
 }
+
+/** Whether new threads without a folder of their own would work among the app's own data. */
+export const worksInHiddenFolder = (serverConfig: StartFolderEnvironment["serverConfig"]) =>
+  scratchWorkspaceStatus(serverConfig) === "fallback";
 
 /**
  * Whether nobody has a folder for new threads yet: none can be used, or the one in the settings does
@@ -44,14 +48,29 @@ export function needsStartFolder(
 ): boolean {
   if (place.kind !== "scratch") return place.kind === "none";
   for (const { environmentId, serverConfig } of environments)
-    if (environmentId === place.environmentId)
-      return scratchWorkspaceStatus(serverConfig) === "fallback";
+    if (environmentId === place.environmentId) return worksInHiddenFolder(serverConfig);
   return false;
 }
 
-/** Whether the question for the folder is on screen. */
-export const useStartFolderQuestion = create<{ readonly isAsking: boolean }>(() => ({
+/** Goes on with what needed the folder: `projectRef` stands for the chosen one. */
+type UseStartFolder = (projectRef: ScopedProjectRef) => Promise<unknown>;
+
+interface StartFolderQuestion {
+  readonly isAsking: boolean;
+  /** Closed by an answer, which leads to a thread, rather than left. */
+  readonly isAnswered: boolean;
+  /** What waits for the answer; null opens a new thread there. */
+  readonly onChosen: UseStartFolder | null;
+}
+
+/** The question where new threads work, while it is on screen. */
+export const useStartFolderQuestion = create<StartFolderQuestion>(() => ({
   isAsking: false,
+  isAnswered: false,
+  onChosen: null,
 }));
-export const askForStartFolder = () => useStartFolderQuestion.setState({ isAsking: true });
-export const closeStartFolderQuestion = () => useStartFolderQuestion.setState({ isAsking: false });
+export const askForStartFolder = (onChosen: UseStartFolder | null = null) =>
+  useStartFolderQuestion.setState({ isAsking: true, isAnswered: false, onChosen });
+/** Keeps `onChosen`, which the folder search may still answer. */
+export const closeStartFolderQuestion = (isAnswered = false) =>
+  useStartFolderQuestion.setState({ isAsking: false, isAnswered });

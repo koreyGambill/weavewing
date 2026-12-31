@@ -362,6 +362,7 @@ import { useDockedToolClearanceRef } from "./dockedToolClearance";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ComposerWhereLine } from "./chat/ComposerWhereLine";
+import { useSendAfterFolder } from "./chat/useSendAfterFolder";
 import type { ComposerLocationHandle } from "./chat/composerLocationActions";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
@@ -3358,7 +3359,7 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   );
-  const { onSend, onSendLater } = useComposerSend({
+  const { onSend: sendNow, onSendLater } = useComposerSend({
     waitingCardsEnabled: settings.waitingCardsEnabled,
     interruptSubmittedTurn,
     environmentId,
@@ -3436,6 +3437,14 @@ export default function ChatView(props: ChatViewProps) {
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
+  });
+
+  const onSend = useSendAfterFolder({
+    draftId: isServerThread ? null : draftId,
+    activeProject,
+    isScratch: activeProjectIsScratch,
+    serverConfig: serverConfig ?? null,
+    onSend: sendNow,
   });
 
   const onWorktreeSetupWorkLocally = () => {

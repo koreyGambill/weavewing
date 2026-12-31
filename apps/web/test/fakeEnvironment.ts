@@ -1138,9 +1138,16 @@ export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> 
 }
 
 /** Updates the connected fake server's settings and emits its config snapshot. */
-export function setFakeServerSettings(settings: Partial<ServerConfig["settings"]>) {
+export function setFakeServerSettings(
+  settings: Partial<ServerConfig["settings"]>,
+  /** The default folder that these settings lead to; undefined when it is refused. */
+  folder: Pick<ServerConfig, "scratchWorkspaceRoot"> = baseServerConfig,
+) {
+  const { scratchWorkspaceRoot: _previous, ...config } = baseServerConfig;
+  const { scratchWorkspaceRoot } = folder;
   baseServerConfig = {
-    ...baseServerConfig,
+    ...config,
+    ...(scratchWorkspaceRoot === undefined ? {} : { scratchWorkspaceRoot }),
     settings: { ...baseServerConfig.settings, ...settings },
   };
   for (const queue of serverConfigSubscribers) {

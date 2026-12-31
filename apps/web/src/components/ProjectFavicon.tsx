@@ -31,7 +31,7 @@ function DynamicProjectIconFallback() {
 
 export type ProjectFaviconProject = Pick<
   EnvironmentProject,
-  "environmentId" | "workspaceRoot" | "title" | "faviconPath" | "projectIcon"
+  "environmentId" | "workspaceRoot" | "title" | "faviconPath" | "projectIcon" | "isScratch"
 > & {
   readonly icon?: ProjectGroupIcon | undefined;
 };

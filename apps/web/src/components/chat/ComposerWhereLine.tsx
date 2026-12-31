@@ -22,8 +22,9 @@ import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { registerCommands } from "~/shortcuts/dispatcher";
-import { useProject, useQuietThreadShell } from "~/state/entities";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import { askForStartFolder } from "~/lib/startFolder";
+import { useProject, useQuietThreadShell, waitForProject } from "~/state/entities";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 import { changeThreadFolder } from "~/state/xwingEnvironments";
 import { cn } from "~/lib/utils";
 import { InlineButton } from "../ui/button";
@@ -57,6 +58,7 @@ import { handoffDestination } from "./handoffWorktree.logic";
 import { DraftProjectPicker } from "./DraftProjectPicker";
 import { openChangeThreadFolder } from "./changeThreadFolderDialogState";
 import { useDraftPlaceSelection } from "./useDraftPlaceSelection";
+import { draftLacksFolder } from "./useSendAfterFolder";
 import { useProjectPickerHomes } from "./useProjectPickerBrowse";
 
 /**
@@ -88,6 +90,7 @@ export function ComposerWhereLine({
 }) {
   const projectRef = scopeProjectRef(environmentId, projectId);
   const project = useProject(projectRef);
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const routeTarget = useThreadRouteTarget();
   const selection = useDraftPlaceSelection({ draftId, activeProjectRef: projectRef });
@@ -180,6 +183,22 @@ export function ComposerWhereLine({
       />
     );
   }
+
+  if (draftLacksFolder({ draftId, isScratch, serverConfig: serverConfig ?? null }))
+    return (
+      <ComposerControl
+        size="xs"
+        onClick={() =>
+          askForStartFolder(async (chosen) => {
+            selection.selectProject(await waitForProject(chosen));
+            onComposerFocusRequest?.();
+          })
+        }
+      >
+        <MapPinIcon className="shrink-0" />
+        No folder chosen yet
+      </ComposerControl>
+    );
 
   return (
     <>

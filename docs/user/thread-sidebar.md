@@ -277,9 +277,11 @@ or attaching anything, its row goes away; once you type, it stays as a draft. Th
 Weavewing opens by itself after a start is listed only once you type, attach something or use its terminal.
 
 While you have no threads, the sidebar shows **Start new thread**. If the default folder does not exist or
-cannot be used, it asks once where new threads should work and suggests `~/code`. **Start here** creates the
-folder and makes it this device's default; **Choose another folder** lets you pick one. **Open a folder or
-repository** starts in one of your own instead.
+cannot be used, Weavewing asks once where new threads should work and suggests `~/code`, at the latest when
+you send the first message. **Start here** creates the folder and makes it the default on that computer, for
+every device you use. Without permission to change that computer's settings, or with a folder it refuses, only
+this device keeps the choice. **Choose another folder** lets you pick one. **Open a folder or repository**
+starts in one of your own instead.
 
 Set the folder in **Settings → Threads → Default folder for new threads**. Each machine
 has its own, and the path is on that machine.

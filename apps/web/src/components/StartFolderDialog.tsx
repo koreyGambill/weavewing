@@ -1,5 +1,6 @@
 import { scopeProjectRef } from "@weave/client-runtime/environment";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import { SCRATCH_PROJECT_DEFAULT_TITLE } from "@weave/client-runtime/state/project-grouping";
 import { inferProjectTitleFromPath } from "@weave/client-runtime/state/projects";
 import { AuthOrchestrationOperateScope, type ScopedProjectRef } from "@weave/contracts";
 import { FolderIcon } from "lucide-react";
@@ -7,9 +8,8 @@ import { useState } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { updateClientSettings } from "../hooks/useSettings";
-import { defaultPlaceUpdate } from "../lib/defaultPlace.logic";
 import { focusMessageBox } from "../lib/focusMessageBox";
+import { saveStartFolder } from "../lib/saveStartFolder";
 import {
   closeStartFolderQuestion,
   startFolderChoices,
@@ -22,6 +22,7 @@ import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments"
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentsWithScope } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -36,18 +37,25 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./u
 
 /** Asks once where new threads work, with a folder already filled in. */
 export function StartFolderDialog() {
-  const isAsking = useStartFolderQuestion((state) => state.isAsking);
+  const { isAsking, onChosen } = useStartFolderQuestion();
   return (
     <Dialog open={isAsking} onOpenChange={(open) => !open && closeStartFolderQuestion()}>
-      {/* The new thread's message box takes the keyboard, not the button that asked. */}
-      <DialogPopup className="max-w-md" finalFocus={false}>
-        <StartFolderQuestion />
+      {/* After an answer the thread's message box takes the keyboard, not what asked. */}
+      <DialogPopup
+        className="max-w-md"
+        finalFocus={() => !useStartFolderQuestion.getState().isAnswered}
+      >
+        <StartFolderQuestion onChosen={onChosen} />
       </DialogPopup>
     </Dialog>
   );
 }
 
-function StartFolderQuestion() {
+function StartFolderQuestion({
+  onChosen,
+}: {
+  readonly onChosen: ReturnType<typeof useStartFolderQuestion.getState>["onChosen"];
+}) {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const operable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
@@ -56,6 +64,9 @@ function StartFolderQuestion() {
   const [problem, setProblem] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
+  const updateProject = useOrchestrationCommand(projectEnvironment.update, {
+    label: "project rename",
+  });
   const openThread = useNewThreadHandler();
   const choice = choices.find(({ environmentId }) => environmentId === chosenId) ?? choices[0];
   if (choice === undefined)
@@ -66,9 +77,19 @@ function StartFolderQuestion() {
       </DialogHeader>
     );
 
-  const startIn = async (projectRef: ScopedProjectRef) => {
-    await updateClientSettings(defaultPlaceUpdate({ projectRef, isScratch: false }));
-    if ((await openThread(projectRef)) !== null) focusMessageBox();
+  const startIn = async (projectRef: ScopedProjectRef, folder: string, isMade: boolean) => {
+    const isShared = await saveStartFolder({
+      projectRef,
+      folder,
+      choseComputer: choices.length > 1,
+    });
+    if (!isShared && isMade)
+      await updateProject({
+        environmentId: projectRef.environmentId,
+        input: { projectId: projectRef.projectId, title: inferProjectTitleFromPath(folder) },
+      });
+    if (onChosen !== null) await onChosen(projectRef);
+    else if ((await openThread(projectRef)) !== null) focusMessageBox();
   };
   const start = async () => {
     setProblem(null);
@@ -79,7 +100,8 @@ function StartFolderQuestion() {
       environmentId,
       input: {
         projectId,
-        title: inferProjectTitleFromPath(folder),
+        // Only under this name does the app take it for the folder that all new threads share.
+        title: SCRATCH_PROJECT_DEFAULT_TITLE,
         workspaceRoot: folder,
         createWorkspaceRootIfMissing: true,
         defaultModelSelection: null,
@@ -89,8 +111,8 @@ function StartFolderQuestion() {
       if (created._tag === "Failure") throw squashAtomCommandFailure(created);
       const projectRef = scopeProjectRef(environmentId, projectId);
       await waitForProject(projectRef);
-      closeStartFolderQuestion();
-      await startIn(projectRef);
+      closeStartFolderQuestion(true);
+      await startIn(projectRef, folder, true);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "This folder could not be used.");
     } finally {
@@ -98,11 +120,12 @@ function StartFolderQuestion() {
     }
   };
   const chooseAnother = () => {
-    closeStartFolderQuestion();
+    closeStartFolderQuestion(true);
     openCommandPalette({
       open: "add-project",
       addProjectStart: { step: "folder", environmentId: choice.environmentId, query: "~/" },
-      onProjectReady: startIn,
+      onProjectReady: async (projectRef) =>
+        startIn(projectRef, (await waitForProject(projectRef)).workspaceRoot, false),
     });
   };
 
