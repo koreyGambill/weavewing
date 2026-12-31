@@ -826,6 +826,8 @@ export function installFakeEnvironment(
     readonly homeDirectory?: string;
     /** Advertise where new projects go, so New project and cloning are offered. */
     readonly newProjectsRoot?: string;
+    /** Nobody has written a message on this computer. */
+    readonly awaitsFirstMessage?: boolean;
     /** Advertise find in a thread. */
     readonly threadFind?: boolean;
     /** The session's grants; the standard client grants when omitted. */
@@ -845,6 +847,7 @@ export function installFakeEnvironment(
       : { legacyScratchWorkspaceRoot: options.legacyScratchWorkspaceRoot }),
     ...(options?.homeDirectory === undefined ? {} : { homeDirectory: options.homeDirectory }),
     ...(options?.newProjectsRoot === undefined ? {} : { newProjectsRoot: options.newProjectsRoot }),
+    ...(options?.awaitsFirstMessage ? { awaitsFirstMessage: true } : {}),
     ...(options?.threadFind ? { threadFind: true } : {}),
   };
   // The subscription outlives a test, and would keep the last test's profiles.
