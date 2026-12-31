@@ -156,7 +156,7 @@ async function opensBeforeTheAnswer() {
 // Live, as saved answers carry the time and the app drops old ones.
 it.live("opens a thread before the folders are confirmed, and moves no row when they are", () =>
   Effect.gen(function* () {
-    yield* Effect.acquireRelease(
+    yield* Effect.acquireDisposable(
       Effect.sync(() =>
         installFakeEnvironment(threads, {
           profiles: PROFILES,
@@ -168,7 +168,6 @@ it.live("opens a thread before the folders are confirmed, and moves no row when 
           },
         }),
       ),
-      (environment) => Effect.sync(() => environment[Symbol.dispose]()),
     );
     yield* saveList;
     yield* Effect.promise(opensBeforeTheAnswer);
