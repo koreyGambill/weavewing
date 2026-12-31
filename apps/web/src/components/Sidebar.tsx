@@ -2183,6 +2183,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const toggleSidebarFilter = useStableCallback(
     (kind: SidebarFilterKindId, id: string, mode: SidebarFilterMode, from?: Element | null) => {
       const held = holdRow(from ?? null);
+      // A filter changes the order by recency too. Kept, the old one would give way seconds later.
+      setHeldArcOrder(null);
       applyFilterChoices(toggleFilterChoice(filterChoices, kind, id, mode));
       if (!held) scrollSidebarToTop(sidebarContentRef.current);
     },
@@ -4487,7 +4489,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const filterSignature = JSON.stringify(filterChoices);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- puts the row whose symbol was pressed back under the pointer before paint, once the filtered rows are drawn
   useLayoutEffect(() => {
-    if (placeHeldRow(threadListRef.current)) listMotionRef.current?.update(false);
+    if (placeHeldRow(threadListRef.current, () => shiftGuardRef.current?.movedAll()))
+      listMotionRef.current?.update(false);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Other filters mean other rows around the held one.
   }, [filterSignature, placeHeldRow, threadListRef]);
   const listMotionAnimate =

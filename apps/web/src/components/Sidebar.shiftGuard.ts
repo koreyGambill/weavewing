@@ -124,6 +124,11 @@ export function createSidebarShiftGuard(list: HTMLElement) {
       }
       tops = next;
     },
+    /** For a move of the whole list, which leaves each row's place in it as it was. */
+    movedAll() {
+      const now = performance.now();
+      for (const row of list.children) movedAt.set(row, now);
+    },
     dispose() {
       view?.removeEventListener("pointerdown", onPointerDown, { capture: true });
       view?.removeEventListener("pointerup", onPointerUp, { capture: true });

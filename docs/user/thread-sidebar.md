@@ -200,7 +200,8 @@ its own.
 - In the desktop app, **This computer** and **Other computers** filter by where a thread runs.
 - The symbols in a thread's row filter too: its computer, the arrow, project, provider, labels and arc.
   Click one to show only the threads that share it, and again to show all. `mod`-click hides them. A
-  symbol whose filter is on is highlighted, and the row you clicked stays where it is.
+  symbol whose filter is on is highlighted. The row you clicked stays where it is for a second, so a
+  second click takes the filter back, and then the list closes up.
 - Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
   to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
   and open its settings.
