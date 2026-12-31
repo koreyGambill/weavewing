@@ -46,9 +46,13 @@ async function openDraft(name: string, options: { readonly awaitsFirstMessage: b
   const save = (input: { readonly patch: ServerSettingsPatch }) =>
     Effect.sync(() => {
       patches.push(input.patch);
-      const settings = { ...DEFAULT_SERVER_SETTINGS, ...input.patch };
-      setFakeServerSettings(input.patch as Partial<typeof settings>);
-      return settings;
+      const { defaultRuntimeMode, fullAccessExplained } = input.patch;
+      const saved = {
+        ...(defaultRuntimeMode === undefined ? {} : { defaultRuntimeMode }),
+        ...(fullAccessExplained === undefined ? {} : { fullAccessExplained }),
+      };
+      setFakeServerSettings(saved);
+      return { ...DEFAULT_SERVER_SETTINGS, ...saved };
     });
   stack.use(answerRpc(WS_METHODS.serverUpdateSettings, save as never));
   const draftId = DraftId.make(`draft-${name}`);
