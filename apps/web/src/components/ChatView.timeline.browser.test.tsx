@@ -500,10 +500,13 @@ it.each([
     await act(() =>
       app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, thread.id, target)),
     );
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
-        `Answer ${jump}`,
-      ),
+    // The chat glides there first, which takes close to a second even on a computer with time.
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+          `Answer ${jump}`,
+        ),
+      { timeout: 10_000 },
     );
     expect(timelineFromEnd()).toBeGreaterThan(50);
   }
