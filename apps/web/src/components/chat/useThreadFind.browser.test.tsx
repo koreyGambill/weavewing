@@ -20,7 +20,11 @@ interface Input {
 const server = vi.hoisted(() => {
   const given = new Map<string, unknown>();
   const answers = {
+    asked: [] as string[],
+    forget: () => given.clear(),
     answer: (_input: Input): unknown => null,
+    fails: (_request: string): boolean => false,
+    retried: [] as string[],
     /** One request keeps its answer, as the query store does. */
     read(input: Input) {
       const key = JSON.stringify(input);
@@ -32,13 +36,26 @@ const server = vi.hoisted(() => {
   return answers;
 });
 vi.mock("~/state/orchestration", () => ({
-  orchestrationEnvironment: { threadFindProgressive: (target: unknown) => target },
+  orchestrationEnvironment: {
+    threadFindProgressive: (target: object) => target,
+    threadFindNearest: (target: object) => ({ ...target, onlyNearest: true }),
+  },
 }));
 vi.mock("~/state/entities", () => ({ useThreadProjection: () => null }));
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: (target: { input: Input } | null) => {
+  useEnvironmentQuery: (target: { input: Input; onlyNearest?: boolean } | null) => {
     const data = target && server.read(target.input);
-    return { data, error: null, isPending: data === null, refresh: () => {} };
+    const request = `${target?.onlyNearest ? "nearest" : "count"} ${target?.input.start?.entryId ?? "end"}`;
+    if (target) server.asked.push(request);
+    return {
+      data,
+      error: target && server.fails(request) ? "The environment request failed." : null,
+      isPending: data === null,
+      refresh: () => {
+        server.retried.push(request);
+        server.forget();
+      },
+    };
   },
 }));
 
@@ -57,7 +74,7 @@ function Find() {
     enabled: true,
     progressive: true,
   });
-  const { counts, end } = barProps;
+  const { counts, end, status } = barProps;
   return (
     <>
       <output>
@@ -65,6 +82,10 @@ function Find() {
         {end ? `, ${end.side} ${end.pushes}` : ""}
         {`, at ${timelineProps.activeFindMatch?.entryId ?? "nothing"}`}
       </output>
+      <p>{`Status: ${status ?? "done"}`}</p>
+      <button type="button" onClick={barProps.onRetry}>
+        Retry
+      </button>
       <button type="button" onClick={barProps.onUp}>
         Up
       </button>
@@ -230,5 +251,148 @@ it("takes a step made while the server still counts once it has counted", async 
   server.answer = answerLikeServer;
   await screen.rerender(<Find />);
   await expect.element(says).toHaveTextContent("3 above, 0 here, 0 below, at d");
+  detach();
+});
+
+/** What the server sends before it has counted. */
+const early = (above?: number | null, below?: number | null) => ({
+  complete: false,
+  snapshotSequence: 1,
+  totalMatches: 0,
+  activeIndex: 0,
+  match: null,
+  nearest: {
+    ...(above === undefined ? {} : { above: above === null ? null : match(above) }),
+    ...(below === undefined ? {} : { below: below === null ? null : match(below) }),
+  },
+});
+
+it("goes to the nearest match while the server still counts, and on from there", async () => {
+  // Nothing is on screen between b and c.
+  server.answer = (input) => {
+    if (input.start?.entryId === "b") return early(0, 2);
+    return input.start?.entryId === "a" ? early(null, 1) : early(1, 2);
+  };
+  const detach = showing(2, 2);
+  type("early");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at b");
+  await screen.getByText("Up").click();
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, first 1, at a");
+  detach();
+});
+
+it("waits with an arrow until the nearest match that way is certain", async () => {
+  server.answer = () => early(undefined, 2);
+  const detach = showing(2, 2);
+  type("waits");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  server.forget();
+  server.answer = () => early(1, 2);
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("none, at b");
+  detach();
+});
+
+it("leaves it to the counts when work below the screen comes before the next message", async () => {
+  // The screen ends before c, but the server can only be asked from the message d.
+  const detach = attachThreadFindTimeline({
+    threadKey,
+    navigate: () => {},
+    readView: () => ({
+      visible: [],
+      end: { entryId: "c", occurrence: 0 },
+      start: { entryId: "d", occurrence: 0 },
+    }),
+    isAtOrAfter: (found, start) => ENTRIES.indexOf(found.entryId) >= ENTRIES.indexOf(start.entryId),
+  });
+  server.answer = () => early(2, 3);
+  type("between");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  server.forget();
+  server.answer = answerLikeServer;
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("1 above, 0 here, 2 below, at b");
+  detach();
+});
+
+it("keeps the first count of a word going while the reader steps", async () => {
+  let counted = false;
+  server.answer = (input) => (counted ? answerLikeServer(input) : early(1, 2));
+  const detach = showing(2, 2);
+  type("goes on");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at b");
+  server.asked.length = 0;
+  await screen.rerender(<Find />);
+  // One request counts, from where the word was typed. The step asks for its nearest matches only.
+  expect(new Set(server.asked)).toEqual(new Set(["count c", "nearest b"]));
+  counted = true;
+  server.forget();
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("1 above, 0 here, 2 below, at b");
+  detach();
+});
+
+it("counts on from the reader's match when the first count fails after a step", async () => {
+  let failing: readonly string[] = [];
+  let counted = false;
+  server.fails = (request) => failing.includes(request);
+  server.answer = (input) => (counted ? answerLikeServer(input) : early(1, 2));
+  const detach = showing(2, 2);
+  type("fails");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at b");
+  failing = ["count c"];
+  server.asked.length = 0;
+  await screen.rerender(<Find />);
+  await vi.waitFor(() => expect(server.asked).toContain("count b"));
+  await expect.element(screen.getByText("Status: loading")).toBeVisible();
+  // That count can fail too. Then the bar says so, and Retry asks for the count, not for a step.
+  failing = ["count c", "count b"];
+  await screen.rerender(<Find />);
+  await expect.element(screen.getByText("Status: error")).toBeVisible();
+  failing = ["count c"];
+  counted = true;
+  server.retried.length = 0;
+  await screen.getByText("Retry").click();
+  expect(server.retried).toEqual(["count b"]);
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("1 above, 0 here, 2 below, at b");
+  server.fails = () => false;
+  detach();
+});
+
+it("shows no end for a word before it is certain that there is a match", async () => {
+  server.answer = () => early(null, undefined);
+  const detach = showing(2, 2);
+  type("nowhere");
+  await using screen = await render(<Find />);
+  const says = screen.getByRole("status");
+  await screen.getByText("Up").click();
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  server.forget();
+  server.answer = () => early(null, null);
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("none, at nothing");
+  // With a match the other way, there is an end here.
+  server.forget();
+  server.answer = () => early(null, 2);
+  await screen.rerender(<Find />);
+  await expect.element(says).toHaveTextContent("none, first 1, at nothing");
   detach();
 });
