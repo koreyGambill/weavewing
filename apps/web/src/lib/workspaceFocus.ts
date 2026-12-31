@@ -344,6 +344,8 @@ export function createWorkspaceFocusController(doc: Document) {
       (element): element is HTMLElement =>
         element instanceof HTMLElement && element.matches("[data-tile-content]"),
     );
+    // A page that comes back takes only the keyboard its tile had, not one for its address.
+    const isPageBack = lost === lostContent && lost.querySelector("[data-waiting-page]") !== null;
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
@@ -403,7 +405,7 @@ export function createWorkspaceFocusController(doc: Document) {
         if (composer && focusArea(composer)) return;
         const preferred = Array.from(
           visibleTile.querySelectorAll<HTMLElement>("[data-workspace-focus-default]"),
-        ).find(usable);
+        ).find((element) => !isPageBack && usable(element));
         preferred?.focus({ preventScroll: true });
         if (!preferred || doc.activeElement !== preferred)
           visibleTile.focus({ preventScroll: true });

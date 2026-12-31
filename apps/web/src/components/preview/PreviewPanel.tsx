@@ -10,6 +10,7 @@ import { useEnvironmentScope } from "~/state/session";
 
 import { PreviewPanelShell, type PreviewPanelMode } from "./PreviewPanelShell";
 import { PreviewView } from "./PreviewView";
+import { useWaitingPage, WaitingPage } from "./WaitingPage";
 import { APP_BASE_NAME } from "~/branding";
 
 interface Props {
@@ -38,6 +39,7 @@ export function PreviewPanel({
 }: Props) {
   const available = usePreviewAvailable(threadRef.environmentId);
   const canOperatePreview = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
+  const waiting = useWaitingPage(threadRef, tabId);
   if (!canOperatePreview || !available) {
     return (
       <PreviewPanelShell mode={mode}>
@@ -48,6 +50,14 @@ export function PreviewPanel({
               : "Pair this client again with preview access to control browser previews."}
           </p>
         </div>
+      </PreviewPanelShell>
+    );
+  }
+
+  if (tabId && waiting) {
+    return (
+      <PreviewPanelShell mode={mode}>
+        <WaitingPage threadRef={threadRef} tabId={tabId} page={waiting} visible={visible} />
       </PreviewPanelShell>
     );
   }
