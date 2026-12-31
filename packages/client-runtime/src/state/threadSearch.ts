@@ -111,10 +111,9 @@ export function threadSearchMatchKey(
 }
 
 /**
- * Message matches from every environment, plus, from environments whose shells omit older settled
- * threads (`olderSettledBefore` is set), the rows of the best older matches. Callers mount those
- * rows (`rows`) so their own ranking sees them, as it sees shell rows. Refreshing a result asks
- * only the environments that failed again.
+ * Message matches from every environment, plus older settled rows (`rows`) from those whose shells
+ * omit them (`olderSettledBefore` is set), for callers to mount and rank. What the open profile
+ * lists comes first, the rest once that is in. A refresh asks only what failed again.
  */
 export function createThreadSearchResultsAtomFamily<E>(options: {
   readonly getSearchAtom: (
@@ -148,7 +147,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
             : null;
           if (!searchMessages && before === null) continue;
           const label = scope.environmentLabels?.[environmentId];
-          const searchAtom = options.getSearchAtom(environmentId, {
+          const input: OrchestrationV2SearchThreadsInput = {
             query,
             ...(scope.limit === undefined ? {} : { limit: scope.limit }),
             ...(scope.profile?.environmentId === environmentId
@@ -162,19 +161,25 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
                   ...(label === undefined ? {} : { environmentLabel: label }),
                   ...(searchMessages ? {} : { titlesOnly: true }),
                 }),
-          });
-          const result = get(searchAtom);
-          isLoading ||= result.waiting;
-          if (AsyncResult.isFailure(result) && !result.waiting) failures.push(searchAtom);
-          const value = AsyncResult.getOrElse(result, () => null);
-          if (value !== null) {
-            matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
-            if (value.threads !== undefined && value.threads.length > 0) {
-              rows.push({
-                environmentId,
-                read: { snapshotSequence: value.snapshotSequence ?? 0, threads: value.threads },
-              });
-            }
+          };
+          const sides =
+            input.profileId === undefined ? [input] : [input, { ...input, elsewhere: true }];
+          for (const side of sides) {
+            const searchAtom = options.getSearchAtom(environmentId, side);
+            const result = get(searchAtom);
+            isLoading ||= result.waiting;
+            const hasFailed = AsyncResult.isFailure(result) && !result.waiting;
+            if (hasFailed) failures.push(searchAtom);
+            const value = AsyncResult.getOrElse(result, () => null);
+            if (value !== null) {
+              matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
+              if (value.threads !== undefined && value.threads.length > 0) {
+                rows.push({
+                  environmentId,
+                  read: { snapshotSequence: value.snapshotSequence ?? 0, threads: value.threads },
+                });
+              }
+            } else if (!hasFailed) break;
           }
         }
 

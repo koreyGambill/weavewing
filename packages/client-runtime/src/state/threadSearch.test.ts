@@ -168,23 +168,39 @@ it("asks environments that omit older settled threads for their rows, with the c
   registry.dispose();
 });
 
-it("names the open profile only to the computer that knows it", () => {
+it("asks for other profiles' hits once the open one's are in, and only where it is known", () => {
   const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
+  const own = Atom.make<AsyncResult.AsyncResult<OrchestrationSearchThreadsResult, Error>>(
+    AsyncResult.initial(true),
+  );
+  const answered = Atom.make(AsyncResult.success({ matches: [] }));
   const search = createThreadSearchResultsAtomFamily<Error>({
     getSearchAtom: (environmentId, input) => {
       inputs.push([environmentId, input]);
-      return Atom.make(AsyncResult.success({ matches: [] }));
+      return input.elsewhere !== true && input.profileId ? own : answered;
     },
     labelPrefix: "test:thread-search",
   });
   const registry = AtomRegistry.make();
   const id = ProfileId.make("personal");
   const scope = { profile: { environmentId: envA, id } };
-  registry.get(search.results(makeThreadSearchKey([envA, envB], "needle", scope)));
-  expect(inputs).toEqual([
+  const results = search.results(makeThreadSearchKey([envA, envB], "needle", scope));
+  const unmount = registry.mount(results);
+  expect(registry.get(results).isLoading).toBe(true);
+  const [first, linked] = [
     [envA, { query: "needle", profileId: id }],
     [envB, { query: "needle" }],
+  ];
+  expect(inputs).toEqual([first, linked]);
+  inputs.length = 0;
+  registry.set(own, AsyncResult.success({ matches: [] }));
+  expect(registry.get(results).isLoading).toBe(false);
+  expect(inputs).toEqual([
+    first,
+    [envA, { query: "needle", profileId: id, elsewhere: true }],
+    linked,
   ]);
+  unmount();
   registry.dispose();
 });
 

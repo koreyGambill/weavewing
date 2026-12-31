@@ -345,12 +345,18 @@ export interface ThreadSearchHit {
   readonly messageCreatedAt?: string | null;
 }
 
+/** Which threads the client asks about; see `OrchestrationV2SearchThreadsInput`. */
+interface Side {
+  readonly profileId?: ProfileId | undefined;
+  readonly elsewhere?: boolean | undefined;
+}
+
 export class ThreadSearch extends Context.Service<
   ThreadSearch,
   {
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
-      input: OrchestrationSearchThreadsInput & { readonly profileId?: ProfileId | undefined },
+      input: OrchestrationSearchThreadsInput & Side,
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -364,17 +370,17 @@ export class ThreadSearch extends Context.Service<
      * receive for a query: the best title, branch, pull request and project matches, ranked as
      * the palette ranks them, then the older ones among `messageThreadIds`, in their order.
      */
-    readonly searchOlderSettled: (input: {
-      readonly query: string;
-      readonly before: string;
-      readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
-      /** The caller's name for this environment, which its palette also matches. */
-      readonly environmentLabel?: string | undefined;
-      readonly messageThreadIds: ReadonlyArray<ThreadId>;
-      readonly limit?: number | undefined;
-      /** As in `search`: what this profile lists and what it does not each fill the limits. */
-      readonly profileId?: ProfileId | undefined;
-    }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
+    readonly searchOlderSettled: (
+      input: Side & {
+        readonly query: string;
+        readonly before: string;
+        readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        /** The caller's name for this environment, which its palette also matches. */
+        readonly environmentLabel?: string | undefined;
+        readonly messageThreadIds: ReadonlyArray<ThreadId>;
+        readonly limit?: number | undefined;
+      },
+    ) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
   }
 >()("weave/orchestration-v2/ThreadSearch") {}
 
@@ -628,7 +634,7 @@ export const make = Effect.gen(function* () {
   });
 
   /** What `profileId` does not list. Empty without one, and while there is one profile. */
-  const elsewhereFor = (profileId: ProfileId | undefined) =>
+  const notListedBy = (profileId: ProfileId | undefined) =>
     profileId === undefined
       ? Effect.succeed(new Set<ThreadId>())
       : threadsNotListed(sql, profileId).pipe(
@@ -636,16 +642,12 @@ export const make = Effect.gen(function* () {
         );
 
   const search: ThreadSearch["Service"]["search"] = Effect.fn("ThreadSearch.searchPerProfile")(
-    function* ({ profileId, ...input }) {
-      const elsewhere = yield* elsewhereFor(profileId);
-      if (elsewhere.size === 0) return yield* searchMessages({ ...input, projectId: null });
-      const here = yield* searchMessages({
-        ...input,
-        projectId: null,
-        excludedThreadIds: elsewhere,
-      });
-      const there = yield* searchMessages({ ...input, projectId: null, onlyThreadIds: elsewhere });
-      return { matches: [...here.matches, ...there.matches] };
+    function* ({ profileId, elsewhere, ...input }) {
+      const notListed = yield* notListedBy(profileId);
+      if (elsewhere !== true)
+        return yield* searchMessages({ ...input, projectId: null, excludedThreadIds: notListed });
+      if (notListed.size === 0) return { matches: [] };
+      return yield* searchMessages({ ...input, projectId: null, onlyThreadIds: notListed });
     },
   );
 
@@ -724,12 +726,15 @@ export const make = Effect.gen(function* () {
     messageThreadIds,
     limit,
     profileId,
+    elsewhere = false,
   }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const candidates = yield* read(
+    const notListed = yield* notListedBy(profileId);
+    const isAskedFor = (id: ThreadId) => notListed.has(id) === elsewhere;
+    const candidates = (yield* read(
       olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
-    );
+    )).filter(({ id }) => isAskedFor(id));
     const subjectOf = (row: typeof OlderSettledTitleRow.Type): ThreadSearchSubject => ({
       id: row.id,
       title: row.title,
@@ -745,20 +750,16 @@ export const make = Effect.gen(function* () {
       activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
       opens: Option.getOrNull(decodeThreadOpens(row.opens)),
     });
-    const elsewhere = yield* elsewhereFor(profileId);
     // Picks on, as in the command palette: a thread picked for this query must make the cut.
-    // Each side ranked alone, as a strong match in one can drop the other's weaker ones.
-    const titleIds = [false, true].flatMap((isElsewhere) =>
-      rankSearchItems(
-        candidates.filter(({ id }) => elsewhere.has(id) === isElsewhere),
-        (row, options) =>
-          scoreThreadSearch(normalizedQuery, subjectOf(row), now, { ...options, picks: true }),
-      )
-        .slice(0, OLDER_SETTLED_TITLE_ROWS)
-        .map(({ item }) => item.id),
-    );
+    const titleIds = rankSearchItems(candidates, (row, options) =>
+      scoreThreadSearch(normalizedQuery, subjectOf(row), now, { ...options, picks: true }),
+    )
+      .slice(0, OLDER_SETTLED_TITLE_ROWS)
+      .map(({ item }) => item.id);
     const shown = new Set(titleIds);
-    const messageCandidates = [...new Set(messageThreadIds)].filter((id) => !shown.has(id));
+    const messageCandidates = [...new Set(messageThreadIds)].filter(
+      (id) => !shown.has(id) && isAskedFor(id),
+    );
     const older =
       messageCandidates.length === 0
         ? new Set<ThreadId>()
@@ -773,11 +774,9 @@ export const make = Effect.gen(function* () {
           );
     return [
       ...titleIds,
-      ...[false, true].flatMap((isElsewhere) =>
-        messageCandidates
-          .filter((id) => older.has(id) && elsewhere.has(id) === isElsewhere)
-          .slice(0, limit ?? OLDER_SETTLED_MESSAGE_ROWS),
-      ),
+      ...messageCandidates
+        .filter((id) => older.has(id))
+        .slice(0, limit ?? OLDER_SETTLED_MESSAGE_ROWS),
     ];
   });
 
@@ -825,6 +824,7 @@ export const searchThreadsWithOlderSettledRows = Effect.fn(
     messageThreadIds: messages.matches.map((match) => match.threadId),
     limit: request.limit,
     profileId: request.profileId,
+    elsewhere: request.elsewhere,
   });
   const older = yield* loadOlderSettledThreadsPage({
     sql: input.sql,
