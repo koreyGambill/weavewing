@@ -17,11 +17,16 @@ export function Chip(props: {
   readonly selected?: boolean;
   readonly icon?: AppSymbolName;
   readonly trailingIcon?: AppSymbolName;
+  /** Leaves the label to screen readers. */
+  readonly iconOnly?: boolean;
   readonly size?: "small" | "default";
   readonly glass?: boolean;
   readonly colorScheme?: "light" | "dark";
   readonly onPress?: () => void;
   readonly accessibilityLabel?: string;
+  readonly accessibilityHint?: string;
+  /** A press takes the chip away, so a screen reader hears a button and not that it is selected. */
+  readonly removes?: boolean;
   readonly disabled?: boolean;
 }) {
   const small = props.size === "small";
@@ -35,18 +40,20 @@ export function Chip(props: {
       {props.icon ? (
         <SymbolView name={props.icon} size={15} tintColorClassName={iconColor} />
       ) : null}
-      <AppText
-        textRole={small ? "caption" : "footnote"}
-        numberOfLines={small ? undefined : 1}
-        className={cn(
-          "shrink",
-          !small && "max-w-[180px]",
-          !small && "font-weave-medium",
-          props.selected ? "text-primary-foreground" : "text-foreground-muted",
-        )}
-      >
-        {props.label}
-      </AppText>
+      {props.iconOnly ? null : (
+        <AppText
+          textRole={small ? "caption" : "footnote"}
+          numberOfLines={small ? undefined : 1}
+          className={cn(
+            "shrink",
+            !small && "max-w-[180px]",
+            !small && "font-weave-medium",
+            props.selected ? "text-primary-foreground" : "text-foreground-muted",
+          )}
+        >
+          {props.label}
+        </AppText>
+      )}
       {props.trailingIcon ? (
         <SymbolView name={props.trailingIcon} size={11} tintColorClassName={iconColor} />
       ) : null}
@@ -76,7 +83,11 @@ export function Chip(props: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
-      accessibilityState={{ selected: props.selected, disabled: Boolean(props.disabled) }}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={{
+        ...(props.removes ? {} : { selected: props.selected }),
+        disabled: Boolean(props.disabled),
+      }}
       disabled={props.disabled}
       onPress={props.onPress}
       hitSlop={6}

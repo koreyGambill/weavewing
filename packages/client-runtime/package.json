@@ -467,6 +467,10 @@
       "types": "./src/state/sidebarRowItems.ts",
       "default": "./src/state/sidebarRowItems.ts"
     },
+    "./state/sidebar-filters": {
+      "types": "./src/state/sidebarFilters.ts",
+      "default": "./src/state/sidebarFilters.ts"
+    },
     "./state/sidebar-grouping": {
       "types": "./src/state/sidebarGrouping.ts",
       "default": "./src/state/sidebarGrouping.ts"

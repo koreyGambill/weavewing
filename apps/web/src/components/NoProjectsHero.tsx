@@ -1,20 +1,15 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
 
-import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
-import { useScratchProject } from "../hooks/useScratchProject";
-import { Button } from "./ui/button";
+import { useStartNewThread } from "../hooks/useStartNewThread";
+import { StartNewThread } from "./StartNewThread";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 export function NoProjectsHero() {
   const contentArea = workspaceAreaProps("home", 1, "Home");
-  // New thread's place, from the one default-place resolver.
-  const { defaultPlace, defaultPlaceLabel, startDefaultPlace } = useScratchProject();
-  const place = defaultPlace();
-  const placeLabel = defaultPlaceLabel(place);
+  const { readiness, folder, start } = useStartNewThread();
 
   return (
     <SidebarInset
@@ -29,22 +24,11 @@ export function NoProjectsHero() {
           <div className="w-full max-w-lg px-8 py-12">
             <EmptyHeader className="max-w-none">
               <EmptyTitle>What should we work on?</EmptyTitle>
-              <EmptyDescription>
-                {place.kind === "none"
-                  ? "Add a project to start your first thread."
-                  : `Add a project, or start in ${placeLabel ?? "the default folder"}.`}
-              </EmptyDescription>
-              <div className="mt-6 flex justify-center gap-2">
-                <Button size="sm" onClick={() => openCommandPalette({ open: "add-project" })}>
-                  <PlusIcon className="size-4" />
-                  Add project
-                </Button>
-                {place.kind === "none" ? null : (
-                  <Button size="sm" variant="outline" onClick={() => void startDefaultPlace()}>
-                    <MessageSquareDashedIcon className="size-4" />
-                    Start in {placeLabel ?? "the default folder"}
-                  </Button>
-                )}
+              {readiness === "ready" && folder !== null ? (
+                <EmptyDescription>New threads work in {folder}.</EmptyDescription>
+              ) : null}
+              <div className="mt-6">
+                <StartNewThread readiness={readiness} onStart={start} offersFolder />
               </div>
             </EmptyHeader>
           </div>

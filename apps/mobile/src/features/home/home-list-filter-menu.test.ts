@@ -42,17 +42,18 @@ it("marks environments that have a color on this device with a dot in that color
     ],
     environmentAccents: { "env-work": "Teal", "env-gone": "Red" },
     appearance: "dark",
+    arcs: [],
+    labels: [],
+    providers: [],
     projects: [],
-    selectedEnvironmentId: null,
-    selectedProjectKey: null,
-    onEnvironmentChange: () => {},
-    onProjectChange: () => {},
+    isOn: () => false,
+    toggle: () => {},
   });
   const teal = ENVIRONMENT_ACCENTS.find((accent) => accent.name === "Teal")!;
   const items = environmentGroup && "items" in environmentGroup ? environmentGroup.items : [];
-  expect(items.find((item) => item.id === "environment:env-work")).toMatchObject({
+  expect(items.find((item) => item.id === "computer:env-work")).toMatchObject({
     icon: "circle.fill",
     iconColor: teal.dark,
   });
-  expect(items.find((item) => item.id === "environment:env-home")).not.toHaveProperty("icon");
+  expect(items.find((item) => item.id === "computer:env-home")).not.toHaveProperty("icon");
 });

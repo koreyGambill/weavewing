@@ -3,6 +3,8 @@ import { RunAttemptId, RunId, type MessageId, type ScopedThreadRef } from "@weav
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+
 export interface TimelineRunObservation {
   readonly threadKey: string | null;
   readonly hydrated: boolean;
@@ -118,6 +120,8 @@ export interface RememberedTimelinePosition {
   readonly rowId: string;
   /** When the row was made, so a search for it knows how far back to load. */
   readonly rowCreatedAt?: string | undefined;
+  /** The user message at or before the row; loading history through it brings the row along. */
+  readonly throughEntryId?: string | undefined;
   readonly offsetWithinRow: number;
   readonly scrollOffset: number;
   readonly atEnd: boolean;
@@ -132,6 +136,17 @@ export interface RememberedTimelinePosition {
   };
 }
 
+export function userMessageAtOrBefore(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  index: number,
+): string | undefined {
+  for (let at = index; at >= 0; at -= 1) {
+    const row = rows[at];
+    if (row?.kind === "message" && row.message.role === "user") return row.message.id;
+  }
+  return undefined;
+}
+
 const STORED_POSITIONS_KEY = "weave:timeline-positions:v1";
 /** The places the reader left above the end; a thread left at its end opens there anyway. */
 const StoredTimelinePositions = Schema.fromJsonString(
@@ -140,6 +155,7 @@ const StoredTimelinePositions = Schema.fromJsonString(
       threadKey: Schema.String,
       rowId: Schema.String,
       rowCreatedAt: Schema.optional(Schema.String),
+      throughEntryId: Schema.optional(Schema.String),
       offsetWithinRow: Schema.Finite,
       scrollOffset: Schema.Finite,
       runs: Schema.Array(RunId),
@@ -161,6 +177,7 @@ export function readStoredTimelinePositions(
       {
         rowId: stored.rowId,
         rowCreatedAt: stored.rowCreatedAt,
+        throughEntryId: stored.throughEntryId,
         offsetWithinRow: stored.offsetWithinRow,
         scrollOffset: stored.scrollOffset,
         atEnd: false,
@@ -192,6 +209,9 @@ export function writeStoredTimelinePositions(
               ...(position.rowCreatedAt === undefined
                 ? {}
                 : { rowCreatedAt: position.rowCreatedAt }),
+              ...(position.throughEntryId === undefined
+                ? {}
+                : { throughEntryId: position.throughEntryId }),
               offsetWithinRow: position.offsetWithinRow,
               scrollOffset: position.scrollOffset,
               runs: [...(disclosures?.runs ?? [])],

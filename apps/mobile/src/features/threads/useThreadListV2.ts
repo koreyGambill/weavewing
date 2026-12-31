@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { OlderSettledScope } from "@weave/client-runtime/state/threads";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@weave/contracts";
@@ -36,7 +37,8 @@ type LayoutInput = Parameters<typeof buildThreadListV2Items>[0];
  */
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
-  readonly labelFilter?: string | null;
+  /** Whether a thread passes the label, provider and arc filters; null while none is on. */
+  readonly passes?: ((thread: EnvironmentThreadShell) => boolean) | null;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
@@ -58,7 +60,7 @@ export function useThreadListV2(input: {
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
-  const { threads } = input;
+  const { threads, passes } = input;
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -120,9 +122,7 @@ export function useThreadListV2(input: {
         pendingOrder: input.pendingOrder,
         order: input.order,
         threads: threads.filter(
-          (thread) =>
-            thread.archivedAt === null &&
-            (input.labelFilter == null || thread.tags?.includes(input.labelFilter) === true),
+          (thread) => thread.archivedAt === null && passes?.(thread) !== false,
         ),
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
@@ -141,7 +141,7 @@ export function useThreadListV2(input: {
           threads.filter(
             (thread) =>
               thread.archivedAt === null &&
-              (input.labelFilter == null || thread.tags?.includes(input.labelFilter) === true) &&
+              passes?.(thread) !== false &&
               scopes.some(
                 (scope) =>
                   scope.environmentId === thread.environmentId &&
@@ -158,7 +158,7 @@ export function useThreadListV2(input: {
       input.projectRefs,
       input.searchQuery,
       input.searchMatches,
-      input.labelFilter,
+      passes,
       input.settlementEnvironmentIds,
       input.snoozeEnvironmentIds,
       input.queuedThreadKeys,
@@ -182,7 +182,7 @@ export function useThreadListV2(input: {
             input.projectRefs.map((ref) => scopedProjectKey(ref.environmentId, ref.projectId)),
           );
     const searchQuery = input.searchQuery.trim().toLocaleLowerCase();
-    if (input.labelFilter != null) return [];
+    if (passes) return [];
     return input.pendingTasks.filter(
       (pendingTask) =>
         (input.environmentId === null || pendingTask.environmentId === input.environmentId) &&
@@ -192,13 +192,7 @@ export function useThreadListV2(input: {
           )) &&
         (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
     );
-  }, [
-    input.projectRefs,
-    input.searchQuery,
-    input.pendingTasks,
-    input.environmentId,
-    input.labelFilter,
-  ]);
+  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId, passes]);
   const waitingCardsEnvironmentIds = useAtomValue(waitingCardsEnvironmentIdsAtom);
   const items = useMemo(
     () =>

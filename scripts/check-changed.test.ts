@@ -28,6 +28,7 @@ import {
   splitTests,
   summarizeTypecheck,
   unfinishedTestFiles,
+  installMatchesLockfile,
   unscannedTests,
   type Step,
 } from "./check-changed.ts";
@@ -318,6 +319,15 @@ describe("check:changed", () => {
       for (const guard of guards)
         assert.isTrue(NodeFS.existsSync(NodePath.join(import.meta.dirname, "..", guard)), guard);
     }
+  });
+
+  it("notices packages that were not installed again after the lockfile changed", () => {
+    const packages = "lockfileVersion: '9.0'\n\npatchedDependencies:\n  list@3.7.2: aaa\n";
+    const lockfile = `---\nlockfileVersion: '9.0'\npnpm: 12.14.0\n\n---\n${packages}`;
+    assert.isTrue(installMatchesLockfile(lockfile, packages));
+    assert.isTrue(installMatchesLockfile(packages, packages), "without pnpm's own packages");
+    assert.isTrue(installMatchesLockfile(lockfile.replaceAll("\n", "\r\n"), packages));
+    assert.isFalse(installMatchesLockfile(lockfile.replace("aaa", "bbb"), packages), "a patch");
   });
 
   it("hides brand suggestions but keeps the error that failed the typecheck step", () => {
@@ -1037,4 +1047,19 @@ it.each([
     ?.split("\n> vp ")[0];
   expect(block, result.stdout).toContain(`fixture stdout: ${command}`);
   expect(block, result.stdout).toContain(`fixture stderr: ${command}`);
+});
+
+it("says to install before it runs anything when the packages are out of date", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  project.write("pnpm-lock.yaml", "list: new\n");
+  project.write("node_modules/.pnpm/lock.yaml", "list: old\n");
+  const stale = project.run();
+  expect(stale.status).toBe(1);
+  expect(stale.stdout + stale.stderr).toContain("Run `vp i`");
+  expect(project.calls()).toEqual([]);
+  project.write("node_modules/.pnpm/lock.yaml", "list: new\n");
+  const installed = project.run();
+  expect(installed.stdout + installed.stderr).not.toContain("Run `vp i`");
+  expect(project.calls().length).toBeGreaterThan(0);
 });
