@@ -508,7 +508,11 @@ it("makes an agent's label the user's when they add it, and removes it at one cl
   });
   await using _sidebar = await mountSidebar(stack, threads);
   await page.getByRole("button", { name: /^Thread alpha/ }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Labels…" }).click();
+  await page.getByRole("menuitem", { name: "Labels", exact: true }).click();
+  await expect
+    .element(page.getByRole("menuitemcheckbox", { name: "api" }))
+    .toHaveAccessibleDescription(/^Added by /);
+  await page.getByRole("menuitem", { name: "New label…" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit labels" });
   const name = dialog.getByRole("textbox", { name: "New label" });
   const add = dialog.getByRole("button", { name: "Add", exact: true });

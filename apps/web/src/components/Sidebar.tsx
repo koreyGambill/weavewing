@@ -5157,7 +5157,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             branch: thread.branch ?? null,
             canOpenInWorkmap: canOpenThreadInWorkmap(thread),
             filters,
-            canEditLabels: true,
+            labelsOf: threadRef,
             isPinned,
             isSettled,
             autoSettleEnabled: thread.autoSettleDisabledAt == null,

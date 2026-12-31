@@ -1,4 +1,4 @@
-import type { ContextMenuItem, KeybindingCommand } from "@weave/contracts";
+import type { ContextMenuItem, KeybindingCommand, ScopedThreadRef } from "@weave/contracts";
 import type { SnoozePreset } from "@weave/client-runtime/state/thread-settled";
 
 import type { SidebarFilterKindId, SidebarFilterMode } from "./sidebar/sidebarFilters";
@@ -52,6 +52,8 @@ export interface ThreadMenuItem<T extends string = string> extends Omit<
   readonly inRow?: boolean;
   /** The command whose shortcut the symbol's tooltip names. */
   readonly command?: KeybindingCommand;
+  /** Set on Labels: the thread whose labels the symbol opens to choose from. */
+  readonly labelsOf?: ScopedThreadRef;
   /** Set on a filter value: how the list is filtered by it, or null while it is not. */
   readonly filterMode?: SidebarFilterMode | null;
   readonly children?: readonly ThreadMenuItem<T>[];
@@ -152,8 +154,8 @@ export interface ThreadActionMenuState {
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
-  /** Set where the label dialog can open. */
-  readonly canEditLabels?: boolean;
+  /** The thread whose labels can be chosen from this menu. */
+  readonly labelsOf?: ScopedThreadRef;
   /** Whether this connection can change a thread's working folder. */
   readonly canChangeFolder?: boolean;
   /** Set when Active keeps a manual order that Move up and down can change. */
@@ -165,7 +167,6 @@ export interface ThreadActionMenuState {
 
 /** Entries only the thread list has, because they come from its arcs, labels and computers. */
 export interface ThreadMenuExtras<T extends string> {
-  /** Below "Labels…". */
   readonly agentLabels?: ThreadMenuItem<T> | undefined;
   /** What "Arc or folder" opens. */
   readonly groups?: readonly ThreadMenuItem<T | ThreadActionMenuId>[] | undefined;
@@ -214,16 +215,14 @@ const readOnly = (item: ThreadMenuItem<ThreadActionMenuId>): ThreadMenuItem<Thre
 function rowItems(state: ThreadActionMenuState): ThreadMenuItem<ThreadActionMenuId>[] {
   const { supports } = state;
   const symbols: ThreadMenuItem<ThreadActionMenuId>[] = [
-    ...(supports.pinning
+    ...(state.labelsOf
       ? [
-          state.isPinned
-            ? {
-                id: "unpin" as const,
-                label: "Unpin",
-                icon: "pin-off",
-                command: "thread.pin" as const,
-              }
-            : { id: "pin" as const, label: "Pin", icon: "pin", command: "thread.pin" as const },
+          {
+            id: "edit-labels" as const,
+            label: "Labels",
+            icon: "tag",
+            labelsOf: state.labelsOf,
+          },
         ]
       : []),
     ...(supports.settlement
@@ -425,16 +424,19 @@ export function buildThreadActionMenuItems<Extra extends string = never>(
       ],
     },
     { id: "project-settings", label: "Project settings", icon: "settings" },
+    ...(state.supports.pinning
+      ? [
+          state.isPinned
+            ? { id: "unpin" as const, label: "Unpin", icon: "pin-off" }
+            : { id: "pin" as const, label: "Pin", icon: "pin" },
+        ]
+      : []),
     { id: "archive", label: "Archive", icon: "archive", disabled: state.isRunning },
   ];
-  const labels: ThreadMenuItem<ThreadActionMenuId>[] = state.canEditLabels
-    ? [{ id: "edit-labels", label: "Labels…", icon: "tag" }]
-    : [];
   return [
     ...allowed(rowItems(state)),
     ...allowed(open),
     ...below<ThreadActionMenuId | Extra>([
-      ...allowed(labels),
       ...(extras.agentLabels ? [extras.agentLabels] : []),
       ...(extras.groups
         ? [
