@@ -1273,6 +1273,75 @@ it("keeps Scroll to end off while it follows a long answer on a slow computer", 
   expect(lit).toBe(0);
 });
 
+it.each(["Scroll to end", "the minimap"])(
+  "%s shows the last line when rows on the way were never drawn",
+  async (way) => {
+    // No turn here has a line for its work yet, so the list can only guess how tall those are.
+    const thread = threadWithHistory(`far-${way.replaceAll(" ", "-")}`, 6);
+    const command = threadEndingInFolds("sample").items.find(
+      (item) => item.type === "command_execution",
+    )!;
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    await act(() => {
+      timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -300, bubbles: true }));
+      timelineScroller().scrollTop -= 300;
+    });
+    await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(200));
+    const text = (name: string, lines: number) =>
+      Array.from({ length: lines }, (_, line) => `${name} line ${line}`).join("\n\n");
+    for (const turn of [0, 1, 2]) {
+      const run = runningRun(thread.id, `far-end-${turn}`, 7 + turn, `far-end-user-${turn}`);
+      const at = 100 + turn * 10;
+      await act(() => {
+        emitThreadEvent(thread.id, { type: "run.created", payload: run });
+        for (const payload of [
+          userItem(thread.id, run.id, `far-end-user-${turn}`, at, "And now?"),
+          assistantItem(
+            thread.id,
+            run.id,
+            `far-end-first-${turn}`,
+            at + 1,
+            text("First", turn === 2 ? 1 : 45),
+            false,
+          ),
+          {
+            ...command,
+            id: TurnItemId.make(`far-end-command-${turn}`),
+            runId: run.id,
+            nodeId: null,
+            ordinal: at + 2,
+          },
+          assistantItem(
+            thread.id,
+            run.id,
+            `far-end-last-${turn}`,
+            at + 3,
+            text("Last", turn === 2 ? 1 : 20),
+            false,
+          ),
+        ])
+          emitThreadEvent(thread.id, { type: "turn-item.updated", payload });
+        const completed = { ...run, status: "completed" as const, completedAt: run.requestedAt };
+        emitThreadEvent(thread.id, { type: "run.updated", payload: completed });
+      });
+    }
+    const toEnd = page.getByRole("button", { name: /^Scroll to end/ });
+    await expect.element(toEnd).toBeEnabled();
+    if (way === "Scroll to end") await toEnd.click();
+    else {
+      const strip = [...document.querySelectorAll<HTMLElement>("[data-minimap-strip]")].at(-1)!;
+      const { left, top, height } = strip.getBoundingClientRect();
+      const at = { bubbles: true, clientX: left + 2, clientY: top + height / 2 };
+      await act(() => strip.closest("button")!.dispatchEvent(new MouseEvent("click", at)));
+    }
+    await expectSettledAtEnd();
+    const box = page.getByTestId("composer-editor").element().getBoundingClientRect();
+    const last = page.getByText("Last line 0", { exact: true }).last().element();
+    expect(last.getBoundingClientRect().bottom).toBeLessThan(box.top);
+  },
+);
+
 /** Sends a question at the end of the thread; each call to `grow` lengthens its running answer. */
 async function askInThread(threadId: ThreadId) {
   const send = async (text: string, nth: number) => {
