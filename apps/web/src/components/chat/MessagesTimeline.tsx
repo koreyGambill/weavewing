@@ -495,6 +495,8 @@ interface MessagesTimelineProps {
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
   contentInsetEndAdjustment: number;
   onIsAtEndChange: (isAtEnd: boolean) => void;
+  /** The reader presses a control that opens or closes something in the row. */
+  onFoldPress?: ((row: HTMLElement, control: Element) => void) | undefined;
   /** Disable while reading history to prevent LegendList re-pinning near the bottom. */
   liveFollowEnabled: boolean;
   /** Receives the list's viewport when it mounts; the returned cleanup runs when it goes away. */
@@ -631,6 +633,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onAnchorSizeChanged,
   contentInsetEndAdjustment,
   onIsAtEndChange,
+  onFoldPress,
   liveFollowEnabled,
   onViewportAttach,
   onFooterGrow,
@@ -824,52 +827,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
 
-  // The thread whose list holds a row in place instead of following its end.
-  const rowHoldRef = useRef<{ readonly thread: string; readonly closed: boolean } | null>(null);
-  const rowHoldFrameRef = useRef<number | null>(null);
-  const endRowHold = () => {
-    rowHoldRef.current = null;
-    onIsAtEndChange(true);
-    void listRef.current?.scrollToEnd({ animated: false });
-  };
-  const endRowHoldAtEnd = useStableCallback(() => {
-    const hold = rowHoldRef.current;
-    const state = listRef.current?.getState();
-    if (hold?.thread !== listIdentityKey || !state) return;
-    // A row that opened by a few pixels must stay put, so only a closed one gets the usual leeway.
-    // Asks the list, because the page is still taller for some frames after a row shrinks.
-    const atEnd = hold.closed ? resolveTimelineIsAtEnd(state) : state.distanceFromEnd <= 1;
-    if (atEnd) endRowHold();
-  });
-  const endRowHoldCheck = () => {
-    if (rowHoldFrameRef.current !== null) cancelAnimationFrame(rowHoldFrameRef.current);
-    rowHoldFrameRef.current = null;
-  };
-  /** Runs `check` two frames on, when a click has taken effect, unless another click comes first. */
-  const scheduleRowHoldCheck = (check: () => void) => {
-    endRowHoldCheck();
-    rowHoldFrameRef.current = requestAnimationFrame(() => {
-      rowHoldFrameRef.current = requestAnimationFrame(() => {
-        rowHoldFrameRef.current = null;
-        check();
-      });
-    });
-  };
-  /** Opening never does this: a group's content can come later and would drag the reader along. */
-  const followAgainAfterClosing = () => {
-    rowHoldRef.current = { thread: listIdentityKey, closed: true };
-    scheduleRowHoldCheck(endRowHoldAtEnd);
-  };
+  // An answer that is followed stays in view, also while the reader opens something.
+  const followsAnswer = useStableCallback(() => isWorking && liveFollowEnabled);
   const preserveDisclosurePosition = (
     anchorKey: string,
     reveal?: { readonly entryId?: string | undefined; readonly contentKey?: string | undefined },
   ) => {
     const list = listRef.current;
     disclosureRevealRef.current = null;
-    rowHoldRef.current = null;
-    endRowHoldCheck();
-    // An anchor ends end-follow until the reader scrolls, so a streaming turn keeps the live end.
-    if (!list || (isWorking && list.getState().isFollowingEnd)) return;
+    if (!list || followsAnswer()) return;
     if (reveal) {
       disclosureRevealRef.current = {
         key: anchorKey,
@@ -887,7 +853,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const toggle = () => {
       preserveDisclosurePosition(anchorKey);
       update();
-      if (closing) followAgainAfterClosing();
     };
     const list = listRef.current;
     const viewport = list?.getScrollableNode();
@@ -2013,7 +1978,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleWorkGroup,
     onToggleWorkEntry: (anchorKey, collapsed, entryId) => {
       preserveDisclosurePosition(anchorKey, collapsed ? undefined : { entryId });
-      if (collapsed) followAgainAfterClosing();
     },
     onWorkEntryContentReady: (anchorKey, entryId) => {
       const pending = disclosureRevealRef.current;
@@ -2125,28 +2089,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
 
   // Rows keep some folds to themselves, such as "Show full message". Hold the row before one opens
-  // or closes, or a list at its end follows the new end and drags the reader along. The hold lasts
-  // only while the row keeps the reader away from the end.
+  // or closes, or a list at its end follows the new end and drags the reader along.
   const holdRowOfDisclosure = useStableCallback((event: MouseEvent) => {
     const control =
       event.target instanceof Element
         ? event.target.closest("[aria-expanded]:not([aria-haspopup]), summary")
         : null;
     const row = control?.closest<HTMLElement>("[data-timeline-row-id]");
-    if (!row?.dataset.timelineRowId) return;
-    const viewport: HTMLElement | null = listRef.current?.getScrollableNode() ?? null;
-    if (!viewport) return;
-    const fromEnd = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    const heightBefore = row.getBoundingClientRect().height;
+    if (!control || !row?.dataset.timelineRowId) return;
+    // Whoever opens something here reads here, so a row that is still loading no longer takes them
+    // away. A mouse press ends that by itself, a key does not.
+    if (loadingRememberedRow) abandonPosition(listIdentityKey);
+    if (followsAnswer()) return;
+    onFoldPress?.(row, control);
     preserveDisclosurePosition(row.dataset.timelineRowId);
-    // Judging by the row alone, an answer that has grown meanwhile does not count as the reader
-    // being away from the end.
-    scheduleRowHoldCheck(() => {
-      if (readListIdentity() !== listIdentityKey) return;
-      const grown = row.getBoundingClientRect().height - heightBefore;
-      if (fromEnd + grown > 1) rowHoldRef.current = { thread: listIdentityKey, closed: false };
-      else endRowHold();
-    });
   });
   const canvas = useChatCanvas();
   const registerTimeline = canvas?.registerTimeline;
@@ -2197,7 +2153,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         contentSize.frame = null;
         handleContentSizeChanged(laidOutData);
         revealExpandedDisclosure();
-        endRowHoldAtEnd();
       });
     };
     const stopListeningToContentSize = list
@@ -2206,7 +2161,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scheduleContentSizeChanged();
     return () => {
       scrollNode?.removeEventListener("click", holdRowOfDisclosure, true);
-      endRowHoldCheck();
       stopListeningToContentSize?.();
       stopRememberingRelease?.();
       stopDisclosureNavigation?.();

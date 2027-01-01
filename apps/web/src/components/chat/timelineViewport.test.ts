@@ -64,6 +64,24 @@ describe("transitionTimelineFollow", () => {
     expect(initialTimelineFollow(true)).toBe(FOLLOWING);
     expect(initialTimelineFollow(false)).toEqual(releasedAway);
   });
+
+  it("waits while a fold is open, and only for a reader who stays there", () => {
+    const fold = { rowId: "turn", top: 100, height: 40 };
+    const press = (state: TimelineFollow, at = fold, opens = true) =>
+      transitionTimelineFollow(state, { type: "foldPressed", fold: at, opens });
+    const waiting = press(FOLLOWING);
+    expect(waiting).toEqual({ mode: "released", atEnd: true, fold: { ...fold, resumes: true } });
+    const away = transitionTimelineFollow(waiting, { type: "leftEnd" });
+    expect(press(away, { ...fold, top: 104 }, false)).toEqual(away);
+    expect(transitionTimelineFollow(press(away), { type: "reachedEnd" })).toEqual(waiting);
+    for (const elsewhere of [
+      { ...fold, top: 50 },
+      { ...fold, rowId: "other" },
+    ])
+      expect(press(away, elsewhere)).toMatchObject({ fold: { ...elsewhere, resumes: false } });
+    expect(transitionTimelineFollow(away, { type: "navigated" })).toEqual(releasedAtEnd);
+    expect(transitionTimelineFollow(away, { type: "followEnd" })).toBe(FOLLOWING);
+  });
 });
 
 describe("navigationReleasesFollow", () => {

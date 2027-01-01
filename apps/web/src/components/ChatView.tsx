@@ -2459,6 +2459,7 @@ export default function ChatView(props: ChatViewProps) {
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,
     onIsAtEndChangeStable,
+    onFoldPressStable,
     anchorNewTurn,
     attachTimelineViewport,
     attachComposerOverlay: attachFollowComposerOverlay,
@@ -4351,6 +4352,7 @@ export default function ChatView(props: ChatViewProps) {
                     contentInsetEndAdjustment={composerTimelineInset}
                     liveFollowEnabled={timelineLiveFollowEnabled}
                     onIsAtEndChange={onIsAtEndChangeStable}
+                    onFoldPress={onFoldPressStable}
                     onViewportAttach={attachTimelineViewportStable}
                     onFooterGrow={onTimelineFooterGrowStable}
                     hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
