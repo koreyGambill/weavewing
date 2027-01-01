@@ -6,7 +6,13 @@ import { threadDeletionQuestion } from "./threadDeletionText.ts";
 describe("the question before deleting threads", () => {
   it("says what is erased, and more quietly where copies stay", () => {
     expect(
-      threadDeletionQuestion({ what: "thread", title: "Roses", erases: [true], hasForks: false }),
+      threadDeletionQuestion({
+        what: "thread",
+        title: "Roses",
+        erases: [true],
+        hasForks: false,
+        hasSideChats: false,
+      }),
     ).toEqual({
       title: 'Delete "Roses" for good?',
       text: "The thread and its messages are erased. You can't bring them back.",
@@ -16,6 +22,20 @@ describe("the question before deleting threads", () => {
     expect(threadDeletionQuestion({ what: "side chat", erases: [true] }).text).toMatch(
       /^The side chat and its messages are erased/,
     );
+  });
+
+  it("names side chats that go along", () => {
+    const text = (count: number, hasSideChats?: boolean) =>
+      threadDeletionQuestion({
+        what: "thread",
+        erases: Array.from({ length: count }, () => true),
+        ...(hasSideChats === undefined ? {} : { hasSideChats }),
+      }).text;
+    expect(text(1, true)).toMatch(/^The thread, its side chats and all messages are erased\./);
+    expect(text(2, true)).toMatch(/^The threads, their side chats and all messages are erased\./);
+    expect(text(2, false)).toMatch(/^The threads and their messages are erased\./);
+    // Nobody said whether there are any.
+    expect(text(1)).toMatch(/^The thread, any side chats and all messages are erased\./);
   });
 
   it.each([true, undefined])("mentions forks unless there are none: %s", (hasForks) => {
@@ -41,7 +61,11 @@ describe("the question before deleting threads", () => {
 describe("the question before removing a project", () => {
   const ask = (
     erases: ReadonlyArray<boolean>,
-    preview?: { readonly threadCount: number; readonly hasForks: boolean },
+    preview?: {
+      readonly threadCount: number;
+      readonly hasForks: boolean;
+      readonly hasSideChats?: boolean;
+    },
     environmentLabel: string | null = null,
     asksAgain = false,
   ) =>
@@ -59,7 +83,7 @@ describe("the question before removing a project", () => {
       displayName: "Shed",
       threads: [],
       unloadedThreadCount: 2,
-      ...(preview === undefined ? {} : { preview }),
+      ...(preview === undefined ? {} : { preview: { hasSideChats: false, ...preview } }),
       asksAgain,
     });
 
@@ -70,6 +94,9 @@ describe("the question before removing a project", () => {
       note: expect.not.stringContaining("forks"),
       confirmLabel: "Remove project",
     });
+    expect(ask([true], { threadCount: 3, hasForks: false, hasSideChats: true }).text).toMatch(
+      /^The threads, their side chats and all messages are erased, archived ones too\./,
+    );
     expect(ask([true], { threadCount: 1, hasForks: true }, "WSL").title).toBe(
       'Remove "Shed" on WSL and erase its 1 thread?',
     );

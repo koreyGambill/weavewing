@@ -1972,7 +1972,8 @@ const WsProjectsPreviewDeletionRpc = Rpc.make(WS_METHODS.projectsPreviewDeletion
   success: Schema.Struct({
     /** As thread lists count: archived ones too, but no side chats or helpers, which go along. */
     threadCount: NonNegativeInt,
-    /** Whether a fork that stays shows a part of them. */
+    hasSideChats: Schema.Boolean,
+    /** Whether a fork that stays shows a part of them or of their side chats. */
     hasForks: Schema.Boolean,
     /** Stands for exactly these threads. Deleting a project hands it back. */
     confirmed: Schema.String,

@@ -32,7 +32,11 @@ const state = vi.hoisted(() => ({
   }[],
   dialogs: [] as { title: string; message: string; onConfirm: () => void }[],
   erases: false,
-  deletionPreview: null as { threadCount: number; hasForks: boolean } | null,
+  deletionPreview: null as {
+    threadCount: number;
+    hasForks: boolean;
+    hasSideChats: boolean;
+  } | null,
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -285,11 +289,15 @@ describe("thread list operation permissions", () => {
 
   it.each([
     { erases: false, hasForks: false, says: /stay in the database/ },
-    { erases: true, hasForks: false, says: /are erased.*Copies stay in backups/s },
+    {
+      erases: true,
+      hasForks: false,
+      says: /its side chats and all messages are erased.*Copies stay in backups/s,
+    },
     { erases: true, hasForks: true, says: /are erased.*Copies stay in forks/s },
   ])("says what the computer does: erases $erases, forks $hasForks", async (example) => {
     state.erases = example.erases;
-    state.deletionPreview = { threadCount: 1, hasForks: example.hasForks };
+    state.deletionPreview = { threadCount: 1, hasForks: example.hasForks, hasSideChats: true };
     useThreadListActions().confirmDeleteThread(makeThread());
     await vi.waitFor(() => expect(state.dialogs).toHaveLength(1));
     expect(state.dialogs[0]!.message).toMatch(example.says);

@@ -111,6 +111,7 @@ vi.mock(import("~/hooks/useDeletionQuestion"), async (original) => ({
     return {
       threadCount: known.reduce((sum, { threadCount }) => sum + threadCount, 0),
       hasForks: false,
+      hasSideChats: false,
       confirmed: known.map(({ confirmed }) => confirmed),
     };
   },

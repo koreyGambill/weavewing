@@ -34,6 +34,7 @@ import * as AutomationLimits from "../scheduledTasks/AutomationLimits.ts";
 import * as RunHistory from "../scheduledTasks/RunHistory.ts";
 import { readAppSpend } from "../usage/appSpend.ts";
 import * as UsageService from "../usage/UsageService.ts";
+import { annotationPath } from "../threadWorkspace/ThreadMarks.ts";
 import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -268,7 +269,7 @@ it.effect("leaves every row of threads that were deleted without the mark", () =
     });
     const withFork = yield* Effect.forEach(old, rowsOf);
     assert.deepEqual(yield* eraser.look, { ...nothing, erased: [fork] });
-    yield* eraser.forgetInSearch("person");
+    yield* eraser.forget("person");
     assert.deepEqual(yield* eraser.look, nothing);
     const rest = (rows: ReadonlyArray<readonly [string, string]>) =>
       rows.filter(([, text]) => !text.includes(fork));
@@ -290,20 +291,23 @@ it.effect("erases a marked thread from the tables, the search and the files", ()
     const logs = path.dirname(config.providerEventLogPath);
     const files = [
       path.join(workspaces, threadWorkspaceFile(gone)),
+      annotationPath(config.stateDir, gone, path),
       path.join(logs, "events.gone.log"),
       path.join(logs, "events.gone.log.1"),
       path.join(workspaces, threadWorkspaceFile(alive)),
+      annotationPath(config.stateDir, alive, path),
       path.join(logs, "events.alive.log"),
       path.join(logs, "events.gone-too.log"),
     ];
     yield* fs.makeDirectory(workspaces, { recursive: true });
     yield* fs.makeDirectory(logs, { recursive: true });
+    yield* fs.makeDirectory(path.join(config.stateDir, "thread-marks"), { recursive: true });
     for (const file of files) yield* fs.writeFileString(file, "quokka");
     assert.isTrue(yield* isInTheFile("quokka"));
 
     const eraser = yield* ThreadEraser.make(Effect.void);
     assert.deepEqual(yield* eraser.look, { ...nothing, erased: [gone] });
-    yield* eraser.forgetInSearch("person");
+    yield* eraser.forget("person");
 
     assert.isFalse(yield* isInTheFile("quokka"));
     // The index holds a text in pieces of three letters.
@@ -324,6 +328,8 @@ it.effect("erases a marked thread from the tables, the search and the files", ()
       false,
       false,
       false,
+      false,
+      true,
       true,
       true,
       true,
@@ -345,7 +351,7 @@ it.effect("keeps what a live fork shows, and finishes once the fork is gone", ()
 
     assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
     assert.deepEqual(yield* words, [JSON.stringify({ text: "quokka" })]);
-    yield* eraser.forgetInSearch("person");
+    yield* eraser.forget("person");
     assert.isFalse(yield* isInTheFile("quokka was said"));
 
     yield* deleteForGood(fork);
@@ -490,7 +496,7 @@ it.effect("starts only after an app is connected, and looks again after a deleti
         look: report,
         tryAgain: report,
         failures: Stream.empty,
-        forgetInSearch: (owedBy) =>
+        forget: (owedBy) =>
           Effect.sync(() => {
             done.push(`search ${owedBy}`);
             return forgets;
@@ -554,9 +560,9 @@ it.effect("forgets a helper's words in the search at the start, not after each h
     yield* thread("alive", "numbat");
     const eraser = yield* ThreadEraser.make(Effect.void);
     yield* eraser.look;
-    yield* eraser.forgetInSearch("person");
+    yield* eraser.forget("person");
     assert.isTrue(yield* isInTheFile("uok"));
-    yield* eraser.forgetInSearch("anyone");
+    yield* eraser.forget("anyone");
     assert.isFalse(yield* isInTheFile("uok"));
   }).pipe(Effect.provide(layerTest)),
 );
@@ -658,12 +664,42 @@ it.effect("owes the clean-up until the database's log is really empty", () =>
     reader.exec("BEGIN");
     reader.prepare("SELECT COUNT(*) FROM orchestration_events").get();
     yield* eraser.look;
-    assert.isFalse(yield* eraser.forgetInSearch("person"));
+    assert.isFalse(yield* eraser.forget("person"));
     assert.isTrue(yield* isInLog);
     reader.exec("COMMIT");
     reader.close();
-    assert.isTrue(yield* eraser.forgetInSearch("person"));
+    assert.isTrue(yield* eraser.forget("person"));
     assert.isFalse(yield* isInLog);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("rewrites the search index at most once a day, also after another start", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const isInTheIndex = (piece: string) =>
+      sql`SELECT 1 FROM orchestration_v2_message_search_data
+        WHERE instr(block, CAST(${piece} AS BLOB)) > 0`.pipe(Effect.map((rows) => rows.length > 0));
+    yield* thread("first", "quokka", { deleted: true, marked: true });
+    yield* thread("alive", "numbat");
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    yield* eraser.look;
+    assert.isTrue(yield* eraser.forget("person"));
+    assert.isFalse(yield* isInTheIndex("uok"));
+
+    yield* TestClock.adjust("1 hour");
+    const second = yield* thread("second", "gibbon", { deleted: true, marked: true });
+    const later = yield* ThreadEraser.make(Effect.void);
+    yield* later.look;
+    assert.isFalse(yield* later.forget("person"));
+    // The rows are empty at once. Only the index still holds pieces of three letters.
+    assert.notInclude(JSON.stringify(yield* rowsOf(second)), "gibbon");
+    assert.isTrue(yield* isInTheIndex("bbo"));
+    yield* TestClock.adjust("22 hours");
+    assert.isFalse(yield* later.forget("anyone"));
+    yield* TestClock.adjust("1 hour");
+    assert.isTrue(yield* later.forget("person"));
+    assert.isFalse(yield* isInTheIndex("bbo"));
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1013,7 +1049,7 @@ it.effect("keeps what an automation's erased threads used, and its limits", () =
     assert.deepEqual(yield* numbers, before);
     yield* deleteForGood(fork);
     assert.lengthOf((yield* eraser.look).erased, 2);
-    yield* eraser.forgetInSearch("person");
+    yield* eraser.forget("person");
     assert.deepEqual(yield* numbers, before);
     assert.isFalse(yield* isInTheFile("quokka"));
     for (const [table, schema] of Object.entries(SPEND_ROWS)) {

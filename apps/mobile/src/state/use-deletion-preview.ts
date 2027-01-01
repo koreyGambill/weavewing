@@ -25,6 +25,7 @@ export function useDeletionPreview() {
     return {
       threadCount: known.reduce((sum, { threadCount }) => sum + threadCount, 0),
       hasForks: known.some(({ hasForks }) => hasForks),
+      hasSideChats: known.some(({ hasSideChats }) => hasSideChats),
       /** What each computer calls the threads it answered for, in the order of the targets. */
       confirmed: known.map(({ confirmed }) => confirmed),
     };

@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { PRODUCT_NAME } from "../productName.ts";
-import { copiesStay, type DeletionQuestion } from "./threadDeletionText.ts";
+import { copiesStay, type DeletionQuestion, erasedParts } from "./threadDeletionText.ts";
 
 /** A path as people write it, with `~` for the home folder. */
 const readablePath = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/u, "~");
@@ -32,7 +32,11 @@ export function planProjectRemoval<
   /** The members' threads this client does not hold: older settled threads its shell left out. */
   readonly unloadedThreadCount?: number;
   /** What the servers will really erase, archived threads too. Missing if one can't say. */
-  readonly preview?: { readonly threadCount: number; readonly hasForks: boolean };
+  readonly preview?: {
+    readonly threadCount: number;
+    readonly hasForks: boolean;
+    readonly hasSideChats: boolean;
+  };
   /** The threads changed while the person was asked, so this is the next question. */
   readonly asksAgain?: boolean;
 }): DeletionQuestion & {
@@ -65,14 +69,15 @@ export function planProjectRemoval<
       : threadCount === 0
         ? ""
         : ` and ${verb} its ${threadCount} thread${threadCount === 1 ? "" : "s"}`;
+  const erased = erasedParts("The threads", "their", preview?.hasSideChats);
   const fate =
     older === members.length
       ? `${threadCount === 0 ? "Any archived threads" : "The threads, archived ones too,"} are removed from ${PRODUCT_NAME}. Their messages stay in the database on the computer they ran on. You can't bring them back.`
       : threadCount === 0
         ? null
         : older === 0
-          ? "The threads and their messages are erased, archived ones too. You can't bring them back."
-          : `The threads and their messages are erased, archived ones too, except on computers with an older ${PRODUCT_NAME}: there the messages stay in the database. You can't bring any of them back.`;
+          ? `${erased}, archived ones too. You can't bring them back.`
+          : `${erased}, archived ones too, except on computers with an older ${PRODUCT_NAME}: there the messages stay in the database. You can't bring any of them back.`;
   const files =
     only !== null && threadCount !== 0
       ? `Your files in ${readablePath(only.workspaceRoot)} stay as they are.`

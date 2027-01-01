@@ -1612,13 +1612,17 @@ side chats.
 
 ### What deleting erases
 
-Deleting erases a thread and its messages for good, and you can't bring them back. Weavewing always
+Deleting erases a thread, its side chats and all messages for good, and you can't bring them back. Weavewing always
 asks first, even if you turned off **Delete confirmation**. Deleting a project does the same with all
 its threads, archived ones too. If threads are added or removed while the question is open, nothing is
 deleted and Weavewing asks again. The project's files stay as they are.
 
-Weavewing erases the messages within seconds once the thread's work has ended, and cleans its search
-index a few minutes later. Your other devices remove their copies when they next connect.
+Weavewing erases the messages within seconds once the thread's work has ended. Its search finds them
+no more, but the search index can hold fragments of three letters for up to a day, because Weavewing
+rewrites it at most once a day. Your other devices remove their copies when they next connect.
+
+Weavewing starts threads of its own, for example for a quick answer to a comment. It erases them
+without asking once they are done.
 
 Some words stay in other places:
 
@@ -1630,8 +1634,8 @@ Some words stay in other places:
 - **Backups** of the database keep their copies until you delete them.
 - **Claude, Codex and other agents** keep their own files about the conversation.
 - **Your project** keeps its files, branches and commits.
-- **Unused space in the database file** can hold older versions of a message until Weavewing uses the
-  space again. Someone with access to the file and special tools could find them.
+- **Unused space in the database file** can hold copies and older versions of a message until
+  Weavewing uses the space again. Someone with access to the file and special tools could find them.
 
 Weavewing also keeps the thread's dates, folder and branch name, so it can clean up after it. What the
 thread used stays too: the time, model, tokens and cost of each turn, and for an automation which runs

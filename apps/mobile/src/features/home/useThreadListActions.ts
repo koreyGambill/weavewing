@@ -227,7 +227,7 @@ async function confirmThreadDeletion(
     what: "thread",
     title: thread.title,
     erases: [erases],
-    ...(answer === null ? {} : { hasForks: answer.hasForks }),
+    ...(answer === null ? {} : { hasForks: answer.hasForks, hasSideChats: answer.hasSideChats }),
   });
   Dialog.confirm({
     title,
