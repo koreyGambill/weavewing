@@ -230,7 +230,7 @@ it.effect("leaves every row of threads that were deleted without the mark", () =
     });
     const withFork = yield* Effect.forEach(old, rowsOf);
     assert.deepEqual(yield* eraser.look, { ...nothing, erased: [fork] });
-    yield* eraser.forgetInSearch;
+    yield* eraser.forgetInSearch("person");
     assert.deepEqual(yield* eraser.look, nothing);
     const rest = (rows: ReadonlyArray<readonly [string, string]>) =>
       rows.filter(([, text]) => !text.includes(fork));
@@ -265,7 +265,7 @@ it.effect("erases a marked thread from the tables, the search and the files", ()
 
     const eraser = yield* ThreadEraser.make(Effect.void);
     assert.deepEqual(yield* eraser.look, { ...nothing, erased: [gone] });
-    yield* eraser.forgetInSearch;
+    yield* eraser.forgetInSearch("person");
 
     assert.isFalse(yield* isInTheFile("quokka"));
     // The index holds a text in pieces of three letters.
@@ -306,7 +306,7 @@ it.effect("keeps what a live fork shows, and finishes once the fork is gone", ()
 
     assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
     assert.deepEqual(yield* words, [JSON.stringify({ text: "quokka" })]);
-    yield* eraser.forgetInSearch;
+    yield* eraser.forgetInSearch("person");
     assert.isFalse(yield* isInTheFile("quokka was said"));
 
     yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${AT}
@@ -377,7 +377,7 @@ it.effect("starts only after an app is connected, and looks again after a deleti
       ThreadEraser.ThreadEraser.of({
         look: report,
         tryAgain: report,
-        forgetInSearch: Effect.sync(() => void done.push("search")),
+        forgetInSearch: (owedBy) => Effect.sync(() => void done.push(`search ${owedBy}`)),
       }),
     ).pipe(
       Effect.provide(
@@ -404,9 +404,9 @@ it.effect("starts only after an app is connected, and looks again after a deleti
     yield* TestClock.adjust("65 seconds");
     assert.deepEqual(done, ["look", "look"]);
     yield* TestClock.adjust("10 minutes");
-    assert.deepEqual(done, ["look", "look", "search"]);
+    assert.deepEqual(done, ["look", "look", "search anyone"]);
     yield* TestClock.adjust("1 day");
-    assert.deepEqual(done, ["look", "look", "search"]);
+    assert.deepEqual(done, ["look", "look", "search anyone"]);
 
     yield* PubSub.publish(deletions, { type: "thread.updated" });
     yield* TestClock.adjust("1 hour");
@@ -414,5 +414,25 @@ it.effect("starts only after an app is connected, and looks again after a deleti
     yield* PubSub.publish(deletions, { type: "thread.deleted" });
     yield* TestClock.adjust("5 seconds");
     assert.deepEqual(done.slice(3), ["look"]);
+    yield* TestClock.adjust("10 minutes");
+    assert.deepEqual(done.slice(3), ["look", "search person"]);
   }),
+);
+
+it.effect("forgets a helper's words in the search at the start, not after each helper", () =>
+  Effect.gen(function* () {
+    const { thread } = yield* makeThreads;
+    yield* thread("helper", "quokka", {
+      deleted: true,
+      marked: true,
+      lineage: { commentAnswerer: true },
+    });
+    yield* thread("alive", "numbat");
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    yield* eraser.look;
+    yield* eraser.forgetInSearch("person");
+    assert.isTrue(yield* isInTheFile("uok"));
+    yield* eraser.forgetInSearch("anyone");
+    assert.isFalse(yield* isInTheFile("uok"));
+  }).pipe(Effect.provide(layerTest)),
 );

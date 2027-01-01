@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -25,7 +26,10 @@ import { THREAD_ERASURE } from "./threadErasure.ts";
 
 const BATCH_SIZE = 200;
 const SEARCH_MERGE_PAGES = 64;
-/** Marks in the database that the search index still holds words of erased messages. */
+/**
+ * Marks in the database that the search index still holds words of erased messages. Its
+ * `last_sequence` is 1 if a person's thread is among them.
+ */
 const SEARCH_OWED = "erased-words-in-search";
 const ERASED_TITLE = "Deleted thread";
 
@@ -91,8 +95,11 @@ export class ThreadEraser extends Context.Service<
     /** Works through the list once. A thread that failed is left alone until `tryAgain`. */
     readonly look: Effect.Effect<EraserReport>;
     readonly tryAgain: Effect.Effect<EraserReport>;
-    /** Rewrites the search index without the erased words, if it still holds any. */
-    readonly forgetInSearch: Effect.Effect<void>;
+    /**
+     * Rewrites the search index without the erased words, if it still holds any. `anyone` does so
+     * for the words of Weavewing's own helpers alone, too.
+     */
+    readonly forgetInSearch: (owedBy: "person" | "anyone") => Effect.Effect<void>;
   }
 >()("weave/orchestration-v2/ThreadEraser") {}
 
@@ -289,17 +296,21 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
         yield* fs.remove(path.join(logs, name), { force: true });
   });
 
-  // Weavewing's own helpers come and go all day; their words wait for the next person's deletion.
+  // Weavewing's own helpers come and go all day, too often to rewrite the index for each. Their
+  // words wait for a person's next deletion or the next start.
   const oweSearch = Effect.fn("ThreadEraser.oweSearch")(function* (threadId: ThreadId) {
     const now = DateTime.formatIso(yield* DateTime.now);
     yield* sql`INSERT INTO orchestration_v2_projection_metadata
         (projection_name, schema_version, last_sequence, updated_at)
-      SELECT ${SEARCH_OWED}, 1, 0, ${now}
+      SELECT ${SEARCH_OWED}, 1,
+        json_extract(payload_json, '$.lineage.commentAnswerer') IS NULL
+          AND json_extract(payload_json, '$.lineage.goalLook') IS NULL,
+        ${now}
       FROM orchestration_v2_projection_threads
       WHERE thread_id = ${threadId}
-        AND json_extract(payload_json, '$.lineage.commentAnswerer') IS NULL
-        AND json_extract(payload_json, '$.lineage.goalLook') IS NULL
-      ON CONFLICT (projection_name) DO UPDATE SET updated_at = excluded.updated_at`;
+      ON CONFLICT (projection_name) DO UPDATE SET
+        last_sequence = MAX(last_sequence, excluded.last_sequence),
+        updated_at = excluded.updated_at`;
   });
 
   const erase = Effect.fn("ThreadEraser.erase")(function* (threadId: ThreadId) {
@@ -363,35 +374,36 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   );
 
   // The index only marks a deleted message, and its words stay in the file until it is merged.
-  const forgetInSearch = Effect.gen(function* () {
-    const owed = yield* sql`SELECT 1 FROM orchestration_v2_projection_metadata
-      WHERE projection_name = ${SEARCH_OWED}`;
-    if (owed.length === 0) return;
-    const index = yield* sql`SELECT 1 FROM sqlite_master
+  const forgetInSearch = Effect.fn("ThreadEraser.forgetInSearch")(
+    function* (owedBy: "person" | "anyone") {
+      const owed = yield* sql`SELECT 1 FROM orchestration_v2_projection_metadata
+      WHERE projection_name = ${SEARCH_OWED}
+        AND last_sequence >= ${owedBy === "person" ? 1 : 0}`;
+      if (owed.length === 0) return;
+      const index = yield* sql`SELECT 1 FROM sqlite_master
       WHERE name = 'orchestration_v2_message_search'`;
-    const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`.pipe(
-      Effect.map((rows) => rows[0]?.count ?? 0),
-    );
-    // A negative number starts a merge of everything, and the positive ones carry it on.
-    for (let pages = -SEARCH_MERGE_PAGES; index.length > 0; pages = SEARCH_MERGE_PAGES) {
-      const changed = yield* overwriting(
-        Effect.gen(function* () {
-          const before = yield* changes;
-          yield* sql`INSERT INTO orchestration_v2_message_search
-            (orchestration_v2_message_search, rank) VALUES ('merge', ${pages})`;
-          return (yield* changes) - before;
-        }),
+      const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`.pipe(
+        Effect.map((rows) => rows[0]?.count ?? 0),
       );
-      if (changed < 2) break;
-      yield* rest;
-    }
-    yield* sql`DELETE FROM orchestration_v2_projection_metadata
+      // A negative number starts a merge of everything, and the positive ones carry it on.
+      for (let pages = -SEARCH_MERGE_PAGES; index.length > 0; pages = SEARCH_MERGE_PAGES) {
+        const changed = yield* overwriting(
+          Effect.gen(function* () {
+            const before = yield* changes;
+            yield* sql`INSERT INTO orchestration_v2_message_search
+            (orchestration_v2_message_search, rank) VALUES ('merge', ${pages})`;
+            return (yield* changes) - before;
+          }),
+        );
+        if (changed < 2) break;
+        yield* rest;
+      }
+      yield* sql`DELETE FROM orchestration_v2_projection_metadata
       WHERE projection_name = ${SEARCH_OWED}`;
-    yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
-  }).pipe(
+      yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+    },
     Effect.catch((cause) => Effect.logWarning("could not clean the search index", { cause })),
     oneAtATime.withPermit,
-    Effect.withSpan("ThreadEraser.forgetInSearch"),
   );
 
   return ThreadEraser.of({
@@ -409,6 +421,14 @@ export const start = Effect.fn("ThreadEraser.start")(function* (eraser: ThreadEr
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const policy = yield* BackgroundPolicy.BackgroundPolicy;
   const wakes = yield* Queue.sliding<void>(1);
+  const lookUntilDone = Effect.gen(function* () {
+    for (;;) {
+      // The deletion's own jobs, such as stopping an agent, go first.
+      yield* Effect.sleep("5 seconds");
+      if ((yield* eraser.look).busy.length === 0) return;
+      yield* Queue.take(wakes).pipe(Effect.timeoutOption("1 minute"));
+    }
+  });
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       event.type === "thread.deleted" ? Queue.offer(wakes, undefined) : Effect.void,
@@ -422,19 +442,23 @@ export const start = Effect.fn("ThreadEraser.start")(function* (eraser: ThreadEr
     Effect.gen(function* () {
       while ((yield* policy.snapshot).leases.length === 0) yield* Effect.sleep("10 seconds");
       yield* Effect.sleep("30 seconds");
-      for (;;) {
-        // The deletion's own jobs, such as stopping an agent, go first.
-        for (;;) {
-          yield* Effect.sleep("5 seconds");
-          if ((yield* eraser.look).busy.length === 0) break;
-          yield* Queue.take(wakes).pipe(Effect.timeoutOption("1 minute"));
-        }
+      for (let owedBy: "person" | "anyone" = "anyone"; ; owedBy = "person") {
+        yield* lookUntilDone;
         // Rewriting the index is the large part, so several deletions in a row share one.
-        const another = yield* Queue.take(wakes).pipe(Effect.timeoutOption("10 minutes"));
-        if (Option.isSome(another)) continue;
-        yield* eraser.forgetInSearch;
+        while (Option.isSome(yield* Queue.take(wakes).pipe(Effect.timeoutOption("10 minutes"))))
+          yield* lookUntilDone;
+        yield* eraser.forgetInSearch(owedBy);
         yield* Queue.take(wakes);
       }
     }),
   );
 });
+
+export const layer = Layer.effect(
+  ThreadEraser,
+  Effect.gen(function* () {
+    const eraser = yield* make(Effect.sleep("50 millis"));
+    yield* start(eraser);
+    return eraser;
+  }),
+);
