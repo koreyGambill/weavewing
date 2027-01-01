@@ -329,6 +329,56 @@ it("counts Marks and flags Links on the strip from held data only", async () => 
   expect(requested).not.toContain(other.id);
 });
 
+it("marks Library for a locked thread as soon as its open view has loaded the data", async () => {
+  const [held, other] = [threadWithHistory("mark-held", 1), threadWithHistory("mark-other", 1)];
+  const asked = Promise.withResolvers<void>();
+  const arrives = Promise.withResolvers<void>();
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
+    Effect.gen(function* () {
+      const workspace = { ...emptyWorkspace, threadId: input.threadId };
+      if (input.threadId !== other.id) return workspace;
+      asked.resolve();
+      yield* Effect.promise(() => arrives.promise);
+      return {
+        ...workspace,
+        items: [
+          {
+            id: "first",
+            text: "first",
+            state: "open" as const,
+            owner: "you" as const,
+            createdAt: "2026-11-13T00:00:00.000Z",
+            doneAt: null,
+            details: "",
+            parentId: null,
+            links: [],
+            linkStates: [
+              { type: "ticket", target: "TK-1", state: "needs_review", label: "Review" },
+            ],
+          },
+        ],
+      } satisfies ThreadWorkspace;
+    }),
+  );
+  const { stack, screen } = await mountApp([held, other], 1280);
+  await using _app = stack;
+  await act(() => {
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "links" });
+    dispatch({ type: "lock", thread: scopeThreadRef(ENVIRONMENT_ID, other.id) });
+  });
+  await act(() => asked.promise);
+  const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
+  const library = toolbar.getByRole("button", { name: "Library", exact: true });
+  await expect.element(library.getByText("Needs review")).not.toBeInTheDocument();
+
+  await act(() => arrives.resolve());
+
+  await expect.element(library.getByText("Needs review")).toBeInTheDocument();
+  const marks = toolbar.getByRole("button", { name: "Marks", exact: true });
+  await expect.element(marks.getByText("1")).toBeVisible();
+});
+
 it.each(["panel", "rail", "shortcut"] as const)(
   "reveals Context's Usage tab from a legacy %s snapshot",
   async (source) => {
