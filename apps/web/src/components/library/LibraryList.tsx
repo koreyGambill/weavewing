@@ -391,6 +391,17 @@ function LibraryBody({
     row.focus({ preventScroll: true });
   });
 
+  // Stable, so that a redraw leaves the list alone: the browser may not have reported a scroll yet.
+  const keepPlace = useStableCallback((list: HTMLElement | null) => {
+    if (!list) return;
+    list.scrollTop = store.getState().scrollTop;
+    focusOpenedFrom(list);
+    return store.subscribe(({ scrollTop, searched }, before) => {
+      const isSet = scrollTop !== before.scrollTop || searched !== before.searched;
+      if (isSet && list.scrollTop !== scrollTop) list.scrollTop = scrollTop;
+    });
+  });
+
   if (opened !== null) {
     const thread = scopeThreadRef(opened.environmentId, ThreadId.make(opened.threadId));
     return (
@@ -710,11 +721,7 @@ function LibraryBody({
           aria-label="Results"
           aria-busy={!settled || undefined}
           className="min-h-0 flex-1 overflow-y-auto px-1 py-1 *:mx-auto *:max-w-4xl"
-          ref={(list) => {
-            if (!list) return;
-            list.scrollTop = store.getState().scrollTop;
-            focusOpenedFrom(list);
-          }}
+          ref={keepPlace}
           onPointerDown={search.hold}
           onFocus={search.hold}
           onScroll={({ currentTarget: { scrollTop } }) => {
