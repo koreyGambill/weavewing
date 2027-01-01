@@ -4,7 +4,11 @@ import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./metho
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { installNextEvents } from "../nextEvent/DesktopNextEvents.ts";
-import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
+import {
+  getClientSettings,
+  getClientSettingsPath,
+  setClientSettings,
+} from "./methods/clientSettings.ts";
 import {
   getConnectionCatalog,
   isConnectionCatalogUnreadable,
@@ -127,6 +131,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
 
   yield* ipc.handle(restartAudioService);
   yield* ipc.handle(getClientSettings);
+  yield* ipc.handle(getClientSettingsPath);
   yield* ipc.handle(setClientSettings);
   yield* ipc.handle(getConnectionCatalog);
   yield* ipc.handle(isConnectionCatalogUnreadable);

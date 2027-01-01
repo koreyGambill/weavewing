@@ -56,7 +56,12 @@ const SAVED_LIST_TIMEOUT_MS = 30_000;
 async function machineToDrawFor() {
   const machine = await earlyMachine();
   if (machine === null) return null;
-  await ensureClientSettingsHydrated();
+  // Settings that can't be read have a page of their own, which no list must come before.
+  const areRead = await ensureClientSettingsHydrated().then(
+    () => true,
+    () => false,
+  );
+  if (!areRead) return null;
   // Someone who has not finished the setup belongs there, not in an old list.
   return getClientSettings().onboardingCompletedAt === null ? null : machine;
 }

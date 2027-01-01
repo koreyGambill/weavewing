@@ -199,12 +199,16 @@ function projectServerConfigEvent(
         const profileSettings =
           event.payload.profileSettings &&
           reuseUnchanged(projection.config.profileSettings, event.payload.profileSettings);
+        const settingsProblems =
+          event.payload.settingsProblems &&
+          reuseUnchanged(projection.config.settingsProblems, event.payload.settingsProblems);
         const root = event.payload.scratchWorkspaceRoot;
         const scratchWorkspaceRoot =
           root === undefined ? projection.config.scratchWorkspaceRoot : (root ?? undefined);
         if (
           settings === projection.config.settings &&
           profileSettings === projection.config.profileSettings &&
+          settingsProblems === projection.config.settingsProblems &&
           scratchWorkspaceRoot === projection.config.scratchWorkspaceRoot
         ) {
           return { config: projection.config, latestEvent: event, source: "live" };
@@ -212,6 +216,7 @@ function projectServerConfigEvent(
         const {
           scratchWorkspaceRoot: _previous,
           profileSettings: _before,
+          settingsProblems: _repaired,
           ...rest
         } = projection.config;
         return {
@@ -219,6 +224,7 @@ function projectServerConfigEvent(
             ...rest,
             settings,
             ...(profileSettings === undefined ? {} : { profileSettings }),
+            ...(settingsProblems === undefined ? {} : { settingsProblems }),
             ...(scratchWorkspaceRoot === undefined ? {} : { scratchWorkspaceRoot }),
           },
           latestEvent: event,

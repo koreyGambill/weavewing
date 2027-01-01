@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
 import * as IpcChannels from "../channels.ts";
@@ -15,6 +16,15 @@ export const getClientSettings = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.clientSettings.get")(function* () {
     const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
     return Option.getOrNull(yield* clientSettings.get);
+  }),
+});
+
+export const getClientSettingsPath = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.GET_CLIENT_SETTINGS_PATH_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.String,
+  handler: Effect.fn("desktop.ipc.clientSettings.getPath")(function* () {
+    return (yield* DesktopEnvironment.DesktopEnvironment).clientSettingsPath;
   }),
 });
 

@@ -23,6 +23,7 @@ import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToas
 import { startStrandedMessageToasts } from "./components/chat/strandedMessageToasts";
 import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
+import { startSettingsProblemToasts } from "./components/SettingsProblemToast";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
 import { startDesktopUpdateLaunchNotice } from "./components/sidebar/updateEverythingRun";
@@ -305,6 +306,7 @@ export function startAppServices(): AppRouter {
   startSshPasswordPromptQueue();
 
   startKeybindingsUpdateToasts();
+  startSettingsProblemToasts();
   startSlowRpcRequestToasts();
   startHostFreezeToasts();
   startSilentEnvironmentTracking();

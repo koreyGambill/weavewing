@@ -24,7 +24,7 @@ import {
   stopHoldingOthers,
   waitsForSignInAtom,
 } from "../environments/primary/earlyStart";
-import { __setClientSettingsForTests } from "../hooks/useSettings";
+import * as Settings from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as Shell from "./shell";
 import { isRefusedAtom, localSignInsAtom } from "./localSignIns";
@@ -77,7 +77,7 @@ function setUp(options: {
   if (options.desktop === false) vi.stubGlobal("window", { location: start });
   __resetEarlyStartForTests();
   __resetSignInGateForTests();
-  __setClientSettingsForTests({
+  Settings.__setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: options.setUpDone === false ? null : "2026-01-01T00:00:00.000Z",
   });
@@ -739,3 +739,27 @@ it("keeps the threads when an access that was fine runs out, as after a long sle
   expect(hasConfirmedSignIn(wsl)).toBe(true);
   stop();
 });
+
+it.each([
+  { result: refusal, opens: 0 },
+  { result: { status: "authenticated" } as const, opens: 4 },
+])(
+  "opens no computer because this app's settings can't be read, until $result.status",
+  async ({ result, opens }) => {
+    vi.useFakeTimers();
+    const { answer } = setUp({});
+    vi.spyOn(Settings, "ensureClientSettingsHydrated").mockRejectedValue(new Error("damaged"));
+    const gate = resolveAuthGate(start);
+    const { opened } = watchLocks(OTHER);
+    // The clock runs out meanwhile.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([...opened]).toEqual([]);
+    expect(confirming()).toBe(false);
+
+    answer(result);
+    expect(await gate).toEqual(result);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(opened.size).toBe(opens);
+    expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+  },
+);

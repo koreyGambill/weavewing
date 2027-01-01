@@ -1177,6 +1177,16 @@ export function setFakeServerSettings(
   }
 }
 
+/** Reports settings files that can't be read. */
+export function setFakeSettingsProblems(problems: NonNullable<ServerConfig["settingsProblems"]>) {
+  const { settingsProblems: _previous, ...config } = baseServerConfig;
+  baseServerConfig = {
+    ...config,
+    ...(problems.length === 0 ? {} : { settingsProblems: problems }),
+  };
+  setFakeServerSettings({});
+}
+
 /** Reports new agent statuses, as a finished status check does. */
 export function setFakeProviders(providers: ReadonlyArray<unknown>) {
   baseServerConfig = {

@@ -1541,6 +1541,11 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    rereadSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:reread-settings",
+      tag: WS_METHODS.serverRereadSettings,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     previewCompactionReplacement: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:preview-compaction-replacement",
       tag: WS_METHODS.serverPreviewCompactionReplacement,

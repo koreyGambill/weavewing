@@ -36,6 +36,8 @@ const makeSettings = Effect.gen(function* () {
     updateSettings: () =>
       Effect.fail(new ServerSettingsError({ settingsPath: "work", operation: "write-file" })),
     changed: Effect.void,
+    problem: Effect.succeed(null),
+    reread: Effect.void,
   });
   yield* settings.createProfileSettings(personal, "fresh");
   return settings;

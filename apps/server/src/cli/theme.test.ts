@@ -191,6 +191,19 @@ describe("weave theme", () => {
     }),
   );
 
+  it.effect("refuses to write over an empty settings file, whose content may be lost", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      writeSettings(baseDir, {});
+      NodeFS.writeFileSync(settingsPathFor(baseDir), "");
+      const failure = yield* runCli(["theme", "set", "ocean", "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+      assert.include(String(failure), "is not a JSON object");
+      assert.equal(NodeFS.readFileSync(settingsPathFor(baseDir), "utf8"), "");
+    }),
+  );
+
   it.effect.skipIf(windowsHost)("refuses to write when the settings file cannot be read", () =>
     Effect.gen(function* () {
       const baseDir = makeBaseDir();

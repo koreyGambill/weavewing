@@ -445,6 +445,7 @@ const AS_THE_FIRST: Readonly<Record<string, string>> = {
   "device/DeviceService.ts": "what is shown before anybody has asked",
   "peer/ThreadHandoff.ts": "a thread from another computer always arrives in the first profile",
   "serverRuntimeStartup.ts": "the first thread of a new installation",
+  "ws.ts": "the app gets every profile's settings, each under its own name",
 };
 
 it("takes the first profile's settings by name only where that is listed", () => {
