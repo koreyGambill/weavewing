@@ -3,7 +3,11 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { isRefusal, resolveInitialServerAuthGateState } from "../environments/primary/auth";
+import {
+  isRefusal,
+  resolveInitialServerAuthGateState,
+  SignInUnansweredError,
+} from "../environments/primary/auth";
 import {
   forgetConfirmedSignIn,
   rememberConfirmedSignIn,
@@ -13,12 +17,16 @@ import {
   confirmingSignInAtom,
   earlyMachine,
   endEarlyStart,
+  forgetRefusedSignIn,
   mayShowEarly,
   openConnections,
+  stopHoldingOthers,
 } from "../environments/primary/earlyStart";
 import { ensureClientSettingsHydrated, getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentCatalog } from "../connection/catalog";
 import { localSignInsAtom, type SignInAnswers } from "./localSignIns";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { allEnvironmentShellsBootstrappedAtom, environmentShell } from "./shell";
 import { environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -68,44 +76,67 @@ const outcomeOf = (signIn: SignIn) =>
   signIn.status === "authenticated" ? "confirmed" : signIn.refused ? "refused" : "unanswered";
 const outcomeOfError = (error: unknown) => (isRefusal(error) ? "refused" : "unanswered");
 
+let giveUp = () => {};
+/** Gives the early list up for the error page of a start without one. */
+export const showSignInError = () => giveUp();
+
 const RETRY_AFTER_MS = [1_000, 2_000, 4_000];
-/**
- * For all further tries together, from the end of the first. A slow computer can need longer than this
- * for the first alone, and a server that breaks off then needs the time to come back.
- */
-const RETRY_UNTIL_MS = 15_000;
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const RETRY_EVERY_MS = 5_000;
+/** Longer than most starts take. From here on the other computers no longer wait for the sign-in. */
+const SLOW_AFTER_MS = 15_000;
 
 /**
- * A sign-in behind a list that already shows. A server that restarts in the middle breaks it off
- * without refusing, so it is tried again before the list goes for an error page.
+ * A sign-in behind a list that already shows. Only an answer takes the list away, so it goes on for
+ * as long as there is none, and asks at once when the desktop app reports its server. The user can
+ * end it to see the error.
  */
 async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
-  let answered = first;
-  await first.catch(() => {});
-  const end = Date.now() + RETRY_UNTIL_MS;
-  for (const delay of RETRY_AFTER_MS) {
-    const outcome = await answered.then(outcomeOf, outcomeOfError);
-    if (outcome !== "unanswered" || Date.now() + delay >= end) break;
-    await wait(delay);
-    const attempt = resolveInitialServerAuthGateState(location);
-    const inTime = await Promise.race([
-      attempt.then(
-        () => true,
-        () => true,
-      ),
-      wait(end - Date.now()).then(() => false),
-    ]);
-    if (!inTime) break;
-    answered = attempt;
+  let endPause = () => {};
+  let failure: unknown = new SignInUnansweredError();
+  const gaveUp = new Promise<never>((_, reject) => (giveUp = () => reject(failure)));
+  const slow = setTimeout(stopHoldingOthers, SLOW_AFTER_MS);
+  const stopListening = window.desktopBridge?.onLocalEnvironmentReady?.(() => endPause());
+  try {
+    let attempt = first;
+    for (let tries = 0; ; tries += 1) {
+      const outcome = await Promise.race([
+        attempt.then(outcomeOf, (error: unknown) => {
+          failure = error;
+          return outcomeOfError(error);
+        }),
+        gaveUp,
+      ]);
+      if (outcome !== "unanswered") return await attempt;
+      const pause = new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, RETRY_AFTER_MS[tries] ?? RETRY_EVERY_MS);
+        endPause = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+      await Promise.race([pause, gaveUp]);
+      attempt = resolveInitialServerAuthGateState(location);
+    }
+  } finally {
+    clearTimeout(slow);
+    stopListening?.();
   }
-  return answered;
 }
 
 /** Lets the gate have its routes asked again when a sign-in ends behind a drawn list. */
 export function startSignInGate(invalidate: () => void): void {
   askAgain = invalidate;
+}
+
+let wasRefused = false;
+/** Also deletes the note when the early start is over, as after "Show error". */
+function afterAnswer(isRefused: boolean, isConfirmed: boolean): void {
+  if (isRefused) forgetRefusedSignIn();
+  const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  // Its connection was blocked by the refusal, and waits for someone to act.
+  if (isConfirmed && wasRefused && environmentId !== null)
+    void environmentCatalog.retryNow.run(appAtomRegistry, environmentId);
+  if (isRefused || isConfirmed) wasRefused = isRefused;
 }
 
 export async function resolveAuthGate(location: URL): Promise<AuthGate> {
@@ -114,9 +145,11 @@ export async function resolveAuthGate(location: URL): Promise<AuthGate> {
     const gate = await resolveGate(location);
     staysLocked =
       gate.status === "confirming" || (gate.status === "requires-auth" && gate.refused === true);
+    afterAnswer(gate.status === "requires-auth" && staysLocked, gate.status === "authenticated");
     return gate;
   } catch (error) {
     staysLocked = isRefusal(error);
+    afterAnswer(staysLocked, false);
     throw error;
   } finally {
     // Every way out but a refusal opens them, also one that throws: its page waits for a connection.

@@ -104,7 +104,7 @@ export function readProfiles() {
 export function tellRequestsOpenProfile() {
   const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
   const { open } = readProfiles();
-  setOpenProfileOfWindow(environmentId && open ? { environmentId, ...open } : null);
+  setOpenProfileOfWindow(open ? { environmentId, ...open } : null);
 }
 
 export function readLastPlace(profile: Profile) {

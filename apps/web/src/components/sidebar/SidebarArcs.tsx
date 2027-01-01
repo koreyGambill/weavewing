@@ -21,6 +21,7 @@ import {
 import { observeIntersection } from "~/lib/observeIntersection";
 import { observeResize } from "~/lib/observeResize";
 import { sameProps } from "~/lib/sameProps";
+import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -977,6 +978,8 @@ export function SidebarHiddenNeeds({
   onReveal: (threadKey: string) => void;
 }) {
   const [hidden, setHidden] = useState({ above: 0, below: 0 });
+  // The bar of the selected threads floats over the lower end, so that strip reaches above it.
+  const hasBar = useThreadSelectionStore((state) => state.selectedThreadKeys.size > 0);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures rows against the scroll viewport as it scrolls and as rows change
   useEffect(() => {
     const list = listRef.current;
@@ -1035,8 +1038,9 @@ export function SidebarHiddenNeeds({
               onClick={() => reveal(side)}
               // A solid edge to the list, not a badge over a row. The spare height is where the list fades.
               className={cn(
-                "pointer-events-auto flex h-10 w-full shrink-0 cursor-pointer justify-center gap-1 border-sidebar-border bg-sidebar px-4 text-xs leading-7 font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "pointer-events-auto flex w-full shrink-0 cursor-pointer justify-center gap-1 border-sidebar-border bg-sidebar px-4 text-xs leading-7 font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 side === "above" ? "items-end border-b" : "items-start border-t",
+                side === "below" && hasBar ? "h-19" : "h-10",
               )}
             >
               {side === "above" ? (

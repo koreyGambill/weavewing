@@ -18,7 +18,7 @@ import {
   stripPairingTokenFromUrl as stripPairingTokenUrl,
 } from "@weave/shared/remote";
 
-import { isDesktopCredentialRejected } from "./desktopAuth";
+import { isDesktopCredentialRejected, readDesktopPrimaryBearerToken } from "./desktopAuth";
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
 import { runPrimaryHttp } from "../../lib/runtime";
 
@@ -95,6 +95,18 @@ export class PrimaryEnvironmentAuthSessionTimeoutError extends Schema.TaggedErro
     return "Timed out waiting for authenticated session after bootstrap.";
   }
 }
+
+/** No answer so far, when the user asks for the error in the middle of a question. */
+export class SignInUnansweredError extends Schema.TaggedError<SignInUnansweredError>()(
+  "SignInUnansweredError",
+  {},
+) {
+  override get message(): string {
+    return "The server isn't answering.";
+  }
+}
+
+const isSignInUnanswered = Schema.is(SignInUnansweredError);
 
 const isAuthSessionTimeout = Schema.is(PrimaryEnvironmentAuthSessionTimeoutError);
 
@@ -184,10 +196,24 @@ export async function fetchPrimaryEnvironmentLabel(): Promise<string | null> {
   }
 }
 
+/** A busy computer needed 23 seconds for its first answer. */
+export const SIGN_IN_ANSWER_TIMEOUT_MS = 30_000;
+
+/**
+ * A question of the sign-in. Without an answer it fails, so that the next try can ask anew. The
+ * desktop app has its token only once its server is up, and that wait has no limit here.
+ */
+async function askWithinLimit<A, E>(
+  question: Effect.Effect<A, E, PrimaryEnvironmentHttpClient>,
+): Promise<A> {
+  await readDesktopPrimaryBearerToken();
+  return runPrimaryHttp(question.pipe(Effect.timeout(SIGN_IN_ANSWER_TIMEOUT_MS)));
+}
+
 export async function fetchSessionState(): Promise<AuthSessionState> {
   return retryTransientBootstrap(async () => {
     try {
-      return await runPrimaryHttp(
+      return await askWithinLimit(
         PrimaryEnvironmentHttpClient.pipe(
           Effect.flatMap((client) => client.auth.session({ headers: {} })),
         ),
@@ -231,10 +257,13 @@ function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): 
   }
 }
 
-async function exchangeBootstrapCredential(credential: string): Promise<AuthBrowserSessionResult> {
+async function exchangeBootstrapCredential(
+  credential: string,
+  ask: typeof askWithinLimit = askWithinLimit,
+): Promise<AuthBrowserSessionResult> {
   return retryTransientBootstrap(async () => {
     try {
-      return await runPrimaryHttp(
+      return await ask(
         PrimaryEnvironmentHttpClient.pipe(
           Effect.flatMap((client) => client.auth.browserSession({ payload: { credential } })),
         ),
@@ -354,6 +383,10 @@ async function probeSessionBeforePairing(): Promise<
   }
 }
 
+/** A refusal stays one until someone acts. Any other failure can pass, as when a server restarts. */
+export const canSignInRecover = (error: unknown): boolean =>
+  isSignInUnanswered(error) || (isPrimaryEnvironmentRequestError(error) && !isRefusal(error));
+
 /** Whether the server said no. Anything else only failed, as while a server restarts. */
 export const isRefusal = (error: unknown): boolean =>
   isPairingCredentialRejected(error) ||
@@ -400,7 +433,8 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   }
 
   resolvedAuthenticatedGateState = null;
-  await exchangeBootstrapCredential(trimmedCredential);
+  // A code works once, so an answer that comes late must still count.
+  await exchangeBootstrapCredential(trimmedCredential, runPrimaryHttp);
   await waitForAuthenticatedSessionAfterBootstrap();
   resolvedAuthenticatedGateState = { status: "authenticated" };
   bootstrapPromise = null;

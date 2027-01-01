@@ -128,7 +128,7 @@ import {
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
-import { readLocalApi } from "../localApi";
+import { ensureLocalApi, readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
@@ -269,6 +269,7 @@ import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { SidebarFilterPanel, type SidebarFilterKind } from "./sidebar/SidebarFilterPanel";
 import { SidebarFilteredNeeds, SidebarFilterPills } from "./sidebar/SidebarFilterPills";
 import {
+  type ThreadMenuItem,
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
   type ThreadFilterValue,
@@ -388,6 +389,11 @@ import {
   toggleFilterChoice,
 } from "@weave/client-runtime/state/sidebar-filters";
 import { pressedFilterMode } from "./sidebar/pressedFilterMode";
+import {
+  SidebarSelectionBar,
+  SidebarSelectionRoom,
+  type SidebarSelectionMenu,
+} from "./sidebar/SidebarSelectionBar";
 import { SidebarFilterProvider } from "./sidebar/SidebarFilterContext";
 import { createSidebarRowPlace } from "./sidebar/sidebarRowPlace";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
@@ -1621,7 +1627,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     HiddenFilterValues,
   );
   const [groupCreation, setGroupCreation] = useState<GroupCreationTarget | null>(null);
-  const [labelEditorThread, setLabelEditorThread] = useState<ScopedThreadRef | null>(null);
+  const [labelEditorThreads, setLabelEditorThreads] = useState<readonly ScopedThreadRef[] | null>(
+    null,
+  );
   const byProject = groupBy === "project";
   // Fixed order holds project folders where the user dragged them, not where activity puts them.
   const fixedProjectOrder = byProject && threadOrder === "fixed";
@@ -3800,9 +3808,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readAskCollector(routeThreadRef, serverConfigs),
   );
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
-    if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
     const isModClick = isMac ? event.metaKey : event.ctrlKey;
+    // While threads are selected, the keys that select reach every part of a row.
+    const isSelecting =
+      (isModClick || event.shiftKey) && useThreadSelectionStore.getState().hasSelection();
+    if (isSidebarNestedLinkClick(event.target) && !isSelecting) return;
     const threadKey = scopedThreadKey(threadRef);
     if (isModClick) {
       event.preventDefault();
@@ -4735,151 +4746,172 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  const handleMultiSelectContextMenu = useStableCallback(
-    async (position: { x: number; y: number }) => {
-      const api = readLocalApi();
-      if (!api) return;
-      const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
-      const threadKeys = selectedThreadKeys.filter((threadKey) =>
-        threadByKeyRef.current.has(threadKey),
-      );
-      if (threadKeys.length === 0) return;
-      const count = threadKeys.length;
-      const selectionNow = new Date();
-      const selectedThreads = threadKeys.flatMap((threadKey) => {
-        const thread = threadByKeyRef.current.get(threadKey);
-        return thread ? [thread] : [];
-      });
-      const settlingThreads = selectedThreads.filter(
-        (thread) => thread.settledOverride !== "settled",
-      );
-      const canSnoozeSelection = selectedThreads.every(
-        (thread) =>
-          serverConfigs.has(thread.environmentId) &&
-          canSnooze(thread, { now: selectionNow.toISOString() }),
-      );
-      const titleRegenerationThreads = selectedThreads.filter((thread) =>
-        serverConfigs.has(thread.environmentId),
-      );
-      const regeneratableTitleThreads = titleRegenerationThreads.filter(
-        (thread) => thread.titleRegeneration == null,
-      );
-      const titleRegenerationMenuItem = buildBulkTitleRegenerationContextMenuItem({
-        supportedCount: titleRegenerationThreads.length,
-        actionableCount: regeneratableTitleThreads.length,
-      });
-      const pinnedSelectedThreads = selectedThreads.filter(
-        (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt != null,
-      );
-      const collector = readReplyCollector();
-      const askable = collector === null ? [] : askCandidates(selectedThreads, collector).reachable;
-      const unpinMenuItem = buildBulkUnpinContextMenuItem({
-        pinnedCount: pinnedSelectedThreads.length,
-      });
-      // Presets sync across environments, so the first selected thread's stand for all.
-      const menuOpenedAt = new Date();
-      const snoozePresets = resolveSnoozePresets(
-        menuOpenedAt,
-        timestampFormat,
-        selectedThreads[0]!.environmentId,
-      );
-      const clicked = await settlePromise(() =>
-        api.contextMenu.show(
-          [
-            ...(unpinMenuItem
-              ? [{ ...unpinMenuItem, disabled: !canOperateThreads(pinnedSelectedThreads) }]
-              : []),
+  /** What can be done with the selected threads, for their menu and the bar below the list. */
+  const readSelectionMenu = useStableCallback((): SidebarSelectionMenu | null => {
+    const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
+    const threadKeys = selectedThreadKeys.filter((threadKey) =>
+      threadByKeyRef.current.has(threadKey),
+    );
+    if (threadKeys.length === 0) return null;
+    const count = threadKeys.length;
+    const countOf = (some: number) => (some === count ? `${count}` : `${some} of ${count}`);
+    const selectionNow = new Date();
+    const selectedThreads = threadKeys.flatMap((threadKey) => {
+      const thread = threadByKeyRef.current.get(threadKey);
+      return thread ? [thread] : [];
+    });
+    const settlingThreads = selectedThreads.filter(
+      (thread) => thread.settledOverride !== "settled",
+    );
+    const snoozableThreads = selectedThreads.filter(
+      (thread) =>
+        serverConfigs.has(thread.environmentId) &&
+        canSnooze(thread, { now: selectionNow.toISOString() }),
+    );
+    const titleRegenerationThreads = selectedThreads.filter((thread) =>
+      serverConfigs.has(thread.environmentId),
+    );
+    const regeneratableTitleThreads = titleRegenerationThreads.filter(
+      (thread) => thread.titleRegeneration == null,
+    );
+    const titleRegenerationMenuItem = buildBulkTitleRegenerationContextMenuItem({
+      supportedCount: titleRegenerationThreads.length,
+      actionableCount: regeneratableTitleThreads.length,
+    });
+    const pinnedSelectedThreads = selectedThreads.filter(
+      (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt != null,
+    );
+    const collector = readReplyCollector();
+    const askable = collector === null ? [] : askCandidates(selectedThreads, collector).reachable;
+    const unpinMenuItem = buildBulkUnpinContextMenuItem({
+      pinnedCount: pinnedSelectedThreads.length,
+    });
+    // Presets sync across environments, so the first selected thread's stand for all.
+    const menuOpenedAt = new Date();
+    const snoozePresets = resolveSnoozePresets(
+      menuOpenedAt,
+      timestampFormat,
+      selectedThreads[0]!.environmentId,
+    );
+    const canSnoozeAny = canOperateThreads(snoozableThreads);
+    const items: ThreadMenuItem[] = [
+      {
+        id: "edit-labels",
+        label: "Labels",
+        icon: "tag",
+        inRow: true,
+        labelsOf: selectedThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+      },
+      {
+        id: "settle",
+        label: `Settle (${countOf(settlingThreads.length)})`,
+        icon: "check",
+        inRow: true,
+        disabled: settlingThreads.length === 0 || !canOperateThreads(settlingThreads),
+      },
+      {
+        id: "snooze",
+        label: `Snooze (${countOf(snoozableThreads.length)})`,
+        icon: "clock",
+        inRow: true,
+        disabled: snoozableThreads.length === 0 || !canSnoozeAny,
+        children: [
+          ...snoozePresets.map((preset) => ({
+            id: `snooze:${preset.id}`,
+            label: preset.label,
+            detail: preset.whenLabel,
+          })),
+          { id: "snooze:custom", label: "Custom…", separatorBefore: snoozePresets.length > 0 },
+        ],
+      },
+      { id: "mark-unread", label: `Mark unread (${count})`, icon: "mail", inRow: true },
+      {
+        id: "delete",
+        label: `Delete (${count})`,
+        icon: "trash",
+        inRow: true,
+        destructive: true,
+        disabled: !canOperateThreads(selectedThreads),
+      },
+      {
+        id: "ask",
+        label:
+          collector === null
+            ? "Message: open a thread"
+            : askable.length === 0
+              ? "Message…"
+              : `Message (${askable.length})…`,
+        icon: "message-square",
+        disabled: askable.length === 0 || !canOperateThreads(askable),
+      },
+      ...(titleRegenerationMenuItem
+        ? [
             {
-              id: "settle",
-              label: `Settle (${count})`,
-              disabled: settlingThreads.length === 0 || !canOperateThreads(settlingThreads),
+              ...titleRegenerationMenuItem,
+              icon: "refresh-cw",
+              disabled:
+                titleRegenerationMenuItem.disabled || !canOperateThreads(regeneratableTitleThreads),
             },
-            ...(canSnoozeSelection
-              ? [
-                  {
-                    id: "snooze",
-                    label: `Snooze (${count})`,
-                    disabled: !canOperateThreads(selectedThreads),
-                    children: [
-                      ...snoozePresets.map((preset) => ({
-                        id: `snooze:${preset.id}`,
-                        label: preset.label,
-                        detail: preset.whenLabel,
-                        disabled: !canOperateThreads(selectedThreads),
-                      })),
-                      {
-                        id: "snooze:custom",
-                        label: "Custom…",
-                        separatorBefore: snoozePresets.length > 0,
-                        disabled: !canOperateThreads(selectedThreads),
-                      },
-                    ],
-                  },
-                ]
-              : []),
-            ...(titleRegenerationMenuItem
-              ? [
-                  {
-                    ...titleRegenerationMenuItem,
-                    disabled:
-                      titleRegenerationMenuItem.disabled ||
-                      !canOperateThreads(regeneratableTitleThreads),
-                  },
-                ]
-              : []),
-            { id: "mark-unread", label: `Mark unread (${count})` },
+          ]
+        : []),
+      ...(unpinMenuItem
+        ? [
             {
-              id: "ask",
-              label: askable.length === 0 ? "Message…" : `Message (${askable.length})…`,
-              ...(collector === null ? { detail: "Open a thread for the replies first" } : {}),
-              disabled: askable.length === 0 || !canOperateThreads(askable),
+              ...unpinMenuItem,
+              icon: "pin-off",
+              disabled: !canOperateThreads(pinnedSelectedThreads),
             },
-            {
-              id: "delete",
-              label: `Delete (${count})`,
-              destructive: true,
-              disabled: !canOperateThreads(selectedThreads),
-            },
-          ],
-          position,
-        ),
-      );
-      if (clicked._tag === "Failure" || clicked.value === null) return;
-      if (clicked.value === "ask") {
+          ]
+        : []),
+    ];
+    const choose = async (choice: string) => {
+      if (choice === "edit-labels") {
+        setLabelEditorThreads(
+          selectedThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+        );
+        return;
+      }
+      if (choice === "ask") {
         if (collector !== null)
           openAskThreads({ collector, threads: selectedThreads, picked: true });
         return;
       }
       const actionTargets =
-        clicked.value === "unpin"
+        choice === "unpin"
           ? pinnedSelectedThreads
-          : clicked.value === "regenerate-title"
+          : choice === "regenerate-title"
             ? regeneratableTitleThreads
-            : clicked.value === "settle"
+            : choice === "settle"
               ? settlingThreads.flatMap((thread) => {
                   const current = threadByKeyRef.current.get(
                     scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
                   );
                   return current && current.settledOverride !== "settled" ? [current] : [];
                 })
-              : selectedThreads;
-      if (clicked.value === "settle" && actionTargets.length === 0) return;
-      if (clicked.value !== "mark-unread" && !checkThreadOperations(actionTargets)) return;
-      if (clicked.value?.startsWith("snooze:")) {
+              : choice.startsWith("snooze:")
+                ? snoozableThreads
+                : selectedThreads;
+      if (choice === "settle" && actionTargets.length === 0) return;
+      if (choice !== "mark-unread" && !checkThreadOperations(actionTargets)) return;
+      if (choice.startsWith("snooze:")) {
         const preset =
-          clicked.value === "snooze:custom"
+          choice === "snooze:custom"
             ? await requestCustomSnooze()
             : pickSnoozePreset(
                 snoozePresets,
-                clicked.value.slice("snooze:".length),
+                choice.slice("snooze:".length),
                 timestampFormat,
                 selectedThreads[0]!.environmentId,
               );
         if (preset) {
-          const coSnoozingKeys = new Set(threadKeys);
+          const coSnoozingKeys = new Set(
+            snoozableThreads.map((thread) =>
+              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+            ),
+          );
           clearSelection();
           const outcomes = await Promise.all(
-            selectedThreads.map(async (thread) => {
+            snoozableThreads.map(async (thread) => {
               const threadRef = scopeThreadRef(thread.environmentId, thread.id);
               const outcome = await performSnooze(threadRef, preset, { coSnoozingKeys });
               return { outcome, threadRef };
@@ -4909,14 +4941,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         return;
       }
-      if (clicked.value === "unpin") {
+      if (choice === "unpin") {
         for (const thread of pinnedSelectedThreads) {
           attemptUnpin(scopeThreadRef(thread.environmentId, thread.id));
         }
         clearSelection();
         return;
       }
-      if (clicked.value === "regenerate-title") {
+      if (choice === "regenerate-title") {
         clearSelection();
         const toast = titleRegenerationToast(
           await Promise.all(
@@ -4931,7 +4963,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (toast) toastManager.add(toast);
         return;
       }
-      if (clicked.value === "settle") {
+      if (choice === "settle") {
         settleThreads(
           actionTargets.map((thread) =>
             scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
@@ -4940,7 +4972,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         clearSelection();
         return;
       }
-      if (clicked.value === "mark-unread") {
+      if (choice === "mark-unread") {
         for (const threadKey of threadKeys) {
           const thread = threadByKeyRef.current.get(threadKey);
           if (thread) markThreadUnread(scopeThreadRef(thread.environmentId, thread.id));
@@ -4948,10 +4980,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         clearSelection();
         return;
       }
-      if (clicked.value !== "delete") return;
+      if (choice !== "delete") return;
       if (confirmThreadDelete) {
         const confirmed = await settlePromise(() =>
-          api.dialogs.confirm(
+          ensureLocalApi().dialogs.confirm(
             [
               `Delete ${count} thread${count === 1 ? "" : "s"}?`,
               threadDeletionText(count === 1 ? "thread" : "threads"),
@@ -4996,8 +5028,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return threadRef !== null && readThreadShell(threadRef) !== null;
         }),
       );
-    },
-  );
+    };
+    return { items, choose };
+  });
+  const openSelectionMenu = useStableCallback(async (position: { x: number; y: number }) => {
+    const menu = readSelectionMenu();
+    const clicked = menu && (await showThreadMenu(menu.items, position));
+    if (clicked) await menu.choose(clicked.id);
+  });
 
   const handleDraftContextMenu = useStableCallback(
     (draftId: DraftId, position: { x: number; y: number }) => {
@@ -5058,7 +5096,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const threadKey = scopedThreadKey(threadRef);
         const selectionState = useThreadSelectionStore.getState();
         if (selectionState.hasSelection() && selectionState.selectedThreadKeys.has(threadKey)) {
-          await handleMultiSelectContextMenu(position);
+          await openSelectionMenu(position);
           return;
         }
         const thread = threadByKeyRef.current.get(threadKey);
@@ -5357,7 +5395,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           }
           case "edit-labels":
-            setLabelEditorThread(threadRef);
+            setLabelEditorThreads([threadRef]);
             return;
           case "rename":
             startThreadRename(threadRef, thread.title);
@@ -5562,10 +5600,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       {groupCreation ? (
         <GroupNameDialog target={groupCreation} onClose={() => setGroupCreation(null)} />
       ) : null}
-      {labelEditorThread === null ? null : (
+      {labelEditorThreads === null ? null : (
         <ThreadLabelsDialog
-          threadRef={labelEditorThread}
-          onClose={() => setLabelEditorThread(null)}
+          threadRefs={labelEditorThreads}
+          onClose={() => setLabelEditorThreads(null)}
         />
       )}
       <SidebarContent
@@ -6533,8 +6571,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             </TooltipProvider>
           ) : null}
           <div aria-hidden ref={attachRoom} className="h-0 shrink-0" />
+          <SidebarSelectionRoom listed={threadByKey} />
         </SidebarGroup>
       </SidebarContent>
+      <SidebarSelectionBar
+        listed={threadByKey}
+        readMenu={readSelectionMenu}
+        openMenu={(position) => void openSelectionMenu(position)}
+      />
       <SavedListNote rows={threadByKey} />
     </>
   );

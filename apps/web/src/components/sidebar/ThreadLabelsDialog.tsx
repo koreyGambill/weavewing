@@ -1,6 +1,5 @@
 import { ThreadTag, type ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { canAddThreadLabel } from "@weave/client-runtime/state/sidebar-grouping";
 import { BotIcon, CheckIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -15,22 +14,27 @@ import { useThreadLabels } from "./useThreadLabels";
 const isLabel = Schema.is(ThreadTag);
 
 export function ThreadLabelsDialog(props: {
-  readonly threadRef: ScopedThreadRef;
+  readonly threadRefs: readonly ScopedThreadRef[];
   readonly onClose: () => void;
 }) {
-  const { thread, canEdit: canOperate, labels, setLabel } = useThreadLabels(props.threadRef);
+  const {
+    canEdit: canOperate,
+    canAdd: canAddLabel,
+    labels,
+    setLabel,
+  } = useThreadLabels(props.threadRefs);
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const tag = value.trim();
   const canEdit = canOperate && !saving;
   // Adding a label an agent put here makes it the user's own.
-  const canAdd = canEdit && thread !== null && isLabel(tag) && canAddThreadLabel(thread, tag);
+  const canAdd = canEdit && isLabel(tag) && canAddLabel(tag);
   const changeLabel = async (label: string, tagged: boolean) => {
     if (!canEdit) return;
     setSaving(true);
-    const result = await setLabel(label, tagged).finally(() => setSaving(false));
-    if (result._tag === "Success" && tagged) {
+    const isSaved = await setLabel(label, tagged).finally(() => setSaving(false));
+    if (isSaved && tagged) {
       setValue((current) => (current.trim() === label ? "" : current));
     }
   };

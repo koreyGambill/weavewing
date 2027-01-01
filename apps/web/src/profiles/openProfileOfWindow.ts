@@ -40,17 +40,22 @@ export const furtherProfileAtom = Atom.make<ProfileId | null>(readWindow().furth
   Atom.withLabel("web-further-profile"),
 );
 
-/** Set with every switch. */
+/**
+ * Set with every switch. `environmentId` is null until the computer that has the profiles is known,
+ * as before its sign-in: no request names a profile then, and the window shows its own all the same.
+ */
 export function setOpenProfileOfWindow(
   next: {
-    readonly environmentId: EnvironmentId;
+    readonly environmentId: EnvironmentId | null;
     readonly id: ProfileId;
     readonly first: boolean;
   } | null,
 ) {
   appAtomRegistry.set(
     openProfileAtom,
-    next === null ? null : { environmentId: next.environmentId, id: next.id },
+    next === null || next.environmentId === null
+      ? null
+      : { environmentId: next.environmentId, id: next.id },
   );
   appAtomRegistry.set(furtherProfileAtom, next === null || next.first ? null : next.id);
 }
