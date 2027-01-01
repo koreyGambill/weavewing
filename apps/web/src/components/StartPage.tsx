@@ -5,7 +5,12 @@ import { Atom } from "effect/reactivity";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
-import { confirmingSignInAtom, slowSignInAtom } from "~/environments/primary/earlyStart";
+import { readDesktopSecondaryBootstraps } from "~/connection/desktopLocal";
+import {
+  confirmingSignInAtom,
+  knownEarlyMachine,
+  slowSignInAtom,
+} from "~/environments/primary/earlyStart";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { defaultPlaceEnvironmentId, startPageAction } from "~/lib/defaultPlace.logic";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -96,11 +101,20 @@ function LandingNotice({ children }: { readonly children: ReactNode }) {
 
 /** This computer's sign-in takes long, and there may be no saved list beside the page. */
 function SlowSignInLanding({ label }: { readonly label: string }) {
+  const { environments } = useEnvironments();
+  const own = knownEarlyMachine()?.environmentId;
+  const knowsOthers =
+    environments.some(({ environmentId, entry }) => entry.enabled && environmentId !== own) ||
+    // The desktop app names WSL before it has ever answered.
+    readDesktopSecondaryBootstraps().length > 0;
   return (
     <LandingNotice>
       <EmptyTitle>{label} isn't answering yet</EmptyTitle>
       <EmptyDescription>
-        Still trying. Threads on your other computers show in the sidebar once those answer.
+        Still trying.
+        {knowsOthers
+          ? " Threads on your other computers show in the sidebar once those answer."
+          : null}
       </EmptyDescription>
     </LandingNotice>
   );

@@ -113,6 +113,12 @@ function stopSlowClock() {
   slowClock = null;
 }
 
+/** What one start left running, so that the next test begins with its own. */
+export function __resetSignInGateForTests(): void {
+  stopSlowClock();
+  running = null;
+}
+
 /**
  * A sign-in behind a page that already shows. Only an answer takes its list away, so it goes on for
  * as long as there is none, and asks at once when the desktop app reports its server. The user can

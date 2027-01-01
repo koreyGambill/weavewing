@@ -32,6 +32,7 @@ import { environmentPresentations } from "./presentation";
 import * as Primary from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import {
+  __resetSignInGateForTests,
   resolveAuthGate,
   showSignInError,
   startConfirmedSignInNotes,
@@ -50,7 +51,7 @@ const failure = { status: "requires-auth", auth: null } as const;
 /** What this device saved, and what a sign-in will answer. */
 function setUp(options: {
   readonly desktop?: boolean;
-  readonly home?: EnvironmentId | null;
+  readonly home?: EnvironmentId | null | Promise<EnvironmentId | null>;
   readonly threads?: number;
   readonly setUpDone?: boolean;
 }) {
@@ -75,6 +76,7 @@ function setUp(options: {
   rememberConfirmedSignIn(home);
   if (options.desktop === false) vi.stubGlobal("window", { location: start });
   __resetEarlyStartForTests();
+  __resetSignInGateForTests();
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: options.setUpDone === false ? null : "2026-01-01T00:00:00.000Z",
@@ -459,18 +461,46 @@ it("never opens this computer at a refusal that comes late to a page without a l
   expect(hasConfirmedSignIn(home)).toBe(false);
 });
 
-it.each([
-  ["somebody has not finished the setup", { setUpDone: false }],
-  ["another sign-in has ended the wait", { answered: true }],
-])("lets no other computer go ahead by the clock when %s", async (_, options) => {
+it("lets no other computer go ahead by the clock when somebody has not finished the setup", async () => {
   vi.useFakeTimers();
-  const { answer } = setUp({ threads: 0, ...options });
+  setUp({ threads: 0, setUpDone: false });
+  void resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([...opened]).toEqual([]);
+  expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+});
+
+it("stops the clock at a refusal, and lets no other computer go ahead", async () => {
+  vi.useFakeTimers();
+  const { answer } = setUp({ threads: 0 });
   const gate = resolveAuthGate(start);
   const { opened } = watchLocks(OTHER);
-  if ("answered" in options) {
-    answer(refusal);
-    expect(await gate).toEqual(refusal);
-  }
+  await vi.advanceTimersByTimeAsync(10_000);
+  const timers = vi.getTimerCount();
+  answer(refusal);
+  expect(await gate).toEqual(refusal);
+
+  // The one that stays is the limit for reading a saved list.
+  expect(vi.getTimerCount()).toBe(timers - 1);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([...opened]).toEqual([]);
+  expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+});
+
+it("lets none go ahead when the refusal comes before this computer has its name", async () => {
+  vi.useFakeTimers();
+  let nameHome = (_: EnvironmentId) => {};
+  const named = new Promise<EnvironmentId>((resolve) => (nameHome = resolve));
+  const { answer } = setUp({ threads: 0, home: named });
+  const gate = resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  // The clock has run out, and waits for the name.
+  await vi.advanceTimersByTimeAsync(20_000);
+  answer(refusal);
+  expect(await gate).toEqual(refusal);
+
+  nameHome(home);
   await vi.advanceTimersByTimeAsync(60_000);
   expect([...opened]).toEqual([]);
   expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
