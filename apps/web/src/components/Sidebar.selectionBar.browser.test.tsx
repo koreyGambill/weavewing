@@ -89,6 +89,27 @@ it("shows how many threads are selected, moves none of them, and goes with Escap
   await expect.element(bar()).not.toBeInTheDocument();
 });
 
+it("clears the selection with Escape from the message box, after the box's own menu", async () => {
+  await using stack = new AsyncDisposableStack();
+  const threads = ["typing-open", "typing-one"].map((name) => threadWithHistory(name, 1));
+  await openThreads(stack, threads);
+  await select(threads[1]!);
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("hello /");
+  const commands = page.getByRole("listbox");
+  await expect.element(commands).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(commands).not.toBeInTheDocument();
+  await expect.element(bar()).toHaveTextContent("2 selected");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(bar()).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("hello /");
+  await expect.element(editor).toHaveFocus();
+});
+
 it("offers Settle only while one of the selected threads is not settled", async () => {
   await using stack = new AsyncDisposableStack();
   const at = DateTime.makeUnsafe("2026-03-18T00:00:00.000Z");
