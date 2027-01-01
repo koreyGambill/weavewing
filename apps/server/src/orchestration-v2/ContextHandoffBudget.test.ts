@@ -931,6 +931,27 @@ describe("handoff delivery", () => {
       );
     },
   });
+  it.effect("reads long handoff sources in pages and restores the requested order", () =>
+    Effect.gen(function* () {
+      const ids = longThread.map((item) => item.id).reverse();
+      const store = storeOf(longThread);
+      const messages = yield* ContextHandoffService.readHandoffSources(
+        {
+          getHandoffSourceItems: (thread, page) => {
+            assert.ok(page.length <= 256);
+            return store.getHandoffSourceItems(thread, page);
+          },
+        },
+        null,
+        [{ threadId, itemIds: ids }],
+      );
+      assert.deepEqual(
+        messages.map((message) => message.itemId),
+        ids,
+      );
+    }),
+  );
+
   const deliverLongThread = (input: {
     readonly modelContextWindow?: number | undefined;
     readonly storedItems: ReadonlyArray<OrchestrationV2TurnItem>;

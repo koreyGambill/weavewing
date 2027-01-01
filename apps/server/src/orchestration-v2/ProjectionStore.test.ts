@@ -58,6 +58,7 @@ import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { readSwitchHistory } from "./ContextHandoffService.ts";
 import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
@@ -307,6 +308,45 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
 
   return threadId;
 });
+
+it.effect("pages a switch across tied ordinals and counts history beyond the working set", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("switch-pages");
+    const { thread, runs, turnItems } = yield* store.getThreadRecords(threadId, [
+      "runs",
+      "turnItems",
+    ]);
+    const base = turnItems[0]!;
+    assert.strictEqual(base.type, "command_execution");
+    if (base.type !== "command_execution") return;
+    const output = "x".repeat(24000);
+    for (let index = 0; index < 200; index++) {
+      const id = String(index).padStart(3, "0");
+      yield* store.apply({
+        id: EventId.make("event:switch:" + id),
+        type: "turn-item.updated",
+        threadId,
+        runId: runs[0]!.id,
+        nodeId: runs[0]!.rootNodeId,
+        driver,
+        occurredAt: thread.createdAt,
+        payload: { ...base, id: TurnItemId.make("item:switch:" + id), ordinal: 2, output },
+      });
+    }
+    const { items, omittedItems } = yield* readSwitchHistory(store, thread, runs, false, []);
+    assert.isAbove(omittedItems, 0);
+    assert.equal(items.length + omittedItems, 201);
+    assert.isAbove(items.length, 128);
+    assert.deepEqual(
+      items.map((item) => item.id),
+      Array.from(
+        { length: items.length },
+        (_, i) => "item:switch:" + String(200 - items.length + i).padStart(3, "0"),
+      ),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("routes full projection reads to readers and retains uncommitted writer state", () =>
   Effect.gen(function* () {

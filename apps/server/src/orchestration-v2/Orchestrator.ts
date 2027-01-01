@@ -163,6 +163,7 @@ import {
   readForkHistoryItems,
   restoreArchivedRunsForFork,
   readInheritedHandoffItems,
+  readSwitchHistory,
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
@@ -4016,18 +4017,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   to: coveredRuns.at(-1)!.ordinal,
                 },
                 strategy: handoffStrategy,
-                items: [
-                  ...(needsFullContext && contextBoundary === 0
-                    ? yield* readInheritedItems(projection.thread)
-                    : []),
-                  ...(needsFullContext && latestCompletedRun !== undefined
-                    ? legacyImportItems
-                    : []),
-                  ...(yield* readHandoffItems(
-                    threadId,
-                    coveredRuns.map((run) => run.id),
-                  )),
-                ],
+                ...(yield* readSwitchHistory(
+                  projectionStore,
+                  projection.thread,
+                  coveredRuns,
+                  needsFullContext && contextBoundary === 0,
+                  needsFullContext && latestCompletedRun !== undefined ? legacyImportItems : [],
+                ).pipe(
+                  Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+                )),
                 carry: resolveLegacyImportCarry({
                   requestedCarry: queuedRun.contextCarry,
                   requestedCarryExplicit: queuedRun.contextCarryExplicit,
@@ -11817,21 +11815,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetProviderThread === undefined ||
       targetProviderThread.nativeThreadRef === null ||
       requiresFullProviderSwitchContext;
-    const providerSwitchItems =
-      providerSwitchCoveredRuns.length === 0
-        ? []
-        : [
-            ...(providerSwitchNeedsFullContext && contextBoundary === 0
-              ? yield* readInheritedItems(projection.thread)
-              : []),
-            ...(latestCompletedRun !== undefined && providerSwitchNeedsFullContext
-              ? legacyImportItems
-              : []),
-            ...(yield* readHandoffItems(
-              command.threadId,
-              providerSwitchCoveredRuns.map((run) => run.id),
-            )),
-          ];
     const needsProviderSwitchHandoff =
       providerSwitchCoveredRuns.length > 0 && latestHandoffRun !== undefined;
     if (needsProviderSwitchHandoff) {
@@ -11879,7 +11862,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               strategy: providerSwitchNeedsFullContext
                 ? "full_thread_summary"
                 : "delta_since_target_last_seen",
-              items: providerSwitchItems,
+              ...(yield* readSwitchHistory(
+                projectionStore,
+                projection.thread,
+                providerSwitchCoveredRuns,
+                providerSwitchNeedsFullContext && contextBoundary === 0,
+                latestCompletedRun !== undefined && providerSwitchNeedsFullContext
+                  ? legacyImportItems
+                  : [],
+              ).pipe(
+                Effect.mapError(
+                  (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+                ),
+              )),
               // Callers that send no choice cannot be asked again, so they carry messages first.
               ...(isProviderSwitch || workspaceChanged
                 ? { carry: directSwitchCarry ?? { mode: "messages" } }
