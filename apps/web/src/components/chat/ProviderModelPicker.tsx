@@ -131,6 +131,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
+  // Opened again while it still closes, the popup is the same one, and so would be its search.
+  const [opening, setOpening] = useState({ isOpen: isMenuOpen, count: 0 });
+  if (opening.isOpen !== isMenuOpen) {
+    setOpening({ isOpen: isMenuOpen, count: opening.count + Number(isMenuOpen) });
+  }
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -285,6 +290,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const picker = (
     <ModelPickerContent
+      key={opening.count}
       searchInputRef={searchInputRef}
       environmentId={props.environmentId}
       workspaceCwd={props.workspaceCwd ?? null}
