@@ -1,20 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import type { EnvironmentId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 import { readDesktopSecondaryBootstraps } from "~/connection/desktopLocal";
-import {
-  confirmingSignInAtom,
-  knownEarlyMachine,
-  slowSignInAtom,
-} from "~/environments/primary/earlyStart";
+import { knownEarlyMachine, slowSignInAtom } from "~/environments/primary/earlyStart";
+import { useListStillComing } from "~/hooks/useListStillComing";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { defaultPlaceEnvironmentId, startPageAction } from "~/lib/defaultPlace.logic";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
-import { useAllEnvironmentShellsBootstrapped } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { canCreateThreadAtom } from "~/state/threadCreation";
 import { NoProjectsHero } from "./NoProjectsHero";
@@ -28,8 +24,7 @@ const NO_ENVIRONMENT_ATOM = Atom.make<boolean | "pending">("pending");
 
 /** The start page: opens a draft in the default place, or says why it cannot. */
 export function StartPage() {
-  const bootstrapped = useAllEnvironmentShellsBootstrapped();
-  const confirmingSignIn = useAtomValue(confirmingSignInAtom);
+  const { isComing, isNoneAnswering } = useListStillComing();
   const slowSignIn = useAtomValue(slowSignInAtom);
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
@@ -61,7 +56,12 @@ export function StartPage() {
     });
   }, [attempt, hasStartTarget]);
 
-  const waiting = slowSignIn === null ? null : <SlowSignInLanding label={slowSignIn} />;
+  const waiting =
+    slowSignIn !== null ? (
+      <SlowSignInLanding label={slowSignIn} />
+    ) : isNoneAnswering ? (
+      <NoneAnsweringLanding />
+    ) : null;
   if (hasStartTarget) {
     return startState.failed ? (
       <DraftStartError
@@ -80,7 +80,7 @@ export function StartPage() {
     return <ReadOnlyLanding environmentId={placeEnvironmentId} />;
   if (action === "pending") return waiting;
   // A pending environment cannot prove the workspace is empty, and neither can a saved list.
-  return bootstrapped && !confirmingSignIn ? <NoProjectsHero /> : waiting;
+  return isComing ? waiting : <NoProjectsHero />;
 }
 
 function LandingNotice({ children }: { readonly children: ReactNode }) {
@@ -96,6 +96,28 @@ function LandingNotice({ children }: { readonly children: ReactNode }) {
         <EmptyHeader className="max-w-md">{children}</EmptyHeader>
       </Empty>
     </SidebarInset>
+  );
+}
+
+/** For somebody whose computers are connected already, but off or out of reach. */
+function NoneAnsweringLanding() {
+  const known = useEnvironments().environments.filter(({ entry }) => entry.enabled);
+  return (
+    <LandingNotice>
+      <EmptyTitle>
+        {known.length === 1
+          ? `${known[0]!.label} isn't answering`
+          : "None of your computers is answering"}
+      </EmptyTitle>
+      <EmptyDescription>
+        Still trying. Your threads show in the sidebar once there is an answer.
+      </EmptyDescription>
+      <div className="mt-5 flex justify-center">
+        <Button size="sm" variant="outline" render={<Link to="/settings/connections" />}>
+          Open connections
+        </Button>
+      </div>
+    </LandingNotice>
   );
 }
 

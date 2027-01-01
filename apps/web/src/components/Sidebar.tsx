@@ -1,4 +1,4 @@
-import { confirmingSignInAtom } from "../environments/primary/earlyStart";
+import { useListStillComing } from "../hooks/useListStillComing";
 import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import { isListedThreadLineage, type Profile } from "@weave/contracts";
 import {
@@ -236,7 +236,6 @@ import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/del
 import { projectSettleTargets } from "../state/delegateSettlement.logic";
 import { canHaveDelegates } from "@weave/client-runtime/state/thread-settled";
 import {
-  useAllEnvironmentShellsBootstrapped,
   readThreadShell,
   readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
@@ -281,7 +280,6 @@ import {
 import { showThreadMenu } from "./ThreadMenu";
 import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 import {
-  isListStillComing,
   applySidebarThreadDrop,
   isSidebarAutomationThreadShown,
   isSidebarRemoteSubagentThreadShown,
@@ -5598,12 +5596,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? (defaultPlace.folderLabelFor(currentProject.environmentId) ?? "the default folder")
         : (projectDisplayNameByKey.get(currentProjectKey) ?? null);
   const newThread = useStartNewThread();
-  const listIsComing = isListStillComing({
-    isConfirmingSignIn: useAtomValue(confirmingSignInAtom),
-    hasHeardFromAll: useAllEnvironmentShellsBootstrapped(),
-    isAnyConnected: newThread.readiness !== "not-connected",
-    knowsComputers: filterEnvironments.some(({ entry }) => entry.enabled),
-  });
+  const { isComing: listIsComing } = useListStillComing();
   const sidebar = (
     <>
       {groupCreation ? (
