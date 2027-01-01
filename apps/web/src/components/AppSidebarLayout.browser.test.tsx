@@ -61,6 +61,16 @@ it("offers the drop-down terminal only where the app can open it", async () => {
   await expect.element(terminal).not.toBeInTheDocument();
 });
 
+it("offers the tools at the right edge only once setup is over", async () => {
+  await page.viewport(1280, 800);
+  const tools = page.getByRole("button", { name: "Toggle side panel" });
+  await using screen = await render(<AppSidebarLayout showSidebar={false}>Setup</AppSidebarLayout>);
+  await expect.element(page.getByText("Setup")).toBeVisible();
+  await expect.element(tools).not.toBeInTheDocument();
+  await screen.rerender(<AppSidebarLayout>Setup</AppSidebarLayout>);
+  await expect.element(tools).toBeVisible();
+});
+
 function PanelAnimationReader() {
   return (
     <output data-panel-animation-reader="">{String(usePanelAnimationSettings().active)}</output>

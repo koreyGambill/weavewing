@@ -52,7 +52,7 @@ export function fullAccessNoticeText(provider: Asking, computer: string | null) 
   const canAsk = canAskFirst(provider);
   const body = `It can change files and run commands on ${computer ?? "this computer"}.`;
   return {
-    title: canAsk ? "The agent doesn't ask first." : "The agent may not ask first.",
+    title: canAsk ? "The agent doesn't ask first." : "The agent might not ask first.",
     body: canAsk
       ? body
       : `${body} ${provider.displayName ?? "This agent"} decides by itself when to ask.`,
