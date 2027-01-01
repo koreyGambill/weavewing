@@ -3254,6 +3254,9 @@ describe("MessagesTimeline messages", () => {
       routeThreadKey = `${routeThreadKey}-switched`;
       await screen.rerender(timeline());
       await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(3000));
+      // A wheel before the thread was drawn is not heard, and the chat would go to its end later.
+      using painted = recordPaintedRows(props.listRef);
+      await painted.next(4);
       await act(() => viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 })));
     }
     if (mode.startsWith("grouped-")) {
