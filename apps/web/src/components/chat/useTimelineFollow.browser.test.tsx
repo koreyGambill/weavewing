@@ -5,7 +5,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { attachTimelineViewport } from "./timelineViewport";
+import { attachTimelineViewport, type TimelineNavigation } from "./timelineViewport";
 import { useTimelineFollow } from "./useTimelineFollow";
 
 const CHAT_HEIGHT = 600;
@@ -14,11 +14,17 @@ const COMPOSER_HEIGHT = 200;
 const PAGE_OVERLAP = 36;
 const PAGE_STEP = CHAT_HEIGHT - COMPOSER_HEIGHT - PAGE_OVERLAP;
 
-function ChatProbe() {
+function ChatProbe({
+  inset = 0,
+  onNavigate = () => {},
+}: {
+  inset?: number;
+  onNavigate?: (navigation: TimelineNavigation) => void;
+}) {
   const legendListRef = useRef<LegendListRef | null>(null);
   const { attachTimelineViewport: attachFollow, attachComposerOverlay } = useTimelineFollow({
     legendListRef,
-    composerTimelineInset: 0,
+    composerTimelineInset: inset,
     routeThreadKey: "page-keys",
     activeThreadKey: "page-keys",
     isServerThread: false,
@@ -34,7 +40,9 @@ function ChatProbe() {
     if (node === null) return;
     const viewport = attachTimelineViewport(node);
     const detach = attachFollow(viewport);
+    const unsubscribe = viewport.subscribe(onNavigate);
     return () => {
+      unsubscribe();
       detach();
       viewport.dispose();
     };
@@ -95,4 +103,12 @@ it("leaves the page keys alone while the focus is outside the chat", async () =>
   await userEvent.keyboard("{PageDown}[Space]");
 
   expect(pressed.mock.results.map(({ value }) => value)).toEqual([false, false]);
+});
+
+it("does not take a growing message box for a command of the reader", async () => {
+  const onNavigate = vi.fn();
+  await using screen = await render(<ChatProbe onNavigate={onNavigate} />, { router: false });
+  await screen.rerender(<ChatProbe inset={40} onNavigate={onNavigate} />);
+  // It would end the way back to a row that still loads.
+  expect(onNavigate).not.toHaveBeenCalled();
 });

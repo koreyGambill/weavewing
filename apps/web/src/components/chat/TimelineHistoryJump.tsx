@@ -25,6 +25,8 @@ export function TimelineHistoryJump(props: {
   readonly viewportRef: RefObject<TimelineViewport | null>;
   /** Space the find bar takes above. */
   readonly top: number;
+  /** The chat opens with this jump, so nothing else says why it does not stand where it was. */
+  readonly showAtOnce: boolean;
   readonly onStop: () => void;
 }) {
   const { jump, viewportRef } = props;
@@ -34,6 +36,8 @@ export function TimelineHistoryJump(props: {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens for the reader's own movement in the chat and for Escape while the jump loads
   useEffect(() => {
     const unsubscribe = viewportRef.current?.subscribe((navigation) => {
+      // The notice is gone and the chat goes to the loaded row by itself.
+      if (rootRef.current === null) return;
       // A click into the text, such as to select some, moves nothing.
       if (navigation.source !== "pointer" || navigation.onScrollbar) stop();
     });
@@ -59,7 +63,8 @@ export function TimelineHistoryJump(props: {
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [viewportRef]);
-  const shown = useDelayedStatus(throughEntryId, true, SHOW_DELAY_MS) === true;
+  const delayed = useDelayedStatus(throughEntryId, true, SHOW_DELAY_MS) === true;
+  const shown = props.showAtOnce || delayed;
   const percent =
     turnsAway === null || turnsLeft === null || turnsAway === 0
       ? null
