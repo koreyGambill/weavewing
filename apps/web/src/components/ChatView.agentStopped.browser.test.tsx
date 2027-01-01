@@ -40,7 +40,10 @@ const TITLE = "Claude stopped without saying why";
 const ADVICE = 'Send "continue" to go on. If it stops again, check Claude in Settings.';
 
 it("names the title on top, then the sign-in its check finds, and opens the agent's settings", async () => {
-  const thread = threadWithHistory("thread-stopped", 1);
+  const thread = threadWithHistory("thread-stopped", 1, {
+    instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER.instanceId),
+    model: "claude-opus-4-6",
+  });
   const run = thread.runs[0]!;
   const question = thread.items[0]!;
   const failedAt = question.updatedAt;
@@ -111,19 +114,25 @@ it("names the title on top, then the sign-in its check finds, and opens the agen
   await expect.element(page.getByRole("alert").getByText(TITLE), { timeout: 2000 }).toBeVisible();
   expect(page.getByText(ADVICE).elements()).toHaveLength(1);
 
-  setFakeProviders([
-    {
-      ...claude,
-      status: "error",
-      auth: { status: "unauthenticated" },
-      checkedAt: new Date(failedAt.epochMilliseconds + 5_000).toISOString(),
-    },
-  ]);
+  const signOut = (checkedAfter: number) =>
+    setFakeProviders([
+      {
+        ...claude,
+        status: "error",
+        auth: { status: "unauthenticated" },
+        checkedAt: new Date(failedAt.epochMilliseconds + checkedAfter).toISOString(),
+      },
+    ]);
+  // A check from before the failure does not change the row, so the banner has to say it.
+  const banner = page.getByText("Claude is unauthenticated");
+  signOut(-500);
+  await expect.element(banner).toBeVisible();
+  signOut(5_000);
   await expect
     .element(page.getByText('Claude is signed out now. Sign in, then send "continue".'))
     .toBeVisible();
   // The row says it all, so the banner would only cover it.
-  expect(page.getByText("Claude is unauthenticated").elements()).toHaveLength(0);
+  await expect.element(banner).not.toBeInTheDocument();
   await page
     .elementLocator(document.querySelector('[data-v2-item-type="error"]')!)
     .getByRole("button", { name: "Sign in to Claude" })
