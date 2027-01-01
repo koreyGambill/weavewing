@@ -14,6 +14,13 @@ export interface ThreadDeletionPlan {
   readonly effects: ReadonlyArray<PendingOrchestrationEffectV2>;
 }
 
+/**
+ * The helpers that Weavewing starts and deletes by itself. They only repeat words of other threads.
+ * A helper that an agent started isn't one: the user reads those.
+ */
+const isOwnHelper = ({ lineage }: Pick<OrchestrationV2ThreadProjection["thread"], "lineage">) =>
+  lineage.commentAnswerer === true || lineage.goalLook !== undefined;
+
 export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")(function* (input: {
   readonly command: Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>;
   readonly projection: Pick<
@@ -61,6 +68,11 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     payload: {
       ...projection.thread,
       deletedAt: projection.thread.deletedAt ?? now,
+      // Never for one that is deleted already, which was told that its words stay.
+      ...(projection.thread.deletedAt === null &&
+      (command.erase === true || isOwnHelper(projection.thread))
+        ? { eraseRequestedAt: now }
+        : {}),
       titleRegeneration: null,
       updatedAt: now,
     },

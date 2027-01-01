@@ -228,6 +228,8 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     force: Schema.optional(Schema.Boolean),
+    /** As for a thread: the person was told that the words of its threads are erased. */
+    erase: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 export type ProjectMutation = typeof ProjectMutation.Type;

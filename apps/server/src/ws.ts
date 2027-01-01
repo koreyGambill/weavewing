@@ -282,7 +282,7 @@ import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
-import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
+import { mutateProjectWithClone, withoutErasing } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
@@ -2154,7 +2154,11 @@ export const layerWsRpc = (
       );
 
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
-        return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
+        return yield* mutateProjectWithClone(
+          projectService,
+          projectCloneTracker,
+          EnvironmentAuth.isPersonalSession(currentSession) ? mutation : withoutErasing(mutation),
+        );
       });
 
       const handlers = ServerWsRpcGroup.of({

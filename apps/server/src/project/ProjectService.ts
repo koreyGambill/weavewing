@@ -61,6 +61,8 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  /** Erases the words of its threads too. Only for a person, who was told so. */
+  readonly erase?: true;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -579,6 +581,7 @@ export const make = Effect.gen(function* () {
       type: "thread.delete" as const,
       commandId: CommandId.make(`${input.commandId}:delete-thread:${threadId}`),
       threadId,
+      ...(input.erase === true ? { erase: true as const } : {}),
     };
     const now = yield* DateTime.now;
     const plan = yield* planThreadDeletion({

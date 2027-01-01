@@ -152,10 +152,15 @@ export const asClientCommand = (command: OrchestrationV2Command, personal: boole
     createdBy: "user",
     creationSource: outsideSource("creationSource" in command ? command.creationSource : "web"),
   });
-  return admitted.type === "runtime-request.respond" && !personal
-    ? { ...admitted, byUser: false }
-    : admitted;
+  if (personal) return admitted;
+  if (admitted.type === "runtime-request.respond") return { ...admitted, byUser: false };
+  return admitted.type === "thread.delete" ? withoutErasing(admitted) : admitted;
 };
+
+const withoutErasing = ({
+  erase: _erase,
+  ...command
+}: Extract<OrchestrationV2Command, { type: "thread.delete" }>) => command;
 
 export function withCreationProvenance(
   command: OrchestrationV2Command,
@@ -205,6 +210,9 @@ export function withCreationProvenance(
     case "queued-run.edit":
     case "runtime-request.respond":
       return { ...command, byUser: provenance.createdBy === "user" };
+    // Only a person can erase, never an agent, an automation or a tool.
+    case "thread.delete":
+      return provenance.createdBy === "user" ? command : withoutErasing(command);
     case "thread.stop":
     case "run.interrupt": {
       const { byUserAt: _byUserAt, ...rest } = command;
