@@ -1345,6 +1345,34 @@ describe("the way to a marked message", () => {
 });
 
 describe("a jump into history that is not loaded", () => {
+  it("says nothing about the end of the next thread when the reader leaves while it loads", async () => {
+    const { props, timeline } = historyScrollFixture();
+    const onIsAtEndChange = vi.fn();
+    Object.assign(props, { onIsAtEndChange });
+    // The reader left the next thread far up, at a row that has to load first.
+    const next = `${props.routeThreadKey}-next`;
+    const place = { rowId: "entry-gone", offsetWithinRow: 0, scrollOffset: 0, atEnd: false };
+    rememberTimelinePosition(next, { ...place, throughEntryId: "gone" }, false);
+    await using screen = await renderElement(timeline());
+    await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+    const { environmentId, threadId } = CITATION_REQUEST.citation;
+    const citation = { environmentId, threadId, messageId: MessageId.make("not-loaded") };
+    Object.assign(props, {
+      citationRequest: { key: "far-away", citation },
+      citationHistory: { _tag: "loading" },
+    });
+    await screen.rerender(timeline());
+    using painted = recordPaintedRows(props.listRef);
+    await painted.next(4);
+    onIsAtEndChange.mockClear();
+    Object.assign(props, { citationRequest: null, citationHistory: undefined });
+    await screen.rerender(
+      timeline({ threadKey: next, history: { onLoadEarlier: () => new Promise(() => {}) } }),
+    );
+    await painted.next(12);
+    expect(onIsAtEndChange).not.toHaveBeenCalledWith(true);
+  });
+
   const jump = { throughEntryId: "far", turnsAway: 1430, turnsLeft: 1430 };
 
   it("ends by Escape, Stop or a scroll, and not by a click into the text", async () => {
