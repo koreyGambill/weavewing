@@ -1,4 +1,4 @@
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
+import { useConfirmedDeletion, wasAskedTooEarly } from "../../hooks/useDeletionQuestion";
 import { ForkHistoryStatus } from "./ThreadHistoryControls";
 import { SummaryHandoffAction } from "./SummaryHandoffAction";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
@@ -8,7 +8,6 @@ import {
 } from "@weave/client-runtime/state/thread-workflows";
 import {
   isAtomCommandInterrupted,
-  settlePromise,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import {
@@ -33,7 +32,6 @@ import {
 } from "../../lib/sideChatPane";
 import { cn } from "../../lib/utils";
 import { useEnvironment } from "../../state/environments";
-import { readLocalApi } from "../../localApi";
 import { hostRightPanel } from "../../rightPanelStore";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
@@ -157,6 +155,7 @@ export default function SideChatPane(props: {
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
+  const confirmDeletion = useConfirmedDeletion();
   const [deleting, setDeleting] = useState(false);
   const bringBacks =
     projection && parentProjection ? deriveBringBacks(parentProjection, projection) : null;
@@ -181,35 +180,35 @@ export default function SideChatPane(props: {
 
   const deleteSideChat = async () => {
     if (!canOperate || shell === null || deleting) return;
-    if (confirmThreadDelete) {
-      const api = readLocalApi();
-      if (!api) return;
-      const confirmed = await settlePromise(() =>
-        api.dialogs.confirm(
-          [`Delete side chat "${shell.title}"?`, threadDeletionText("side chat")].join("\n"),
-          { variant: "destructive" },
-        ),
-      );
-      if (confirmed._tag === "Failure" || !confirmed.value) return;
-    }
-    setDeleting(true);
-    const result = await deleteThread({
-      environmentId,
-      input: { threadId },
+    const target = { ...threadRef, title: shell.title };
+    await confirmDeletion({
+      what: "side chat",
+      threads: [target],
+      asksAlways: confirmThreadDelete,
+      run: async (_threads, eraseOf) => {
+        setDeleting(true);
+        const erase = eraseOf(target);
+        const result = await deleteThread({
+          environmentId,
+          input: { threadId, ...(erase === undefined ? {} : { erase }) },
+        });
+        setDeleting(false);
+        if (wasAskedTooEarly(result)) return [target];
+        if (result._tag === "Success") {
+          releaseComposerDraftUploads(threadRef);
+          useComposerDraftStore.getState().clearDraftThread(threadRef);
+          props.onClose?.();
+        } else if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add({
+            type: "error",
+            title: "Could not delete the side chat",
+            ...(error instanceof Error ? { description: error.message } : {}),
+          });
+        }
+        return [];
+      },
     });
-    setDeleting(false);
-    if (result._tag === "Success") {
-      releaseComposerDraftUploads(threadRef);
-      useComposerDraftStore.getState().clearDraftThread(threadRef);
-      props.onClose?.();
-    } else if (!isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: "Could not delete the side chat",
-        ...(error instanceof Error ? { description: error.message } : {}),
-      });
-    }
   };
 
   return (

@@ -254,6 +254,7 @@ describe("command permissions", () => {
 
   it.effect.each([
     { method: WS_METHODS.serverRunStorageCleanup, scope: AuthSettingsWriteScope },
+    { method: WS_METHODS.serverRetryThreadErasure, scope: AuthSettingsWriteScope },
     { method: WS_METHODS.threadRecordAdd, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.threadRecordRevise, scope: AuthOrchestrationOperateScope },
     { method: WS_METHODS.threadRecordRetire, scope: AuthOrchestrationOperateScope },

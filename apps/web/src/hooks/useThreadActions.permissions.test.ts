@@ -1,4 +1,6 @@
 import {
+  OrchestrationV2DispatchCommandError,
+  CommandId,
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
@@ -24,7 +26,11 @@ function deferred<T>() {
 }
 
 const state = vi.hoisted(() => ({
-  serverConfig: { shellThreadFamilies: false },
+  serverConfig: {
+    shellThreadFamilies: false,
+    environment: { capabilities: { threadErasure: true } },
+  },
+  asksBeforeDeleting: true,
   familyLookupFails: false,
   scopes: new Map<string, Set<string>>(),
   threads: [] as {
@@ -46,10 +52,19 @@ const state = vi.hoisted(() => ({
     id: ThreadId;
     lineage: { parentThreadId: ThreadId | null; sideChat?: boolean };
   }[],
-  requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
+  requests: [] as {
+    action: string;
+    environmentId: string;
+    input: { threadId?: string; erase?: { confirmed: string } };
+  }[],
   localEffects: [] as string[],
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
   toasts: [] as string[],
+  /** What the server calls the threads that go, one for each time it is asked. */
+  confirmed: [] as string[],
+  /** The server's side chats changed since it was asked. */
+  askedTooEarly: 0,
+  whileAsked: undefined as (() => void) | undefined,
   afterRequest: undefined as ((action: string) => void) | undefined,
   sessionLookupFails: false,
   managedWorktree: true,
@@ -82,6 +97,19 @@ vi.mock("../state/use-atom-command", () => ({
       if (!state.scopes.get(request.environmentId)?.has(scope)) {
         return AsyncResult.failure(Cause.fail(new Error("Server denied the request")));
       }
+      if (action === "delete" && state.askedTooEarly > 0) {
+        state.askedTooEarly -= 1;
+        return AsyncResult.failure(
+          Cause.fail(
+            new OrchestrationV2DispatchCommandError({
+              commandId: CommandId.make("delete"),
+              commandType: "thread.delete",
+              message: "The thread's side chats have changed.",
+              reason: "threads-changed",
+            }),
+          ),
+        );
+      }
       state.afterRequest?.(action);
       return AsyncResult.success(undefined);
     },
@@ -92,15 +120,29 @@ vi.mock("../state/use-atom-query-runner", () => ({
       ? state.familyLookupFails
         ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
         : AsyncResult.success({ threads: state.familyThreads })
-      : typeof target !== "string"
-        ? AsyncResult.success({ threadIds: ["thread"], isManagedWorktree: state.managedWorktree })
-        : state.sessionLookupFails
-          ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
+      : typeof target !== "string" &&
+          "input" in target &&
+          typeof target.input === "object" &&
+          target.input !== null &&
+          "threadIds" in target.input
+        ? state.confirmed.length === 0
+          ? AsyncResult.failure(Cause.fail(new Error("No answer")))
           : AsyncResult.success({
-              authenticated: true,
-              scopes: [...(state.scopes.get(target) ?? [])],
-              auth: { serverUpdateScope: "environment:maintain" },
-            }),
+              threadCount: 1,
+              hasForks: false,
+              hasSideChats: false,
+              hasSubagents: false,
+              confirmed: { thread: (state.whileAsked?.(), state.confirmed.shift()) },
+            })
+        : typeof target !== "string"
+          ? AsyncResult.success({ threadIds: ["thread"], isManagedWorktree: state.managedWorktree })
+          : state.sessionLookupFails
+            ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
+            : AsyncResult.success({
+                authenticated: true,
+                scopes: [...(state.scopes.get(target) ?? [])],
+                auth: { serverUpdateScope: "environment:maintain" },
+              }),
 }));
 vi.mock("../state/orchestration", () => ({
   orchestrationEnvironment: {
@@ -202,7 +244,7 @@ vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
       sidebarThreadSortOrder: "createdAt",
-      confirmThreadDelete: true,
+      confirmThreadDelete: state.asksBeforeDeleting,
       confirmThreadUnpin: true,
     }),
 }));
@@ -268,9 +310,14 @@ const operations = [
 ] as const;
 
 beforeEach(() => {
+  state.asksBeforeDeleting = true;
+  state.serverConfig.environment.capabilities.threadErasure = true;
   state.serverConfig.shellThreadFamilies = false;
   state.familyLookupFails = false;
   state.familyThreads = [];
+  state.confirmed = ["these"];
+  state.askedTooEarly = 0;
+  state.whileAsked = undefined;
   state.scopes = new Map([
     [primary, new Set([AuthOrchestrationOperateScope])],
     [secondary, new Set<string>()],
@@ -344,7 +391,8 @@ describe("thread action permissions", () => {
       const confirmation = deferred<boolean>();
       state.confirm.mockReturnValue(confirmation.promise);
       const result = useThreadActions()[action](target);
-      expect(state.confirm).toHaveBeenCalledOnce();
+      // The computer is asked first what the deletion would erase.
+      await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
       state.scopes.get(secondary)!.clear();
       confirmation.resolve(true);
       await result;
@@ -359,10 +407,73 @@ describe("thread action permissions", () => {
     state.confirm.mockResolvedValue(false);
     await useThreadActions().confirmAndDeleteThread(target, "Archived release notes");
     expect(state.confirm).toHaveBeenCalledWith(
-      expect.stringContaining('Delete thread "Archived release notes"?'),
-      { variant: "destructive" },
+      expect.stringContaining('Delete "Archived release notes" for good?'),
+      expect.objectContaining({ variant: "destructive", confirmLabel: "Delete for good" }),
     );
     expect(state.requests).toEqual([]);
+  });
+
+  it.each([
+    { asks: true, erases: true, question: "The thread and its messages are erased." },
+    { asks: true, erases: false, question: "Its messages stay in the database" },
+    // Switched off, the question still comes where deleting can't be taken back.
+    { asks: false, erases: true, question: "The thread and its messages are erased." },
+    { asks: false, erases: false, question: null },
+  ])(
+    "asks for erasing only what it said (setting $asks, computer erases $erases)",
+    async ({ asks, erases, question }) => {
+      state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+      state.asksBeforeDeleting = asks;
+      state.serverConfig.environment.capabilities.threadErasure = erases;
+      state.confirm.mockResolvedValue(true);
+      await useThreadActions().confirmAndDeleteThread(target);
+      expect(state.confirm.mock.calls.map(([text]) => text)).toEqual(
+        question === null ? [] : [expect.stringContaining(question)],
+      );
+      expect(
+        state.requests.filter(({ action }) => action === "delete").map(({ input }) => input.erase),
+      ).toEqual([erases ? { confirmed: "these" } : undefined]);
+    },
+  );
+
+  it("asks again when side chats changed, and erases only what was confirmed last", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.confirmed = ["one", "two"];
+    state.askedTooEarly = 1;
+    expect((await useThreadActions().confirmAndDeleteThread(target))._tag).toBe("Success");
+    const questions = state.confirm.mock.calls.map(([text]) => text);
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).not.toContain("have changed");
+    expect(questions[1]).toContain("The side chats have changed since you were asked.");
+    const deletions = state.requests.filter(({ action }) => action === "delete");
+    expect(deletions.map(({ input }) => input.erase?.confirmed)).toEqual(["one", "two"]);
+
+    state.requests.length = 0;
+    state.confirmed = ["one", "two"];
+    state.askedTooEarly = 1;
+    state.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await useThreadActions().confirmAndDeleteThread(target);
+    expect(state.requests.filter(({ action }) => action === "delete")).toHaveLength(1);
+  });
+
+  it("says and does the same, even if the computer changes while it is asked", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.whileAsked = () => {
+      state.serverConfig.environment.capabilities.threadErasure = false;
+    };
+    await useThreadActions().confirmAndDeleteThread(target);
+    state.serverConfig.environment.capabilities.threadErasure = true;
+    expect(state.confirm.mock.calls[0]?.[0]).toContain("The thread and its messages are erased.");
+    expect(state.requests.at(-1)?.input.erase).toEqual({ confirmed: "these" });
+  });
+
+  it("deletes nothing while the computer can't say what would be erased", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.confirmed = [];
+    await useThreadActions().confirmAndDeleteThread(target);
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.requests).toEqual([]);
+    expect(state.toasts).toEqual(["Could not read what would be erased"]);
   });
 
   it("deletes an archived thread only with its own environment's grant", async () => {
@@ -381,11 +492,13 @@ describe("thread action permissions", () => {
     state.threads = [];
     seedThreadPanelState(target);
     const actions = useThreadActions();
-    await actions.deleteThread(target);
+    await actions.deleteThread(target, { erase: { confirmed: "these" } });
     expect(state.requests).toEqual([]);
     expect(threadPanelStatePresence(target)).toEqual(panelStateKept);
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-    expect((await actions.deleteThread(target))._tag).toBe("Success");
+    expect((await actions.deleteThread(target, { erase: { confirmed: "these" } }))._tag).toBe(
+      "Success",
+    );
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "delete", environmentId: secondary }),
     ]);
@@ -405,7 +518,9 @@ describe("thread action permissions", () => {
     state.familyLookupFails = true;
     state.requests = [];
     state.localEffects = [];
-    expect((await actions.deleteThread(target))._tag).toBe("Success");
+    expect((await actions.deleteThread(target, { erase: { confirmed: "these" } }))._tag).toBe(
+      "Success",
+    );
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "delete", environmentId: secondary }),
     ]);
@@ -417,7 +532,9 @@ describe("thread action permissions", () => {
     state.threads[0]!.session = { status: "ready" };
     state.afterRequest = () => state.scopes.get(secondary)!.clear();
     seedThreadPanelState(target);
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Failure");
+    expect(
+      (await useThreadActions().deleteThread(target, { erase: { confirmed: "these" } }))._tag,
+    ).toBe("Failure");
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession"]);
     expect(state.localEffects).toEqual([]);
     expect(threadPanelStatePresence(target)).toEqual(panelStateKept);
@@ -431,7 +548,9 @@ describe("thread action permissions", () => {
     state.threads[0]!.worktreePath = "/worktrees/thread";
     state.sessionLookupFails = sessionLookupFails;
     seedThreadPanelState(target);
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(
+      (await useThreadActions().deleteThread(target, { erase: { confirmed: "these" } }))._tag,
+    ).toBe("Success");
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
     expect(state.localEffects).toContain("clear-terminal-ui");
@@ -445,7 +564,9 @@ describe("thread action permissions", () => {
       .add(AuthSourceControlWriteScope);
     state.threads[0]!.worktreePath = "/hand-made/worktree";
     state.managedWorktree = false;
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(
+      (await useThreadActions().deleteThread(target, { erase: { confirmed: "these" } }))._tag,
+    ).toBe("Success");
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
   });
@@ -466,7 +587,9 @@ describe("thread action permissions", () => {
         sideChat: true,
       },
     });
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(
+      (await useThreadActions().deleteThread(target, { erase: { confirmed: "these" } }))._tag,
+    ).toBe("Success");
     expect(state.confirm).toHaveBeenCalledOnce();
     expect(state.requests.map((request) => request.action)).toEqual([
       "stopSession",
@@ -494,7 +617,9 @@ describe("thread action permissions", () => {
         lineage: { ...parent.lineage, parentThreadId: parent.id },
       },
     );
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(
+      (await useThreadActions().deleteThread(target, { erase: { confirmed: "these" } }))._tag,
+    ).toBe("Success");
     expect(state.localEffects).toEqual(
       expect.arrayContaining(["release-uploads:side-chat", "clear-draft:side-chat"]),
     );
@@ -510,7 +635,9 @@ describe("thread action permissions", () => {
     state.afterRequest = () => state.scopes.get(secondary)!.delete(AuthSourceControlWriteScope);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const result = await useThreadActions().deleteThread(target);
+      const result = await useThreadActions().deleteThread(target, {
+        erase: { confirmed: "these" },
+      });
       expect(result._tag).toBe("Success");
       expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
       expect(state.toasts).toContain("Failed to delete worktree");

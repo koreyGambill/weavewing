@@ -1,4 +1,8 @@
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import {
+  needsAnotherQuestion,
+  threadDeletionQuestion,
+} from "@weave/client-runtime/state/thread-deletion-text";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import * as ThreadUndo from "@weave/client-runtime/state/thread-undo";
@@ -17,6 +21,7 @@ import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThre
 import { pinOrderKeyBetween } from "@weave/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { useDeletionPreview } from "../../state/use-deletion-preview";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope } from "../../state/session";
 import {
@@ -40,6 +45,14 @@ import {
 import { getThreadListV2OrderedSection } from "../threads/threadListV2";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
+
+/** Whether this computer erases the messages of a deleted thread; an older one only hides them. */
+export function erasesThreads(environmentId: EnvironmentThreadShell["environmentId"]) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadErasure === true
+  );
+}
 
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
@@ -118,6 +131,11 @@ function useThreadActionExecutor(
     thread: EnvironmentThreadShell,
     onStarted?: () => void,
     restoreUnsettledAt?: string | null,
+    deletion?: {
+      readonly erase?: { readonly confirmed: string };
+      /** Other side chats would go now than the person confirmed. */
+      readonly onAskedTooEarly: () => void;
+    },
   ) => {
     if (!checkThreadOperationPermission(thread, actionFailureTitle(action))) return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
@@ -173,10 +191,21 @@ function useThreadActionExecutor(
                       : deleteMutation
               )({
                 environmentId: thread.environmentId,
-                input: { threadId: thread.id },
+                input: {
+                  threadId: thread.id,
+                  ...(action === "delete" ? deletion?.erase && { erase: deletion.erase } : {}),
+                },
               }),
         (result) => result._tag === "Success",
       );
+      if (
+        result._tag === "Failure" &&
+        deletion !== undefined &&
+        needsAnotherQuestion(squashAtomCommandFailure(result))
+      ) {
+        deletion.onAskedTooEarly();
+        return false;
+      }
       if (result._tag === "Failure") {
         Dialog.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
         return false;
@@ -199,20 +228,43 @@ function useThreadActionExecutor(
 }
 
 // Hookless use* functions skip compilation, leaving their returned handlers unstable.
-function confirmThreadDeletion(
-  executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
+async function confirmThreadDeletion(
+  preview: ReturnType<typeof useDeletionPreview>,
+  executeAction: ReturnType<typeof useThreadActionExecutor>,
   thread: EnvironmentThreadShell,
+  asksAgain = false,
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
-  const title = "Delete thread?";
-  const message = `Delete “${thread.title}” and its terminal history? ${threadDeletionText("thread")}`;
+  const { environmentId } = thread;
+  const erases = erasesThreads(environmentId);
+  const answer = erases
+    ? await preview([{ environmentId, input: { threadIds: [thread.id] } }])
+    : null;
+  if (erases && answer === null) {
+    Dialog.alert(
+      "Could not read what would be erased",
+      "Nothing was deleted. Try again in a moment.",
+    );
+    return;
+  }
+  const { title, text, note, confirmLabel } = threadDeletionQuestion({
+    what: "thread",
+    asksAgain,
+    title: thread.title,
+    erases: [erases],
+    ...(answer === null ? {} : { hasForks: answer.hasForks, hasSideChats: answer.hasSideChats }),
+  });
   Dialog.confirm({
     title,
-    message,
-    confirmText: "Delete",
+    message: note === undefined ? text : `${text}\n\n${note}`,
+    confirmText: confirmLabel,
     destructive: true,
     onConfirm: () => {
-      void executeAction("delete", thread);
+      // As the question said, whatever its computer can do by now.
+      void executeAction("delete", thread, undefined, undefined, {
+        ...(answer === null ? {} : { erase: answer.eraseOf(environmentId, thread.id) }),
+        onAskedTooEarly: () => void confirmThreadDeletion(preview, executeAction, thread, true),
+      });
     },
   });
 }
@@ -238,6 +290,7 @@ export function useThreadListActions(): {
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
 } {
   const executeAction = useThreadActionExecutor();
+  const previewDeletion = useDeletionPreview();
   const snoozeMutation = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
@@ -764,7 +817,7 @@ export function useThreadListActions(): {
   };
 
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
-    confirmThreadDeletion(executeAction, thread);
+    void confirmThreadDeletion(previewDeletion, executeAction, thread);
 
   // `moveThread` looks up its own row, and refuses while a list holds older rows.
   return {
@@ -793,11 +846,12 @@ export function useArchivedThreadListActions(
     onCompleted(thread);
   };
   const executeAction = useThreadActionExecutor(handleCompleted);
+  const previewDeletion = useDeletionPreview();
   const unarchiveThread = (thread: EnvironmentThreadShell) => {
     void executeAction("unarchive", thread);
   };
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
-    confirmThreadDeletion(executeAction, thread);
+    void confirmThreadDeletion(previewDeletion, executeAction, thread);
 
   return { unarchiveThread, confirmDeleteThread };
 }

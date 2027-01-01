@@ -74,10 +74,17 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
 
 const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(function* (
   saveShell: Persistence.EnvironmentCacheStore["Service"]["saveShell"],
+  options: {
+    readonly cache?: Partial<Persistence.EnvironmentCacheStore["Service"]>;
+    readonly client?: object;
+    /** Runs once the kept list has caught up, before any new one arrives. */
+    readonly afterResume?: Effect.Effect<void>;
+  } = {},
 ) {
   const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+    ...options.client,
   } as unknown as WsRpcProtocolClient;
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
@@ -93,6 +100,7 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
     saveShell,
     loadThread: () => Effect.succeedNone,
     saveThread: () => Effect.void,
+    listThreads: () => Effect.succeed([]),
     removeThread: () => Effect.void,
     loadServerConfig: () => Effect.succeedNone,
     saveServerConfig: () => Effect.void,
@@ -101,6 +109,7 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
     removeVcsRefs: () => Effect.void,
     clearVcsRefs: () => Effect.void,
     clear: () => Effect.void,
+    ...options.cache,
   });
   const state = yield* makeEnvironmentShellState().pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
@@ -125,11 +134,77 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
       Effect.map(Option.getOrThrow),
     );
   });
+  if (options.afterResume !== undefined) {
+    yield* Queue.offer(events, { kind: "synchronized" });
+    yield* options.afterResume;
+  }
   yield* send({ kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT }, () => true);
   return { state, send };
 });
 
 describe("environment shell synchronization", () => {
+  it.effect("drops this device's copies of threads that were deleted, and no others", () =>
+    Effect.gen(function* () {
+      const id = (name: string) => ThreadId.make(name);
+      const copies = new Set(["archived", "deleted-before", "older", "kept"].map(id));
+      const existing = new Set(["archived", "older", "kept"].map(id));
+      const asked = yield* Queue.unbounded<ReadonlyArray<ThreadId>>();
+      const isOffline = yield* Ref.make(false);
+      const { send } = yield* makePersistenceHarness(() => Effect.void, {
+        // Deleted while this device was off: the list says nothing of it, nor of the archived one.
+        afterResume: Effect.gen(function* () {
+          const all = ["archived", "deleted-before", "older", "kept"];
+          expect(new Set(yield* Queue.take(asked))).toEqual(new Set(all));
+          yield* Effect.yieldNow;
+          expect([...copies].toSorted()).toEqual(["archived", "kept", "older"]);
+        }),
+        cache: {
+          listThreads: () => Effect.sync(() => [...copies]),
+          removeThread: (_environmentId, threadId) =>
+            Effect.sync(() => void copies.delete(threadId)),
+        },
+        client: {
+          [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: ({
+            threadIds,
+          }: {
+            readonly threadIds: ReadonlyArray<ThreadId>;
+          }) =>
+            Effect.gen(function* () {
+              if (yield* Ref.get(isOffline)) {
+                yield* Queue.offer(asked, []);
+                return yield* Effect.die("offline");
+              }
+              yield* Queue.offer(asked, threadIds);
+              const known = threadIds.filter((threadId) => existing.has(threadId));
+              return Object.fromEntries(known.map((threadId) => [threadId, { title: "" }]));
+            }),
+        },
+      });
+      // And again after a list that was loaded in full, which can lack threads for many reasons.
+      expect(new Set(yield* Queue.take(asked))).toEqual(existing);
+
+      const removed = (threadId: ThreadId, sequence: number) =>
+        send(
+          { kind: "thread.removed", location: "active", threadId, sequence },
+          (snapshot) => snapshot.snapshotSequence === sequence,
+        );
+      // Archiving says "removed" as well, and only that thread is asked about.
+      yield* removed(id("archived"), 2);
+      expect(yield* Queue.take(asked)).toEqual(["archived"]);
+      existing.delete(id("kept"));
+      yield* Ref.set(isOffline, true);
+      yield* removed(id("kept"), 3);
+      yield* Queue.take(asked);
+      // That one went unanswered, so the next removal asks for both.
+      yield* Ref.set(isOffline, false);
+      existing.delete(id("older"));
+      yield* removed(id("older"), 4);
+      expect(new Set(yield* Queue.take(asked))).toEqual(new Set(["kept", "older"]));
+      yield* Effect.yieldNow;
+      expect([...copies]).toEqual(["archived"]);
+    }),
+  );
+
   it.effect.each([
     { bufferSize: Infinity, expectedSequences: [51], existingRows: false },
     { bufferSize: Infinity, expectedSequences: [51], existingRows: true },
@@ -170,6 +245,7 @@ describe("environment shell synchronization", () => {
         saveShell: () => Effect.void,
         loadThread: () => Effect.succeedNone,
         saveThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
@@ -509,6 +585,7 @@ describe("environment shell synchronization", () => {
           ),
         loadThread: () => Effect.succeedNone,
         saveThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
@@ -651,6 +728,7 @@ describe("environment shell synchronization", () => {
           }),
         loadThread: () => Effect.succeedNone,
         saveThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
@@ -765,6 +843,7 @@ describe("environment shell synchronization", () => {
           ),
         loadThread: () => Effect.succeedNone,
         saveThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
@@ -858,6 +937,7 @@ describe("environment shell synchronization", () => {
         saveShell: () => Effect.void,
         loadThread: () => Effect.succeedNone,
         saveThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
@@ -997,6 +1077,7 @@ describe("environment shell synchronization", () => {
         saveShell: () => Effect.void,
         loadThread: () => Effect.succeedNone,
         saveThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
@@ -1138,6 +1219,7 @@ describe("environment shell synchronization", () => {
         saveShell: () => Effect.void,
         loadThread: () => Effect.succeedNone,
         saveThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
@@ -1223,6 +1305,7 @@ describe("environment shell synchronization", () => {
         saveShell: () => Effect.void,
         loadThread: () => Effect.succeedNone,
         saveThread: () => Effect.void,
+        listThreads: () => Effect.succeed([]),
         removeThread: () => Effect.void,
         loadServerConfig: () => Effect.succeedNone,
         saveServerConfig: () => Effect.void,
@@ -1381,6 +1464,7 @@ describe("environment shell cold start", () => {
         Queue.offer(saved, { snapshot, origin }).pipe(Effect.asVoid),
       loadThread: () => Effect.succeedNone,
       saveThread: () => Effect.void,
+      listThreads: () => Effect.succeed([]),
       removeThread: () => Effect.void,
       loadServerConfig: () => Effect.succeedNone,
       saveServerConfig: () => Effect.void,

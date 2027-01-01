@@ -1,3 +1,5 @@
+import { useDeletionPreview } from "../../state/use-deletion-preview";
+import { erasesThreads } from "../home/useThreadListActions";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -5,6 +7,7 @@ import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@weave/contracts";
 import { planProjectRemoval } from "@weave/client-runtime/state/projects";
+import { needsAnotherQuestion } from "@weave/client-runtime/state/thread-deletion-text";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -160,6 +163,7 @@ function ProjectOverviewContent(props: {
     removableEnvironments.has(member.environmentId),
   );
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
+  const previewDeletion = useDeletionPreview();
   const updateProject = useAtomCommand(projectEnvironment.update, {
     label: "project name update",
     reportFailure: true,
@@ -228,47 +232,71 @@ function ProjectOverviewContent(props: {
     return false;
   };
 
-  const removeMembers = (members: readonly EnvironmentProject[]) => {
+  const removeMembers = async (members: readonly EnvironmentProject[], asksAgain = false) => {
     if (!checkRemovalAccess(members) || !startRemoval()) return;
     const projectKey = props.projectKey;
+    const erasing = members.filter((member) => erasesThreads(member.environmentId));
+    const preview = await previewDeletion(
+      erasing.map(({ environmentId, id }) => ({ environmentId, input: { projectId: id } })),
+    );
+    if (preview === null) {
+      finishRemoval();
+      Dialog.alert(
+        "Could not read which threads would be erased",
+        "Nothing was deleted. Try again in a moment.",
+      );
+      return;
+    }
     const plan = planProjectRemoval({
       members: members.map((member) => ({
         ...member,
-        environmentLabel: props.environments.find(
-          (entry) => entry.environmentId === member.environmentId,
-        )?.label,
+        erases: erasing.includes(member),
+        environmentLabel:
+          props.environments.length > 1
+            ? props.environments.find((entry) => entry.environmentId === member.environmentId)
+                ?.label
+            : null,
       })),
       groupMemberCount: props.members.length,
       hasOtherMembers: props.hasOtherMembers,
       displayName,
       threads,
       unloadedThreadCount: readUnloadedThreadCount(members, threads),
+      ...(erasing.length === members.length ? { preview } : {}),
+      asksAgain,
     });
     Dialog.confirm({
-      title: plan.targetKind === "checkout" ? "Remove checkout" : "Remove project",
-      message: plan.confirmationMessage,
-      confirmText: plan.targetKind === "checkout" ? "Remove checkout" : "Remove project",
+      title: plan.title,
+      message: plan.note === undefined ? plan.text : `${plan.text}\n\n${plan.note}`,
+      confirmText: plan.confirmLabel,
       destructive: true,
       onCancel: finishRemoval,
       onConfirm: () => {
-        void (async () => {
+        void (async (): Promise<readonly EnvironmentProject[]> => {
           setIsRemoving(true);
-          if (!checkRemovalAccess(members)) return;
-          for (const member of members) {
-            if (!checkRemovalAccess([member])) return;
+          if (!checkRemovalAccess(members)) return [];
+          for (const [index, member] of members.entries()) {
+            if (!checkRemovalAccess([member])) return [];
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, force: true },
+              input: {
+                projectId: member.id,
+                force: true,
+                ...(erasing.includes(member)
+                  ? { erase: preview.eraseOf(member.environmentId, member.id) }
+                  : {}),
+              },
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {
                 const error = squashAtomCommandFailure(result);
+                if (needsAnotherQuestion(error)) return members.slice(index);
                 Dialog.alert(
                   `Failed to remove "${member.title}"`,
                   error instanceof Error ? error.message : "An error occurred.",
                 );
               }
-              return;
+              return [];
             }
             await waitForComposerDraftsLoaded()
               .then(() => {
@@ -288,7 +316,10 @@ function ProjectOverviewContent(props: {
           }
           // Nothing is left to show once the whole project is gone.
           if (plan.targetKind === "project") props.onProjectRemoved(projectKey);
-        })().finally(finishRemoval);
+          return [];
+        })()
+          .finally(finishRemoval)
+          .then((changed) => (changed.length > 0 ? removeMembers(changed, true) : undefined));
       },
     });
   };
@@ -415,7 +446,7 @@ function ProjectOverviewContent(props: {
                 <RemoveCheckoutAction
                   member={member}
                   disabled={isRemoving}
-                  onPress={() => removeMembers([member])}
+                  onPress={() => void removeMembers([member])}
                 />
               ) : null}
             </View>
@@ -442,7 +473,7 @@ function ProjectOverviewContent(props: {
           tone="danger"
           disabled={!canRemoveGroup || isRemoving}
           loading={isRemoving}
-          onPress={() => removeMembers(props.members)}
+          onPress={() => void removeMembers(props.members)}
         />
       </SettingsSection>
     </>

@@ -14,6 +14,7 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import { formatBytes } from "../../lib/formatBytes";
+import { erasureFailureText } from "../../state/erasureFailures";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -508,6 +509,79 @@ function CleanupSection() {
   );
 }
 
+const threadErasuresAtom = environmentAtomList("web-thread-erasures", (environmentId) =>
+  serverEnvironment.threadErasure({ environmentId, input: {} }),
+);
+const retryErasurePermissionsAtom = environmentAtomList(
+  "web-thread-erasure-permissions",
+  serverEnvironment.retryThreadErasure.permissionAtom,
+);
+
+/** Deleted threads whose messages are still there, although the question said they'd be erased. */
+function ErasureFailures() {
+  const { connectedEnvironments } = useSettingsScope();
+  const erasing = connectedEnvironments.filter(
+    (environment) => environment.serverConfig?.environment.capabilities.threadErasure === true,
+  );
+  const key = environmentIdsKey(erasing.map(({ environmentId }) => environmentId));
+  const erasures = useAtomValue(threadErasuresAtom(key));
+  const permissions = useAtomValue(retryErasurePermissionsAtom(key));
+  const retry = useAtomCommand(serverEnvironment.retryThreadErasure);
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const failures = erasing.flatMap((environment, index) => {
+    const erasure = erasures[index]!;
+    const failed = erasure._tag === "Success" ? erasure.value.failed : 0;
+    return failed === 0 ? [] : [{ environment, failed, isAllowed: permissions[index]! }];
+  });
+  if (failures.length === 0) return null;
+  const tryAgain = async ({ environmentId, label }: (typeof erasing)[number]) => {
+    setRetrying(environmentId);
+    const result = await retry({ environmentId, input: {} }).finally(() => setRetrying(null));
+    if (result._tag === "Success") {
+      if (result.value.failed > 0)
+        toastManager.add({
+          type: "error",
+          title: `Some threads still can't be erased on ${label}`,
+          description: "The server's log says why. The next start tries again, too.",
+        });
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: `Could not try again on ${label}`,
+        description: String(squashAtomCommandFailure(result)),
+      });
+    }
+  };
+  return (
+    <SettingsSection id="storage-erasure" title="Deleted threads" variant="plain">
+      <SettingsGroup>
+        {failures.map(({ environment, failed, isAllowed }) => (
+          <SettingsRow
+            key={environment.environmentId}
+            {...erasureFailureText({
+              failed,
+              computer:
+                connectedEnvironments.length > 1
+                  ? distinctEnvironmentLabel(environment, connectedEnvironments)
+                  : null,
+            })}
+            control={
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={retrying !== null || !isAllowed}
+                onClick={() => void tryAgain(environment)}
+              >
+                {retrying === environment.environmentId ? "Erasing…" : "Try again"}
+              </Button>
+            }
+          />
+        ))}
+      </SettingsGroup>
+    </SettingsSection>
+  );
+}
+
 function supportsStorageCleanup(
   environments: ReadonlyArray<{
     readonly serverConfig: {
@@ -780,6 +854,7 @@ export function StorageCleanupSections() {
           />
         </AnimatedHeight>
       </SettingsSection>
+      <ErasureFailures />
       <CleanupSection />
     </>
   );

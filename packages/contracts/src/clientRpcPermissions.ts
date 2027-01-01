@@ -114,6 +114,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
+  [WS_METHODS.serverRetryThreadErasure]: AuthSettingsWriteScope,
   [WS_METHODS.serverGetWingTools]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshWingTools]: AuthOrchestrationReadScope,
   // Installing builds and runs an executable on that machine, as provider installs do.

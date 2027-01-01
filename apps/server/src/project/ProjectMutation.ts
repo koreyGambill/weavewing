@@ -51,9 +51,17 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
         commandId: mutation.commandId,
         projectId: mutation.projectId,
         ...(mutation.force === undefined ? {} : { force: mutation.force }),
+        ...(mutation.erase === undefined ? {} : { erase: mutation.erase }),
       });
   }
 });
+
+/** For whatever isn't a person in the app: a command line, a tool or a program with a session. */
+export const withoutErasing = (mutation: ProjectMutation): ProjectMutation => {
+  if (mutation.type !== "project.delete") return mutation;
+  const { erase: _erase, ...kept } = mutation;
+  return kept;
+};
 
 // A disconnect after deletion commits must not leave the in-memory clone record behind.
 export const mutateProjectWithClone = Effect.fn("mutateProjectWithClone")(function* (

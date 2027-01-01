@@ -56,6 +56,7 @@ export function dispatchWasNotAccepted(
     case "OrchestratorThreadAboveModeLimitError":
     case "OrchestratorApprovalWaitingError":
     case "OrchestratorAnswersAlreadySentError":
+    case "OrchestratorThreadsChangedError":
     case "OrchestratorProviderSelectionBusyError":
     case "OrchestratorRuntimeModeAboveCeilingError":
     case "ThreadManagementProviderInstanceDisabledError":

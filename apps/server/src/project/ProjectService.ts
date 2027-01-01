@@ -36,6 +36,7 @@ import {
 } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import type { DeletionScope } from "../orchestration-v2/deletionScope.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -61,6 +62,8 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  /** Erases the words of its threads too. Only for a person, who was asked about exactly these. */
+  readonly erase?: { readonly confirmed: string };
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -94,6 +97,16 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
   }
 }
 
+/** Threads came or went after the person was asked, so nobody confirmed erasing these. */
+export class ProjectThreadsChangedError extends Schema.TaggedError<ProjectThreadsChangedError>()(
+  "ProjectThreadsChangedError",
+  { projectId: ProjectId },
+) {
+  override get message(): string {
+    return "The project's threads have changed since you were asked. Nothing was deleted.";
+  }
+}
+
 /** A change the project's rules refuse, such as an invalid script ID: the caller's input is wrong, nothing failed. */
 export class ProjectInvalidError extends Schema.TaggedError<ProjectInvalidError>()(
   "ProjectInvalidError",
@@ -113,6 +126,7 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "list-projects",
       "list-threads",
       "delete-thread",
+      "preview-deletion",
       "dispatch-project-command",
     ]),
     projectId: Schema.optional(ProjectId),
@@ -133,6 +147,7 @@ export type ProjectServiceError =
   | ProjectNotFoundError
   | ProjectConflictError
   | ProjectNotEmptyError
+  | ProjectThreadsChangedError
   | ProjectInvalidError
   | ProjectOperationError;
 
@@ -148,6 +163,19 @@ export class ProjectService extends Context.Service<
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
+    /** What a deletion would erase, from the same rows that it reads. */
+    readonly previewDeletion: (
+      input: { readonly projectId: ProjectId } | { readonly threadIds: ReadonlyArray<ThreadId> },
+    ) => Effect.Effect<
+      {
+        readonly threadCount: number;
+        readonly hasSideChats: boolean;
+        readonly hasSubagents: boolean;
+        readonly hasForks: boolean;
+        readonly confirmed: Readonly<Record<string, string>>;
+      },
+      ProjectServiceError
+    >;
     readonly getById: (
       projectId: ProjectId,
       options?: { readonly includeDeleted?: boolean },
@@ -469,6 +497,20 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  /** What goes with a project. Refused if threads of another profile are among it. */
+  const readDeletionScope = Effect.fn("ProjectService.readDeletionScope")(function* (
+    projectId: ProjectId,
+  ) {
+    yield* readThreadsToChange(projectId);
+    return yield* threadProjections
+      .getDeletionScope({ projectId })
+      .pipe(
+        Effect.mapError(
+          (cause) => new ProjectOperationError({ operation: "list-threads", projectId, cause }),
+        ),
+      );
+  });
+
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
       const workspaceRoot = yield* normalizeWorkspaceRoot({
@@ -572,13 +614,12 @@ export const make = Effect.gen(function* () {
       "subagents",
       "providerSessions",
     ]);
-    if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
-      return;
-    }
+    if (projection.thread.deletedAt !== null) return;
     const command = {
       type: "thread.delete" as const,
       commandId: CommandId.make(`${input.commandId}:delete-thread:${threadId}`),
       threadId,
+      ...(input.erase === undefined ? {} : { erase: input.erase }),
     };
     const now = yield* DateTime.now;
     const plan = yield* planThreadDeletion({
@@ -613,13 +654,12 @@ export const make = Effect.gen(function* () {
     input: ProjectDeleteInput,
   ) {
     const { projectId } = input;
-    // Newest first: a source deleted while its fork lives keeps the pages that fork shows.
-    const projectThreads = (yield* readThreadsToChange(projectId)).sort(
-      (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
-    );
+    const { threads: projectThreads, confirmed } = yield* readDeletionScope(projectId);
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
     }
+    if (input.erase !== undefined && input.erase.confirmed !== confirmed)
+      return yield* new ProjectThreadsChangedError({ projectId });
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(
       projectThreads,
@@ -758,6 +798,51 @@ export const make = Effect.gen(function* () {
     bootstrap,
     update,
     delete: deleteProject,
+    previewDeletion: Effect.fn("ProjectService.previewDeletion")(function* (input) {
+      const ofProject =
+        "projectId" in input
+          ? [[input.projectId, yield* readDeletionScope(input.projectId)] as const]
+          : null;
+      const answer = Effect.gen(function* () {
+        const scopes: ReadonlyArray<readonly [string, DeletionScope]> =
+          ofProject ??
+          // Of the threads that are named, only those the caller may know.
+          (yield* Effect.forEach(
+            "threadIds" in input
+              ? (Object.keys(
+                  yield* threadProjections.getThreadTitles(input.threadIds),
+                ) as Array<ThreadId>)
+              : [],
+            (threadId) =>
+              threadProjections
+                .getDeletionScope({ threadId })
+                .pipe(Effect.map((scope) => [threadId, scope] as const)),
+          ));
+        const going = new Map(
+          scopes.flatMap(([, { threads }]) => threads.map(({ id, part }) => [id, part] as const)),
+        );
+        for (const [named] of scopes)
+          if (going.has(named as ThreadId)) going.set(named as ThreadId, "thread");
+        const parts = [...going.values()];
+        return {
+          threadCount: parts.filter((part) => part === "thread").length,
+          hasSideChats: parts.includes("side-chat"),
+          hasSubagents: parts.includes("helper"),
+          hasForks: yield* threadProjections.staysInForks([...going.keys()]),
+          confirmed: Object.fromEntries(scopes.map(([id, { confirmed }]) => [id, confirmed])),
+        };
+      });
+      return yield* answer.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectOperationError({
+              operation: "preview-deletion",
+              ...("projectId" in input ? { projectId: input.projectId } : {}),
+              cause,
+            }),
+        ),
+      );
+    }),
     getById,
     getByWorkspaceRoot,
     workspaceScanDirectory,

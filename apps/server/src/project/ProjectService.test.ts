@@ -5,7 +5,7 @@ import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, type Project, ProjectId, ProviderInstanceId } from "@weave/contracts";
+import { CommandId, type Project, ProjectId, ProviderInstanceId, ThreadId } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -836,6 +836,155 @@ it.layer(layerTest)("ProjectService", (it) => {
     }),
   );
 });
+
+it.effect("erases a project's threads only as they were counted in the question", () =>
+  Effect.gen(function* () {
+    const service = yield* ProjectService.ProjectService;
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-06-10T12:00:00.000Z";
+    const projectId = ProjectId.make("project:garden");
+    for (const id of [projectId, ProjectId.make("project:shed")])
+      yield* service.create({
+        commandId: CommandId.make(`command:${id}`),
+        projectId: id,
+        title: id,
+        workspaceRoot: `/work/${id.slice(8)}`,
+      });
+    const add = (id: string, project: string, more: Record<string, unknown> = {}) => {
+      const payload = {
+        createdBy: "user",
+        creationSource: "web",
+        id,
+        projectId: project,
+        title: id,
+        providerInstanceId: "codex",
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+        forkedFrom: null,
+        createdAt: at,
+        updatedAt: at,
+        archivedAt: null,
+        deletedAt: null,
+        ...more,
+      };
+      return sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+        thread_id: id,
+        project_id: project,
+        title: id,
+        default_provider: "codex",
+        runtime_mode: payload.runtimeMode,
+        interaction_mode: payload.interactionMode,
+        created_at: at,
+        updated_at: at,
+        archived_at: payload.archivedAt,
+        deleted_at: payload.deletedAt,
+        payload_json: JSON.stringify(payload),
+      })}`;
+    };
+    const child = { parentThreadId: "listed", rootThreadId: "listed" };
+    yield* add("listed", projectId);
+    yield* add("archived", projectId, { archivedAt: at });
+    yield* add("side-chat", projectId, {
+      lineage: { ...child, relationshipToParent: "fork", sideChat: true },
+    });
+    yield* add("helper", projectId, { lineage: { ...child, relationshipToParent: "subagent" } });
+    yield* add("gone", projectId, { deletedAt: at });
+    yield* add("elsewhere", "project:shed");
+    const counted = yield* service.previewDeletion({ projectId });
+    assert.deepInclude(counted, { threadCount: 2, hasForks: false });
+    const threadIds = ["archived", "nowhere"].map((id) => ThreadId.make(id));
+    assert.deepInclude(yield* service.previewDeletion({ threadIds }), {
+      threadCount: 1,
+      hasForks: false,
+    });
+
+    const marked = sql<{ readonly id: string }>`
+      SELECT thread_id AS id FROM orchestration_v2_projection_threads
+      WHERE json_extract(payload_json, '$.eraseRequestedAt') IS NOT NULL
+      ORDER BY id`.pipe(Effect.map((rows) => rows.map(({ id }) => id)));
+    const remove = (attempt: string, { confirmed }: typeof counted) =>
+      service.delete({
+        commandId: CommandId.make(`command:remove-${attempt}`),
+        projectId,
+        force: true,
+        erase: { confirmed: confirmed[projectId]! },
+      });
+    // Another window archives one while the question is open, and a helper comes along: the same
+    // threads. A new one isn't, whether it is archived by now or not.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at},
+      payload_json = json_set(payload_json, '$.archivedAt', ${at}) WHERE thread_id = 'listed'`;
+    yield* add("helper-too", projectId, {
+      lineage: { ...child, relationshipToParent: "subagent" },
+    });
+    assert.deepEqual(yield* service.previewDeletion({ projectId }), counted);
+    const sideChat = { lineage: { ...child, relationshipToParent: "fork", sideChat: true } };
+    for (const [kind, more] of Object.entries({
+      plain: {},
+      archived: { archivedAt: at },
+      sideChat,
+    })) {
+      yield* add(`new-${kind}`, projectId, more);
+      const refused = yield* remove(`too-early-${kind}`, counted).pipe(Effect.flip);
+      assert.equal(refused._tag, "ProjectThreadsChangedError");
+      assert.deepEqual(yield* marked, []);
+      yield* sql`DELETE FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${`new-${kind}`}`;
+    }
+    // This one lives in another project by now. Its side chat and its helper are still here.
+    yield* add("moved", "project:shed");
+    const left = { parentThreadId: "moved", rootThreadId: "moved" };
+    yield* add("left-chat", projectId, {
+      lineage: { ...left, relationshipToParent: "fork", sideChat: true },
+    });
+    yield* add("left-helper", projectId, {
+      lineage: { ...left, relationshipToParent: "subagent" },
+    });
+    assert.deepEqual(yield* service.previewDeletion({ projectId }), counted);
+    yield* add("confirmed", projectId);
+    yield* remove("confirmed", yield* service.previewDeletion({ projectId }));
+    assert.deepEqual(yield* marked, [
+      "archived",
+      "confirmed",
+      "helper",
+      "helper-too",
+      "listed",
+      "side-chat",
+    ]);
+    const living = yield* sql<{ readonly id: string }>`
+      SELECT thread_id AS id FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL ORDER BY id`;
+    assert.deepEqual(
+      living.map(({ id }) => id),
+      ["elsewhere", "left-chat", "left-helper", "moved"],
+    );
+
+    // The thread is gone, but not its helper: nothing is listed, and still something goes.
+    const empty = ProjectId.make("project:empty");
+    yield* service.create({
+      commandId: CommandId.make("command:empty"),
+      projectId: empty,
+      title: "Empty",
+      workspaceRoot: "/work/empty",
+    });
+    yield* add("forgotten", empty, {
+      lineage: {
+        parentThreadId: "gone",
+        rootThreadId: "gone",
+        relationshipToParent: "subagent",
+      },
+    });
+    assert.deepInclude(yield* service.previewDeletion({ projectId: empty }), {
+      threadCount: 0,
+      hasSideChats: false,
+      hasSubagents: true,
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("keeps project snapshots available when optional metadata enrichment fails", () =>
   Effect.gen(function* () {

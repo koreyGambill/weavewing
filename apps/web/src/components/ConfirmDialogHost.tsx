@@ -85,6 +85,7 @@ export function ConfirmDialogHost() {
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const confirmLabel = state.status === "idle" ? "Confirm" : state.confirmLabel;
+  const note = state.status === "idle" ? undefined : state.note;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
   const confirmRef = useRef<HTMLButtonElement>(null);
   const onCancel = () => respondToConfirmDialog(false);
@@ -115,6 +116,7 @@ export function ConfirmDialogHost() {
               {copy.description}
             </AlertDialogDescription>
           ) : null}
+          {note === undefined ? null : <p className="text-xs text-muted-foreground/80">{note}</p>}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>

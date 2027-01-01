@@ -1610,8 +1610,44 @@ Closing a side chat you never sent a message in deletes it. To delete one you us
 choose **Delete** at the top of the side chat. Deleting a thread also deletes its
 side chats.
 
-Deleting removes a thread from Weavewing, and you can't bring it back. Its messages stay in the
-database on the computer it ran on.
+### What deleting erases
+
+Deleting erases a thread, its side chats and all messages for good, and you can't bring them back. Weavewing always
+asks first, even if you turned off **Delete confirmation**. Deleting a project does the same with all
+its threads, archived ones too. If threads or side chats are added or removed while a question is
+open, nothing is deleted and Weavewing asks again. Subagents go along with a project, also ones left from threads that you
+deleted before. The project's files stay as they are.
+
+Weavewing erases the messages within seconds once the thread's work has ended. Its search finds them
+no more, but the search index can hold fragments of three letters for up to a day, because Weavewing
+rewrites it at most once a day. Your other devices remove their copies when they next connect.
+
+Weavewing starts threads of its own, for example for a quick answer to a comment. It erases them
+without asking once they are done.
+
+Some words stay in other places:
+
+- **Forks**, and subagents that started with the conversation, keep the part of the thread that they
+  show or know. It is erased after you delete the last of them.
+  A fork that you deleted with an older version keeps its part, too.
+- **Channels** keep posts, **goals** their history, and **automations** their past runs.
+- **Decisions** stay in force.
+- **Other threads** keep what they received, such as a helper's task or a message that an agent sent.
+- **Backups** of the database keep their copies until you delete them.
+- **Claude, Codex and other agents** keep their own files about the conversation.
+- **Your project** keeps its files, branches and commits.
+- **Unused space in the database file** can hold copies and older versions of a message until
+  Weavewing uses the space again. Someone with access to the file and special tools could find them.
+
+Weavewing also keeps the thread's dates, folder and branch name, so it can clean up after it. What the
+thread used stays too: the time, model, tokens and cost of each turn, and for an automation which runs
+and subagents it started. Your spending and your automations' limits stay right that way.
+
+If erasing fails several times in a row, a notice says so and offers **Try again**. You also find it
+in **Settings → Maintenance**. Weavewing tries again by itself after its next start, too.
+
+On a computer with an older Weavewing, the messages stay in its database, and the question before
+deleting says so. Threads that you deleted with an older version aren't erased later either.
 
 ### Forks and subagent tabs
 

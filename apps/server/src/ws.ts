@@ -247,6 +247,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as WingTools from "./wingTools/WingTools.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as ThreadEraser from "./orchestration-v2/ThreadEraser.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
@@ -284,7 +285,7 @@ import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
-import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
+import { mutateProjectWithClone, withoutErasing } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
@@ -1712,6 +1713,7 @@ export const layerWsRpc = (
       const path = yield* Path.Path;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
+      const threadEraser = yield* ThreadEraser.ThreadEraser;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const wingTools = yield* WingTools.WingTools;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -2181,7 +2183,11 @@ export const layerWsRpc = (
       );
 
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
-        return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
+        return yield* mutateProjectWithClone(
+          projectService,
+          projectCloneTracker,
+          EnvironmentAuth.isPersonalSession(currentSession) ? mutation : withoutErasing(mutation),
+        );
       });
 
       const handlers = ServerWsRpcGroup.of({
@@ -2286,6 +2292,9 @@ export const layerWsRpc = (
                           ...(detail === undefined ? {} : { detail }),
                           ...(cause._tag === "OrchestratorAnswersAlreadySentError" && {
                             answersAlreadySent: cause.questionIds,
+                          }),
+                          ...(cause._tag === "OrchestratorThreadsChangedError" && {
+                            reason: "threads-changed" as const,
                           }),
                           cause,
                         });
@@ -3090,6 +3099,10 @@ export const layerWsRpc = (
         [WS_METHODS.serverResetKeybindings]: () => keybindings.resetKeybindings,
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
+        [WS_METHODS.serverGetThreadErasure]: () =>
+          Stream.map(threadEraser.failures, (failed) => ({ failed })),
+        [WS_METHODS.serverRetryThreadErasure]: () =>
+          Effect.map(threadEraser.tryAgain, ({ failed }) => ({ failed: failed.length })),
         [WS_METHODS.serverGetStorageCleanupRemovals]: () => storageCleanup.removals,
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverGetWingTools]: () => wingTools.status,
@@ -3479,6 +3492,14 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectsRevokeOutsideEdits]: (input) =>
           workspaceFileSystem.revokeOutsideEdits(input),
+        [WS_METHODS.projectsPreviewDeletion]: (input) =>
+          projectService
+            .previewDeletion(input)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+              ),
+            ),
         [WS_METHODS.projectsMutate]: (mutation) =>
           startup.enqueueCommand(mutateProject(mutation)).pipe(
             Effect.mapError(
@@ -3486,9 +3507,14 @@ export const layerWsRpc = (
                 new ProjectMutationError({
                   commandId: mutation.commandId,
                   message:
-                    cause._tag === "ProjectNotEmptyError" || cause._tag === "ProjectInvalidError"
+                    cause._tag === "ProjectNotEmptyError" ||
+                    cause._tag === "ProjectInvalidError" ||
+                    cause._tag === "ProjectThreadsChangedError"
                       ? cause.message
                       : "Failed to mutate project.",
+                  ...(cause._tag === "ProjectThreadsChangedError"
+                    ? { reason: "threads-changed" as const }
+                    : {}),
                   cause,
                 }),
             ),

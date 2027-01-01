@@ -227,7 +227,13 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { CommandId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  CommandId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -725,6 +731,7 @@ export const WS_METHODS = {
   projectsWriteFile: "projects.writeFile",
   projectsAllowOutsideEdits: "projects.allowOutsideEdits",
   projectsRevokeOutsideEdits: "projects.revokeOutsideEdits",
+  projectsPreviewDeletion: "projects.previewDeletion",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -925,6 +932,8 @@ export const WS_METHODS = {
   serverResetKeybindings: "server.resetKeybindings",
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
+  serverGetThreadErasure: "server.getThreadErasure",
+  serverRetryThreadErasure: "server.retryThreadErasure",
   serverGetStorageCleanupRemovals: "server.getStorageCleanupRemovals",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverGetWingTools: "server.getWingTools",
@@ -1270,6 +1279,19 @@ const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup
   payload: Schema.Struct({}),
   success: StorageCleanupReport,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+/** Deleted threads whose messages could not be erased. */
+const ThreadErasure = Schema.Struct({ failed: NonNegativeInt });
+const WsServerGetThreadErasureRpc = Rpc.make(WS_METHODS.serverGetThreadErasure, {
+  payload: Schema.Struct({}),
+  success: ThreadErasure,
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+const WsServerRetryThreadErasureRpc = Rpc.make(WS_METHODS.serverRetryThreadErasure, {
+  payload: Schema.Struct({}),
+  success: ThreadErasure,
+  error: EnvironmentAuthorizationError,
 });
 const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
   payload: Schema.Struct({}),
@@ -1939,6 +1961,29 @@ const WsProjectsAllowOutsideEditsRpc = Rpc.make(WS_METHODS.projectsAllowOutsideE
 const WsProjectsRevokeOutsideEditsRpc = Rpc.make(WS_METHODS.projectsRevokeOutsideEdits, {
   payload: ProjectRevokeOutsideEditsInput,
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
+/** What deleting a project or threads would erase, for the question before it. */
+const WsProjectsPreviewDeletionRpc = Rpc.make(WS_METHODS.projectsPreviewDeletion, {
+  payload: Schema.Union([
+    Schema.Struct({ projectId: ProjectId }),
+    Schema.Struct({ threadIds: Schema.Array(ThreadId) }),
+  ]),
+  success: Schema.Struct({
+    /** As thread lists count: archived ones too, but no side chats or helpers, which go along. */
+    threadCount: NonNegativeInt,
+    hasSideChats: Schema.Boolean,
+    /** Whether subagents go along, as with a project. Also ones left from deleted threads. */
+    hasSubagents: Schema.Boolean,
+    /** Whether a fork that stays shows a part of them or of their side chats. */
+    hasForks: Schema.Boolean,
+    /**
+     * For each thread that was asked about, or for the project: stands for exactly the threads and
+     * side chats that go. Deleting hands it back.
+     */
+    confirmed: Schema.Record(Schema.String, Schema.String),
+  }),
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
@@ -3477,6 +3522,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerResetKeybindingsRpc,
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
+  WsServerGetThreadErasureRpc,
+  WsServerRetryThreadErasureRpc,
   WsServerGetStorageCleanupRemovalsRpc,
   WsServerGetDatabaseStorageRpc,
   WsServerGetWingToolsRpc,
@@ -3616,6 +3663,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsWriteFileRpc,
   WsProjectsAllowOutsideEditsRpc,
   WsProjectsRevokeOutsideEditsRpc,
+  WsProjectsPreviewDeletionRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,

@@ -1,6 +1,8 @@
 import { makeThreadShellFixture } from "../../test-fixtures";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import {
+  OrchestrationV2DispatchCommandError,
+  CommandId,
   AuthOrchestrationOperateScope,
   EnvironmentId,
   INDEFINITE_THREAD_SNOOZE_UNTIL,
@@ -28,9 +30,23 @@ const state = vi.hoisted(() => ({
   requests: [] as {
     action: string;
     environmentId: string;
-    input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
+    input: {
+      threadId: string;
+      orderKey?: string;
+      snoozedUntil?: string;
+      reason?: string;
+      erase?: { confirmed: string };
+    };
   }[],
-  dialogs: [] as { onConfirm: () => void }[],
+  dialogs: [] as { title: string; message: string; onConfirm: () => void }[],
+  erases: false,
+  deletionPreview: null as {
+    threadCount: number;
+    hasForks: boolean;
+    hasSideChats: boolean;
+    eraseOf: () => { confirmed: string };
+  } | null,
+  askedTooEarly: 0,
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -56,13 +72,17 @@ vi.mock("expo-haptics", () => ({
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
-  confirm: (dialog: { onConfirm: () => void }) => state.dialogs.push(dialog),
+  confirm: (dialog: { title: string; message: string; onConfirm: () => void }) =>
+    state.dialogs.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
     state.archivedRefreshes.push(environmentId);
     state.onArchivedRefresh?.();
   },
+}));
+vi.mock("../../state/use-deletion-preview", () => ({
+  useDeletionPreview: () => async () => state.deletionPreview,
 }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
@@ -102,6 +122,7 @@ vi.mock("../../state/atom-registry", async () => {
                             threadPinning: true,
                             threadPinReorder: true,
                             threadTitleRegeneration: true,
+                            threadErasure: state.erases,
                           },
                         },
                       },
@@ -168,6 +189,19 @@ vi.mock("../../state/threads", () => ({
         input: { threadId: string; orderKey?: string };
       }) => {
         state.requests.push({ action, ...request });
+        if (action === "delete" && state.askedTooEarly > 0) {
+          state.askedTooEarly -= 1;
+          return AsyncResult.failure(
+            Cause.fail(
+              new OrchestrationV2DispatchCommandError({
+                commandId: CommandId.make("delete"),
+                commandType: "thread.delete",
+                message: "The thread's side chats have changed.",
+                reason: "threads-changed",
+              }),
+            ),
+          );
+        }
         await state.heldActions.get(action);
         if (!state.scopes.get(request.environmentId)?.has(AuthOrchestrationOperateScope)) {
           return AsyncResult.failure(Cause.fail(new Error("Thread operation denied")));
@@ -231,6 +265,9 @@ beforeEach(() => {
   state.requests = [];
   state.shells = [];
   state.dialogs = [];
+  state.erases = false;
+  state.deletionPreview = null;
+  state.askedTooEarly = 0;
   state.alerts = [];
   state.afterRequest = undefined;
   state.heldActions = new Map();
@@ -271,6 +308,60 @@ describe("thread list operation permissions", () => {
       "2099-01-01T00:00:00.000Z",
     );
 
+    expect(state.requests).toEqual([]);
+  });
+
+  it.each([
+    { erases: false, hasForks: false, says: /stay in the database/ },
+    {
+      erases: true,
+      hasForks: false,
+      says: /its side chats and all messages are erased.*Copies stay in backups/s,
+    },
+    { erases: true, hasForks: true, says: /are erased.*Copies stay in forks/s },
+  ])("says what the computer does: erases $erases, forks $hasForks", async (example) => {
+    state.erases = example.erases;
+    state.deletionPreview = {
+      threadCount: 1,
+      hasForks: example.hasForks,
+      hasSideChats: true,
+      eraseOf: () => ({ confirmed: "these" }),
+    };
+    useThreadListActions().confirmDeleteThread(makeThread());
+    await vi.waitFor(() => expect(state.dialogs).toHaveLength(1));
+    expect(state.dialogs[0]!.message).toMatch(example.says);
+  });
+
+  it("asks again when side chats changed, and hands back what was confirmed", async () => {
+    state.erases = true;
+    const answers = ["one", "two"];
+    state.deletionPreview = {
+      threadCount: 1,
+      hasForks: false,
+      hasSideChats: true,
+      eraseOf: () => ({ confirmed: answers.shift()! }),
+    };
+    state.askedTooEarly = 1;
+    useThreadListActions().confirmDeleteThread(makeThread());
+    await vi.waitFor(() => expect(state.dialogs).toHaveLength(1));
+    state.dialogs[0]!.onConfirm();
+    await vi.waitFor(() => expect(state.dialogs).toHaveLength(2));
+    expect(state.dialogs[1]!.message).toContain("have changed since you were asked");
+    const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
+    state.dialogs[1]!.onConfirm();
+    await deleted;
+    expect(state.requests.map(({ input }) => input.erase)).toEqual([
+      { confirmed: "one" },
+      { confirmed: "two" },
+    ]);
+    expect(state.alerts).toEqual([]);
+  });
+
+  it("deletes nothing while the computer can't say what would be erased", async () => {
+    state.erases = true;
+    useThreadListActions().confirmDeleteThread(makeThread());
+    await vi.waitFor(() => expect(state.alerts).toHaveLength(1));
+    expect(state.dialogs).toEqual([]);
     expect(state.requests).toEqual([]);
   });
 

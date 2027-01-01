@@ -316,6 +316,18 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
   "orchestration-v2/MessageSummaryService.ts": ["2 905bb7b7", "counts attempts"],
   "orchestration-v2/PendingProviderSwitch.ts": ["5 e9e0eef8", "a thread's own pending switch"],
   "orchestration-v2/ProjectionMaintenance.ts": ["2 2e8c69bf", "rebuilds and trims, for nobody"],
+  "orchestration-v2/ThreadEraser.ts": [
+    "21 e240c1c9",
+    "the server's own work, on threads that a person marked in their own profile",
+  ],
+  "orchestration-v2/deletionScope.ts": [
+    "9 aa38da63",
+    "asked by ProjectService, which asks the wall, and by the deletion of one thread",
+  ],
+  "orchestration-v2/keptSpend.ts": [
+    "20 67365506",
+    "behind ThreadEraser, for the thread that it erases",
+  ],
   "orchestration-v2/ThreadFind.ts": ["5 67ad5028", "behind searchThread of the thread store"],
   "orchestration-v2/TurnItemPositionStore.ts": ["1 47967d04", "positions"],
   "orchestration-v2/currentUserMessage.ts": ["8 4c11176d", "a part of its callers' queries"],
@@ -348,6 +360,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "the index; ThreadSearch leaves out hidden threads",
   ],
   "orchestration-v2/presentedRunSql.ts": ["10 2458b2d4", "a part of its callers' queries"],
+  "orchestration-v2/shownByLiveForks.ts": ["13 25553c73", "a fork and its source, whoever asks"],
   "orchestration-v2/userStopTime.ts": ["3 a796b80f", "a part of its callers' queries"],
   "peer/ThreadHandoff.ts": ["2 c9708a06", "only the first profile reaches another computer"],
   "persistence/OrchestrationEventStore.ts": ["1 89e25875", "how far old events are gone"],

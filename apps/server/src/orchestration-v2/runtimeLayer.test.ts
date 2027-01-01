@@ -517,7 +517,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provideMerge(layerResourceCleanupTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
   Layer.provideMerge(layerServerConfig),
@@ -1288,12 +1288,81 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
+  it.effect("erases a thread only with the side chats that were confirmed", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("confirmed-project");
+      yield* projects.create({
+        commandId: CommandId.make("confirmed-project"),
+        projectId,
+        title: "Confirmed",
+        workspaceRoot: "/work/confirmed",
+      });
+      const threadId = ThreadId.make("confirmed-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("confirmed-create"),
+        threadId,
+        projectId,
+        title: "Confirmed",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const openSideChat = (name: string) =>
+        orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`confirmed-fork:${name}`),
+          sourceThreadId: threadId,
+          targetThreadId: ThreadId.make(name),
+          sourcePoint: { type: "latest_stable" },
+          sideChat: true,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const erased = sql<{ readonly id: string }>`
+        SELECT thread_id AS id FROM orchestration_v2_projection_threads
+        WHERE project_id = ${projectId}
+          AND json_extract(payload_json, '$.eraseRequestedAt') IS NOT NULL
+        ORDER BY id`.pipe(Effect.map((rows) => rows.map(({ id }) => id)));
+      const ask = projects.previewDeletion({ threadIds: [threadId] });
+      const remove = (attempt: string, { confirmed }: Effect.Success<typeof ask>) =>
+        orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`confirmed-delete:${attempt}`),
+          threadId,
+          erase: { confirmed: confirmed[threadId]! },
+        });
+
+      yield* openSideChat("confirmed-chat");
+      const asked = yield* ask;
+      assert.deepInclude(asked, { threadCount: 1, hasSideChats: true });
+      // Another window opens one while the question is open.
+      yield* openSideChat("confirmed-later");
+      const refused = yield* remove("early", asked).pipe(Effect.flip);
+      assert.equal(refused._tag, "OrchestratorThreadsChangedError");
+      assert.deepEqual(yield* erased, []);
+
+      yield* remove("again", yield* ask);
+      assert.deepEqual(yield* erased, ["confirmed-chat", "confirmed-later", threadId]);
+      // The same command once more, as after a lost connection.
+      yield* remove("again", asked);
+    }),
+  );
+
   it.effect("deleting a thread keeps files another thread owns or still shows", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const fileSystem = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
       const { attachmentsDir } = yield* ServerConfig.ServerConfig;
       const projectId = ProjectId.make("shared-file-project");
       yield* projects.create({
@@ -1362,6 +1431,34 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       assert.isTrue(yield* kept(file), "a live fork still shows the message that holds the file");
       yield* deleteThread(fork);
       assert.isFalse(yield* kept(file), "nothing shows the file and its owner is gone");
+
+      // A rewind leaves a side chat behind that shows its source, and so does a fork of that one.
+      const rewound = yield* createThread("shared-file-rewound");
+      const earlier = ThreadId.make("shared-file-earlier");
+      const ofEarlier = ThreadId.make("shared-file-of-earlier");
+      const before = yield* store(createAttachmentId(rewound, "png")!);
+      const forkFrom = (source: ThreadId, runId: RunId, target: ThreadId, sideChat: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`shared-file-fork:${target}`),
+          sourceThreadId: source,
+          targetThreadId: target,
+          sourcePoint: { type: "run", runId },
+          sideChat,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const first = yield* send(rewound, [before]);
+      yield* forkFrom(rewound, first.runId, earlier, true);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.contextArchive',
+          json('{"fromRunOrdinal":1,"throughRunOrdinal":1}'))
+        WHERE thread_id = ${earlier}`;
+      yield* forkFrom(earlier, (yield* send(earlier, [])).runId, ofEarlier, false);
+      yield* deleteThread(rewound);
+      assert.isTrue(yield* kept(before), "a fork of the earlier conversation still shows it");
+      yield* deleteThread(ofEarlier);
+      assert.isFalse(yield* kept(before), "the last fork takes the source's file along");
 
       // Ids of helpers of one parent were once cut to the same segment.
       const parent = `thread:delegated-task:${"p".repeat(90)}`;

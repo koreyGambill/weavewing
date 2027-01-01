@@ -1,4 +1,3 @@
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
@@ -27,6 +26,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useRouter } from "@tanstack/react-router";
 
+import { useConfirmedDeletion, wasAskedTooEarly } from "./useDeletionQuestion";
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
@@ -334,6 +334,7 @@ export function useThreadActions() {
   });
   const sidebarThreadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
+  const confirmDeletion = useConfirmedDeletion();
   const confirmThreadUnpin = useClientSettings((settings) => settings.confirmThreadUnpin);
   const clearComposerDraftForThread = useComposerDraftStore((store) => store.clearDraftThread);
   const clearProjectDraftThreadById = useComposerDraftStore(
@@ -439,10 +440,14 @@ export function useThreadActions() {
 
   const deleteThread = async (
     target: ScopedThreadRef,
-    opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
+    opts: {
+      readonly erase?: { readonly confirmed: string } | undefined;
+      readonly deletedThreadKeys?: ReadonlySet<string>;
+    },
   ) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
+    const erasing = opts.erase === undefined ? {} : { erase: opts.erase };
     const resolved = resolveThreadTarget(target);
     if (!resolved) {
       let threads = readEnvironmentThreadRefs(target.environmentId).flatMap((ref) => {
@@ -461,7 +466,7 @@ export function useThreadActions() {
       }
       const result = await deleteThreadMutation({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId },
+        input: { threadId: target.threadId, ...erasing },
       });
       if (result._tag === "Success") {
         for (const ref of [
@@ -602,7 +607,7 @@ export function useThreadActions() {
     });
     const deleteResult = await deleteThreadMutation({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: { threadId: threadRef.threadId, ...erasing },
     }).finally(stopWatchingHistory);
     if (deleteResult._tag === "Failure") {
       return deleteResult;
@@ -1009,23 +1014,23 @@ export function useThreadActions() {
     const localApi = readLocalApi();
     const resolved = resolveThreadTarget(target);
 
-    if (confirmThreadDelete && localApi) {
-      const title = resolved?.thread.title ?? knownTitle ?? "this thread";
-      const confirmationResult = await settlePromise(() =>
-        localApi.dialogs.confirm(
-          [`Delete thread "${title}"?`, threadDeletionText("thread")].join("\n"),
-          { variant: "destructive" },
-        ),
-      );
-      if (confirmationResult._tag === "Failure") {
-        return confirmationResult;
-      }
-      if (!confirmationResult.value) {
-        return AsyncResult.success(undefined);
-      }
-    }
+    if (!localApi) return deleteThread(target, {});
 
-    return deleteThread(target);
+    const asked = { ...target, title: resolved?.thread.title ?? knownTitle ?? "this thread" };
+    const results: Array<Awaited<ReturnType<typeof deleteThread>>> = [];
+    await confirmDeletion({
+      what: "thread",
+      threads: [asked],
+      asksAlways: confirmThreadDelete,
+      run: async (_threads, eraseOf) => {
+        const result = await deleteThread(target, { erase: eraseOf(asked) });
+        if (wasAskedTooEarly(result)) return [asked];
+        results.push(result);
+        return [];
+      },
+    });
+    // After "Cancel" nothing went wrong.
+    return results[0] ?? AsyncResult.success(undefined);
   };
 
   return {

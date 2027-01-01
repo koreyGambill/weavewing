@@ -175,7 +175,7 @@ const ownsLimits = (sql: SqlClient.SqlClient) => sql`(r.status <> 'queued'
  * message is known by its item, not its time: one that waited can be older than the run. A notice's
  * item doesn't say, so a message that starts a run of its own goes before one.
  */
-const firstMessage = (sql: SqlClient.SqlClient) => sql`m.message_id = coalesce((
+export const firstMessage = (sql: SqlClient.SqlClient) => sql`m.message_id = coalesce((
   SELECT first.message_id FROM orchestration_v2_projection_run_attempts restart
   JOIN orchestration_v2_projection_messages first
     ON first.run_id = restart.run_id AND first.role = 'user'
@@ -400,7 +400,7 @@ const turnKey = (threadId: string, turnId: string) => `${threadId}:${turnId}`;
  * restart cut off, is put together from its events before `beforeSequence`; the event log keeps at
  * least a day.
  */
-const storedSpend = Effect.fn("AutomationLimits.storedSpend")(function* (
+export const storedSpend = Effect.fn("AutomationLimits.storedSpend")(function* (
   scope: AutomationScope,
   runId: RunId,
   beforeSequence: number,

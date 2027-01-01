@@ -309,6 +309,16 @@ export class OrchestratorDispatchError extends Schema.TaggedError<OrchestratorDi
   }
 }
 
+/** Side chats came or went after the person was asked, so nobody confirmed erasing these. */
+export class OrchestratorThreadsChangedError extends Schema.TaggedError<OrchestratorThreadsChangedError>()(
+  "OrchestratorThreadsChangedError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "The thread's side chats have changed since you were asked. Nothing was deleted.";
+  }
+}
+
 export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<OrchestratorThreadAlreadyExistsError>()(
   "OrchestratorThreadAlreadyExistsError",
   { commandId: CommandId, threadId: ThreadId },
@@ -603,6 +613,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorSubagentThreadReadOnlyError,
   OrchestratorGoalLookClosedError,
   OrchestratorAnswersAlreadySentError,
+  OrchestratorThreadsChangedError,
   OrchestratorIdleCheckinSkippedError,
   OrchestratorAdvisorySkippedError,
   OrchestratorThreadBusyError,
@@ -2612,43 +2623,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
       Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
     );
-
-  const liveSideChatDescendantIds = Effect.fn("Orchestrator.liveSideChatDescendantIds")(function* (
-    threadId: ThreadId,
-  ) {
-    const visited = new Set([threadId]);
-    const descendants: ThreadId[] = [];
-    for (const parentId of visited) {
-      const { contextTransfers } = yield* projectionStore
-        .getThreadRecords(parentId, ["contextTransfers"])
-        .pipe(
-          Effect.catchTags({
-            ProjectionStoreThreadNotFoundError: () => Effect.succeed({ contextTransfers: [] }),
-          }),
-          Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: parentId, cause }),
-          ),
-        );
-      for (const transfer of contextTransfers) {
-        if (
-          transfer.type !== "fork" ||
-          transfer.sourceThreadId !== parentId ||
-          visited.has(transfer.targetThreadId)
-        )
-          continue;
-        const child = yield* findThread(transfer.targetThreadId);
-        if (
-          child?.lineage.sideChat === true &&
-          child.lineage.parentThreadId === parentId &&
-          child.deletedAt === null
-        ) {
-          visited.add(child.id);
-          descendants.push(child.id);
-        }
-      }
-    }
-    return descendants;
-  });
 
   const getProjectionWithPendingEvents =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -20933,14 +20907,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadDispatch.withLock(
           command.threadId,
           // No forks can add descendants while deletion holds the shared lock.
-          liveSideChatDescendantIds(command.threadId).pipe(
-            Effect.flatMap((sideChatIds) =>
-              sideChatIds.reduceRight(
-                (locked, sideChatId) => threadDispatch.withLock(sideChatId, locked),
-                dispatchWithReceiptEffect(command, sideChatIds),
-              ),
-            ),
-          ),
+          Effect.gen(function* () {
+            const { threadId } = command;
+            const scope = yield* projectionStore
+              .getDeletionScope({ threadId })
+              .pipe(
+                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+              );
+            // One that is gone already has nothing left to confirm, as when a command comes twice.
+            if (
+              command.erase !== undefined &&
+              scope.threads.length > 0 &&
+              command.erase.confirmed !== scope.confirmed
+            )
+              return yield* new OrchestratorThreadsChangedError({
+                commandId: command.commandId,
+                threadId,
+              });
+            // Parents lock before their children, as everywhere else.
+            const sideChatIds = scope.threads
+              .flatMap(({ id }) => (id === threadId ? [] : [id]))
+              .toReversed();
+            return yield* sideChatIds.reduceRight(
+              (locked, sideChatId) => threadDispatch.withLock(sideChatId, locked),
+              dispatchWithReceiptEffect(command, sideChatIds),
+            );
+          }),
         ),
       );
     // Taken before the lineage read, so a message whose read yields keeps its

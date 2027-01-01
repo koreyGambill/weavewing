@@ -177,6 +177,10 @@ const waitingWorkFrom = (workspace: Workspace) => ({
   asks: workspace.asks ?? [],
 });
 
+/** The name of a thread's file in the `thread-workspaces` folder. */
+export const threadWorkspaceFile = (id: string) =>
+  `${NodeCrypto.createHash("sha256").update(id).digest("hex")}.json`;
+
 export class ThreadWorkspace extends Context.Service<
   ThreadWorkspace,
   {
@@ -787,8 +791,7 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const written = yield* PubSub.unbounded<ThreadId>();
   const directory = path.join(config.stateDir, "thread-workspaces");
-  const filePath = (id: string) =>
-    path.join(directory, `${NodeCrypto.createHash("sha256").update(id).digest("hex")}.json`);
+  const filePath = (id: string) => path.join(directory, threadWorkspaceFile(id));
   const requireThread = Effect.fn("ThreadWorkspace.requireThread")(function* (threadId: ThreadId) {
     const records = yield* orchestrator
       .getThreadRecords(threadId, [])

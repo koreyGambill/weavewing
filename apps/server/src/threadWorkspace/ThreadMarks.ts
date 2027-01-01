@@ -39,7 +39,8 @@ const decodeLegacyAnnotations = Schema.decodeEffect(
     }),
   ),
 );
-const annotationPath = (root: string, id: string, path: Path.Path) =>
+/** Where the user's notes on a thread's links are. */
+export const annotationPath = (root: string, id: string, path: Path.Path) =>
   path.join(
     root,
     "thread-marks",

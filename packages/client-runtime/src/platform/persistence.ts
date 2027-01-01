@@ -118,6 +118,10 @@ export class EnvironmentCacheStore extends Context.Service<
       environmentId: EnvironmentId,
       snapshot: OrchestrationV2ClientThreadDetailSnapshot,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
+    /** The threads this device has a copy of. */
+    readonly listThreads: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<ReadonlyArray<ThreadId>, ConnectionPersistenceError>;
     readonly removeThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,

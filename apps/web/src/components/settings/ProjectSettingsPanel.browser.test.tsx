@@ -1,6 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { DeleteProjectInput, UpdateProjectInput } from "@weave/client-runtime/state/projects";
 import {
+  ProjectMutationError,
+  CommandId,
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   DEFAULT_SERVER_SETTINGS,
@@ -43,9 +45,12 @@ const state = vi.hoisted(() => ({
       (request: {
         environmentId: EnvironmentId;
         input: DeleteProjectInput;
-      }) => Promise<AsyncResult.Success<void>>
+      }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
-  confirm: vi.fn<() => Promise<boolean>>(),
+  confirm: vi.fn<(message: string) => Promise<boolean>>(),
+  erases: false,
+  preview:
+    vi.fn<() => Promise<{ readonly threadCount: number; readonly confirmed: string } | null>>(),
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
   toast: vi.fn(),
@@ -95,6 +100,25 @@ vi.mock(import("~/state/projects"), async (original) => {
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((command: "update" | "delete") => state[command]) as never,
+}));
+vi.mock(import("~/state/threadErasure"), () => ({ erasesThreads: () => state.erases }));
+vi.mock(import("~/hooks/useDeletionQuestion"), async (original) => ({
+  ...(await original()),
+  useDeletionPreview: () => async (targets) => {
+    const answers = await Promise.all(targets.map(() => state.preview()));
+    const known = answers.flatMap((answer) => (answer === null ? [] : [answer]));
+    if (known.length < answers.length) return null;
+    return {
+      threadCount: known.reduce((sum, { threadCount }) => sum + threadCount, 0),
+      hasForks: false,
+      hasSideChats: false,
+      hasSubagents: false,
+      eraseOf: (environmentId) => ({
+        confirmed:
+          known[targets.findIndex((target) => target.environmentId === environmentId)]!.confirmed,
+      }),
+    };
+  },
 }));
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -212,6 +236,7 @@ function setup() {
   });
   state.delete.mockResolvedValue(AsyncResult.success(undefined));
   state.confirm.mockResolvedValue(true);
+  state.erases = false;
   useComposerDraftStore.setState({ clearProjectDraftThreadId: state.clearDraft });
 }
 
@@ -464,6 +489,51 @@ describe("project settings permissions", () => {
     expect(state.delete).not.toHaveBeenCalled();
     expect(state.releaseUploads).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("asks again about a checkout whose threads changed, and erases only what was confirmed", async () => {
+    setup();
+    state.erases = true;
+    state.preview
+      .mockResolvedValueOnce({ threadCount: 1, confirmed: "one" })
+      .mockResolvedValueOnce({ threadCount: 2, confirmed: "two" })
+      .mockResolvedValueOnce({ threadCount: 3, confirmed: "three" });
+    state.delete.mockResolvedValueOnce(AsyncResult.success(undefined)).mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new ProjectMutationError({
+            commandId: CommandId.make("remove"),
+            message: "The project's threads have changed.",
+            reason: "threads-changed",
+          }),
+        ),
+      ),
+    );
+    await using screen = await mountPanel();
+    await userEvent.click(removeAll(screen));
+    await vi.waitFor(() => expect(state.delete).toHaveBeenCalledTimes(3));
+    expect(state.delete.mock.calls.map(([{ input }]) => input.erase?.confirmed)).toEqual([
+      "one",
+      "two",
+      "three",
+    ]);
+    const questions = state.confirm.mock.calls.map(([message]) => message);
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).toContain("erase its 3 threads");
+    expect(questions[1]).toContain("erase its 3 threads");
+    expect(questions[1]).toContain("have changed since you were asked");
+    expect(state.toast).not.toHaveBeenCalled();
+  });
+
+  it("deletes nothing while a computer can't say what would be erased", async () => {
+    setup();
+    state.erases = true;
+    state.preview.mockResolvedValue(null);
+    await using screen = await mountPanel();
+    await userEvent.click(removeAll(screen));
+    await vi.waitFor(() => expect(state.toast).toHaveBeenCalledOnce());
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.delete).not.toHaveBeenCalled();
   });
 
   it("does not save an edit whose grant was revoked mid-edit, and recovers when restored", async () => {

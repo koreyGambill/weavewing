@@ -196,6 +196,7 @@ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRe
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import * as SourceControlFileLinks from "./sourceControl/SourceControlFileLinks.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as ThreadEraser from "./orchestration-v2/ThreadEraser.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as WingTools from "./wingTools/WingTools.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -1088,6 +1089,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
   Layer.mock(SourceControlFileLinks.SourceControlFileLinks)({}),
   Layer.mock(StorageCleanup.StorageCleanup)({}),
+  Layer.mock(ThreadEraser.ThreadEraser)({}),
   Layer.mock(DatabaseStorage.DatabaseStorage)({}),
   Layer.mock(WingTools.WingTools)({}),
   Layer.mock(TerminalManager.TerminalManager)({}),
@@ -1137,6 +1139,7 @@ const serveWsRoute = (session: {
     | EnvironmentAuth.EnvironmentAuth
     | ServerRuntimeStartup.ServerRuntimeStartup
     | ThreadManagement.ThreadManagementService
+    | ProjectService.ProjectService
   >;
   readonly settings?: Layer.Layer<ServerSettings.ServerSettingsService>;
 }) =>
@@ -1365,30 +1368,59 @@ const rawHttpStatus = (origin: string, head: string) =>
       }),
   );
 
+/** A socket of a program that holds an issued token, and one of a device that a person paired. */
+const programAndPerson = Effect.fnUntraced(function* (
+  services: Layer.Layer<ThreadManagement.ThreadManagementService | ProjectService.ProjectService>,
+) {
+  const auth = yield* Layer.build(
+    EnvironmentAuth.layer.pipe(
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ServerEnvironment.layerIdentity),
+      Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
+      Layer.provide(
+        Layer.fresh(ServerConfigModule.layerTest(process.cwd(), { prefix: "weave-ws-answer-" })),
+      ),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    ),
+  );
+  const sessions = Context.get(auth, EnvironmentAuth.EnvironmentAuth);
+  const origin = yield* serveWsRoute({
+    subject: "unused",
+    scopes: [],
+    services: Layer.mergeAll(
+      Layer.succeedContext(auth),
+      Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+        enqueueCommand: (command) => command,
+      }),
+      services,
+    ),
+  });
+  const issued = yield* sessions.issueSession();
+  const pairing = yield* sessions.issuePairingCredential();
+  yield* sessions.exchangeBootstrapCredentialForAccessToken(pairing.credential, undefined, {
+    deviceType: "unknown",
+  });
+  const paired = (yield* sessions.listSessions()).find(
+    ({ sessionId }) => sessionId !== issued.sessionId,
+  );
+  return yield* Effect.forEach([issued.sessionId, paired!.sessionId], (sessionId) =>
+    Effect.gen(function* () {
+      const { ticket } = yield* sessions.issueWebSocketTicket({ sessionId });
+      const wsTicket = Redacted.isRedacted(ticket) ? Redacted.value(ticket) : ticket;
+      return yield* openWebSocket(
+        `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(wsTicket)}`,
+      );
+    }),
+  );
+});
+
 it.live("takes an answer as the user's from a paired session, not an issued token", () =>
   Effect.gen(function* () {
-    const auth = yield* Layer.build(
-      EnvironmentAuth.layer.pipe(
-        Layer.provide(ManagedPolicy.layerTest()),
-        Layer.provide(ServerSecretStore.layer),
-        Layer.provide(ServerEnvironment.layerIdentity),
-        Layer.provide(Layer.fresh(SqlitePersistence.layerMemory)),
-        Layer.provide(
-          Layer.fresh(ServerConfigModule.layerTest(process.cwd(), { prefix: "weave-ws-answer-" })),
-        ),
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
-    );
-    const sessions = Context.get(auth, EnvironmentAuth.EnvironmentAuth);
     const answers: Array<unknown> = [];
-    const origin = yield* serveWsRoute({
-      subject: "unused",
-      scopes: [],
-      services: Layer.mergeAll(
-        Layer.succeedContext(auth),
-        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-          enqueueCommand: (command) => command,
-        }),
+    const sockets = yield* programAndPerson(
+      Layer.merge(
+        Layer.mock(ProjectService.ProjectService)({}),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           dispatch: (command) =>
             Effect.sync(() => {
@@ -1397,21 +1429,8 @@ it.live("takes an answer as the user's from a paired session, not an issued toke
             }),
         }),
       ),
-    });
-    const issued = yield* sessions.issueSession();
-    const pairing = yield* sessions.issuePairingCredential();
-    yield* sessions.exchangeBootstrapCredentialForAccessToken(pairing.credential, undefined, {
-      deviceType: "unknown",
-    });
-    const paired = (yield* sessions.listSessions()).find(
-      ({ sessionId }) => sessionId !== issued.sessionId,
     );
-    for (const [index, sessionId] of [issued.sessionId, paired!.sessionId].entries()) {
-      const { ticket } = yield* sessions.issueWebSocketTicket({ sessionId });
-      const wsTicket = Redacted.isRedacted(ticket) ? Redacted.value(ticket) : ticket;
-      const socket = yield* openWebSocket(
-        `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(wsTicket)}`,
-      );
+    for (const [index, socket] of sockets.entries()) {
       for (const [id, answer] of [
         ["1", { decision: "accept" }],
         ["2", { answers: { gate: "Run" } }],
@@ -1427,6 +1446,51 @@ it.live("takes an answer as the user's from a paired session, not an issued toke
         });
     }
     assert.deepEqual(answers, [false, false, true, true]);
+  }).pipe(Effect.scoped),
+);
+
+it.live("lets only a person's session erase the words of a thread or a project", () =>
+  Effect.gen(function* () {
+    const erases: Array<readonly [string, boolean]> = [];
+    const sockets = yield* programAndPerson(
+      Layer.merge(
+        Layer.mock(ProjectService.ProjectService)({
+          delete: (input) =>
+            Effect.sync(() => void erases.push(["project", "erase" in input])).pipe(
+              Effect.andThen(Effect.die("not needed here")),
+            ),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          dispatch: (command) =>
+            Effect.sync(() => {
+              erases.push([command.type, "erase" in command]);
+              return { sequence: 1, storedEvents: [], replayed: true };
+            }),
+        }),
+      ),
+    );
+    for (const [index, socket] of sockets.entries()) {
+      yield* rawRequest(socket, "1", ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
+        type: "thread.delete",
+        commandId: `command:erase-${index}`,
+        threadId: "thread:erased",
+        erase: { confirmed: "these" },
+      });
+      yield* rawRequest(socket, "2", WS_METHODS.projectsMutate, {
+        type: "project.delete",
+        commandId: `command:erase-project-${index}`,
+        projectId: "project:erased",
+        force: true,
+        erase: { confirmed: "these" },
+      });
+    }
+    // Both still delete. Only what the person sent erases.
+    assert.deepEqual(erases, [
+      ["thread.delete", false],
+      ["project", false],
+      ["thread.delete", true],
+      ["project", true],
+    ]);
   }).pipe(Effect.scoped),
 );
 

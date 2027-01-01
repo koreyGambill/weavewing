@@ -183,6 +183,15 @@ function providerLogPath(directory: string, prefix: string, threadSegment: strin
   return NodePath.join(directory, `${prefix}${threadSegment}.log`);
 }
 
+/** Whether a file is one thread's log, or an older part of it. A segment never holds a dot. */
+export function isProviderLogOfThread(logPath: string, fileName: string, threadId: string) {
+  const segment = resolveThreadSegment(threadId);
+  return (
+    segment !== GLOBAL_THREAD_SEGMENT &&
+    fileName.startsWith(`${providerLogPrefix(logPath)}${segment}.log`)
+  );
+}
+
 export function shouldPersistProviderEvent(stream: EventNdjsonStream, event: unknown): boolean {
   if (stream === "orchestration" || typeof event !== "object" || event === null) {
     return true;

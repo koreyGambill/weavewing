@@ -15,7 +15,7 @@ import {
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import * as ProjectCloneTracker from "./ProjectCloneTracker.ts";
 import * as ProjectService from "./ProjectService.ts";
-import { mutateProjectWithClone } from "./ProjectMutation.ts";
+import { mutateProjectWithClone, withoutErasing } from "./ProjectMutation.ts";
 
 const failProjectMutation = Effect.fn("environment.projects.failMutation")(function* (
   cause: ProjectService.ProjectServiceError | ServerRuntimeStartup.ServerRuntimeStartupError,
@@ -61,7 +61,11 @@ export const layer = HttpApiBuilder.group(
           // and an agent could have typed it. A reason of its own would be unreadable to it.
           if (args.payload.type === "project.delete" && args.payload.force === true)
             return yield* failEnvironmentInvalidRequest("invalid_command");
-          const operation = mutateProjectWithClone(projects, projectClones, args.payload);
+          const operation = mutateProjectWithClone(
+            projects,
+            projectClones,
+            withoutErasing(args.payload),
+          );
           return yield* startup.enqueueCommand(operation).pipe(Effect.catch(failProjectMutation));
         }),
       );

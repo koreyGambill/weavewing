@@ -1,4 +1,6 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { type DeletionScope, readDeletionScope } from "./deletionScope.ts";
+import { lastRunsShown, readDeletedSources, staysInForks } from "./shownByLiveForks.ts";
 import { REVIEW_ANSWER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import { requestLine } from "@weave/shared/waitingApprovals";
@@ -663,6 +665,14 @@ export interface ProjectionStoreV2Shape {
    * owns them, and no message or answer still shown holds them. A file whose owner cannot be told
    * is left out.
    */
+  /** What exactly goes if a deletion is confirmed. */
+  readonly getDeletionScope: (
+    target: { readonly threadId: ThreadId } | { readonly projectId: ProjectId },
+  ) => Effect.Effect<DeletionScope, ProjectionStoreReadError>;
+  /** Whether a part of these threads, which are about to be deleted, stays in a fork. */
+  readonly staysInForks: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<boolean, ProjectionStoreReadError>;
   readonly getRemovableAttachmentIds: (
     threadId: ThreadId,
     attachmentIds: ReadonlyArray<string>,
@@ -7797,41 +7807,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.mapError(controlReadError(threadId)),
       );
 
-    // A run fork shows its source's history through the fork run without copying it, and every
-    // run fork below it shows that history too. Returns the last source run live forks show, with
-    // and without `leavingForkId`.
-    const lastRunsShownByLiveForks = (threadId: ThreadId, leavingForkId: ThreadId) =>
-      sql<{ with_fork: number | null; without_fork: number | null }>`
-        WITH RECURSIVE showing(thread_id, deleted_at, through) AS (
-          SELECT fork.thread_id, fork.deleted_at, fork_run.ordinal
-          FROM orchestration_v2_projection_context_transfers AS transfer
-          JOIN orchestration_v2_projection_threads AS fork
-            ON fork.thread_id = transfer.target_thread_id
-          JOIN orchestration_v2_projection_runs AS fork_run
-            ON fork_run.run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
-          WHERE transfer.source_thread_id = ${threadId}
-            AND transfer.type = 'fork'
-            AND fork_run.thread_id = ${threadId}
-            AND json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-            AND json_extract(fork.payload_json, '$.forkedFrom.threadId') = ${threadId}
-            AND json_extract(fork.payload_json, '$.lineage.sideChat') IS NOT 1
-          UNION
-          SELECT child.thread_id, child.deleted_at, showing.through
-          FROM showing
-          JOIN orchestration_v2_projection_context_transfers AS transfer
-            ON transfer.source_thread_id = showing.thread_id AND transfer.type = 'fork'
-          JOIN orchestration_v2_projection_threads AS child
-            ON child.thread_id = transfer.target_thread_id
-          WHERE json_extract(child.payload_json, '$.forkedFrom.type') = 'run'
-            AND json_extract(child.payload_json, '$.forkedFrom.threadId') = showing.thread_id
-            AND json_extract(child.payload_json, '$.lineage.sideChat') IS NOT 1
-        )
-        SELECT
-          MAX(through) AS with_fork,
-          MAX(CASE WHEN thread_id <> ${leavingForkId} THEN through END) AS without_fork
-        FROM showing
-        WHERE deleted_at IS NULL
-      `.pipe(Effect.map((rows) => rows[0] ?? { with_fork: null, without_fork: null }));
+    const lastRunsShownByLiveForks = lastRunsShown(sql);
 
     // A row with no run predates every run (-1), so any live fork shows it.
     const runOrdinalBetween = (runIdColumn: string, from: number, through: number) => sql`
@@ -7939,26 +7915,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       "ProjectionStore.getThreadAttachmentIds",
     )(
       function* (threadId, options) {
-        const deletedSources = yield* sql<{ thread_id: ThreadId }>`
-          WITH RECURSIVE source(thread_id) AS (
-            SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
-            FROM orchestration_v2_projection_threads AS thread
-            WHERE thread.thread_id = ${threadId}
-              AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-              AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
-            UNION
-            SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
-            FROM orchestration_v2_projection_threads AS thread
-            JOIN source USING (thread_id)
-            WHERE thread.deleted_at IS NOT NULL
-              AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-              AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
-          )
-          SELECT thread.thread_id
-          FROM source
-          JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
-          WHERE thread.deleted_at IS NOT NULL
-        `;
+        const deletedSources = yield* readDeletedSources(sql)(threadId);
         const afterRun = (ordinal: number | null) => (ordinal === null ? -1 : ordinal + 1);
         const own = yield* lastRunsShownByLiveForks(threadId, threadId);
         const released = yield* Effect.forEach(
@@ -8038,6 +7995,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       }
       return shown;
     });
+
+    const getDeletionScope: ProjectionStoreV2Shape["getDeletionScope"] = (target) =>
+      readDeletionScope(sql)(target).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectionStoreReadError({
+              threadId: "threadId" in target ? target.threadId : ThreadId.make(target.projectId),
+              cause,
+            }),
+        ),
+      );
+
+    const readStaysInForks: ProjectionStoreV2Shape["staysInForks"] = (threadIds) =>
+      staysInForks(sql)(threadIds).pipe(
+        Effect.mapError(
+          (cause) => new ProjectionStoreReadError({ threadId: threadIds[0]!, cause }),
+        ),
+      );
 
     const getRemovableAttachmentIds: ProjectionStoreV2Shape["getRemovableAttachmentIds"] =
       Effect.fn("ProjectionStore.getRemovableAttachmentIds")(
@@ -12117,6 +12092,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       searchThread: ofThread(readOnReader(searchThread)),
       searchThreadStream: ofThread(searchThreadStream),
       getThreadAttachmentIds: ofThread(readOnReader(getThreadAttachmentIds)),
+      getDeletionScope: ofNobody(getDeletionScope),
+      staysInForks: ofNobody(readStaysInForks),
       getRemovableAttachmentIds: ofThread(readOnReader(getRemovableAttachmentIds)),
     } satisfies DeclaredReads<ProjectionStoreV2Shape>;
   }),

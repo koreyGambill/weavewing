@@ -1555,6 +1555,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    retryThreadErasure: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:retry-thread-erasure",
+      tag: WS_METHODS.serverRetryThreadErasure,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,
@@ -1596,6 +1601,11 @@ export function createServerEnvironmentAtoms<R, E>(
     storageCleanupRemovals: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:storage-cleanup-removals",
       tag: WS_METHODS.serverGetStorageCleanupRemovals,
+      idleTtlMs: 0,
+    }),
+    threadErasure: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:thread-erasure",
+      tag: WS_METHODS.serverGetThreadErasure,
       idleTtlMs: 0,
     }),
     storageCleanupReport: createEnvironmentRpcSubscriptionAtomFamily(runtime, {

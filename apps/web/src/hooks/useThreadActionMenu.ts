@@ -1,4 +1,4 @@
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
+import { useConfirmedDeletion, wasAskedTooEarly } from "./useDeletionQuestion";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "../components/chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -100,6 +100,7 @@ export function useThreadActionMenu(input: {
     deleteThread,
     markThreadUnread,
   } = useThreadActions();
+  const confirmDeletion = useConfirmedDeletion();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -369,22 +370,25 @@ export function useThreadActionMenu(input: {
         }
         case "delete": {
           // Always asked here, whatever the setting says: the symbol is one careless click away.
-          const confirmed = await settlePromise(() =>
-            api.dialogs.confirm(
-              [`Delete thread "${thread.title}"?`, threadDeletionText("thread")].join("\n"),
-              { variant: "destructive" },
-            ),
-          );
-          if (confirmed._tag === "Failure" || !confirmed.value) return;
-          const deleted = await deleteThread(threadRef);
-          if (
-            deleted._tag === "Failure" &&
-            !isAtomCommandInterrupted(deleted) &&
-            // A missing thread means cleanup failed after deletion; deleteThread already toasted that failure.
-            readThreadShell(threadRef) !== null
-          ) {
-            failureToast("Failed to delete thread", squashAtomCommandFailure(deleted));
-          }
+          const target = { ...threadRef, title: thread.title };
+          await confirmDeletion({
+            what: "thread",
+            threads: [target],
+            asksAlways: true,
+            run: async (_threads, eraseOf) => {
+              const deleted = await deleteThread(threadRef, { erase: eraseOf(target) });
+              if (wasAskedTooEarly(deleted)) return [target];
+              if (
+                deleted._tag === "Failure" &&
+                !isAtomCommandInterrupted(deleted) &&
+                // A missing thread means cleanup failed after deletion; deleteThread already toasted that failure.
+                readThreadShell(threadRef) !== null
+              ) {
+                failureToast("Failed to delete thread", squashAtomCommandFailure(deleted));
+              }
+              return [];
+            },
+          });
           return;
         }
         default:

@@ -35,6 +35,7 @@ import { loadSavedGroupOutline } from "./groupList.ts";
 import { subscribeDynamicWithSession, subscriptionRetryDelay } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { canResumeOnBuild, serverBuild } from "./resumeOrigin.ts";
+import { dropDeletedCopies } from "./deletedThreadCopies.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
@@ -453,17 +454,44 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
   });
 
+  // What this device may hold of deleted threads. Everything once per start, which also covers a
+  // check that an earlier start didn't finish.
+  let checkAllCopies = true;
+  const uncheckedCopies = new Set<ThreadId>();
+  const copyChecks = yield* Queue.sliding<void>(1);
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
     entries: ReadonlyArray<readonly [RpcSession, OrchestrationV2ShellStreamItem]>,
   ) {
     // Read under the lock: items buffered across a session change must not land on the
     // rows the next session loaded.
     const subscription = yield* Ref.get(activeSubscription);
-    yield* applyLocked(
-      entries.flatMap(([session, item]) => (session === subscription?.session ? [item] : [])),
-      subscription?.identity ?? null,
+    const items = entries.flatMap(([session, item]) =>
+      session === subscription?.session ? [item] : [],
     );
+    yield* applyLocked(items, subscription?.identity ?? null);
+    for (const item of items) {
+      if (item.kind === "thread.removed") uncheckedCopies.add(item.threadId);
+      else if (item.kind === "snapshot") checkAllCopies = true;
+    }
+    if (items.some(({ kind }) => kind !== "thread.updated"))
+      yield* Queue.offer(copyChecks, undefined);
   }, snapshotWriteLock.withPermit);
+
+  yield* Stream.fromQueue(copyChecks).pipe(
+    Stream.runForEach(
+      Effect.fnUntraced(function* () {
+        if (!checkAllCopies && uncheckedCopies.size === 0) return;
+        const among = checkAllCopies ? ("all" as const) : new Set(uncheckedCopies);
+        checkAllCopies = false;
+        uncheckedCopies.clear();
+        if (yield* dropDeletedCopies({ environmentId, cache, among })) return;
+        // The next list items ask again.
+        if (among === "all") checkAllCopies = true;
+        else for (const id of among) uncheckedCopies.add(id);
+      }),
+    ),
+    Effect.forkScoped,
+  );
 
   const stateScope = yield* Effect.scope;
   // Each full snapshot supersedes the previous one's fill; links from an older snapshot must
@@ -549,6 +577,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     yield* snapshotWriteLock.withPermit(
       applyLocked([{ kind: "snapshot", snapshot }], identity, pendingLinkIds),
     );
+    // The socket's next items start the check.
+    checkAllCopies = true;
     const current = yield* SubscriptionRef.get(state);
     if (Option.isSome(current.snapshot)) {
       yield* fillDeferredPullRequests(deferred, current.snapshot.value);

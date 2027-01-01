@@ -135,9 +135,8 @@ describe("project removal confirmation", () => {
       ],
     });
     expect(plan.projectThreads).toHaveLength(3);
-    expect(plan.confirmationMessage).toBe(
-      'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are removed from Weavewing. Their messages stay in the database on the computer they ran on. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
-    );
+    expect(plan.title).toBe('Remove the checkout "Repo" on Local and delete its 1 thread?');
+    expect(plan.text).toContain("Other checkouts of this project stay, too.");
   });
 
   it("keeps an environment-filtered group scoped to its selected checkout", () => {
@@ -149,13 +148,8 @@ describe("project removal confirmation", () => {
       threads: [],
     });
     expect(plan.targetKind).toBe("checkout");
-    expect(plan.confirmationMessage).toContain("Environment: Remote");
-    expect(plan.confirmationMessage).toContain(
-      "Other entries in this grouped project are unaffected.",
-    );
-    expect(plan.confirmationMessage).toContain(
-      "Any archived threads are removed from Weavewing. Their messages stay in the database on the computer they ran on. Provider sessions are kept.",
-    );
+    expect(plan.title).toBe('Remove the checkout "Repo" on Remote?');
+    expect(plan.text).toContain("Any archived threads are removed from Weavewing.");
   });
 
   // regression: #21409 project-wide removal must count every checkout's threads and keep files
@@ -168,10 +162,8 @@ describe("project removal confirmation", () => {
       threads: [],
     });
     expect(plan.targetKind).toBe("project");
-    expect(plan.confirmationMessage).toContain("This removes 2 grouped project entries.");
-    expect(plan.confirmationMessage).toContain(
-      "This removes only the project entries, not the files on disk.",
-    );
+    expect(plan.title).toBe('Remove "Repo"?');
+    expect(plan.text).toContain("Your files stay as they are.");
   });
 });
 

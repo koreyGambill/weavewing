@@ -1081,7 +1081,12 @@ export function GeneralSettingsPanel() {
         />
         <SettingsRow
           {...setting("delete-confirmation")}
-          description={<T>Ask before deleting a thread and its chat history.</T>}
+          description={
+            <T>
+              Ask before deleting a thread. Where deleting erases its messages, you are always
+              asked.
+            </T>
+          }
           resetAction={
             settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete ? (
               <SettingResetButton

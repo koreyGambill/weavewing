@@ -939,6 +939,13 @@ export const OrchestrationV2AppThread = Schema.Struct({
     ),
   ),
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /**
+   * Set when the thread is deleted for good, and the only thing that permits erasing its words. A
+   * thread deleted without it, as all were before, keeps them whatever happens later.
+   */
+  eraseRequestedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  /** Set once that is done. Until then a marked thread is still on the list. */
+  erasedAt: Schema.optionalKey(Schema.DateTimeUtc),
 });
 export type OrchestrationV2AppThread = typeof OrchestrationV2AppThread.Type;
 
@@ -3450,6 +3457,8 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
     ),
   ),
   deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  eraseRequestedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  erasedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2AppThreadJson = typeof OrchestrationV2AppThreadJson.Type;
 
@@ -4303,6 +4312,11 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     /** Delete only a thread with no runs and no messages; otherwise succeed without a change. */
     onlyIfUnused: Schema.optional(Schema.Boolean),
+    /**
+     * The person was told that its words are erased. Older apps say that they stay, and don't ask.
+     * `confirmed` comes from the preview that told them, and names the thread and its side chats.
+     */
+    erase: Schema.optionalKey(Schema.Struct({ confirmed: Schema.String })),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.settle"),
@@ -6207,6 +6221,8 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
      * by question id. An older client shows `message`, which says so too.
      */
     answersAlreadySent: Schema.optionalKey(Schema.Array(Schema.String)),
+    /** Other side chats are there now than the person confirmed, so nothing was deleted. */
+    reason: Schema.optionalKey(Schema.Literal("threads-changed")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

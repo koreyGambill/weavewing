@@ -22,7 +22,9 @@ import * as Effect from "effect/Effect";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { applyToProjection, emptyProjection } from "./ProjectionStore.ts";
+import { withoutErasing } from "../project/ProjectMutation.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { asClientCommand, withCreationProvenance } from "./ThreadManagementService.ts";
 
 const threadId = ThreadId.make("thread:delete-plan");
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -304,3 +306,51 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
     );
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it.effect("marks a thread for erasing only when a person asked, or it is a helper of its own", () =>
+  Effect.gen(function* () {
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const base = makeProjection();
+    const marked = Effect.fnUntraced(function* (
+      thread: Partial<OrchestrationV2ThreadProjection["thread"]>,
+      asked: typeof command & { readonly erase?: { readonly confirmed: string } } = command,
+    ) {
+      const projection = { ...base, thread: { ...base.thread, ...thread } };
+      const { events } = yield* planThreadDeletion({
+        command: asked,
+        projection,
+        attachmentIds: [],
+        now: deletedAt,
+        idAllocator,
+      });
+      const event = events.find(({ type }) => type === "thread.deleted");
+      return event?.type === "thread.deleted" ? event.payload.eraseRequestedAt : "no event";
+    });
+    const erase = { ...command, erase: { confirmed: "these" } };
+    assert.isUndefined(yield* marked({}));
+    assert.deepEqual(yield* marked({}, erase), deletedAt);
+    // Deleted before, when the words were to stay. Deleting it again changes nothing.
+    assert.isUndefined(yield* marked({ deletedAt: createdAt }, erase));
+    const { lineage } = base.thread;
+    assert.deepEqual(yield* marked({ lineage: { ...lineage, commentAnswerer: true } }), deletedAt);
+    // A helper that an agent started is the user's to read.
+    const helper = { ...lineage, parentThreadId: ThreadId.make("lead") };
+    assert.isUndefined(yield* marked({ lineage: { ...helper, relationshipToParent: "subagent" } }));
+  }).pipe(Effect.provide(IdAllocator.layer)),
+);
+
+it("lets only a person ask for erasing", () => {
+  const erase = { ...command, erase: { confirmed: "these" } };
+  assert.equal(asClientCommand(erase, true).type, "thread.delete");
+  assert.property(asClientCommand(erase, true), "erase");
+  assert.notProperty(asClientCommand(erase, false), "erase");
+  const byAgent = withCreationProvenance(erase, { createdBy: "agent", creationSource: "mcp" });
+  assert.notProperty(byAgent, "erase");
+  // The command line and programs delete projects this way.
+  const project = { type: "project.delete", projectId: ProjectId.make("p"), force: true } as const;
+  const { commandId } = command;
+  assert.deepEqual(withoutErasing({ ...project, commandId, erase: { confirmed: "these" } }), {
+    ...project,
+    commandId,
+  });
+});

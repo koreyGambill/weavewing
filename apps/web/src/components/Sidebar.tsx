@@ -1,6 +1,6 @@
 import { useListStillComing } from "../hooks/useListStillComing";
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import { isListedThreadLineage, type Profile } from "@weave/contracts";
+import { useConfirmedDeletion, wasAskedTooEarly } from "../hooks/useDeletionQuestion";
 import {
   type HitCount,
   OTHER_HITS,
@@ -129,7 +129,7 @@ import {
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
-import { ensureLocalApi, readLocalApi } from "../localApi";
+import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
@@ -1648,6 +1648,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { isMobile, setOpenMobile } = useSidebar();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
+  const confirmDeletion = useConfirmedDeletion();
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -4982,53 +4983,54 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (choice !== "delete") return;
-      if (confirmThreadDelete) {
-        const confirmed = await settlePromise(() =>
-          ensureLocalApi().dialogs.confirm(
-            [
-              `Delete ${count} thread${count === 1 ? "" : "s"}?`,
-              threadDeletionText(count === 1 ? "thread" : "threads"),
-            ].join("\n"),
-            { variant: "destructive" },
-          ),
-        );
-        if (confirmed._tag === "Failure" || !confirmed.value) return;
-      }
-      if (
-        !checkThreadOperations(
-          threadKeys.flatMap((threadKey) => {
-            const thread = threadByKeyRef.current.get(threadKey);
+      await confirmDeletion({
+        what: "thread",
+        threads: actionTargets.map((thread) => ({
+          ...scopeThreadRef(thread.environmentId, thread.id),
+          title: thread.title,
+        })),
+        asksAlways: confirmThreadDelete,
+        run: async (targets, eraseOf) => {
+          const present = targets.flatMap((ref) => {
+            const thread = threadByKeyRef.current.get(scopedThreadKey(ref));
             return thread ? [thread] : [];
-          }),
-        )
-      )
-        return;
-      const { deletedThreadKeys, firstFailure } = await deleteSelectedThreadEntries({
-        entries: threadKeys.map((threadKey) => ({ threadKey })),
-        delete: async ({ threadKey }, deletedThreadKeys) => {
-          const thread = threadByKeyRef.current.get(threadKey);
-          if (!thread) return null;
-          return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
-            deletedThreadKeys,
           });
+          if (!checkThreadOperations(present)) return [];
+          const askedTooEarly: Array<(typeof targets)[number]> = [];
+          const { deletedThreadKeys, firstFailure } = await deleteSelectedThreadEntries({
+            entries: targets.map((ref) => ({ threadKey: scopedThreadKey(ref), ref })),
+            delete: async ({ threadKey, ref }, deletedThreadKeys) => {
+              if (!threadByKeyRef.current.has(threadKey)) return null;
+              const result = await deleteThread(ref, { deletedThreadKeys, erase: eraseOf(ref) });
+              if (!wasAskedTooEarly(result)) return result;
+              askedTooEarly.push(ref);
+              return null;
+            },
+          });
+          if (firstFailure !== null) {
+            const firstError = squashAtomCommandFailure(firstFailure);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Failed to delete threads",
+                description:
+                  firstError instanceof Error ? firstError.message : "An error occurred.",
+              }),
+            );
+          }
+          removeFromSelection(
+            getThreadKeysToDeselectAfterDelete(
+              selectedThreadKeys,
+              deletedThreadKeys,
+              (threadKey) => {
+                const threadRef = parseScopedThreadKey(threadKey);
+                return threadRef !== null && readThreadShell(threadRef) !== null;
+              },
+            ),
+          );
+          return askedTooEarly;
         },
       });
-      if (firstFailure !== null) {
-        const firstError = squashAtomCommandFailure(firstFailure);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to delete threads",
-            description: firstError instanceof Error ? firstError.message : "An error occurred.",
-          }),
-        );
-      }
-      removeFromSelection(
-        getThreadKeysToDeselectAfterDelete(selectedThreadKeys, deletedThreadKeys, (threadKey) => {
-          const threadRef = parseScopedThreadKey(threadKey);
-          return threadRef !== null && readThreadShell(threadRef) !== null;
-        }),
-      );
     };
     return { items, choose };
   });
@@ -5474,25 +5476,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "delete": {
             // Always asked here, whatever the setting says: the symbol is one careless click away.
-            const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(
-                [`Delete thread "${thread.title}"?`, threadDeletionText("thread")].join("\n"),
-                { variant: "destructive" },
-              ),
-            );
-            if (confirmed._tag === "Failure" || !confirmed.value) return;
-            const result = await deleteThread(threadRef);
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: "Failed to delete thread",
-                  description: error instanceof Error ? error.message : "An error occurred.",
-                }),
-              );
-              return;
-            }
+            const target = { ...threadRef, title: thread.title };
+            await confirmDeletion({
+              what: "thread",
+              threads: [target],
+              asksAlways: true,
+              run: async (_threads, eraseOf) => {
+                const result = await deleteThread(threadRef, { erase: eraseOf(target) });
+                if (wasAskedTooEarly(result)) return [target];
+                if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+                  const error = squashAtomCommandFailure(result);
+                  toastManager.add(
+                    stackedThreadToast({
+                      type: "error",
+                      title: "Failed to delete thread",
+                      description: error instanceof Error ? error.message : "An error occurred.",
+                    }),
+                  );
+                }
+                return [];
+              },
+            });
             return;
           }
           default:
