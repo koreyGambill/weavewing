@@ -55,8 +55,8 @@ export interface ThreadMenuItem<T extends string = string> extends Omit<
   readonly inRow?: boolean;
   /** The command whose shortcut the symbol's tooltip names. */
   readonly command?: KeybindingCommand;
-  /** Set on Labels: the thread whose labels the symbol opens to choose from. */
-  readonly labelsOf?: ScopedThreadRef;
+  /** Set on Labels: the threads whose labels the symbol opens to choose from. */
+  readonly labelsOf?: readonly ScopedThreadRef[];
   /** Set on a filter value: how the list is filtered by it, or null while it is not. */
   readonly filterMode?: SidebarFilterMode | null;
   readonly children?: readonly ThreadMenuItem<T>[];
@@ -223,7 +223,7 @@ function rowItems(state: ThreadActionMenuState): ThreadMenuItem<ThreadActionMenu
             id: "edit-labels" as const,
             label: "Labels",
             icon: "tag",
-            labelsOf: state.labelsOf,
+            labelsOf: [state.labelsOf],
           },
         ]
       : []),

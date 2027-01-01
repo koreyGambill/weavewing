@@ -96,7 +96,7 @@ button and the eye button close them either way.
   A dot marks a field you changed, and **Reset** puts them all back. **Titles** sets their size:
   **Normal**, **Small** or **Extra small**, which also draws the rows closer together.
 
-In Detailed, the line under the title starts with the computer, then names the project and the branch. Its
+In Detailed, a thread's own symbol is as tall as its title and the line under it. That line starts with the computer, then names the project and the branch. Its
 symbols and the time are at the right end; point at a symbol to read what it means. An arc's name stands
 on the line below, behind the ring that closes as its goals get done, with the labels beside it.
 
@@ -1236,6 +1236,12 @@ To move several threads at once, Ctrl-click (Cmd-click on Mac) or Shift-click to
 then drag one of them. The first Ctrl-click also selects the open thread, unless one of the two is pinned or
 otherwise listed apart; Ctrl-click it to take it out. Selected threads are filled, and all but the open one
 have a dotted outline. In folders, the selected active threads land together where you drop.
+
+While threads are selected, a bar at the end of the list says how many. Its symbols set **Labels**, **Settle**
+and **Snooze** them, open the rest of the menu that a right-click on one of them opens, and clear the selection, as
+Escape does. A label marked **Some** is on part of them: choose it once to give it to all, and again to take it
+off. **Snooze (3 of 4)** leaves out a thread that cannot be snoozed, such as one waiting for your approval.
+Until you clear the selection, Ctrl-click also selects on a row's symbols, which otherwise filter the list.
 
 When the list is grouped by project and its order is **Fixed**, project
 folders stay where you put them instead of following recent activity. Drag a folder header to

@@ -1,14 +1,22 @@
 import type { ReactNode } from "react";
 
 import { cn, isMacPlatform } from "~/lib/utils";
+import { useThreadSelectionStore } from "~/threadSelectionStore";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useSidebarFilter } from "./SidebarFilterContext";
 import { type SidebarFilterKindId } from "@weave/client-runtime/state/sidebar-filters";
 import { pressedFilterMode } from "./pressedFilterMode";
 
-/** What a press does now. The arcs' filter cannot leave one out. */
-function filterHint(kind: SidebarFilterKindId, mode: "only" | "hide" | null) {
+/**
+ * What a press does now. The arcs' filter cannot leave one out, and while threads are selected the
+ * key selects the row's thread instead.
+ */
+function filterHint(kind: SidebarFilterKindId, mode: "only" | "hide" | null, isSelecting: boolean) {
   const modified = `${isMacPlatform(navigator.platform) ? "Command" : "Ctrl"}+click`;
+  if (isSelecting) {
+    const pressed = mode === "only" ? "Click to show all again" : "Click to show only these";
+    return `${pressed}, ${modified} to select the thread`;
+  }
   if (mode === "hide") return `Hidden. ${modified} to show these again`;
   if (mode === "only") return "Showing only these. Click to show all again";
   return kind === "arc"
@@ -35,7 +43,8 @@ export function RowFilterSymbol({
   readonly children: ReactNode;
 }) {
   const { mode, toggle } = useSidebarFilter(kind, value);
-  const hint = filterHint(kind, mode);
+  const isSelecting = useThreadSelectionStore((state) => state.selectedThreadKeys.size > 0);
+  const hint = filterHint(kind, mode, isSelecting);
   return (
     <Tooltip>
       <TooltipTrigger

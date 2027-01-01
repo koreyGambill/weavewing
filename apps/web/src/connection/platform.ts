@@ -872,6 +872,26 @@ const layerPlatformConnectionSource = Layer.effect(
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    /**
+     * Another server can have answered on this computer's address before its own was up. An
+     * unchanged or a missing answer leaves everything as it is, a working connection too.
+     */
+    const askThisComputerAgain = Effect.gen(function* () {
+      const cached = (yield* Ref.get(cacheRef)).get(PRIMARY_LOCAL_ENVIRONMENT_ID);
+      const topologyRead = readPrimaryEnvironmentTargetResult();
+      if (cached === undefined || topologyRead._tag === "Failure" || topologyRead.target === null)
+        return [];
+      const answer = yield* Effect.option(loadPrimaryConnectionRegistration(topologyRead.target));
+      const known = cached.registration.target.environmentId;
+      if (Option.isNone(answer) || answer.value.target.environmentId === known) return [];
+      yield* Ref.update(cacheRef, (all) => {
+        const next = new Map(all);
+        next.delete(PRIMARY_LOCAL_ENVIRONMENT_ID);
+        return next;
+      });
+      return yield* buildPlatformRegistrations;
+    }).pipe(Effect.provide(FetchHttpClient.layer));
+
     // A starting backend can hold its first answer back for seconds, and nothing waits for it.
     const announceStarting = Effect.gen(function* () {
       yield* Effect.raceFirst(Effect.promise(earlyMachine), mayConnect);
@@ -901,7 +921,7 @@ const layerPlatformConnectionSource = Layer.effect(
     return PlatformConnectionSource.PlatformConnectionSource.of({
       // Polls reuse registrations until bearer renewal; failed refreshes retain them until expiry.
       registrations: desktopLocalRefreshes(() => window.desktopBridge).pipe(
-        Stream.flatMap(() =>
+        Stream.flatMap((reason) =>
           announcements.pipe(
             // The desktop app can learn of another machine while the sign-in still runs.
             Stream.concat(
@@ -912,6 +932,12 @@ const layerPlatformConnectionSource = Layer.effect(
             ),
             Stream.concat(
               Stream.fromEffect(Effect.andThen(mayConnect, buildPlatformRegistrations)),
+            ),
+            // Last, so that WSL does not wait for the answer.
+            Stream.concat(
+              reason === "ready"
+                ? Stream.filter(Stream.fromEffect(askThisComputerAgain), ({ length }) => length > 0)
+                : Stream.empty,
             ),
           ),
         ),

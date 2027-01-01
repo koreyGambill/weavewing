@@ -146,11 +146,11 @@ export const desktopLocalRefreshes = (
   resolveBridge: () => Pick<DesktopBridge, "onLocalEnvironmentReady"> | undefined,
 ) =>
   Stream.merge(
-    Stream.tick("3 seconds"),
-    Stream.callback<void>((queue) =>
+    Stream.map(Stream.tick("3 seconds"), () => "poll" as const),
+    Stream.callback<"ready">((queue) =>
       Effect.acquireRelease(
         Effect.sync(() =>
-          resolveBridge()?.onLocalEnvironmentReady?.(() => Queue.offerUnsafe(queue, undefined)),
+          resolveBridge()?.onLocalEnvironmentReady?.(() => Queue.offerUnsafe(queue, "ready")),
         ),
         (unsubscribe) => Effect.sync(() => unsubscribe?.()),
       ).pipe(Effect.asVoid),

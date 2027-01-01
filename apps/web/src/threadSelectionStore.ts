@@ -108,3 +108,11 @@ export const useThreadSelectionStore = create<ThreadSelectionStore>((set, get) =
 
   hasSelection: () => get().selectedThreadKeys.size > 0,
 }));
+
+/** Clears the selected threads, which Escape does before anything it is bound to. False with none. */
+export function clearThreadSelectionFirst(): boolean {
+  const { clearSelection, hasSelection } = useThreadSelectionStore.getState();
+  if (!hasSelection()) return false;
+  clearSelection();
+  return true;
+}
