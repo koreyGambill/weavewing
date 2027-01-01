@@ -36,6 +36,7 @@ import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
 } from "../preview/GuestProtocol.ts";
+import { holdsKeyboardFocus } from "../preview/GuestInput.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -754,6 +755,10 @@ export const make = Effect.gen(function* () {
     window.webContents.on("did-attach-webview", (_event, contents) => {
       installContextMenu(window, contents);
       void runPromise(previewManager.prepareWebview(contents));
+      // A page has key events of its own, and quitting must not depend on where the last click was.
+      contents.on("before-input-event", (event, input) => {
+        if (holdsKeyboardFocus(contents)) quitShortcutHandler(event, input);
+      });
     });
 
     window.webContents.setWindowOpenHandler(({ url }) => {

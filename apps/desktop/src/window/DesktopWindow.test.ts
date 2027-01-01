@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
-import { DesktopSnapShotId } from "@weave/contracts";
+import { DEFAULT_CLIENT_SETTINGS, DesktopSnapShotId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -773,6 +773,57 @@ describe("DesktopWindow", () => {
           ipcMessage?.({}, "desktop:terminal-focus", false);
           beforeInput(event, { ...input, key: "r" });
           assert.isFalse(fakeWindow.setIgnoreMenuShortcuts.mock.lastCall?.[0]);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each(["darwin", "linux"] as const)(
+    "takes the quit key from the page that has the keyboard, and from no other, on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({ window: fakeWindow.window, createCount, mainWindow, platform });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          const page = makeFakeBrowserWindow();
+          const guest = Object.assign(page.window.webContents, {
+            isFocused: () => true,
+            focusedFrame: null as object | null,
+          });
+          fakeWindow.webContentsListeners.get("did-attach-webview")!({}, guest);
+          const press = (key: string) => {
+            const preventDefault = vi.fn();
+            page.webContentsListeners.get("before-input-event")!(
+              { preventDefault },
+              {
+                type: "keyDown",
+                isAutoRepeat: false,
+                key,
+                meta: platform === "darwin",
+                control: platform !== "darwin",
+                alt: false,
+                shift: false,
+              },
+            );
+            return preventDefault.mock.calls.length;
+          };
+          const hints = () =>
+            vi
+              .mocked(fakeWindow.window.webContents.send)
+              .mock.calls.filter(([channel]) => channel === "desktop:quit-shortcut");
+
+          assert.equal(press("q"), 0);
+          Object.assign(guest, { focusedFrame: {} });
+          assert.equal(press("s"), 0);
+          assert.equal(press("q"), 1);
+          yield* Effect.promise(() => vi.waitFor(() => assert.isNotEmpty(hints())));
+          assert.deepEqual(hints(), [
+            ["desktop:quit-shortcut", { state: "down", mode: DEFAULT_CLIENT_SETTINGS.confirmQuit }],
+          ]);
         }).pipe(Effect.provide(layer));
       }),
   );
