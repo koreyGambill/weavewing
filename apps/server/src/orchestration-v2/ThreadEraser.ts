@@ -24,7 +24,7 @@ import * as KeptSpend from "./keptSpend.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { removeAttachmentFiles } from "./ResourceCleanupService.ts";
-import { lastRunsShown } from "./shownByLiveForks.ts";
+import { isAwaitedByCopy, lastRunsShown } from "./shownByLiveForks.ts";
 import { THREAD_ERASURE } from "./threadErasure.ts";
 
 const BATCH_SIZE = 200;
@@ -120,6 +120,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   const config = yield* ServerConfig.ServerConfig;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const shownByLiveForks = lastRunsShown(sql, "unerased");
+  const isAwaited = isAwaitedByCopy(sql);
   /** How often erasing a thread has failed. After the last attempt it is left alone. */
   const failed = new Map<ThreadId, number>();
   const failures = yield* SubscriptionRef.make(0);
@@ -181,22 +182,6 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.map((rows) => rows[0]?.busy === 1),
-    );
-
-  // A copy gets its context from here with its first turn, which may never come.
-  const isAwaitedByCopy = (threadId: ThreadId) =>
-    sql<{ readonly awaited: number }>`
-      SELECT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_context_transfers AS transfer
-        JOIN orchestration_v2_projection_threads AS target
-          ON target.thread_id = transfer.target_thread_id
-        WHERE transfer.source_thread_id = ${threadId}
-          AND transfer.status = 'pending'
-          AND target.deleted_at IS NULL
-      ) AS awaited
-    `.pipe(
-      NodeSqliteClient.readOnly,
-      Effect.map((rows) => rows[0]?.awaited === 1),
     );
 
   const keptEvents = (threadId: ThreadId) =>
@@ -378,7 +363,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
 
   const erase = Effect.fn("ThreadEraser.erase")(function* (threadId: ThreadId) {
     if (yield* isBusy(threadId)) return "busy" as const;
-    if (yield* isAwaitedByCopy(threadId)) return "shownByForks" as const;
+    if (yield* isAwaited(threadId)) return "shownByForks" as const;
     yield* finishAttachments(threadId);
     const { with_fork: lastShown } = yield* shownByLiveForks(threadId, threadId);
     if (lastShown === null) yield* keepTurns(threadId);

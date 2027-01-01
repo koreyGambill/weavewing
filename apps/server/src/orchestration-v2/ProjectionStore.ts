@@ -1,6 +1,5 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import { readForksThatStay } from "./deletionPreview.ts";
-import { lastRunsShown } from "./shownByLiveForks.ts";
+import { lastRunsShown, readDeletionReach, showsItsSource } from "./shownByLiveForks.ts";
 import { REVIEW_ANSWER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import { requestLine } from "@weave/shared/waitingApprovals";
@@ -665,10 +664,13 @@ export interface ProjectionStoreV2Shape {
    * owns them, and no message or answer still shown holds them. A file whose owner cannot be told
    * is left out.
    */
-  /** Whether a fork that stays shows a part of these threads, which are about to be deleted. */
-  readonly haveForksThatStay: (
+  /** Whether side chats go along with these threads, and whether a fork that stays shows a part. */
+  readonly getDeletionReach: (
     threadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<boolean, ProjectionStoreReadError>;
+  ) => Effect.Effect<
+    { readonly hasSideChats: boolean; readonly hasForks: boolean },
+    ProjectionStoreReadError
+  >;
   readonly getRemovableAttachmentIds: (
     threadId: ThreadId,
     attachmentIds: ReadonlyArray<string>,
@@ -7915,16 +7917,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           WITH RECURSIVE source(thread_id) AS (
             SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
             FROM orchestration_v2_projection_threads AS thread
-            WHERE thread.thread_id = ${threadId}
-              AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-              AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+            WHERE thread.thread_id = ${threadId} AND ${showsItsSource(sql, "thread")}
             UNION
             SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
             FROM orchestration_v2_projection_threads AS thread
             JOIN source USING (thread_id)
-            WHERE thread.deleted_at IS NOT NULL
-              AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-              AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+            WHERE thread.deleted_at IS NOT NULL AND ${showsItsSource(sql, "thread")}
           )
           SELECT thread.thread_id
           FROM source
@@ -8011,8 +8009,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return shown;
     });
 
-    const haveForksThatStay: ProjectionStoreV2Shape["haveForksThatStay"] = (threadIds) =>
-      readForksThatStay(sql)(threadIds).pipe(
+    const getDeletionReach: ProjectionStoreV2Shape["getDeletionReach"] = (threadIds) =>
+      readDeletionReach(sql)(threadIds).pipe(
         Effect.mapError(
           (cause) => new ProjectionStoreReadError({ threadId: threadIds[0]!, cause }),
         ),
@@ -12096,7 +12094,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       searchThread: ofThread(readOnReader(searchThread)),
       searchThreadStream: ofThread(searchThreadStream),
       getThreadAttachmentIds: ofThread(readOnReader(getThreadAttachmentIds)),
-      haveForksThatStay: ofNobody(haveForksThatStay),
+      getDeletionReach: ofNobody(getDeletionReach),
       getRemovableAttachmentIds: ofThread(readOnReader(getRemovableAttachmentIds)),
     } satisfies DeclaredReads<ProjectionStoreV2Shape>;
   }),

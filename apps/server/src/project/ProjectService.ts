@@ -171,7 +171,12 @@ export class ProjectService extends Context.Service<
     readonly previewDeletion: (
       input: { readonly projectId: ProjectId } | { readonly threadIds: ReadonlyArray<ThreadId> },
     ) => Effect.Effect<
-      { readonly threadCount: number; readonly hasForks: boolean; readonly confirmed: string },
+      {
+        readonly threadCount: number;
+        readonly hasSideChats: boolean;
+        readonly hasForks: boolean;
+        readonly confirmed: string;
+      },
       ProjectServiceError
     >;
     readonly getById: (
@@ -811,8 +816,8 @@ export const make = Effect.gen(function* () {
                 yield* threadProjections.getThreadTitles(input.threadIds),
               ) as Array<ThreadId>)
             : []);
-        const hasForks = yield* threadProjections.haveForksThatStay(threadIds);
-        return { threadCount: threadIds.length, hasForks, confirmed: nameThreads(threadIds) };
+        const reach = yield* threadProjections.getDeletionReach(threadIds);
+        return { threadCount: threadIds.length, ...reach, confirmed: nameThreads(threadIds) };
       });
       return yield* answer.pipe(
         Effect.mapError(

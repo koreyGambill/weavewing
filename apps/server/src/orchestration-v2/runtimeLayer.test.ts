@@ -517,7 +517,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provideMerge(layerResourceCleanupTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   // Exposed so tests can reach the attachments directory that resource cleanup removes from.
   Layer.provideMerge(layerServerConfig),
@@ -1294,6 +1294,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const fileSystem = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
       const { attachmentsDir } = yield* ServerConfig.ServerConfig;
       const projectId = ProjectId.make("shared-file-project");
       yield* projects.create({
@@ -1362,6 +1363,34 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       assert.isTrue(yield* kept(file), "a live fork still shows the message that holds the file");
       yield* deleteThread(fork);
       assert.isFalse(yield* kept(file), "nothing shows the file and its owner is gone");
+
+      // A rewind leaves a side chat behind that shows its source, and so does a fork of that one.
+      const rewound = yield* createThread("shared-file-rewound");
+      const earlier = ThreadId.make("shared-file-earlier");
+      const ofEarlier = ThreadId.make("shared-file-of-earlier");
+      const before = yield* store(createAttachmentId(rewound, "png")!);
+      const forkFrom = (source: ThreadId, runId: RunId, target: ThreadId, sideChat: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`shared-file-fork:${target}`),
+          sourceThreadId: source,
+          targetThreadId: target,
+          sourcePoint: { type: "run", runId },
+          sideChat,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const first = yield* send(rewound, [before]);
+      yield* forkFrom(rewound, first.runId, earlier, true);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.lineage.contextArchive',
+          json('{"fromRunOrdinal":1,"throughRunOrdinal":1}'))
+        WHERE thread_id = ${earlier}`;
+      yield* forkFrom(earlier, (yield* send(earlier, [])).runId, ofEarlier, false);
+      yield* deleteThread(rewound);
+      assert.isTrue(yield* kept(before), "a fork of the earlier conversation still shows it");
+      yield* deleteThread(ofEarlier);
+      assert.isFalse(yield* kept(before), "the last fork takes the source's file along");
 
       // Ids of helpers of one parent were once cut to the same segment.
       const parent = `thread:delegated-task:${"p".repeat(90)}`;

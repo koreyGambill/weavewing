@@ -36,8 +36,8 @@ import { readAppSpend } from "../usage/appSpend.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import { readForksThatStay } from "./deletionPreview.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { readDeletionReach } from "./shownByLiveForks.ts";
 import { THREAD_ERASURE } from "./threadErasure.ts";
 import * as ThreadEraser from "./ThreadEraser.ts";
 
@@ -378,7 +378,7 @@ it.effect("keeps what an old deleted fork shows, and every row of that fork", ()
     const eraser = yield* ThreadEraser.make(Effect.void);
     assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
     assert.deepEqual(yield* Effect.all([rowsOf(old), rowsOf(further), shown]), before);
-    assert.isTrue(yield* readForksThatStay(sql)([source]));
+    assert.isTrue((yield* readDeletionReach(sql)([source])).hasForks);
 
     // Once both are deleted for good, nothing holds the source any more.
     yield* deleteForGood(old);
@@ -388,6 +388,38 @@ it.effect("keeps what an old deleted fork shows, and every row of that fork", ()
     yield* deleteForGood(further);
     yield* eraser.look;
     assert.deepEqual(yield* eraser.look, nothing);
+    assert.lengthOf(yield* shown, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps what a fork of an earlier conversation shows, and says so in the question", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const ask = readDeletionReach(sql);
+    const source = yield* thread("source", "quokka");
+    // A rewind leaves a side chat behind that shows its source's history.
+    const earlier = yield* thread("earlier", "quokka", {
+      forkOf: source,
+      lineage: { sideChat: true, contextArchive: { fromRunOrdinal: 1, throughRunOrdinal: 1 } },
+    });
+    // It goes along with its thread, so by itself it holds no copy.
+    assert.deepEqual(yield* ask([source]), { hasSideChats: true, hasForks: false });
+    const fork = yield* thread("fork", "numbat", { forkOf: earlier });
+    assert.deepEqual(yield* ask([source]), { hasSideChats: true, hasForks: true });
+    assert.deepEqual(yield* ask([source, earlier, fork]), { hasSideChats: false, hasForks: false });
+
+    const shown = Effect.map(Effect.all([rowsOf(source), rowsOf(earlier)]), (rows) =>
+      rows.flat().filter(([table, text]) => SHOWN.test(table) && text.includes(":run:1")),
+    );
+    const before = yield* shown;
+    assert.lengthOf(before, 8);
+    for (const id of [source, earlier]) yield* deleteForGood(id);
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [earlier, source] });
+    assert.deepEqual(yield* shown, before);
+    yield* deleteForGood(fork);
+    assert.lengthOf((yield* eraser.look).erased, 3);
     assert.lengthOf(yield* shown, 0);
   }).pipe(Effect.provide(layerTest)),
 );
@@ -1018,17 +1050,35 @@ it.effect("stops deleting as soon as the mark is gone", () =>
 it.effect("knows whether a fork stays when threads are deleted", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const { thread } = yield* makeThreads;
+    const { thread, insert } = yield* makeThreads;
     const source = yield* thread("source", "quokka");
     const other = yield* thread("other", "numbat");
     const fork = yield* thread("fork", "numbat", { forkOf: source });
     yield* thread("side-chat", "numbat", { forkOf: other, lineage: { sideChat: true } });
-    const staysFor = readForksThatStay(sql);
+    const staysFor = (ids: ReadonlyArray<ThreadId>) =>
+      Effect.map(readDeletionReach(sql)(ids), ({ hasForks }) => hasForks);
     assert.isTrue(yield* staysFor([source]));
     assert.isTrue(yield* staysFor([other, source]));
     // It goes along.
     assert.isFalse(yield* staysFor([source, fork]));
     assert.isFalse(yield* staysFor([other]));
+    // A fork of the side chat stays, and so does a copy that waits for its first turn.
+    const ofSideChat = yield* thread("of-side-chat", "numbat", {
+      forkOf: ThreadId.make("side-chat"),
+    });
+    assert.isTrue(yield* staysFor([other]));
+    yield* deleteForGood(ofSideChat);
+    assert.isFalse(yield* staysFor([other]));
+    yield* insert("orchestration_v2_projection_context_transfers", {
+      context_transfer_id: "waiting",
+      source_thread_id: other,
+      target_thread_id: fork,
+      type: "fork",
+      status: "pending",
+      updated_at: AT,
+      payload_json: "{}",
+    });
+    assert.isTrue(yield* staysFor([other]));
     assert.isFalse(yield* staysFor([]));
     yield* deleteForGood(fork);
     assert.isFalse(yield* staysFor([source]));
