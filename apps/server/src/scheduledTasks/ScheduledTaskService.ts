@@ -2310,6 +2310,7 @@ export const layer = Layer.effect(
           );
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
         const boundThreadId = active.threadId;
+        const isStrict = yield* serverSettings.isStrict;
         const result =
           active.agent?.type === "review"
             ? yield* asTask(
@@ -2359,7 +2360,8 @@ export const layer = Layer.effect(
                         homeProfileId: origin?.home ?? undefined,
                         title: active.title,
                         modelSelection: active.modelSelection,
-                        runtimeMode: active.runtimeMode,
+                        // Damaged settings may have forbidden more than this automation asks for.
+                        runtimeMode: isStrict ? "approval-required" : active.runtimeMode,
                         interactionMode: active.interactionMode,
                         workspaceStrategy: active.workspaceStrategy,
                         wordsOf,

@@ -1989,22 +1989,25 @@ export const layerWsRpc = (
         );
 
       /** Every profile's settings, so that a switch in the app needs no request. */
-      const settingsForApp = Effect.map(
-        serverSettings.settingsOfEveryProfile,
-        ([first, ...further]) => ({
-          settings: ServerSettings.redactServerSettingsForClient(first!.settings),
+      const settingsForApp = Effect.gen(function* () {
+        const first = yield* serverSettings.settingsOfHome({ homeProfileId: undefined });
+        const further = Object.entries(yield* serverSettings.settingsOfFurtherProfiles);
+        const settingsProblems = yield* serverSettings.settingsProblems;
+        return {
+          settings: ServerSettings.redactServerSettingsForClient(first),
           ...(further.length === 0
             ? {}
             : {
                 profileSettings: Object.fromEntries(
-                  further.map(({ homeProfileId, settings }) => [
-                    homeProfileId!,
+                  further.map(([id, settings]) => [
+                    id,
                     ServerSettings.redactServerSettingsForClient(settings),
                   ]),
                 ),
               }),
-        }),
-      );
+          ...(settingsProblems.length === 0 ? {} : { settingsProblems }),
+        };
+      });
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -3170,6 +3173,7 @@ export const layerWsRpc = (
                 : yield* serverSettings.updateProfileSettings(home, profile, authorize),
             );
           }),
+        [WS_METHODS.serverRereadSettings]: (_input) => serverSettings.rereadSettings,
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>

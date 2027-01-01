@@ -21,6 +21,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import { alertChannel } from "~/components/ToolSidebar.testkit";
+import { startSettingsProblemToasts } from "~/components/SettingsProblemToast";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import "~/index.css";
@@ -37,6 +38,7 @@ import {
   setFakeProfiles,
   setFakeProviders,
   setFakeServerSettings,
+  setFakeSettingsProblems,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -373,6 +375,34 @@ it("only shows the profiles without the permission to change settings", async ()
   await expect
     .element(page.getByText("The settings permission is required to change profiles."))
     .toBeVisible();
+});
+
+it("names a settings file that can't be read until it is repaired", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mount(stack, [work, personal]);
+  stack.defer(startSettingsProblemToasts());
+  let reads = 0;
+  stack.use(
+    answerRpc(WS_METHODS.serverRereadSettings, () => {
+      reads++;
+      if (reads === 2) setFakeSettingsProblems([]);
+      return Effect.void;
+    }),
+  );
+  const path = "/home/me/.weave/userdata/profile-settings/personal.json";
+  const title = page.getByText("The settings of Personal can't be read");
+  await act(() => setFakeSettingsProblems([{ path, profileId: personal.id, isKept: false }]));
+  await expect.element(title).toBeVisible();
+  await expect.element(page.getByText(path)).toBeVisible();
+  // What applies meanwhile, and never that Work's settings do.
+  await expect
+    .element(page.getByText(/threads and automations of Personal wait.*accounts can't be used/))
+    .toBeVisible();
+  const again = page.getByRole("button", { name: "Check again" });
+  await again.click();
+  await expect.element(page.getByText("It still can't be read.")).toBeVisible();
+  await again.click();
+  await expect.poll(() => title.query()).toBeNull();
 });
 
 it("switches a sign-in off for the open profile alone", async () => {

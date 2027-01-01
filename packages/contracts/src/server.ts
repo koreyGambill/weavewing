@@ -727,6 +727,17 @@ export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
 const ServerSourceCommit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 
+/** A settings file nobody can read, as after a slip in an editor. The user has to repair it. */
+export const SettingsProblem = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  /** The further profile it belongs to. Without one it is the first profile's and the computer's. */
+  profileId: Schema.optionalKey(ProfileId),
+  /** Whether the last settings the server could read still apply. If not, strict ones do. */
+  isKept: Schema.Boolean,
+});
+export type SettingsProblem = typeof SettingsProblem.Type;
+const SettingsProblems = Schema.optionalKey(Schema.Array(SettingsProblem));
+
 /** What applies in each further profile. `settings` beside it is the first one's. */
 const ProfileServerSettings = Schema.optionalKey(Schema.Record(ProfileId, ServerSettings));
 
@@ -749,6 +760,7 @@ export const ServerConfig = Schema.Struct({
   observability: ServerObservability,
   settings: ServerSettings,
   profileSettings: ProfileServerSettings,
+  settingsProblems: SettingsProblems,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   /**
@@ -886,6 +898,7 @@ export type ServerConfigProviderStatusDeltasPayload =
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettings,
   profileSettings: ProfileServerSettings,
+  settingsProblems: SettingsProblems,
   /** The default folder after this change; null when it is unavailable, absent from older servers. */
   scratchWorkspaceRoot: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
 });

@@ -25,6 +25,20 @@ const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
+/**
+ * What applies while nobody can read what the user chose: agents ask first and reach nothing extra.
+ */
+export const strictSettings = (settings: ServerSettings): ServerSettings => ({
+  ...settings,
+  defaultRuntimeMode: "approval-required",
+  enableAgentBrowserAccess: false,
+  enableAgentDeviceAccess: false,
+  outsideWorkspaceEditGrants: [],
+  // Never resume threads or make Weave worktrees on a guess: the file may forbid both.
+  continueThreadsAfterServerUpdate: false,
+  worktreeProvider: "off",
+});
+
 // Conflicting flags resolve to false to preserve user disables.
 export const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSettings => {
   let changed = false;

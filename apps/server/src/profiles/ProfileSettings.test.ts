@@ -165,6 +165,88 @@ it.effect("never takes defaults or another profile's settings for a file it cann
   }).pipe(open, Effect.provide(layer())),
 );
 
+const DAMAGED = '{ "defaultRuntimeMode": ';
+/** The settings as a server finds them that starts now. */
+const afterRestart = Effect.provide(
+  Layer.fresh(ServerSettings.layer.pipe(Layer.provide(ServerSecretStore.layer))),
+);
+
+it.effect("keeps to a damaged file's last settings while it runs, and to strict ones later", () =>
+  Effect.gen(function* () {
+    const { work, personal, settingsPath } = yield* makeProfiles("copy");
+    const fs = yield* FileSystem.FileSystem;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const codex = ProviderInstanceId.make("codex");
+    const whole = yield* readFile(settingsPath);
+    yield* fs.writeFileString(settingsPath, DAMAGED);
+    yield* settings.rereadSettings;
+
+    const kept = yield* settings.settingsOfHome({ homeProfileId: work });
+    assert.equal(kept.branchNamePrefix, "work/");
+    assert.isFalse(kept.enableAgentBrowserAccess);
+    assert.isFalse(yield* settings.isStrict);
+    assert.deepEqual(yield* settings.settingsProblems, [{ path: settingsPath, isKept: true }]);
+    // The list that could withhold an account is in there, so Work uses none. Personal's is whole.
+    assert.equal(yield* settings.signInRefusal({ homeProfileId: work }, codex), "unreadable");
+    assert.isNull(yield* settings.signInRefusal({ homeProfileId: personal }, codex));
+
+    yield* Effect.gen(function* () {
+      const later = yield* ServerSettings.ServerSettingsService;
+      const strict = yield* later.settingsOfHome({ homeProfileId: work });
+      assert.deepInclude(strict, {
+        defaultRuntimeMode: "approval-required",
+        enableAgentBrowserAccess: false,
+        enableAgentDeviceAccess: false,
+        outsideWorkspaceEditGrants: [],
+        continueThreadsAfterServerUpdate: false,
+        worktreeProvider: "off",
+      });
+      assert.isTrue(yield* later.isStrict);
+      assert.deepEqual(yield* later.settingsProblems, [{ path: settingsPath, isKept: false }]);
+      assert.equal(yield* readFile(settingsPath), DAMAGED);
+
+      yield* fs.writeFileString(settingsPath, whole);
+      yield* later.rereadSettings;
+      assert.isFalse(yield* later.isStrict);
+      assert.deepEqual(yield* later.settingsProblems, []);
+      const repaired = yield* later.settingsOfHome({ homeProfileId: work });
+      assert.equal(repaired.branchNamePrefix, "work/");
+    }).pipe(afterRestart);
+  }).pipe(open, Effect.provide(layer())),
+);
+
+it.effect("shows strict settings, never another profile's, for a file it can't read", () =>
+  Effect.gen(function* () {
+    const { personal, file } = yield* makeProfiles("copy");
+    const fs = yield* FileSystem.FileSystem;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const codex = ProviderInstanceId.make("codex");
+    assert.isNull(yield* settings.signInRefusal({ homeProfileId: personal }, codex));
+    yield* fs.writeFileString(file, DAMAGED);
+
+    // Read well before, and still no account is offered on the strength of that.
+    assert.equal(yield* settings.signInRefusal({ homeProfileId: personal }, codex), "unreadable");
+    const problems = [{ path: file, profileId: personal, isKept: true }];
+    assert.deepEqual(yield* settings.settingsProblems, problems);
+    // Checked again too early, the last settings still go on.
+    yield* settings.rereadSettings;
+    assert.deepEqual(yield* settings.settingsProblems, problems);
+    const kept = yield* settings.settingsOfHome({ homeProfileId: personal });
+    assert.equal(kept.branchNamePrefix, "work/");
+    yield* Effect.gen(function* () {
+      const later = yield* ServerSettings.ServerSettingsService;
+      const shown = (yield* later.settingsOfFurtherProfiles)[personal]!;
+      assert.equal(shown.defaultRuntimeMode, "approval-required");
+      assert.isFalse(shown.enableAgentBrowserAccess);
+      // Work's own.
+      assert.notEqual(shown.branchNamePrefix, "work/");
+      assert.deepEqual(yield* later.settingsProblems, [
+        { path: file, profileId: personal, isKept: false },
+      ]);
+    }).pipe(afterRestart);
+  }).pipe(open, Effect.provide(layer())),
+);
+
 it.effect("holds every profile to the administrator's policy, without storing it", () =>
   Effect.gen(function* () {
     const { personal, file } = yield* makeProfiles("fresh");

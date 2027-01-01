@@ -79,6 +79,7 @@ import {
   encodeSettingsFile,
   foldProviderInstanceEnabledFlags,
   normalizeServerSettings,
+  strictSettings,
 } from "./settingsFile.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import {
@@ -1115,12 +1116,12 @@ const make = Effect.gen(function* () {
     },
   );
 
-  let lastKnownWorktreeProvider: WorktreeProvider | null = null;
+  /** What applied last. A slip in the file must not change that while the server runs. */
+  let lastGood: ServerSettings | null = null;
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
-    let parseFailure = Option.none<unknown>();
 
     const settingsFileExists = yield* readConfigExists;
     if (settingsFileExists) {
@@ -1136,24 +1137,27 @@ const make = Effect.gen(function* () {
       }
       if (decoded._tag === "Failure" || legacySettings._tag === "Failure") {
         const failure = decoded._tag === "Failure" ? decoded : legacySettings;
-        // The file may hold an opt-out we can no longer read; never resume threads on a guess.
-        settings = {
-          ...managed.defaults,
-          continueThreadsAfterServerUpdate: false,
-          // Nor create Weave worktrees on a guess when the file may forbid them.
-          worktreeProvider: lastKnownWorktreeProvider ?? "off",
+        const cause = failure._tag === "Failure" ? failure.cause : Cause.empty;
+        yield* Effect.logWarning("failed to parse settings.json", {
+          path: settingsPath,
+          applies: lastGood === null ? "strict settings" : "the last ones that could be read",
+          issues: Cause.pretty(cause),
+          cause,
+        });
+        // The file stays as it is for the user to repair, so none of the moves below may write it.
+        const mode = globalIdleCompaction(managed.defaults);
+        const strict = strictSettings(withIdleCompaction(managed.defaults, mode));
+        return {
+          settings:
+            lastGood ??
+            // Where an agent's program lies can still be read from a file of an older version.
+            (legacyProviders === undefined
+              ? strict
+              : migrateLegacyProviderSettings(strict, legacyProviders, [])),
+          parseFailure: Option.some(Cause.squash(cause)),
         };
-        if (failure._tag === "Failure") {
-          parseFailure = Option.some(Cause.squash(failure.cause));
-          yield* Effect.logWarning("failed to parse settings.json, using defaults", {
-            path: settingsPath,
-            issues: Cause.pretty(failure.cause),
-            cause: failure.cause,
-          });
-        }
-      } else {
-        settings = decoded.value.settings;
       }
+      settings = decoded.value.settings;
     }
     // Worktree cleanup starts on only where nothing was ever used. Without a settings file, saved
     // projects or threads mean an older installation, whose cleanup was off.
@@ -1180,14 +1184,11 @@ const make = Effect.gen(function* () {
           },
         };
     }
-    lastKnownWorktreeProvider = settings.worktreeProvider;
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
     // defaults gain the field too, which tells clients this server reads modes.
     settings = withIdleCompaction(settings, globalIdleCompaction(settings));
 
-    // A file that failed to decode must stay on disk for the user to repair.
-    const settingsFileTrusted = Option.isNone(parseFailure);
     const providerHistory = yield* sql<{
       readonly providerName: string;
       readonly providerInstanceId: string | null;
@@ -1215,10 +1216,9 @@ const make = Effect.gen(function* () {
       ),
     );
 
-    const legacyProjectRows =
-      settings.projectSettingsFolded || !settingsFileTrusted
-        ? []
-        : yield* sql<LegacyProjectSettingsRow>`
+    const legacyProjectRows = settings.projectSettingsFolded
+      ? []
+      : yield* sql<LegacyProjectSettingsRow>`
           SELECT
             project_id AS "projectId",
             default_model_selection_json AS "defaultModelSelection",
@@ -1228,33 +1228,27 @@ const make = Effect.gen(function* () {
           FROM projection_projects
           WHERE deleted_at IS NULL
         `.pipe(
-            NodeSqliteClient.readOnly,
-            Effect.mapError(
-              (cause) =>
-                new ServerSettingsError({
-                  settingsPath,
-                  operation: "read-project-settings",
-                  cause,
-                }),
-            ),
-          );
+          NodeSqliteClient.readOnly,
+          Effect.mapError(
+            (cause) =>
+              new ServerSettingsError({
+                settingsPath,
+                operation: "read-project-settings",
+                cause,
+              }),
+          ),
+        );
 
     const loaded = foldProviderInstanceEnabledFlags(
       legacyProviders === undefined
         ? settings
         : migrateLegacyProviderSettings(settings, legacyProviders, providerHistory),
     );
-    const claudeFold = settingsFileTrusted
-      ? foldClaudeBuiltinTools(loaded)
-      : { settings: loaded, listsChanged: false };
-    const folded = settingsFileTrusted
-      ? foldLegacyProjectSettings(claudeFold.settings, legacyProjectRows)
-      : loaded;
+    const claudeFold = foldClaudeBuiltinTools(loaded);
+    const folded = foldLegacyProjectSettings(claudeFold.settings, legacyProjectRows);
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
     const legacySecretsCopied = yield* Effect.forEach(
-      settingsFileTrusted
-        ? migrateLegacySourceControlSettings(folded, legacySourceControl).secretMoves
-        : [],
+      migrateLegacySourceControlSettings(folded, legacySourceControl).secretMoves,
       (move) =>
         secretStore.get(move.from).pipe(
           Effect.flatMap((secret) =>
@@ -1269,19 +1263,16 @@ const make = Effect.gen(function* () {
         ),
     ).pipe(Effect.map((copied) => copied.every(Boolean)));
     const hasLegacySourceControl =
-      settingsFileTrusted &&
       legacySecretsCopied &&
       (legacySourceControl.bitbucket !== undefined || legacySourceControl.github !== undefined);
     const sourceControlMigration = hasLegacySourceControl
       ? migrateLegacySourceControlSettings(folded, legacySourceControl)
       : { settings: folded, secretMoves: [] };
-    const migrated = settingsFileTrusted
-      ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
-      : folded;
+    const migrated = yield* moveInlineSettingsSecrets(sourceControlMigration.settings);
     if (
       migrated !== claudeFold.settings ||
       claudeFold.listsChanged ||
-      (settingsFileTrusted && legacyProviders !== undefined) ||
+      legacyProviders !== undefined ||
       hasLegacySourceControl
     ) {
       yield* writeSettingsAtomically(migrated);
@@ -1289,7 +1280,8 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure };
+    lastGood = migrated;
+    return { settings: migrated, parseFailure: Option.none<unknown>() };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1646,7 +1638,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ensuring(invalidateMaterialized)),
     );
     yield* Cache.set(settingsCache, cacheKey, { settings: next, parseFailure: Option.none() });
-    lastKnownWorktreeProvider = next.worktreeProvider;
+    lastGood = next;
     const resolved = toEffective(materializedNext);
     materialized = { source: next, value: resolved };
     yield* emitChange(next);
@@ -1769,7 +1761,14 @@ const make = Effect.gen(function* () {
         Effect.as(applySettingsPatchWithCompactionGenerations(current, patch)),
       ),
     );
+  const parseFailureNow = Cache.get(settingsCache, cacheKey).pipe(
+    Effect.map(({ parseFailure }) => parseFailure),
+  );
   const profileSettings = yield* makeProfileSettings({
+    problem: Effect.map(parseFailureNow, (failure) =>
+      Option.isNone(failure) ? null : { path: settingsPath, isKept: lastGood !== null },
+    ),
+    reread: revalidateAndEmit,
     getSettings: getMaterializedSettings,
     updateSettings,
     changed: getSettingsFromCache.pipe(Effect.flatMap(emitChange), Effect.ignore),
@@ -1782,7 +1781,7 @@ const make = Effect.gen(function* () {
     getSettings: Effect.map(getMaterializedSettings, sharedOf),
     worktreeProvider: getSettingsFromCache.pipe(
       Effect.map((settings) => settings.worktreeProvider),
-      Effect.orElseSucceed((): WorktreeProvider => lastKnownWorktreeProvider ?? "off"),
+      Effect.orElseSucceed((): WorktreeProvider => lastGood?.worktreeProvider ?? "off"),
     ),
     updateSettings,
     ...profileSettings,
