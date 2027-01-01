@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { CommandId, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  CommandId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   OrchestrationV2DevelopmentEnvironmentUsage,
   OrchestrationV2ThreadDevelopmentEnvironment,
@@ -86,6 +92,8 @@ export class DevelopmentEnvironmentSelectionRejectedError extends Schema.TaggedE
       "workspace-changed",
       "work-in-progress",
     ]),
+    /** The thread that was to move, when a side chat or subagent going along is in the way. */
+    alongWith: Schema.optional(ThreadId),
   },
 ) {
   override get message(): string {
@@ -101,6 +109,8 @@ export class DevelopmentEnvironmentSelectionRejectedError extends Schema.TaggedE
       case "workspace-changed":
         return "This thread's checkout changed. Review the current checkout and try again.";
       case "work-in-progress":
+        if (this.alongWith !== undefined)
+          return "A side chat or subagent that moves along still has work in progress. Stop it or let it finish before changing folder.";
         return "This thread still has work in progress: a turn, a request, a rollback, background agents, or a terminal command. Stop it or let it finish before changing checkout.";
     }
   }
@@ -181,6 +191,15 @@ export const ThreadChangeFolderInput = Schema.Struct({
   xwingEnvironmentId: Schema.optional(XwingEnvironmentId),
 });
 export type ThreadChangeFolderInput = typeof ThreadChangeFolderInput.Type;
+
+/** What moves along when a thread gets this folder. All zero while its project stays the same. */
+export const ThreadFolderChangePreview = Schema.Struct({
+  sideChats: NonNegativeInt,
+  subagents: NonNegativeInt,
+  /** One of them that still works, so that nothing can move yet. */
+  working: Schema.NullOr(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
+});
+export type ThreadFolderChangePreview = typeof ThreadFolderChangePreview.Type;
 
 export class ThreadFolderUnavailableError extends Schema.TaggedError<ThreadFolderUnavailableError>()(
   "ThreadFolderUnavailableError",

@@ -62,6 +62,18 @@ export const changeThreadFolder = createEnvironmentRpcCommand(connectionAtomRunt
   tag: WS_METHODS.threadsChangeFolder,
 });
 
+/** What goes along to the folder's project. Read again while it is shown, since helpers finish. */
+export const threadFolderChangePreview = createEnvironmentRpcQueryAtomFamily(
+  connectionAtomRuntime,
+  {
+    label: "threads:preview-folder-change",
+    tag: WS_METHODS.threadsPreviewFolderChange,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+    refreshIntervalMs: 5_000,
+  },
+);
+
 /** Moves a stopped thread into a new worktree on a new branch, as the agent handoff tool does. */
 export const handoffThreadToWorktree = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "threads:handoff-to-worktree",

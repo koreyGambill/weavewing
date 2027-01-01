@@ -13,9 +13,11 @@ import { useEffect, useState } from "react";
 import { randomUUID } from "../../lib/utils";
 import { useProject, useProjects, useThreadShell, useThreadShells } from "../../state/entities";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem";
+import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { changeThreadFolder } from "../../state/xwingEnvironments";
+import { changeThreadFolder, threadFolderChangePreview } from "../../state/xwingEnvironments";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -29,6 +31,16 @@ import {
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
 import { useThreadEnvironmentUsage } from "../xwing/ThreadEnvironments";
+
+/** Names what goes along to another project, or nothing while the project stays the same. */
+function movesAlong(sideChats: number, subagents: number) {
+  const parts = [
+    ...(sideChats === 0 ? [] : [sideChats === 1 ? "1 side chat" : `${sideChats} side chats`]),
+    ...(subagents === 0 ? [] : [subagents === 1 ? "1 subagent" : `${subagents} subagents`]),
+  ];
+  if (parts.length === 0) return null;
+  return `${parts.join(" and ")} ${sideChats + subagents === 1 ? "moves" : "move"} along.`;
+}
 
 export function ChangeThreadFolderDialogHost() {
   const threadRef = useAtomValue(changeThreadFolderDialogAtom);
@@ -77,6 +89,17 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
         })
       : null,
   );
+  const destination = useDebouncedValue(folder.trim(), 200);
+  const along = useEnvironmentQuery(
+    canChange && destination !== ""
+      ? threadFolderChangePreview({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, folder: destination },
+        })
+      : null,
+  ).data;
+  const alongText = along ? movesAlong(along.sideChats, along.subagents) : null;
+  const working = along?.working ?? null;
   const currentFolder = thread?.worktreePath ?? project?.workspaceRoot;
   const recent = [
     ...new Set(
@@ -93,7 +116,7 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
     setXwingEnvironmentId(environment);
   };
   const submit = async () => {
-    if (!thread || !canChange || pending || busy) return;
+    if (!thread || !canChange || pending || busy || working !== null) return;
     setPending(true);
     const result = await change({
       environmentId: threadRef.environmentId,
@@ -203,6 +226,20 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
                 />
               ))}
             </div>
+            {alongText ? <p className="mt-2 text-sm text-muted-foreground">{alongText}</p> : null}
+            {working ? (
+              <p className="mt-2 text-sm text-muted-foreground">
+                <ThreadOpenLink
+                  thread={{ environmentId: threadRef.environmentId, threadId: working.threadId }}
+                  hint={{ title: working.title }}
+                  className="text-primary hover:underline"
+                  onClick={close}
+                >
+                  {working.title}
+                </ThreadOpenLink>{" "}
+                is still working. Stop it or let it finish before changing folder.
+              </p>
+            ) : null}
             {busy ? (
               <p className="mt-2 text-sm text-muted-foreground">
                 Stop the turn or let it finish before changing folder.
@@ -220,7 +257,9 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
             </Button>
             <Button
               type="submit"
-              disabled={!thread || !canChange || busy || pending || folder.trim() === ""}
+              disabled={
+                !thread || !canChange || busy || working !== null || pending || folder.trim() === ""
+              }
             >
               {pending ? "Changing…" : "Change folder"}
             </Button>

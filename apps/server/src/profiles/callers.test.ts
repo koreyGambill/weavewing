@@ -324,6 +324,10 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "9 aa38da63",
     "asked by ProjectService, which asks the wall, and by the deletion of one thread",
   ],
+  "orchestration-v2/moveScope.ts": [
+    "4 0119f346",
+    "the wall asks for the thread, and only what shares its profile is answered",
+  ],
   "orchestration-v2/keptSpend.ts": [
     "20 67365506",
     "behind ThreadEraser, for the thread that it erases",

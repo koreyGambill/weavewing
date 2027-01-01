@@ -319,6 +319,11 @@ folders appear under **No project**, with the current folder name in the sidebar
 The thread keeps its history. Its next turn starts a new agent session in that
 folder with the conversation carried over. Finish or stop any work before moving.
 
+When the thread gets another project, its side chats and subagents move along. One with
+a folder or worktree of its own keeps working there, and only its project changes. Forks
+stay where they are, and so does a subagent that you moved to another project.
+If one that moves along is still working, nothing moves until it is finished or stopped.
+
 The thread's views open in the side panel on the right:
 
 - **Marks** holds your bookmark to-dos, personal to-dos and saved bookmarks.

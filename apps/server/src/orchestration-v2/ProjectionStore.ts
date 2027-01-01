@@ -1,5 +1,6 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { type DeletionScope, readDeletionScope } from "./deletionScope.ts";
+import { type MovesAlong, readMoveScope } from "./moveScope.ts";
 import { lastRunsShown, readDeletedSources, staysInForks } from "./shownByLiveForks.ts";
 import { REVIEW_ANSWER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
@@ -669,6 +670,11 @@ export interface ProjectionStoreV2Shape {
   readonly getDeletionScope: (
     target: { readonly threadId: ThreadId } | { readonly projectId: ProjectId },
   ) => Effect.Effect<DeletionScope, ProjectionStoreReadError>;
+  /** The side chats and helpers that go along when the thread gets this project, parents first. */
+  readonly getMoveScope: (
+    threadId: ThreadId,
+    destination: ProjectId,
+  ) => Effect.Effect<ReadonlyArray<MovesAlong>, ProjectionStoreV2Error>;
   /** Whether a part of these threads, which are about to be deleted, stays in a fork. */
   readonly staysInForks: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -8007,6 +8013,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ),
       );
 
+    const getMoveScope: ProjectionStoreV2Shape["getMoveScope"] = (threadId, destination) =>
+      readMoveScope(sql)(threadId, destination).pipe(
+        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+      );
+
     const readStaysInForks: ProjectionStoreV2Shape["staysInForks"] = (threadIds) =>
       staysInForks(sql)(threadIds).pipe(
         Effect.mapError(
@@ -12093,6 +12104,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       searchThreadStream: ofThread(searchThreadStream),
       getThreadAttachmentIds: ofThread(readOnReader(getThreadAttachmentIds)),
       getDeletionScope: ofNobody(getDeletionScope),
+      getMoveScope: ofThread(getMoveScope),
       staysInForks: ofNobody(readStaysInForks),
       getRemovableAttachmentIds: ofThread(readOnReader(getRemovableAttachmentIds)),
     } satisfies DeclaredReads<ProjectionStoreV2Shape>;
