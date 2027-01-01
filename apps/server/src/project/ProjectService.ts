@@ -1,8 +1,12 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeCrypto from "node:crypto";
+
 import {
   isListedThreadLineage,
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
   ProjectId,
   type Project,
   projectCreateHasDefaults,
@@ -62,8 +66,8 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
-  /** Erases the words of its threads too. Only for a person, who was told so. */
-  readonly erase?: true;
+  /** Erases the words of its threads too. Only for a person, who was asked about exactly these. */
+  readonly erase?: { readonly confirmed: string };
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -94,6 +98,16 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
 ) {
   override get message(): string {
     return `Project ${this.projectId} is not empty.`;
+  }
+}
+
+/** Threads came or went after the person was asked, so nobody confirmed erasing these. */
+export class ProjectThreadsChangedError extends Schema.TaggedError<ProjectThreadsChangedError>()(
+  "ProjectThreadsChangedError",
+  { projectId: ProjectId },
+) {
+  override get message(): string {
+    return "The project's threads have changed since you were asked. Nothing was deleted.";
   }
 }
 
@@ -137,6 +151,7 @@ export type ProjectServiceError =
   | ProjectNotFoundError
   | ProjectConflictError
   | ProjectNotEmptyError
+  | ProjectThreadsChangedError
   | ProjectInvalidError
   | ProjectOperationError;
 
@@ -156,7 +171,7 @@ export class ProjectService extends Context.Service<
     readonly previewDeletion: (
       input: { readonly projectId: ProjectId } | { readonly threadIds: ReadonlyArray<ThreadId> },
     ) => Effect.Effect<
-      { readonly threadCount: number; readonly hasForks: boolean },
+      { readonly threadCount: number; readonly hasForks: boolean; readonly confirmed: string },
       ProjectServiceError
     >;
     readonly getById: (
@@ -194,6 +209,15 @@ export class ProjectService extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectOperationError>;
   }
 >()("weave/project/ProjectService") {}
+
+/** The threads that a question counts. Side chats and helpers go along with them. */
+const countedThreadIds = (
+  threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "lineage">>,
+) => threads.flatMap(({ id, lineage }) => (isListedThreadLineage(lineage) ? [id] : []));
+
+/** A short name for a set of threads. */
+const nameThreads = (threadIds: ReadonlyArray<ThreadId>) =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(threadIds.toSorted())).digest("base64url");
 
 export const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -590,7 +614,7 @@ export const make = Effect.gen(function* () {
       type: "thread.delete" as const,
       commandId: CommandId.make(`${input.commandId}:delete-thread:${threadId}`),
       threadId,
-      ...(input.erase === true ? { erase: true as const } : {}),
+      ...(input.erase === undefined ? {} : { erase: true as const }),
     };
     const now = yield* DateTime.now;
     const plan = yield* planThreadDeletion({
@@ -632,6 +656,11 @@ export const make = Effect.gen(function* () {
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
     }
+    if (
+      input.erase !== undefined &&
+      input.erase.confirmed !== nameThreads(countedThreadIds(projectThreads))
+    )
+      return yield* new ProjectThreadsChangedError({ projectId });
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(
       projectThreads,
@@ -772,22 +801,18 @@ export const make = Effect.gen(function* () {
     delete: deleteProject,
     previewDeletion: Effect.fn("ProjectService.previewDeletion")(function* (input) {
       const listed =
-        "projectId" in input
-          ? (yield* readThreadsToChange(input.projectId)).filter(({ lineage }) =>
-              isListedThreadLineage(lineage),
-            )
-          : null;
+        "projectId" in input ? countedThreadIds(yield* readThreadsToChange(input.projectId)) : null;
       const answer = Effect.gen(function* () {
         // Of the threads that are named, only those the caller may know.
         const threadIds =
-          listed?.map(({ id }) => id) ??
+          listed ??
           ("threadIds" in input
             ? (Object.keys(
                 yield* threadProjections.getThreadTitles(input.threadIds),
               ) as Array<ThreadId>)
             : []);
         const hasForks = yield* threadProjections.haveForksThatStay(threadIds);
-        return { threadCount: threadIds.length, hasForks };
+        return { threadCount: threadIds.length, hasForks, confirmed: nameThreads(threadIds) };
       });
       return yield* answer.pipe(
         Effect.mapError(

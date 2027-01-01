@@ -41,8 +41,9 @@ describe("the question before deleting threads", () => {
 describe("the question before removing a project", () => {
   const ask = (
     erases: ReadonlyArray<boolean>,
-    preview?: { readonly threadCount: number; readonly hasForks: boolean } | null,
+    preview?: { readonly threadCount: number; readonly hasForks: boolean },
     environmentLabel: string | null = null,
+    asksAgain = false,
   ) =>
     planProjectRemoval({
       members: erases.map((erased, index) => ({
@@ -59,6 +60,7 @@ describe("the question before removing a project", () => {
       threads: [],
       unloadedThreadCount: 2,
       ...(preview === undefined ? {} : { preview }),
+      asksAgain,
     });
 
   it("gives the server's number, which counts archived threads, and keeps the files", () => {
@@ -74,7 +76,16 @@ describe("the question before removing a project", () => {
   });
 
   it("names no number that it doesn't know", () => {
-    expect(ask([true], null).title).toBe('Remove "Shed" and erase all its threads?');
+    expect(ask([true, false]).title).toBe('Remove "Shed" and erase all its threads?');
+  });
+
+  it("says why it comes a second time", () => {
+    const preview = { threadCount: 4, hasForks: false };
+    const text = "The threads have changed since you were asked.";
+    expect(ask([true], preview).text).not.toContain(text);
+    const question = ask([true], preview, null, true);
+    expect(question.title).toBe('Remove "Shed" and erase its 4 threads?');
+    expect(question.text.split("\n")[0]).toBe(text);
   });
 
   it("asks briefly without threads", () => {

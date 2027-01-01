@@ -228,8 +228,11 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     force: Schema.optional(Schema.Boolean),
-    /** As for a thread: the person was told that the words of its threads are erased. */
-    erase: Schema.optionalKey(Schema.Literal(true)),
+    /**
+     * As for a thread: the person was told that the words of its threads are erased. `confirmed`
+     * comes from the preview that told them, and names those threads.
+     */
+    erase: Schema.optionalKey(Schema.Struct({ confirmed: Schema.String })),
   }),
 ]);
 export type ProjectMutation = typeof ProjectMutation.Type;
@@ -239,6 +242,8 @@ export class ProjectMutationError extends Schema.TaggedError<ProjectMutationErro
   {
     commandId: CommandId,
     message: Schema.String,
+    /** The project's threads aren't the ones that the person confirmed, so nothing was deleted. */
+    reason: Schema.optionalKey(Schema.Literal("threads-changed")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

@@ -837,7 +837,7 @@ it.layer(layerTest)("ProjectService", (it) => {
   );
 });
 
-it.effect("counts what a deletion erases: archived threads too, side chats and helpers not", () =>
+it.effect("erases a project's threads only as they were counted in the question", () =>
   Effect.gen(function* () {
     const service = yield* ProjectService.ProjectService;
     const sql = yield* SqlClient.SqlClient;
@@ -895,15 +895,51 @@ it.effect("counts what a deletion erases: archived threads too, side chats and h
     yield* add("helper", projectId, { lineage: { ...child, relationshipToParent: "subagent" } });
     yield* add("gone", projectId, { deletedAt: at });
     yield* add("elsewhere", "project:shed");
-    assert.deepEqual(yield* service.previewDeletion({ projectId }), {
-      threadCount: 2,
-      hasForks: false,
-    });
+    const counted = yield* service.previewDeletion({ projectId });
+    assert.deepInclude(counted, { threadCount: 2, hasForks: false });
     const threadIds = ["archived", "nowhere"].map((id) => ThreadId.make(id));
-    assert.deepEqual(yield* service.previewDeletion({ threadIds }), {
+    assert.deepInclude(yield* service.previewDeletion({ threadIds }), {
       threadCount: 1,
       hasForks: false,
     });
+
+    const marked = sql<{ readonly id: string }>`
+      SELECT thread_id AS id FROM orchestration_v2_projection_threads
+      WHERE json_extract(payload_json, '$.eraseRequestedAt') IS NOT NULL
+      ORDER BY id`.pipe(Effect.map((rows) => rows.map(({ id }) => id)));
+    const remove = (attempt: string, { confirmed }: typeof counted) =>
+      service.delete({
+        commandId: CommandId.make(`command:remove-${attempt}`),
+        projectId,
+        force: true,
+        erase: { confirmed },
+      });
+    // Another window archives one while the question is open, and a helper comes along: the same
+    // threads. A new one isn't, whether it is archived by now or not.
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at},
+      payload_json = json_set(payload_json, '$.archivedAt', ${at}) WHERE thread_id = 'listed'`;
+    yield* add("helper-too", projectId, {
+      lineage: { ...child, relationshipToParent: "subagent" },
+    });
+    assert.deepEqual(yield* service.previewDeletion({ projectId }), counted);
+    for (const archivedAt of [null, at]) {
+      yield* add(`new-${archivedAt}`, projectId, { archivedAt });
+      const refused = yield* remove(`too-early-${archivedAt}`, counted).pipe(Effect.flip);
+      assert.equal(refused._tag, "ProjectThreadsChangedError");
+      assert.deepEqual(yield* marked, []);
+      yield* sql`DELETE FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${`new-${archivedAt}`}`;
+    }
+    yield* add("confirmed", projectId);
+    yield* remove("confirmed", yield* service.previewDeletion({ projectId }));
+    assert.deepEqual(yield* marked, [
+      "archived",
+      "confirmed",
+      "helper",
+      "helper-too",
+      "listed",
+      "side-chat",
+    ]);
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -5009,15 +5009,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return;
       const { deletedThreadKeys, firstFailure } = await deleteSelectedThreadEntries({
-        entries: threadKeys.map((threadKey) => ({ threadKey })),
-        delete: async ({ threadKey }, deletedThreadKeys) => {
-          const thread = threadByKeyRef.current.get(threadKey);
-          if (!thread) return null;
-          return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
-            deletedThreadKeys,
-            erase: erasesThreads(thread.environmentId),
-          });
-        },
+        // As the question said, whatever a computer can do by now.
+        entries: actionTargets.map((thread, index) => {
+          const ref = scopeThreadRef(thread.environmentId, thread.id);
+          return { threadKey: scopedThreadKey(ref), ref, erase: erases[index]! };
+        }),
+        delete: async ({ threadKey, ref, erase }, deletedThreadKeys) =>
+          threadByKeyRef.current.has(threadKey)
+            ? deleteThread(ref, { deletedThreadKeys, erase })
+            : null,
       });
       if (firstFailure !== null) {
         const firstError = squashAtomCommandFailure(firstFailure);

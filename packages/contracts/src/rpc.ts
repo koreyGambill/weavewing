@@ -1974,6 +1974,8 @@ const WsProjectsPreviewDeletionRpc = Rpc.make(WS_METHODS.projectsPreviewDeletion
     threadCount: NonNegativeInt,
     /** Whether a fork that stays shows a part of them. */
     hasForks: Schema.Boolean,
+    /** Stands for exactly these threads. Deleting a project hands it back. */
+    confirmed: Schema.String,
   }),
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });

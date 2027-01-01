@@ -348,8 +348,9 @@ it("lets only a person ask for erasing", () => {
   assert.notProperty(byAgent, "erase");
   // The command line and programs delete projects this way.
   const project = { type: "project.delete", projectId: ProjectId.make("p"), force: true } as const;
-  assert.deepEqual(withoutErasing({ ...project, commandId: command.commandId, erase: true }), {
+  const { commandId } = command;
+  assert.deepEqual(withoutErasing({ ...project, commandId, erase: { confirmed: "these" } }), {
     ...project,
-    commandId: command.commandId,
+    commandId,
   });
 });

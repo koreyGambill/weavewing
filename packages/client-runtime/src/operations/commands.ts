@@ -91,8 +91,8 @@ export interface UpdateProjectInput extends CommandMetadata {
 export interface DeleteProjectInput extends CommandMetadata {
   readonly projectId: ProjectId;
   readonly force?: boolean;
-  /** Erase the messages too. Only after a question that said so. */
-  readonly erase?: boolean;
+  /** Erase the messages too. Only after a question that said so, with what its preview returned. */
+  readonly erase?: { readonly confirmed: string };
 }
 
 export interface ThreadCommandInput extends CommandMetadata {
@@ -458,7 +458,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly commandId: CommandId;
         readonly projectId: ProjectId;
         readonly force?: boolean;
-        readonly erase?: true;
+        readonly erase?: { readonly confirmed: string };
       },
 ) {
   return yield* request(WS_METHODS.projectsMutate, mutation);
@@ -515,7 +515,7 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
     commandId: yield* allocateCommandId(input),
     projectId: input.projectId,
     ...(input.force === undefined ? {} : { force: input.force }),
-    ...(input.erase === true ? { erase: true as const } : {}),
+    ...(input.erase === undefined ? {} : { erase: input.erase }),
   });
 });
 

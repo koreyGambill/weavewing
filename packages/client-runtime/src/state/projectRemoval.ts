@@ -1,4 +1,5 @@
-import { isListedThreadLineage } from "@weave/contracts";
+import { isListedThreadLineage, ProjectMutationError } from "@weave/contracts";
+import * as Schema from "effect/Schema";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { PRODUCT_NAME } from "../productName.ts";
@@ -6,6 +7,12 @@ import { copiesStay, type DeletionQuestion } from "./threadDeletionText.ts";
 
 /** A path as people write it, with `~` for the home folder. */
 const readablePath = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/u, "~");
+
+const isProjectMutationError = Schema.is(ProjectMutationError);
+
+/** Whether the server deleted nothing because other threads are there now than were confirmed. */
+export const needsAnotherQuestion = (error: unknown) =>
+  isProjectMutationError(error) && error.reason === "threads-changed";
 
 export function planProjectRemoval<
   Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">,
@@ -24,8 +31,10 @@ export function planProjectRemoval<
   readonly threads: ReadonlyArray<Thread>;
   /** The members' threads this client does not hold: older settled threads its shell left out. */
   readonly unloadedThreadCount?: number;
-  /** What the servers will really erase, archived threads too. Null when one didn't answer. */
-  readonly preview?: { readonly threadCount: number; readonly hasForks: boolean } | null;
+  /** What the servers will really erase, archived threads too. Missing if one can't say. */
+  readonly preview?: { readonly threadCount: number; readonly hasForks: boolean };
+  /** The threads changed while the person was asked, so this is the next question. */
+  readonly asksAgain?: boolean;
 }): DeletionQuestion & {
   readonly projectThreads: ReadonlyArray<Thread>;
   readonly isWholeGroup: boolean;
@@ -70,7 +79,11 @@ export function planProjectRemoval<
       : "Your files stay as they are.";
   return {
     title: `Remove ${name}${which}?`,
-    text: [fate, `${files}${isWhole ? "" : " Other checkouts of this project stay, too."}`]
+    text: [
+      options.asksAgain ? "The threads have changed since you were asked." : null,
+      fate,
+      `${files}${isWhole ? "" : " Other checkouts of this project stay, too."}`,
+    ]
       .filter((line) => line !== null)
       .join("\n"),
     ...(verb === "erase" && threadCount !== 0 ? { note: copiesStay(preview?.hasForks) } : {}),

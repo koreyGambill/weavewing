@@ -1481,7 +1481,7 @@ it.live("lets only a person's session erase the words of a thread or a project",
         commandId: `command:erase-project-${index}`,
         projectId: "project:erased",
         force: true,
-        erase: true,
+        erase: { confirmed: "these" },
       });
     }
     // Both still delete. Only what the person sent erases.

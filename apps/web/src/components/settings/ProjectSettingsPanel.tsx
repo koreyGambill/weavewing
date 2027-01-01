@@ -5,9 +5,13 @@ import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@weave/contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
-import { mapAtomCommandResult, settlePromise } from "@weave/client-runtime/state/runtime";
+import {
+  mapAtomCommandResult,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@weave/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
-import { planProjectRemoval } from "@weave/client-runtime/state/projects";
+import { needsAnotherQuestion, planProjectRemoval } from "@weave/client-runtime/state/projects";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@weave/contracts";
 import {
   checkProjectAccess,
@@ -347,7 +351,10 @@ function ProjectDetail({
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
-  const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
+  const removeMembers = async (
+    members: ReadonlyArray<SidebarProjectGroupMember>,
+    asksAgain = false,
+  ) => {
     if (checkProjectAccess(members, "Failed to remove project")) return;
     const api = readLocalApi();
     if (!api) return;
@@ -358,6 +365,18 @@ function ProjectDetail({
       erases: erasesThreads(member.environmentId),
     }));
     const asked = targets.filter(({ erases }) => erases);
+    const preview = await previewDeletion(
+      asked.map(({ environmentId, id }) => ({ environmentId, input: { projectId: id } })),
+    );
+    if (preview === null) {
+      toastManager.add({
+        type: "error",
+        title: "Could not read which threads would be erased",
+        description: "Nothing was deleted. Try again in a moment.",
+      });
+      return;
+    }
+    const confirmedOf = new Map(asked.map((member, index) => [member, preview.confirmed[index]!]));
     const { projectThreads, isWholeGroup, title, text, note, confirmLabel } = planProjectRemoval({
       members: targets,
       groupMemberCount: group.memberProjects.length,
@@ -365,22 +384,17 @@ function ProjectDetail({
       displayName: group.displayName,
       threads,
       unloadedThreadCount: readUnloadedThreadCount(members, threads),
-      ...(asked.length === targets.length
-        ? {
-            preview: await previewDeletion(
-              asked.map(({ environmentId, id }) => ({ environmentId, input: { projectId: id } })),
-            ),
-          }
-        : {}),
+      ...(asked.length === targets.length ? { preview } : {}),
+      asksAgain,
     });
-    const confirmed = await settlePromise(() =>
+    const answer = await settlePromise(() =>
       api.dialogs.confirm(`${title}\n${text}`, {
         variant: "destructive",
         confirmLabel,
         ...(note === undefined ? {} : { note }),
       }),
     );
-    if (confirmed._tag === "Failure" || !confirmed.value) return;
+    if (answer._tag === "Failure" || !answer.value) return;
     if (checkProjectAccess(members, "Failed to remove project")) return;
 
     const draftStore = useComposerDraftStore.getState();
@@ -391,23 +405,26 @@ function ProjectDetail({
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of targets) {
+    for (const [index, member] of targets.entries()) {
       if (checkProjectAccess([member], "Failed to remove project")) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
+      const confirmed = confirmedOf.get(member);
       const result = mapAtomCommandResult(
         await deleteProject({
           environmentId: member.environmentId,
           input: {
             projectId: member.id,
             force: true,
-            ...(member.erases ? { erase: true } : {}),
+            ...(confirmed === undefined ? {} : { erase: { confirmed } }),
           },
         }),
         () => undefined,
       );
       if (result._tag === "Failure") {
+        if (needsAnotherQuestion(squashAtomCommandFailure(result)))
+          return removeMembers(members.slice(index), true);
         reportProjectFailure(`Failed to remove "${member.title}"`, result);
         return;
       }

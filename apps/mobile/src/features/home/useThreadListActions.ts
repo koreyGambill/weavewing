@@ -127,6 +127,7 @@ function useThreadActionExecutor(
     thread: EnvironmentThreadShell,
     onStarted?: () => void,
     restoreUnsettledAt?: string | null,
+    erase = false,
   ) => {
     if (!checkThreadOperationPermission(thread, actionFailureTitle(action))) return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
@@ -184,7 +185,7 @@ function useThreadActionExecutor(
                 environmentId: thread.environmentId,
                 input: {
                   threadId: thread.id,
-                  ...(action === "delete" ? { erase: erasesThreads(thread.environmentId) } : {}),
+                  ...(action === "delete" ? { erase } : {}),
                 },
               }),
         (result) => result._tag === "Success",
@@ -213,7 +214,7 @@ function useThreadActionExecutor(
 // Hookless use* functions skip compilation, leaving their returned handlers unstable.
 async function confirmThreadDeletion(
   preview: ReturnType<typeof useDeletionPreview>,
-  executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
+  executeAction: ReturnType<typeof useThreadActionExecutor>,
   thread: EnvironmentThreadShell,
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
@@ -234,7 +235,8 @@ async function confirmThreadDeletion(
     confirmText: confirmLabel,
     destructive: true,
     onConfirm: () => {
-      void executeAction("delete", thread);
+      // As the question said, whatever its computer can do by now.
+      void executeAction("delete", thread, undefined, undefined, erases);
     },
   });
 }
