@@ -282,7 +282,7 @@ export function ProviderSwitchConsentPanel(props: {
 
       <div className="flex flex-wrap items-center gap-1.5">
         <Button size="xs" disabled={!canSend || consent.sending} onClick={() => void approve()}>
-          {omits ? "Send with this history" : "Send"}
+          {consent.sending ? "Sending handoff…" : omits ? "Send with this history" : "Send"}
         </Button>
         {cancelAndStay}
         <Button size="xs" variant="outline" disabled={consent.sending} onClick={dismiss}>

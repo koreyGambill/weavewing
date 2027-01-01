@@ -3409,6 +3409,7 @@ export default function ChatView(props: ChatViewProps) {
       ? undefined
       : () =>
           onProviderModelSelectStable(providerSwitchSource.instanceId, providerSwitchSource.model!);
+  const handoffProgress = useAtomValue(threadEnvironment.handoffProgressAtom(routeThreadKey));
   const providerSwitchConsent = useAtomValue(providerSwitchConsentAtom(routeThreadKey));
   const providerSwitchPanel = (
     <ProviderSwitchConsentPanel
@@ -4470,6 +4471,11 @@ export default function ChatView(props: ChatViewProps) {
                     <ComposerOverrideReceipts threadRef={threadWaiting.threadRef} />
                   ) : null}
                   <div ref={setComposerLocalControlsOutlet} />
+                  {handoffProgress !== null && composerMounted ? (
+                    <div role="status" className="px-3 pb-2 text-sm text-muted-foreground">
+                      {handoffProgress}
+                    </div>
+                  ) : null}
                   <div className="relative">
                     <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                       <ComposerSurface.Host
@@ -4557,6 +4563,7 @@ export default function ChatView(props: ChatViewProps) {
                               waitPlaceholder={sendWaitPlaceholder}
                               canInterrupt={canInterruptRunningThread}
                               isSendBusy={
+                                handoffProgress !== null ||
                                 (isSendBusy && !sendQueuesBehindSetup) ||
                                 (setupQueueSendThreadKey !== null &&
                                   setupQueueSendThreadKey === activeThreadKey) ||
@@ -4566,7 +4573,8 @@ export default function ChatView(props: ChatViewProps) {
                               canResume={canResume}
                               isRevertingCheckpoint={isRevertingCheckpoint}
                               sendDisabledReason={
-                                confirmingSignIn
+                                handoffProgress ??
+                                (confirmingSignIn
                                   ? slowSignIn === null
                                     ? "Signing in"
                                     : `${slowSignIn} isn't answering yet`
@@ -4584,7 +4592,7 @@ export default function ChatView(props: ChatViewProps) {
                                               ? "Messages loading"
                                               : worktreeSetupBlocksSend
                                                 ? "Preparing worktree"
-                                                : projectCloneSendBlockReason
+                                                : projectCloneSendBlockReason)
                               }
                               isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                               bannerItems={
