@@ -26,6 +26,7 @@ import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
+  acknowledgePendingCommand,
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
@@ -134,12 +135,13 @@ const carryControl = (label: string) =>
   page.getByRole("button", { name: `Context to hand off: ${label}`, exact: true });
 
 it("shows progress and blocks repeat sends until the handoff preview settles", async () => {
-  const thread = codexThread("thread-preparing");
+  const thread = { ...codexThread("thread-preparing"), interactionMode: "plan" as const };
   const other = codexThread("thread-other");
   using _environment = installFakeEnvironment([thread, other], {
     acceptCommands: true,
     contextCarry: true,
     providerSwitchConsent: true,
+    holdCommand: (command) => command.type === "thread.interaction-mode.set",
     providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
   });
   const preview = Deferred.makeUnsafe<{ type: "not_saved" }>();
@@ -153,7 +155,16 @@ it("shows progress and blocks repeat sends until the handoff preview settles", a
   const status = page.getByText("Preparing handoff…", { exact: true });
   await expect.element(status).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Preparing handoff…" })).toBeDisabled();
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().some((command) => command.type === "thread.interaction-mode.set"),
+    ).toBe(true),
+  );
+  expect(request).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
+  await acknowledgePendingCommand();
+  await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  await expect.element(status).toBeVisible();
   await router.navigate({ href: `/${ENVIRONMENT_ID}/${other.id}` });
   await expect.element(page.getByText("Answer 0 for thread-other.")).toBeVisible();
   await expect.element(status).not.toBeInTheDocument();

@@ -1138,82 +1138,88 @@ export function useThreadComposerState(input: {
       if (switchDraftChanged(draft, previewDraft, "message")) return null;
       const changedDuringPreview = () =>
         switchDraftChanged(previewDraft, getComposerDraftSnapshot(threadKey));
-      const uploads = await settlePromise(() =>
-        prepareTurnAttachments({
-          environmentId: thread.environmentId,
-          attachments,
-          supportsImageUploads: true,
-        }),
-      );
-      if (AsyncResult.isFailure(uploads)) {
-        const error = squashAtomCommandFailure(uploads);
-        clearProviderSwitch(threadKey, cancelProviderSwitch);
-        appAtomRegistry.set(
-          consentAtom,
-          blockedProviderSwitch(
-            error instanceof Error ? error.message : "An attachment could not upload.",
-          ),
+      const progress = threadEnvironment.handoffProgressAtom(threadKey);
+      appAtomRegistry.set(progress, "Preparing handoff…");
+      try {
+        const uploads = await settlePromise(() =>
+          prepareTurnAttachments({
+            environmentId: thread.environmentId,
+            attachments,
+            supportsImageUploads: true,
+          }),
         );
-        return null;
-      }
-      if (uploads.value.status !== "ready") return null;
-      const sendContext = contextForSend(draft.context, savedNotes);
-      const outcome = await previewProviderSwitchSend({
-        environmentId: thread.environmentId,
-        turn: {
-          commandId: CommandId.make(metadata.commandId),
-          createdAt: metadata.createdAt,
-          creationSource: "mobile",
-          threadId: thread.id,
-          message: {
-            messageId,
-            origin: { kind: "user" as const },
-            role: "user",
-            ...serializeComposerMessageForServer(
-              text,
-              uploadedComposerContext(sendContext, attachments, uploads.value.attachments),
+        if (AsyncResult.isFailure(uploads)) {
+          const error = squashAtomCommandFailure(uploads);
+          clearProviderSwitch(threadKey, cancelProviderSwitch);
+          appAtomRegistry.set(
+            consentAtom,
+            blockedProviderSwitch(
+              error instanceof Error ? error.message : "An attachment could not upload.",
             ),
-            attachments: uploads.value.attachments,
+          );
+          return null;
+        }
+        if (uploads.value.status !== "ready") return null;
+        const sendContext = contextForSend(draft.context, savedNotes);
+        const outcome = await previewProviderSwitchSend({
+          environmentId: thread.environmentId,
+          turn: {
+            commandId: CommandId.make(metadata.commandId),
+            createdAt: metadata.createdAt,
+            creationSource: "mobile",
+            threadId: thread.id,
+            message: {
+              messageId,
+              origin: { kind: "user" as const },
+              role: "user",
+              ...serializeComposerMessageForServer(
+                text,
+                uploadedComposerContext(sendContext, attachments, uploads.value.attachments),
+              ),
+              attachments: uploads.value.attachments,
+            },
+            modelSelection: withImplicitFastModeSelection(
+              modelSelection,
+              serverConfig?.providers ?? [],
+            ),
+            titleSeed: deriveThreadTitleSeed({ text, attachments }),
+            runtimeMode: pendingRuntimeMode ?? effectiveThreadRuntimeMode,
+            ...(pendingRuntimeMode === undefined
+              ? {}
+              : {
+                  runtimeModeChange: pendingRuntimeMode,
+                  expectedRuntimeMode: effectiveThreadRuntimeMode,
+                }),
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            dispatchMode: followUpDispatchMode ?? "start",
+            ...(freshContext ? { freshContext: true } : {}),
+            ...(contextCarry ? { contextCarry } : {}),
+            ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
           },
-          modelSelection: withImplicitFastModeSelection(
-            modelSelection,
-            serverConfig?.providers ?? [],
-          ),
-          titleSeed: deriveThreadTitleSeed({ text, attachments }),
-          runtimeMode: pendingRuntimeMode ?? effectiveThreadRuntimeMode,
-          ...(pendingRuntimeMode === undefined
-            ? {}
-            : {
-                runtimeModeChange: pendingRuntimeMode,
-                expectedRuntimeMode: effectiveThreadRuntimeMode,
-              }),
-          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-          dispatchMode: followUpDispatchMode ?? "start",
-          ...(freshContext ? { freshContext: true } : {}),
-          ...(contextCarry ? { contextCarry } : {}),
-          ...(refreshSideChatContext ? { refreshSideChatContext: true } : {}),
-        },
-        planId: uuidv4(),
-        draft: previewDraft,
-        afterSend: "clear_draft",
-        prepareTurnCommand,
-        previewProviderSwitch,
-      });
-      clearProviderSwitch(threadKey, cancelProviderSwitch);
-      if (outcome.type === "hold") appAtomRegistry.set(consentAtom, outcome.consent);
-      if (changedDuringPreview()) {
+          planId: uuidv4(),
+          draft: previewDraft,
+          afterSend: "clear_draft",
+          prepareTurnCommand,
+          previewProviderSwitch,
+        });
         clearProviderSwitch(threadKey, cancelProviderSwitch);
-        setThreadComposerError(
-          threadKey,
-          "The message changed while the switch was previewed. Review it and send again.",
-        );
-        return null;
+        if (outcome.type === "hold") appAtomRegistry.set(consentAtom, outcome.consent);
+        if (changedDuringPreview()) {
+          clearProviderSwitch(threadKey, cancelProviderSwitch);
+          setThreadComposerError(
+            threadKey,
+            "The message changed while the switch was previewed. Review it and send again.",
+          );
+          return null;
+        }
+        if (outcome.type === "hold") return null;
+        markSendPreviewedWithoutSwitch(messageId, {
+          latestRunId: thread.latestRun?.runId ?? null,
+          providerInstanceId: thread.providerInstanceId,
+        });
+      } finally {
+        appAtomRegistry.set(progress, null);
       }
-      if (outcome.type === "hold") return null;
-      markSendPreviewedWithoutSwitch(messageId, {
-        latestRunId: thread.latestRun?.runId ?? null,
-        providerInstanceId: thread.providerInstanceId,
-      });
     } else {
       // A send that stays on the thread's provider supersedes any switch waiting for review.
       clearProviderSwitch(threadKey, cancelProviderSwitch);
