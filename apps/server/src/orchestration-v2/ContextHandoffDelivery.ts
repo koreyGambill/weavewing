@@ -225,7 +225,13 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
       }
       if (itemIds.size === 0) continue;
       const messages =
-        handoff.history?.messages ?? (yield* input.readSources(handoff.history?.sources ?? []));
+        handoff.history?.messages ??
+        (yield* input.readSources(
+          (handoff.history?.sources ?? []).map((source) => ({
+            ...source,
+            itemIds: source.itemIds.filter((id) => itemIds.has(id)),
+          })),
+        ));
       for (const message of messages) {
         if (itemIds.has(message.itemId)) delivered.set(message.itemId, message);
       }

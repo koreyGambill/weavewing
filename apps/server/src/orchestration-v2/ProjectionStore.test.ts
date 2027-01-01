@@ -348,6 +348,88 @@ it.effect("pages a switch across tied ordinals and counts history beyond the wor
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "keeps Recent contiguous across an oversized archive item and reads paths without patches",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("switch-archive");
+      const { thread, runs, turnItems } = yield* store.getThreadRecords(threadId, [
+        "runs",
+        "turnItems",
+      ]);
+      const base = turnItems[0]!;
+      if (base.type !== "command_execution") return assert.fail("Expected the fixture command");
+      const runId = runs[0]!.id;
+      const update = (payload: OrchestrationV2TurnItem) =>
+        store.apply({
+          id: EventId.make("event:" + payload.id),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: base.nodeId!,
+          driver,
+          occurredAt: thread.createdAt,
+          payload,
+        });
+      const large = "x".repeat(4_100_000);
+      yield* update({
+        ...base,
+        type: "assistant_message",
+        id: TurnItemId.make("item:old"),
+        ordinal: 2,
+        text: "Earlier reply",
+        streaming: false,
+        messageId: MessageId.make("message:old"),
+      });
+      yield* update({
+        ...base,
+        type: "command_execution",
+        id: TurnItemId.make("item:gap"),
+        ordinal: 3,
+        input: "build",
+        output: large,
+      });
+      const changeId = TurnItemId.make("item:paths");
+      yield* update({
+        ...base,
+        type: "file_change",
+        id: changeId,
+        ordinal: 4,
+        fileName: "example.ts",
+        diffStr: large,
+      });
+      const history = yield* readSwitchHistory(
+        {
+          ...store,
+          getThreadProjection: () => Effect.die("archive read the full projection"),
+        },
+        {
+          ...thread,
+          id: ThreadId.make("thread:archive"),
+          forkedFrom: { type: "run", threadId, runId },
+          lineage: {
+            ...thread.lineage,
+            sideChat: true,
+            contextArchive: { fromRunOrdinal: 1, throughRunOrdinal: 1 },
+          },
+        },
+        [],
+        true,
+        [],
+        { mode: "recent", tokens: 50_000 },
+      );
+      assert.deepEqual(
+        history.items.map((item) => item.id),
+        [changeId],
+      );
+      assert.equal(history.omittedItems, 3);
+      assert.notProperty(history.items[0]!, "diffStr");
+      const rows = yield* store.getHandoffSourceItems(threadId, [changeId]);
+      assert.notProperty(rows[0]!.item, "diffStr");
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("routes full projection reads to readers and retains uncommitted writer state", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

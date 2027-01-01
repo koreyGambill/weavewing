@@ -1635,25 +1635,27 @@ export const layer: Layer.Layer<
           const nativeContextEstimate = yield* Effect.cached(
             Effect.gen(function* () {
               if (!sameNativeThread) return 0;
-              const native = (yield* projectionStore.getTurnStartHistory(
+              let native = 0;
+              yield* ContextHandoffService.readSwitchPages(
+                projectionStore,
                 projection.thread.id,
-              )).reduce((sum, item) => {
-                const acceptedNatively =
-                  item.providerThreadId === providerThread.id &&
-                  item.runId !== null &&
-                  (nativeInputRunIds.has(item.runId) ||
-                    (legacyInputRunIds.has(item.runId) &&
-                      !coveredItemIds.has(item.id) &&
-                      !legacyRecoveredRunIds.has(item.runId)));
-                if (item.runId === run.id || !acceptedNatively || deliveredItemIds.has(item.id))
-                  return sum;
-                const historical = historicalMessage(item, receivingEnvironmentId);
-                return (
-                  sum +
-                  (historical === null ? 0 : estimateTextTokens(historical.text)) +
-                  (item.type === "user_message" ? attachmentTokenAllowance(item.attachments) : 0)
-                );
-              }, 0);
+                [...nativeInputRunIds, ...legacyInputRunIds],
+                (item) => {
+                  const acceptedNatively =
+                    item.providerThreadId === providerThread.id &&
+                    item.runId !== null &&
+                    (nativeInputRunIds.has(item.runId) ||
+                      (legacyInputRunIds.has(item.runId) &&
+                        !coveredItemIds.has(item.id) &&
+                        !legacyRecoveredRunIds.has(item.runId)));
+                  if (item.runId === run.id || !acceptedNatively || deliveredItemIds.has(item.id))
+                    return;
+                  const historical = historicalMessage(item, receivingEnvironmentId);
+                  native +=
+                    (historical === null ? 0 : estimateTextTokens(historical.text)) +
+                    (item.type === "user_message" ? attachmentTokenAllowance(item.attachments) : 0);
+                },
+              );
               // Delivered history occupies the session as rendered, wherever its items are stored.
               return (
                 native +

@@ -31,7 +31,12 @@ import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { fittingEnd, quotedText } from "@weave/provider-core/server/quotedText";
 import { senderLabel } from "@weave/provider-core/server/turnOriginText";
 import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
-import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import {
+  createInheritedTurnItemVisibility,
+  forkInheritedRunOrdinals,
+  inheritedForkStartOrdinal,
+  type ProjectionStoreV2Shape,
+} from "./ProjectionStore.ts";
 import { actingFor, theServer } from "../profiles/callerHome.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -197,46 +202,53 @@ const forkHistoryStartOrdinal = Effect.fn("orchestrationV2.contextHandoff.forkHi
 
 const handoffPageSize = 128;
 
-const readSwitchPages = Effect.fn("orchestrationV2.contextHandoff.readSwitchPages")(function* (
-  store: Pick<ForkHistoryStore, "getThreadRecords">,
-  threadId: ThreadId,
-  runIds: ReadonlyArray<RunId | null>,
-  collect: (item: OrchestrationV2TurnItem) => void,
-  fork?: Pick<ForkHistorySource, "runs" | "attempts">,
-) {
-  const requests = fork?.attempts.some((attempt) => attempt.status === "superseded")
-    ? (yield* store.getThreadRecords(threadId, ["turnItems"], {
-        turnItemRunIds: runIds,
-        turnItemTypes: ["run_interrupt_request"],
-      })).turnItems
-    : [];
-  const visible = fork && createOrchestrationV2TurnItemVisibility({ ...fork, items: requests });
-  let before: OrchestrationV2TurnItem | undefined;
-  while (true) {
-    const page: ReadonlyArray<OrchestrationV2TurnItem> = (yield* store.getThreadRecords(
-      threadId,
-      ["turnItems"],
-      {
-        turnItemRunIds: runIds,
-        turnItemTypes: [
-          "user_message",
-          "assistant_message",
-          "command_execution",
-          "error",
-          "run_interrupt_result",
-          "file_change",
-          "proposed_plan",
-          "approval_request",
-          "handoff",
-        ],
-        turnItemPage: { before, limit: handoffPageSize },
-      },
-    )).turnItems;
-    for (const item of page) if (!visible || visible(item)) collect(item);
-    if (page.length < handoffPageSize) break;
-    before = page.at(-1);
-  }
-});
+export const readSwitchPages = Effect.fn("orchestrationV2.contextHandoff.readSwitchPages")(
+  function* (
+    store: Pick<ForkHistoryStore, "getThreadRecords">,
+    threadId: ThreadId,
+    runIds: ReadonlyArray<RunId | null>,
+    collect: (item: OrchestrationV2TurnItem) => void,
+    fork?: Pick<ForkHistorySource, "runs" | "attempts">,
+    archive = false,
+  ) {
+    if (runIds.length === 0) return;
+    const requests = fork?.attempts.some((attempt) => attempt.status === "superseded")
+      ? (yield* store.getThreadRecords(threadId, ["turnItems"], {
+          turnItemRunIds: runIds,
+          turnItemTypes: ["run_interrupt_request"],
+        })).turnItems
+      : [];
+    const visibility = archive
+      ? createInheritedTurnItemVisibility
+      : createOrchestrationV2TurnItemVisibility;
+    const visible = fork && visibility({ ...fork, items: requests });
+    let before: OrchestrationV2TurnItem | undefined;
+    while (true) {
+      const page: ReadonlyArray<OrchestrationV2TurnItem> = (yield* store.getThreadRecords(
+        threadId,
+        ["turnItems"],
+        {
+          turnItemRunIds: runIds,
+          turnItemTypes: [
+            "user_message",
+            "assistant_message",
+            "command_execution",
+            "error",
+            "run_interrupt_result",
+            "file_change",
+            "proposed_plan",
+            "approval_request",
+            "handoff",
+          ],
+          turnItemPage: { before, limit: handoffPageSize },
+        },
+      )).turnItems;
+      for (const item of page) if (!visible || visible(item)) collect(item);
+      if (page.length === 0) break;
+      before = page.at(-1);
+    }
+  },
+);
 
 const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHistoryItems")(
   function* (
@@ -246,16 +258,30 @@ const readOwnHistoryItems = Effect.fn("orchestrationV2.contextHandoff.readOwnHis
     fromRunOrdinal: number,
     forkCreatedAt: DateTime.Utc,
     collect?: (item: OrchestrationV2TurnItem) => void,
+    archive = false,
   ) {
+    const eligible = archive ? forkInheritedRunOrdinals(source.runs, forkCreatedAt) : undefined;
     const turnItemRunIds = [
       ...source.runs
-        .filter((run) => run.ordinal >= fromRunOrdinal && run.ordinal <= throughRunOrdinal)
+        .filter(
+          (run) =>
+            run.ordinal >= fromRunOrdinal &&
+            run.ordinal <= throughRunOrdinal &&
+            (!eligible || eligible.has(run.id)),
+        )
         .map((run) => run.id),
       ...(fromRunOrdinal === 1 && source.thread.historyOrigin === "v1_import" ? [null] : []),
     ];
     const fork = { ...source, runs: restoreArchivedRunsForFork(source.runs, forkCreatedAt) };
     if (collect) {
-      yield* readSwitchPages(projectionStore, source.thread.id, turnItemRunIds, collect, fork);
+      yield* readSwitchPages(
+        projectionStore,
+        source.thread.id,
+        turnItemRunIds,
+        collect,
+        archive ? source : fork,
+        archive,
+      );
       return [];
     }
     const { turnItems } = yield* projectionStore.getThreadRecords(source.thread.id, ["turnItems"], {
@@ -277,7 +303,8 @@ export const readInheritedHandoffItems = Effect.fn(
   const seen = new Set([thread.id]);
   let current = thread;
   while (true) {
-    if (current.lineage.contextArchive !== undefined) {
+    const archive = current.lineage.contextArchive;
+    if (archive !== undefined && !collect) {
       const projection = yield* projectionStore.getThreadProjection(current.id);
       segments.unshift(
         projection.visibleTurnItems
@@ -286,7 +313,7 @@ export const readInheritedHandoffItems = Effect.fn(
       );
       break;
     }
-    if (current.forkedFrom === null || current.lineage.sideChat === true) break;
+    if (current.forkedFrom === null || (current.lineage.sideChat === true && !archive)) break;
     let point = current.forkedFrom.type === "run" ? current.forkedFrom : undefined;
     if (point === undefined) {
       // Delegates retain their supervising node; their inherited conversation has its own transfer.
@@ -310,12 +337,9 @@ export const readInheritedHandoffItems = Effect.fn(
       .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
     const forkRun = source?.runs.find((run) => run.id === runId);
     if (source === null || forkRun === undefined) break;
-    const fromRunOrdinal = yield* forkHistoryStartOrdinal(
-      projectionStore,
-      source.thread,
-      forkRun.ordinal,
-      current.id,
-    );
+    const fromRunOrdinal =
+      archive?.fromRunOrdinal ??
+      (yield* forkHistoryStartOrdinal(projectionStore, source.thread, forkRun.ordinal, current.id));
     segments.unshift(
       yield* readOwnHistoryItems(
         projectionStore,
@@ -324,6 +348,7 @@ export const readInheritedHandoffItems = Effect.fn(
         fromRunOrdinal,
         current.createdAt,
         collect,
+        archive !== undefined,
       ),
     );
     if (fromRunOrdinal > 1) break;
@@ -340,6 +365,7 @@ export const readSwitchHistory = Effect.fn("orchestrationV2.contextHandoff.readS
     runs: ReadonlyArray<Pick<OrchestrationV2Run, "id">>,
     inherited: boolean,
     legacy: ReadonlyArray<OrchestrationV2TurnItem>,
+    carry?: OrchestrationV2ContextCarry,
   ) {
     const items: OrchestrationV2TurnItem[] = [];
     let omittedItems = 0;
@@ -357,11 +383,13 @@ export const readSwitchHistory = Effect.fn("orchestrationV2.contextHandoff.readS
               item.type === "handoff"
             ? "conversation"
             : "work";
-      if (remaining[group] <= 0) {
+      const bytes = Buffer.byteLength(JSON.stringify(item));
+      if ((carry?.mode === "recent" && omittedItems > 0) || bytes > remaining[group]) {
+        remaining[group] = 0;
         omittedItems++;
         return;
       }
-      remaining[group] -= Buffer.byteLength(JSON.stringify(item));
+      remaining[group] -= bytes;
       items.push(item);
     };
     yield* readSwitchPages(

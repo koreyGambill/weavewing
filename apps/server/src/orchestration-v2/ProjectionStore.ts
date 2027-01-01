@@ -2034,7 +2034,7 @@ function isTurnItemAtOrBeforeRun(input: {
 
 // Run ordinals enforce the fork cutoff; this keeps later rollbacks from hiding
 // inherited history while retaining cancellation evidence for undelivered input.
-function createInheritedTurnItemVisibility(source: TimelineVisibilityInput) {
+export function createInheritedTurnItemVisibility(source: TimelineVisibilityInput) {
   return createOrchestrationV2TurnItemVisibility({
     ...source,
     runs: runsAsInherited(source.runs, source.attempts),
@@ -3029,6 +3029,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+
+    // File history names paths only. Never transfer a patch to the JavaScript heap for it.
+    const historyPayload = sql`CASE WHEN item.type = 'file_change'
+      THEN json_remove(item.payload_json, '$.diffStr', '$.oldStr', '$.newStr')
+      ELSE item.payload_json END AS payload_json`;
 
     // SQLite uses the partial conversation index of migration 087 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -4705,11 +4710,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             ? []
             : filter?.turnItemPage !== undefined
               ? yield* sql<PayloadRow>`
-                SELECT payload_json FROM orchestration_v2_projection_turn_items
-                INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
-                WHERE ${turnItemMatch(threadId, filter)}
-                ${filter.turnItemPage.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${filter.turnItemPage.before.ordinal}, ${filter.turnItemPage.before.id})`}
-                ORDER BY ordinal DESC, turn_item_id DESC LIMIT ${filter.turnItemPage.limit}
+                WITH candidates AS (
+                  SELECT rowid AS id, ordinal, turn_item_id, length(CAST(payload_json AS BLOB)) AS bytes
+                  FROM orchestration_v2_projection_turn_items
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
+                  WHERE ${turnItemMatch(threadId, filter)}
+                  ${filter.turnItemPage.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${filter.turnItemPage.before.ordinal}, ${filter.turnItemPage.before.id})`}
+                  ORDER BY ordinal DESC, turn_item_id DESC LIMIT ${filter.turnItemPage.limit}
+                ), sized AS (
+                  SELECT id, SUM(bytes) OVER (ORDER BY ordinal DESC, turn_item_id DESC) - bytes AS preceding
+                  FROM candidates
+                )
+                SELECT ${historyPayload} FROM sized
+                CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.rowid = sized.id
+                WHERE sized.preceding < 2000000
+                ORDER BY item.ordinal DESC, item.turn_item_id DESC
               `
               : window === undefined
                 ? yield* sql<PayloadRow>`
@@ -6453,7 +6468,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       function* (threadId, itemIds) {
         const rows = yield* sql<PayloadRow & { readonly run_status: string | null }>`
           -- CROSS JOIN keeps the requested IDs as the outer loop, so each is a primary-key lookup.
-          SELECT item.payload_json, run.status AS run_status
+          SELECT ${historyPayload}, run.status AS run_status
           FROM json_each(${encodeIdList(itemIds)}) AS wanted
           CROSS JOIN orchestration_v2_projection_turn_items AS item
             ON item.turn_item_id = wanted.value

@@ -3958,6 +3958,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 run.ordinal > (targetLastCompletedRun?.ordinal ?? 0) &&
                 run.ordinal <= latestHandoffRun.ordinal,
             );
+      const switchCarry = resolveLegacyImportCarry({
+        requestedCarry: queuedRun.contextCarry,
+        requestedCarryExplicit: queuedRun.contextCarryExplicit,
+        pendingContextCarry: projection.thread.pendingContextCarry,
+        priorUndeliveredCarry: undefined,
+      });
       const needsFullContext = deliveryProviderThread.nativeThreadRef === null;
       const legacyImportItems =
         projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
@@ -4023,15 +4029,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   coveredRuns,
                   needsFullContext && contextBoundary === 0,
                   needsFullContext && latestCompletedRun !== undefined ? legacyImportItems : [],
+                  switchCarry,
                 ).pipe(
                   Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
                 )),
-                carry: resolveLegacyImportCarry({
-                  requestedCarry: queuedRun.contextCarry,
-                  requestedCarryExplicit: queuedRun.contextCarryExplicit,
-                  pendingContextCarry: projection.thread.pendingContextCarry,
-                  priorUndeliveredCarry: undefined,
-                }),
+                carry: switchCarry,
                 createdAt: now,
               })
               .pipe(
@@ -11870,6 +11872,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 latestCompletedRun !== undefined && providerSwitchNeedsFullContext
                   ? legacyImportItems
                   : [],
+                directSwitchCarry,
               ).pipe(
                 Effect.mapError(
                   (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
