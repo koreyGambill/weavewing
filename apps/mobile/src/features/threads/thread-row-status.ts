@@ -9,6 +9,8 @@ interface StatusLabel {
   // Null when the mark and timer carry the status on their own.
   readonly label: string | null;
   readonly status: WorkStatus;
+  /** Drawn instead of the status's own symbol, where what the thread needs has one. */
+  readonly mark?: WorkStatus;
   readonly className: string;
 }
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> = {
@@ -26,7 +28,12 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
   },
   working: { label: null, status: "working", className: "text-adaptive-sky-600-400" },
   waiting: { label: null, status: "waiting", className: "text-foreground-muted" },
-  failed: { label: "Failed", status: "needs you", className: "text-danger-foreground" },
+  failed: {
+    label: "Failed",
+    status: "needs you",
+    mark: "broken",
+    className: "text-danger-foreground",
+  },
   limited: { label: "Limited", status: "needs you", className: "text-warning-foreground" },
 };
 const HALTED_LABEL = {
@@ -62,7 +69,7 @@ export function threadRowStatusPresentation(
     finished: own?.status === "new reply",
     goals,
   });
-  const marker =
+  const marker: StatusLabel | undefined =
     standing === "blocked" || standing === "paused"
       ? HALTED_LABEL[standing]
       : standing === "open"
