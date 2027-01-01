@@ -67,6 +67,7 @@ import {
   visitThread,
   watchThreadPullRequest,
 } from "../operations/commands.ts";
+import { scopedThreadKey } from "../environment/index.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -104,6 +105,20 @@ export function createThreadEnvironmentAtoms<R, E>(
       input: { command: { threadId: string } };
     }) => JSON.stringify([environmentId, input.command.threadId]),
   };
+  const handoffProgressAtom = Atom.family((_threadKey: string) =>
+    Atom.make<"Preparing handoff…" | "Sending handoff…" | null>(null).pipe(Atom.keepAlive),
+  );
+  const progressFor = ({
+    environmentId,
+    input,
+  }: {
+    environmentId: EnvironmentId;
+    input: { command: { threadId: ThreadId } };
+  }) => handoffProgressAtom(scopedThreadKey({ environmentId, threadId: input.command.threadId }));
+  const clearHandoffProgress = (
+    target: Parameters<typeof progressFor>[0],
+    registry: AtomRegistry.AtomRegistry,
+  ) => Effect.sync(() => registry.set(progressFor(target), null));
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
@@ -477,12 +492,16 @@ export function createThreadEnvironmentAtoms<R, E>(
     previewProviderSwitch: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:preview-provider-switch",
       tag: ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch,
+      onStart: (target, registry) => registry.set(progressFor(target), "Preparing handoff…"),
+      onSettled: clearHandoffProgress,
       scheduler,
       concurrency: switchConcurrency,
     }),
     sendApprovedProviderSwitch: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:send-approved-provider-switch",
       tag: ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch,
+      onStart: (target, registry) => registry.set(progressFor(target), "Sending handoff…"),
+      onSettled: clearHandoffProgress,
       scheduler,
       concurrency: switchConcurrency,
     }),
@@ -552,6 +571,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     ...commands,
     regenerateTitle,
     rowActionsAtom,
+    handoffProgressAtom,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     settle: optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>

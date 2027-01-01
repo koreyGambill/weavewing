@@ -19,6 +19,7 @@ import {
   resolveCommittedThreadRuntimeMode,
 } from "../../state/thread-runtime-mode";
 import { askBeforeDeclining } from "./askBeforeDeclining";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText } from "../../components/ui/AppText";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -1247,6 +1248,7 @@ function ThreadDetailBody(
     ),
   });
   const threadSubmission = useAtomValue(threadSubmissionAtom(selectedThreadKey));
+  const handoffProgress = useAtomValue(threadEnvironment.handoffProgressAtom(selectedThreadKey));
   const compactionEligibility = {
     connected: props.connectionStateLabel === "connected",
     threadStatus: compactionThreadStatus,
@@ -2374,6 +2376,17 @@ function ThreadDetailBody(
                         policy={props.serverConfig?.managedPolicy}
                       />
                     ) : null}
+                    {handoffProgress !== null ? (
+                      <View
+                        className="flex-row items-center gap-2 px-3 py-2"
+                        accessibilityLiveRegion="polite"
+                      >
+                        <AppActivityIndicator size="small" />
+                        <AppText textRole="footnote" className="text-foreground">
+                          {handoffProgress}
+                        </AppText>
+                      </View>
+                    ) : null}
                     <ProviderSwitchConsentNotice
                       environmentId={props.environmentId}
                       providers={props.serverConfig?.providers ?? []}
@@ -2615,12 +2628,13 @@ function ThreadDetailBody(
                         projectCwd={props.threadCwd ?? props.projectWorkspaceRoot}
                         // Keep follow-ups in the draft until server creation succeeds, or rejection strands them in the outbox.
                         sendBlockedReason={
-                          props.draftMode
+                          handoffProgress ??
+                          (props.draftMode
                             ? props.draftMode.sendBlockedReason
                             : props.creationState?.kind === "preparing" &&
                                 !props.creationState.serverOwned
                               ? "Starting the task…"
-                              : null
+                              : null)
                         }
                         interactionLocked={props.draftMode?.interactionLocked}
                         draftKey={props.composerDraftKey ?? undefined}

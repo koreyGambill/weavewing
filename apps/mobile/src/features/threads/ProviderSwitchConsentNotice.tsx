@@ -296,13 +296,15 @@ export function ProviderSwitchConsentNotice(props: {
       >
         <Button
           label={
-            omits
-              ? sendsDraft
-                ? "Send with this history"
-                : "Continue with this history"
-              : sendsDraft
-                ? "Send"
-                : "Continue"
+            consent.sending
+              ? "Sending handoff…"
+              : omits
+                ? sendsDraft
+                  ? "Send with this history"
+                  : "Continue with this history"
+                : sendsDraft
+                  ? "Send"
+                  : "Continue"
           }
           tone="primary"
           fullWidth

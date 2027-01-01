@@ -246,6 +246,15 @@ it("pauses on revised coverage instead of sending, keeping the draft", async () 
   expect(prompt()).toBe("Continue on Codex");
 });
 
+it("shows the approved handoff is sending and prevents a second approval", async () => {
+  const { routeThreadKey, send } = setup("sending", { sending: true });
+  await using _screen = await render(<Panel routeThreadKey={routeThreadKey} />);
+  const button = page.getByRole("button", { name: "Sending handoff…" });
+  await expect.element(button).toBeVisible();
+  await expect.element(button).toBeDisabled();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("clears the draft only once the approved send is accepted", async () => {
   const { routeThreadKey, send, prompt, consent } = setup("sent");
   send.mockResolvedValue({ _tag: "Success", value: { type: "sent", sequence: 7 } } as never);

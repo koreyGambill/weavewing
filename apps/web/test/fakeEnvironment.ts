@@ -799,6 +799,7 @@ export function installFakeEnvironment(
     /** Advertise listening threads for feeds. */
     readonly feedListeners?: boolean;
     readonly contextCarry?: boolean;
+    readonly providerSwitchConsent?: boolean;
     readonly contextCarrySummary?: boolean;
     readonly comments?: boolean;
     /** Advertise the links index, so Links reads `links.search`. */
@@ -866,6 +867,7 @@ export function installFakeEnvironment(
     options?.notifications ||
     options?.messageBookmarkReminders ||
     options?.contextCarry ||
+    options?.providerSwitchConsent ||
     options?.contextCarrySummary ||
     options?.comments ||
     options?.linksIndex ||
@@ -900,6 +902,7 @@ export function installFakeEnvironment(
             ? {}
             : { fileAttachments: { maxUploadBytes: options.fileAttachmentMaxBytes } }),
           ...(options.rewindToReply ? { rewindToReply: true } : {}),
+          ...(options.providerSwitchConsent ? { providerSwitchConsent: true } : {}),
           ...(options.contextCarry ? { contextCarry: true } : {}),
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
           ...(options.comments ? { comments: true } : {}),

@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
@@ -7,6 +8,7 @@ import {
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -23,6 +25,7 @@ import {
   CLAUDE_PROVIDER,
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
+  answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
   runningRun,
@@ -128,6 +131,40 @@ const sentCarries = () =>
 
 const carryControl = (label: string) =>
   page.getByRole("button", { name: `Context to hand off: ${label}`, exact: true });
+
+it("shows progress and blocks repeat sends until the handoff preview settles", async () => {
+  const thread = codexThread("thread-preparing");
+  const other = codexThread("thread-other");
+  using _environment = installFakeEnvironment([thread, other], {
+    acceptCommands: true,
+    contextCarry: true,
+    providerSwitchConsent: true,
+    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+  });
+  const preview = Promise.withResolvers<{ type: "not_saved" }>();
+  const request = vi.fn(() => Effect.promise(() => preview.promise));
+  using _preview = answerRpc(ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch, request);
+  const { app, router } = await renderThread(thread.id);
+  await using _app = app;
+  await expect.element(page.getByText("Answer 0 for thread-preparing.")).toBeVisible();
+  await pickClaude();
+  await send("Continue with the new model");
+  const status = page.getByText("Preparing handoff…", { exact: true });
+  await expect.element(status).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Preparing handoff…" })).toBeDisabled();
+  await userEvent.keyboard("{Enter}");
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${other.id}` });
+  await expect.element(page.getByText("Answer 0 for thread-other.")).toBeVisible();
+  await expect.element(status).not.toBeInTheDocument();
+  await router.navigate({ href: `/${ENVIRONMENT_ID}/${thread.id}` });
+  await expect.element(status).toBeVisible();
+  preview.resolve({ type: "not_saved" });
+  await expect.element(status).not.toBeInTheDocument();
+  expect(request).toHaveBeenCalledTimes(1);
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toHaveTextContent("Continue with the new model");
+});
 
 it("offers the carry on a switching pick, sends the chosen one, and sends whole explicitly by default", async () => {
   const plain = codexThread("thread-carry-default");
