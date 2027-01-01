@@ -21,6 +21,7 @@ import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@weave/shared/usageLimits";
+import { failureLine } from "@weave/shared/unexplainedFailure";
 import { queuedRunEditBlockedReason } from "@weave/client-runtime/queued-run-edit";
 import { ComposerChangesControl } from "./chat/ComposerChangesControl";
 import {
@@ -2092,6 +2093,10 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderStatus,
   );
   const providerStatusDismissed = useProviderStatusBannerDismissed(providerStatusDismissalKey);
+  // A checkpoint has no row of its own.
+  const lastRowItem = serverVisibleTurnItems.findLast(
+    ({ item }) => item.type !== "checkpoint",
+  )?.item;
   const visibleProviderStatus =
     activeProviderStatus !== null &&
     shouldShowProviderStatusBanner(activeProviderStatus, providerStatusDismissed) &&
@@ -2099,13 +2104,12 @@ export default function ChatView(props: ChatViewProps) {
       optimisticUserMessages.length === 0 &&
       lastRowSaysSignedOut(
         activeProviderStatus,
-        serverVisibleTurnItems.at(-1)?.item,
+        lastRowItem,
         providersByEnvironment.get(environmentId) ?? EMPTY_PROVIDERS,
       )
     )
       ? activeProviderStatus
       : null;
-  const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
@@ -2486,6 +2490,15 @@ export default function ChatView(props: ChatViewProps) {
     timelineAnchorMessageId,
     setTimelineAnchor,
   });
+  // At the end of the chat its last row is in view, so a notice would only repeat it over other rows.
+  // A usage limit's row leaves the agent's own words out.
+  const lastRowSaysError =
+    lastRowItem?.type === "error" &&
+    lastRowItem.status === "failed" &&
+    lastRowItem.failure.class !== "usage_limit" &&
+    failureLine(lastRowItem) === timelineThreadError;
+  const noticeError = lastRowSaysError && !showScrollToBottom ? null : timelineThreadError;
+  const hasTimelineTopBanner = Boolean(noticeError) || visibleProviderStatus !== null;
 
   const showComposerTimelineNavigation =
     composerMounted && isServerThread && activeThreadRef !== null && !inlineSideChat;
@@ -4144,7 +4157,7 @@ export default function ChatView(props: ChatViewProps) {
             providerStatusDismissalKey={providerStatusDismissalKey}
             onOpenProviderSetup={openProviderSetupStable}
             threadId={activeThread.id}
-            threadError={timelineThreadError}
+            threadError={noticeError}
             threadErrorClass={
               threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorClass ?? null) : null
             }
