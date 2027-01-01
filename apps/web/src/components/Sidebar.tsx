@@ -1,3 +1,4 @@
+import { confirmingSignInAtom } from "../environments/primary/earlyStart";
 import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import { isListedThreadLineage, type Profile } from "@weave/contracts";
 import {
@@ -235,6 +236,7 @@ import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/del
 import { projectSettleTargets } from "../state/delegateSettlement.logic";
 import { canHaveDelegates } from "@weave/client-runtime/state/thread-settled";
 import {
+  useAllEnvironmentShellsBootstrapped,
   readThreadShell,
   readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
@@ -279,6 +281,7 @@ import {
 import { showThreadMenu } from "./ThreadMenu";
 import { canOpenThreadInWorkmap, openThreadInWorkmap } from "../views/workmap/openInWorkmap";
 import {
+  isListStillComing,
   applySidebarThreadDrop,
   isSidebarAutomationThreadShown,
   isSidebarRemoteSubagentThreadShown,
@@ -5595,6 +5598,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? (defaultPlace.folderLabelFor(currentProject.environmentId) ?? "the default folder")
         : (projectDisplayNameByKey.get(currentProjectKey) ?? null);
   const newThread = useStartNewThread();
+  const listIsComing = isListStillComing({
+    isConfirmingSignIn: useAtomValue(confirmingSignInAtom),
+    hasHeardFromAll: useAllEnvironmentShellsBootstrapped(),
+    isAnyConnected: newThread.readiness !== "not-connected",
+    knowsComputers: filterEnvironments.some(({ entry }) => entry.enabled),
+  });
   const sidebar = (
     <>
       {groupCreation ? (
@@ -5898,17 +5907,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ||
               (!isFilteredBeyondProjects && scopedProjectGroups.length === 0) ? (
-                <>
-                  <span>No threads yet</span>
-                  <StartNewThread
-                    readiness={newThread.readiness}
-                    onStart={() => {
-                      if (isMobile) setOpenMobile(false);
-                      newThread.start();
-                    }}
-                    offersFolder={projects.every((project) => project.isScratch === true)}
-                  />
-                </>
+                listIsComing ? null : (
+                  <>
+                    <span>No threads yet</span>
+                    <StartNewThread
+                      readiness={newThread.readiness}
+                      onStart={() => {
+                        if (isMobile) setOpenMobile(false);
+                        newThread.start();
+                      }}
+                      offersFolder={projects.every((project) => project.isScratch === true)}
+                    />
+                  </>
+                )
               ) : isFilteredBeyondProjects ? (
                 <>
                   <span>No open threads match the filters</span>

@@ -42,12 +42,20 @@ it("says what it waits for and goes to the other computers without a saved list"
   desktop.token = () => new Promise(() => {});
   // WSL has an address of its own here, so a request to the page's own one is to this computer.
   const { connect: connectTo } = fakeDriver;
+  let wslAnswers = () => {};
+  const wslIsUp = new Promise<void>((resolve) => (wslAnswers = resolve));
   stack.use(
     vi.spyOn(fakeDriver, "connect").mockImplementation((entry) =>
-      Effect.map(connectTo(entry), (lease) => ({
-        ...lease,
-        prepared: { ...lease.prepared, httpBaseUrl: "http://wsl.test" },
-      })),
+      Effect.map(
+        Effect.andThen(
+          Effect.promise(() => wslIsUp),
+          connectTo(entry),
+        ),
+        (lease) => ({
+          ...lease,
+          prepared: { ...lease.prepared, httpBaseUrl: "http://wsl.test" },
+        }),
+      ),
     ),
   );
   const started = vi.fn();
@@ -73,6 +81,11 @@ it("says what it waits for and goes to the other computers without a saved list"
   const contacted = () => new Set(connect.mock.calls.map(([entry]) => entry.target.environmentId));
   await expect.poll(contacted, { timeout: 5_000 }).toEqual(new Set([WSL]));
   const list = page.getByRole("navigation", { name: "Threads" });
+  // Nobody knows yet that there are no threads, and the computers are connected already.
+  await expect.element(list.getByText("No threads yet")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Connect a computer")).not.toBeInTheDocument();
+
+  wslAnswers();
   await expect.element(list.getByRole("button", { name: /^Thread fresh/ }).first()).toBeVisible();
   // This computer was asked for the sign-in only.
   expect(requests.filter((path) => path.startsWith("/") && !path.startsWith("/api/auth/"))).toEqual(
