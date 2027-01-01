@@ -79,6 +79,7 @@ import {
   encodeSettingsFile,
   foldProviderInstanceEnabledFlags,
   normalizeServerSettings,
+  refusedBySystem,
   strictSettings,
 } from "./settingsFile.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -1124,8 +1125,30 @@ const make = Effect.gen(function* () {
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
 
     const settingsFileExists = yield* readConfigExists;
+    /** The file stays as it is for the user to repair, so none of the moves below may write it. */
+    const unreadable = Effect.fnUntraced(function* (cause: Cause.Cause<unknown>) {
+      yield* Effect.logWarning("failed to read settings.json", {
+        path: settingsPath,
+        applies: lastGood === null ? "strict settings" : "the last ones that could be read",
+        issues: Cause.pretty(cause),
+        cause,
+      });
+      const mode = globalIdleCompaction(managed.defaults);
+      const strict = strictSettings(withIdleCompaction(managed.defaults, mode));
+      return {
+        settings:
+          lastGood ??
+          // Where an agent's program lies can still be read from a file of an older version.
+          (legacyProviders === undefined
+            ? strict
+            : migrateLegacyProviderSettings(strict, legacyProviders, [])),
+        parseFailure: Option.some(Cause.squash(cause)),
+      };
+    });
     if (settingsFileExists) {
-      const raw = yield* readRawConfig;
+      const read = yield* Effect.exit(readRawConfig);
+      if (Exit.isFailure(read)) return yield* unreadable(read.cause);
+      const raw = read.value;
       const decoded = decodeSettingsFile(raw, managed);
       const legacySettings = decodeLegacyProviderSettingsJsonExit(raw);
       if (legacySettings._tag === "Success") {
@@ -1137,25 +1160,7 @@ const make = Effect.gen(function* () {
       }
       if (decoded._tag === "Failure" || legacySettings._tag === "Failure") {
         const failure = decoded._tag === "Failure" ? decoded : legacySettings;
-        const cause = failure._tag === "Failure" ? failure.cause : Cause.empty;
-        yield* Effect.logWarning("failed to parse settings.json", {
-          path: settingsPath,
-          applies: lastGood === null ? "strict settings" : "the last ones that could be read",
-          issues: Cause.pretty(cause),
-          cause,
-        });
-        // The file stays as it is for the user to repair, so none of the moves below may write it.
-        const mode = globalIdleCompaction(managed.defaults);
-        const strict = strictSettings(withIdleCompaction(managed.defaults, mode));
-        return {
-          settings:
-            lastGood ??
-            // Where an agent's program lies can still be read from a file of an older version.
-            (legacyProviders === undefined
-              ? strict
-              : migrateLegacyProviderSettings(strict, legacyProviders, [])),
-          parseFailure: Option.some(Cause.squash(cause)),
-        };
+        return yield* unreadable(failure._tag === "Failure" ? failure.cause : Cause.empty);
       }
       settings = decoded.value.settings;
     }
@@ -1766,7 +1771,13 @@ const make = Effect.gen(function* () {
   );
   const profileSettings = yield* makeProfileSettings({
     problem: Effect.map(parseFailureNow, (failure) =>
-      Option.isNone(failure) ? null : { path: settingsPath, isKept: lastGood !== null },
+      Option.isNone(failure)
+        ? null
+        : {
+            path: settingsPath,
+            isKept: lastGood !== null,
+            ...refusedBySystem(failure.value),
+          },
     ),
     reread: revalidateAndEmit,
     getSettings: getMaterializedSettings,

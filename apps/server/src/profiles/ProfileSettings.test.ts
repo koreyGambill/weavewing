@@ -15,6 +15,7 @@ import {
 } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -211,6 +212,43 @@ it.effect("keeps to a damaged file's last settings while it runs, and to strict 
       assert.deepEqual(yield* later.settingsProblems, []);
       const repaired = yield* later.settingsOfHome({ homeProfileId: work });
       assert.equal(repaired.branchNamePrefix, "work/");
+    }).pipe(afterRestart);
+  }).pipe(open, Effect.provide(layer())),
+);
+
+it.effect("says that it isn't allowed to read a file, and treats it like a damaged one", () =>
+  Effect.gen(function* () {
+    const { work, personal, settingsPath, file } = yield* makeProfiles("copy");
+    const fs = yield* FileSystem.FileSystem;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const whole = yield* readFile(settingsPath);
+    yield* fs.chmod(settingsPath, 0o000);
+    yield* fs.chmod(file, 0o000);
+    // Windows has no such permissions, and root reads everything.
+    if (Exit.isSuccess(yield* Effect.exit(readFile(settingsPath)))) return;
+    yield* settings.rereadSettings;
+    const problems = (isKept: boolean) => [
+      { path: settingsPath, isKept, isForbidden: true },
+      { path: file, profileId: personal, isKept, isForbidden: true },
+    ];
+    assert.deepEqual(yield* settings.settingsProblems, problems(true));
+    const kept = yield* settings.settingsOfHome({ homeProfileId: work });
+    assert.equal(kept.branchNamePrefix, "work/");
+    assert.isTrue(
+      Exit.isFailure(yield* Effect.exit(settings.updateSettings({ branchNamePrefix: "new/" }))),
+    );
+
+    yield* Effect.gen(function* () {
+      const later = yield* ServerSettings.ServerSettingsService;
+      const strict = yield* later.settingsOfHome({ homeProfileId: work });
+      assert.equal(strict.defaultRuntimeMode, "approval-required");
+      assert.isTrue(yield* later.isStrict);
+      assert.deepEqual(yield* later.settingsProblems, problems(false));
+      yield* fs.chmod(settingsPath, 0o600);
+      yield* fs.chmod(file, 0o600);
+      yield* later.rereadSettings;
+      assert.deepEqual(yield* later.settingsProblems, []);
+      assert.equal(yield* readFile(settingsPath), whole);
     }).pipe(afterRestart);
   }).pipe(open, Effect.provide(layer())),
 );

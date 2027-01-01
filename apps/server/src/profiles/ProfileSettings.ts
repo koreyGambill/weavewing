@@ -30,6 +30,7 @@ import {
   decodeSettingsFile,
   encodeSettingsFile,
   normalizeServerSettings,
+  refusedBySystem,
   strictSettings,
 } from "../settingsFile.ts";
 import { isServerWork } from "./callerHome.ts";
@@ -433,9 +434,16 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
   const problemOf = (id: ProfileId) =>
     read(fileOf(id)).pipe(
       Effect.as<ReadonlyArray<SettingsProblem>>([]),
-      Effect.orElseSucceed(() => [
-        { path: fileOf(id), profileId: id, isKept: known.has(id) } satisfies SettingsProblem,
-      ]),
+      Effect.catch((error) =>
+        Effect.succeed([
+          {
+            path: fileOf(id),
+            profileId: id,
+            isKept: known.has(id),
+            ...refusedBySystem(error),
+          } satisfies SettingsProblem,
+        ]),
+      ),
     );
   const settingsProblems = Effect.gen(function* () {
     const ofComputer = yield* computer.problem;

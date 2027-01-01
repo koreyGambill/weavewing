@@ -16,6 +16,7 @@ import { deriveLegacyProjectOverrides } from "@weave/shared/serverSettings";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
@@ -24,6 +25,15 @@ import type { ManagedSettings } from "./policy/managedSettings.ts";
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
+
+const isSettingsError = Schema.is(ServerSettingsError);
+/** Says of a file that could not be read whether the system refused it. */
+export const refusedBySystem = (error: unknown): { readonly isForbidden?: true } => {
+  const cause = isSettingsError(error) ? error.cause : error;
+  return cause instanceof PlatformError.PlatformError && cause.reason._tag === "PermissionDenied"
+    ? { isForbidden: true }
+    : {};
+};
 
 /**
  * What applies while nobody can read what the user chose: agents ask first and reach nothing extra.

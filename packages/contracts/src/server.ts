@@ -734,6 +734,8 @@ export const SettingsProblem = Schema.Struct({
   profileId: Schema.optionalKey(ProfileId),
   /** Whether the last settings the server could read still apply. If not, strict ones do. */
   isKept: Schema.Boolean,
+  /** The file may be whole, but the server has no permission to read it. */
+  isForbidden: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SettingsProblem = typeof SettingsProblem.Type;
 const SettingsProblems = Schema.optionalKey(Schema.Array(SettingsProblem));
