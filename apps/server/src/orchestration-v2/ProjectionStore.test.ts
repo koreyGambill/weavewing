@@ -399,6 +399,29 @@ it.effect(
         fileName: "example.ts",
         diffStr: large,
       });
+      const page = yield* store.getHandoffPage(threadId, [runId], undefined);
+      const gap = page.find((item) => item.id === "item:gap");
+      assert.property(gap, "oversizedBytes");
+      assert.notProperty(gap, "output");
+      const middle = ThreadId.make("thread:middle");
+      const middleRun = RunId.make("run:middle");
+      yield* store.apply({
+        id: EventId.make("event:middle"),
+        type: "thread.created",
+        threadId: middle,
+        occurredAt: thread.createdAt,
+        payload: { ...thread, id: middle, forkedFrom: { type: "run", threadId, runId } },
+      });
+      yield* store.apply({
+        id: EventId.make("event:middle-run"),
+        type: "run.created",
+        threadId: middle,
+        runId: middleRun,
+        nodeId: base.nodeId!,
+        driver,
+        occurredAt: thread.createdAt,
+        payload: { ...runs[0]!, id: middleRun, threadId: middle, status: "completed" },
+      });
       const history = yield* readSwitchHistory(
         {
           ...store,
@@ -407,7 +430,7 @@ it.effect(
         {
           ...thread,
           id: ThreadId.make("thread:archive"),
-          forkedFrom: { type: "run", threadId, runId },
+          forkedFrom: { type: "run", threadId: middle, runId: middleRun },
           lineage: {
             ...thread.lineage,
             sideChat: true,

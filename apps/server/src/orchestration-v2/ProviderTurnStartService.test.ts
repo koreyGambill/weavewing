@@ -1763,6 +1763,7 @@ function makeLocalCommandHarness(input: {
           getNonUserPromptMessageIds,
           getRuntimeRecoveryProjection,
           getRun,
+          getHandoffPage: () => Effect.succeed([]),
           getTurnStartHistory: () =>
             input.sideChat !== undefined ||
             input.brief !== undefined ||

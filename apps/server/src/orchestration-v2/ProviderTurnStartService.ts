@@ -1640,20 +1640,30 @@ export const layer: Layer.Layer<
                 projectionStore,
                 projection.thread.id,
                 [...nativeInputRunIds, ...legacyInputRunIds],
-                (item) => {
-                  const acceptedNatively =
-                    item.providerThreadId === providerThread.id &&
-                    item.runId !== null &&
-                    (nativeInputRunIds.has(item.runId) ||
-                      (legacyInputRunIds.has(item.runId) &&
-                        !coveredItemIds.has(item.id) &&
-                        !legacyRecoveredRunIds.has(item.runId)));
-                  if (item.runId === run.id || !acceptedNatively || deliveredItemIds.has(item.id))
-                    return;
-                  const historical = historicalMessage(item, receivingEnvironmentId);
-                  native +=
-                    (historical === null ? 0 : estimateTextTokens(historical.text)) +
-                    (item.type === "user_message" ? attachmentTokenAllowance(item.attachments) : 0);
+                {
+                  page: projectionStore.getHandoffPage,
+                  collect: (item) => {
+                    const acceptedNatively =
+                      item.providerThreadId === providerThread.id &&
+                      item.runId !== null &&
+                      (nativeInputRunIds.has(item.runId) ||
+                        (legacyInputRunIds.has(item.runId) &&
+                          !coveredItemIds.has(item.id) &&
+                          !legacyRecoveredRunIds.has(item.runId)));
+                    if (item.runId === run.id || !acceptedNatively || deliveredItemIds.has(item.id))
+                      return;
+                    if ("oversizedBytes" in item) {
+                      // Without a readable body, reserve a conservative token per stored byte.
+                      native += item.oversizedBytes;
+                      return;
+                    }
+                    const historical = historicalMessage(item, receivingEnvironmentId);
+                    native +=
+                      (historical === null ? 0 : estimateTextTokens(historical.text)) +
+                      (item.type === "user_message"
+                        ? attachmentTokenAllowance(item.attachments)
+                        : 0);
+                  },
                 },
               );
               // Delivered history occupies the session as rendered, wherever its items are stored.

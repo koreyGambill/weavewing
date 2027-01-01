@@ -251,6 +251,7 @@ it.effect(
           getNonUserPromptMessageIds: () => Effect.die("unused"),
           getTurnStartContext: () => Effect.die("unused"),
           getTurnStartHistory: () => Effect.die("unused"),
+          getHandoffPage: () => Effect.die("unused"),
           getHandoffSourceItems: () => Effect.die("unused"),
           getRuntimeRecoveryProjection: () => Effect.die("unused getRuntimeRecoveryProjection"),
           getPlan: () => Effect.die("unused"),

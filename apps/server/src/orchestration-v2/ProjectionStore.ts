@@ -458,6 +458,14 @@ export type ProjectionRunOutline = Pick<
   "id" | "ordinal" | "status" | "userMessageId" | "inputMessageIds" | "mergedIntoRunId"
 > & { readonly completedAt: string | null };
 
+export type OversizedHandoffItem = Pick<
+  OrchestrationV2TurnItem,
+  "id" | "ordinal" | "type" | "runId" | "nodeId" | "providerThreadId"
+> & {
+  readonly oversizedBytes: number;
+  readonly inputIntent?: Extract<OrchestrationV2TurnItem, { type: "user_message" }>["inputIntent"];
+};
+
 export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
@@ -473,10 +481,6 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunId?: RunId;
   readonly messageIds?: ReadonlyArray<MessageId>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
-  readonly turnItemPage?: {
-    readonly before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
-    readonly limit: number;
-  };
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
@@ -1015,6 +1019,14 @@ export interface ProjectionStoreV2Shape {
        */
       readonly previousUserMessageAt: DateTime.Utc | null;
     },
+    ProjectionStoreV2Error
+  >;
+  readonly getHandoffPage: (
+    threadId: ThreadId,
+    runIds: ReadonlyArray<RunId | null>,
+    before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined,
+  ) => Effect.Effect<
+    ReadonlyArray<OrchestrationV2TurnItem | OversizedHandoffItem>,
     ProjectionStoreV2Error
   >;
   readonly getTurnStartHistory: (
@@ -3033,7 +3045,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     // File history names paths only. Never transfer a patch to the JavaScript heap for it.
     const historyPayload = sql`CASE WHEN item.type = 'file_change'
       THEN json_remove(item.payload_json, '$.diffStr', '$.oldStr', '$.newStr')
-      ELSE item.payload_json END AS payload_json`;
+      ELSE item.payload_json END`;
 
     // SQLite uses the partial conversation index of migration 087 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -4708,26 +4720,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               filter?.turnItemNodeIds,
             ))
             ? []
-            : filter?.turnItemPage !== undefined
+            : window === undefined
               ? yield* sql<PayloadRow>`
-                WITH candidates AS (
-                  SELECT rowid AS id, ordinal, turn_item_id, length(CAST(payload_json AS BLOB)) AS bytes
-                  FROM orchestration_v2_projection_turn_items
-                  INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
-                  WHERE ${turnItemMatch(threadId, filter)}
-                  ${filter.turnItemPage.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${filter.turnItemPage.before.ordinal}, ${filter.turnItemPage.before.id})`}
-                  ORDER BY ordinal DESC, turn_item_id DESC LIMIT ${filter.turnItemPage.limit}
-                ), sized AS (
-                  SELECT id, SUM(bytes) OVER (ORDER BY ordinal DESC, turn_item_id DESC) - bytes AS preceding
-                  FROM candidates
-                )
-                SELECT ${historyPayload} FROM sized
-                CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.rowid = sized.id
-                WHERE sized.preceding < 2000000
-                ORDER BY item.ordinal DESC, item.turn_item_id DESC
-              `
-              : window === undefined
-                ? yield* sql<PayloadRow>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${
@@ -4741,7 +4735,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 }
                 ORDER BY ordinal ASC, turn_item_id ASC
               `
-                : yield* sql<PayloadRow>`
+              : yield* sql<PayloadRow>`
                 ${yield* retainedWindowRows(threadId, window)}
                 -- CROSS JOIN keeps the sorted IDs as the outer loop, so SQLite
                 -- skips sorting again once the payloads are attached. Carry the
@@ -5437,7 +5431,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           filter?.turnItemRequestIds === undefined &&
           filter?.turnItemStatuses === undefined &&
           filter?.turnItemRunId === undefined &&
-          filter?.turnItemPage === undefined &&
           filter?.turnItemRunIds === undefined &&
           filter?.turnItemNodeIds === undefined &&
           (filter?.turnItemTypes === undefined || filter.turnItemTypes.includes(type));
@@ -6440,6 +6433,55 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ),
         );
 
+    const getHandoffPage: ProjectionStoreV2Shape["getHandoffPage"] = Effect.fn(
+      "ProjectionStore.getHandoffPage",
+    )(
+      function* (threadId, runIds, before) {
+        const limit = 2_000_000;
+        // A single row can exceed a page. Return its identity alone to advance the cursor
+        // and count the omission without ever decoding its body in the server.
+        const rows = yield* sql<
+          OversizedHandoffItem & { readonly body: string | null; readonly queued: number }
+        >`
+          WITH candidates AS (
+            SELECT item.rowid AS row_id, ordinal, turn_item_id,
+              length(CAST(${historyPayload} AS BLOB)) AS bytes
+            FROM orchestration_v2_projection_turn_items AS item
+            INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
+            WHERE ${turnItemMatch(threadId, { turnItemRunIds: runIds })}
+              AND (type IN ('user_message','assistant_message','command_execution','error',
+                'run_interrupt_result','file_change','proposed_plan')
+                OR (type = 'approval_request' AND json_extract(payload_json, '$.declinedByUser') = 1)
+                OR (type = 'handoff' AND json_extract(payload_json, '$.strategy') = 'checkpoint_summary'))
+              ${before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${before.ordinal}, ${before.id})`}
+            ORDER BY ordinal DESC, turn_item_id DESC LIMIT 128
+          ), sized AS (
+            SELECT row_id, bytes, SUM(CASE WHEN bytes <= ${limit} THEN bytes ELSE 0 END) OVER (ORDER BY ordinal DESC, turn_item_id DESC) AS total
+            FROM candidates
+          )
+          SELECT item.turn_item_id AS id, item.ordinal, item.type, item.run_id AS runId,
+            item.node_id AS nodeId, item.provider_thread_id AS providerThreadId,
+            CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') = 'queued_turn' END AS queued,
+            sized.bytes AS oversizedBytes,
+            CASE WHEN sized.bytes <= ${limit} THEN ${historyPayload} END AS body
+          FROM sized CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.rowid = sized.row_id
+          WHERE sized.total <= ${limit}
+          ORDER BY item.ordinal DESC, item.turn_item_id DESC
+        `;
+        const page: Array<OrchestrationV2TurnItem | OversizedHandoffItem> = [];
+        for (const { body, queued, ...header } of rows) {
+          page.push(
+            body === null
+              ? { ...header, ...(queued ? { inputIntent: "queued_turn" as const } : {}) }
+              : yield* decodeTurnItemPayload(body),
+          );
+        }
+        return page;
+      },
+      (effect, threadId) =>
+        effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
+    );
+
     const getTurnStartHistory: ProjectionStoreV2Shape["getTurnStartHistory"] = Effect.fn(
       "ProjectionStore.getTurnStartHistory",
     )(
@@ -6468,7 +6510,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       function* (threadId, itemIds) {
         const rows = yield* sql<PayloadRow & { readonly run_status: string | null }>`
           -- CROSS JOIN keeps the requested IDs as the outer loop, so each is a primary-key lookup.
-          SELECT ${historyPayload}, run.status AS run_status
+          SELECT ${historyPayload} AS payload_json, run.status AS run_status
           FROM json_each(${encodeIdList(itemIds)}) AS wanted
           CROSS JOIN orchestration_v2_projection_turn_items AS item
             ON item.turn_item_id = wanted.value
@@ -12052,6 +12094,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       ),
       getThreadProjection: ofThread(readOnReader(getThreadProjection)),
       getTurnStartContext: ofThread(readOnReader(getTurnStartContext)),
+      getHandoffPage: ofThread(readOnReader(getHandoffPage)),
       getTurnStartHistory: ofThread(readOnReader(getTurnStartHistory)),
       getHandoffSourceItems: ofThread(readOnReader(getHandoffSourceItems)),
       getRuntimeRecoveryProjection: ofThread(readOnReader(getRuntimeRecoveryProjection)),
