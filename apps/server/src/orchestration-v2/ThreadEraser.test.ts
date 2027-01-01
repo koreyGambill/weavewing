@@ -358,6 +358,9 @@ it.effect("keeps what an old deleted fork shows, and every row of that fork", ()
 
     // Once both are deleted for good, nothing holds the source any more.
     yield* deleteForGood(old);
+    // The fork below still shows a part of both.
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [old, source] });
+    assert.deepEqual(yield* shown, before[2]);
     yield* deleteForGood(further);
     yield* eraser.look;
     assert.deepEqual(yield* eraser.look, nothing);
