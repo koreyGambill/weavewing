@@ -1945,6 +1945,49 @@ it.each(["Close tile", "Minimize tile"])(
   },
 );
 
+it.each([
+  { way: "its letter", clicks: true },
+  { way: "the Areas menu", clicks: true },
+  { way: "its letter", clicks: false },
+])(
+  "gives an area opened by $way the keyboard in a late frame, unless the shell was clicked first: $clicks",
+  async ({ way, clicks }) => {
+    await using _size = await wideWindow();
+    using _environment = installFakeEnvironment([]);
+    const { local } = setup();
+    await using _terminal = await renderOpenTerminal();
+    await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
+    if (way === "its letter") await chooseArea();
+    else await dropdownTerminal().getByRole("button", { name: "Areas", exact: true }).click();
+    const inMenu = page
+      .getByRole("dialog", { name: "Areas" })
+      .getByRole("button", { name: "Files" });
+    if (way !== "its letter") await expect.element(inMenu).toBeVisible();
+
+    // Holds back every frame asked for from here on, as a stalled app does.
+    const askForFrame = window.requestAnimationFrame;
+    const nextFrame = () => new Promise<number>((resolve) => askForFrame(resolve));
+    const late: FrameRequestCallback[] = [];
+    using frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => late.push(callback));
+    if (way === "its letter") await userEvent.keyboard("e");
+    else await inMenu.click({ force: true });
+    await vi.waitFor(() => expect(areaTile("files")?.getClientRects()).toHaveLength(1));
+    if (clicks) {
+      await userEvent.click(areaTile("terminal")!, { force: true });
+      expect(keyboardIn()).toBe("terminal:term-1");
+    }
+    frames.mockRestore();
+    const time = await nextFrame();
+    await act(() => late.forEach((callback) => callback(time)));
+    if (clicks) {
+      await nextFrame();
+      expect(keyboardIn()).toBe("terminal:term-1");
+    } else await areaWithKeyboard(dropdownTerminalRef(local));
+  },
+);
+
 it.each(["Areas", "the session list"])(
   "leaves the keyboard where a click beside %s put it",
   async (menu) => {
