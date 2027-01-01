@@ -1,7 +1,14 @@
 import { expect, it } from "@effect/vitest";
 
 import { scriptOf } from "./fake-fx.ts";
-import { caseResult, checkFails, feedMotion, frameStats, type SampleRow } from "./grade.ts";
+import {
+  caseResult,
+  checkFails,
+  feedMotion,
+  frameStats,
+  readingDrift,
+  type SampleRow,
+} from "./grade.ts";
 
 const steady = (count: number, gap: number) =>
   Array.from({ length: count }, (_, index) => index * gap);
@@ -47,6 +54,18 @@ it("reads row motion on screen, so an offset change that keeps content still is 
     teleports: 1,
     largestStepPx: 5000,
   });
+});
+
+it("follows the row being read, not the ones a growing reply pushes down", () => {
+  const rows = (entries: Record<string, number>) => ({
+    threadId: "t",
+    ready: true as const,
+    rows: entries,
+  });
+  const held = [rows({ reply: -900, activity: 590 }), rows({ reply: -900, activity: 621 })];
+  expect(readingDrift(held)).toBe(0);
+  expect(readingDrift([...held, rows({ reply: -931, activity: 590 })])).toBe(31);
+  expect(readingDrift([...held, rows({ activity: 590 })])).toBe(Number.POSITIVE_INFINITY);
 });
 
 it("fails a case when half or more of its graded samples fail", () => {
