@@ -1,5 +1,6 @@
 import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import { isListedThreadLineage, type Profile } from "@weave/contracts";
+import { erasesThreads } from "../state/threadErasure";
 import {
   type HitCount,
   OTHER_HITS,
@@ -4981,12 +4982,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (choice !== "delete") return;
-      if (confirmThreadDelete) {
+      const erases = actionTargets.map((thread) => erasesThreads(thread.environmentId));
+      if (confirmThreadDelete || erases.includes(true)) {
         const confirmed = await settlePromise(() =>
           ensureLocalApi().dialogs.confirm(
             [
               `Delete ${count} thread${count === 1 ? "" : "s"}?`,
-              threadDeletionText(count === 1 ? "thread" : "threads"),
+              threadDeletionText(count === 1 ? "thread" : "threads", erases),
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -5009,6 +5011,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (!thread) return null;
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
+            erase: erasesThreads(thread.environmentId),
           });
         },
       });
@@ -5473,14 +5476,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
           case "delete": {
             // Always asked here, whatever the setting says: the symbol is one careless click away.
+            const erase = erasesThreads(threadRef.environmentId);
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
-                [`Delete thread "${thread.title}"?`, threadDeletionText("thread")].join("\n"),
+                [`Delete thread "${thread.title}"?`, threadDeletionText("thread", [erase])].join(
+                  "\n",
+                ),
                 { variant: "destructive" },
               ),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
-            const result = await deleteThread(threadRef);
+            const result = await deleteThread(threadRef, { erase });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
               toastManager.add(

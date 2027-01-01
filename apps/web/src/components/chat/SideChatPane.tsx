@@ -1,4 +1,5 @@
 import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
+import { erasesThreads } from "../../state/threadErasure";
 import { ForkHistoryStatus } from "./ThreadHistoryControls";
 import { SummaryHandoffAction } from "./SummaryHandoffAction";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
@@ -181,12 +182,15 @@ export default function SideChatPane(props: {
 
   const deleteSideChat = async () => {
     if (!canOperate || shell === null || deleting) return;
-    if (confirmThreadDelete) {
+    const erase = erasesThreads(environmentId);
+    if (confirmThreadDelete || erase) {
       const api = readLocalApi();
       if (!api) return;
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
-          [`Delete side chat "${shell.title}"?`, threadDeletionText("side chat")].join("\n"),
+          [`Delete side chat "${shell.title}"?`, threadDeletionText("side chat", [erase])].join(
+            "\n",
+          ),
           { variant: "destructive" },
         ),
       );
@@ -195,7 +199,7 @@ export default function SideChatPane(props: {
     setDeleting(true);
     const result = await deleteThread({
       environmentId,
-      input: { threadId },
+      input: { threadId, erase },
     });
     setDeleting(false);
     if (result._tag === "Success") {

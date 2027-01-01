@@ -1,3 +1,4 @@
+import { erasesThreads } from "../../state/threadErasure";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@weave/contracts";
@@ -348,8 +349,12 @@ function ProjectDetail({
     const api = readLocalApi();
     if (!api) return;
 
+    const targets = members.map((member) => ({
+      ...member,
+      erases: erasesThreads(member.environmentId),
+    }));
     const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval({
-      members,
+      members: targets,
       groupMemberCount: group.memberProjects.length,
       hasOtherMembers,
       displayName: group.displayName,
@@ -370,7 +375,7 @@ function ProjectDetail({
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of members) {
+    for (const member of targets) {
       if (checkProjectAccess([member], "Failed to remove project")) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
@@ -381,6 +386,7 @@ function ProjectDetail({
           input: {
             projectId: member.id,
             force: true,
+            erase: member.erases,
           },
         }),
         () => undefined,

@@ -1,4 +1,5 @@
 import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
+import { erasesThreads } from "../state/threadErasure";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "../components/chat/changeThreadFolderDialogState";
 import { nextThreadGlyphSeed } from "@weave/client-runtime/thread-glyphs";
@@ -369,14 +370,17 @@ export function useThreadActionMenu(input: {
         }
         case "delete": {
           // Always asked here, whatever the setting says: the symbol is one careless click away.
+          const erase = erasesThreads(threadRef.environmentId);
           const confirmed = await settlePromise(() =>
             api.dialogs.confirm(
-              [`Delete thread "${thread.title}"?`, threadDeletionText("thread")].join("\n"),
+              [`Delete thread "${thread.title}"?`, threadDeletionText("thread", [erase])].join(
+                "\n",
+              ),
               { variant: "destructive" },
             ),
           );
           if (confirmed._tag === "Failure" || !confirmed.value) return;
-          const deleted = await deleteThread(threadRef);
+          const deleted = await deleteThread(threadRef, { erase });
           if (
             deleted._tag === "Failure" &&
             !isAtomCommandInterrupted(deleted) &&

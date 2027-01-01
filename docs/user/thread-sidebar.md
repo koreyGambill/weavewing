@@ -1610,8 +1610,16 @@ Closing a side chat you never sent a message in deletes it. To delete one you us
 choose **Delete** at the top of the side chat. Deleting a thread also deletes its
 side chats.
 
-Deleting removes a thread from Weavewing, and you can't bring it back. Its messages stay in the
-database on the computer it ran on.
+Deleting erases a thread and its messages for good, and you can't bring it back. Weavewing always
+asks first. Some words stay in other places:
+
+- A fork keeps the part of the thread that it shows. That part is erased once you delete the fork.
+- Channels, goals, decisions and other threads keep what they received.
+- Backups of the database and the agent's own files, such as Claude's or Codex's, keep their copies
+  until you delete those.
+
+On a computer with an older Weavewing, the messages stay in its database, and the question before
+deleting says so. Threads that you deleted with an older version aren't erased later either.
 
 ### Forks and subagent tabs
 

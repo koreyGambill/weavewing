@@ -91,6 +91,8 @@ export interface UpdateProjectInput extends CommandMetadata {
 export interface DeleteProjectInput extends CommandMetadata {
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  /** Erase the messages too. Only after a question that said so. */
+  readonly erase?: boolean;
 }
 
 export interface ThreadCommandInput extends CommandMetadata {
@@ -100,6 +102,8 @@ export interface ThreadCommandInput extends CommandMetadata {
 export interface DeleteThreadInput extends ThreadCommandInput {
   /** The server deletes only a thread with no runs and no messages. */
   readonly onlyIfUnused?: boolean;
+  /** Erase the messages too. Only after a question that said so. */
+  readonly erase?: boolean;
 }
 export type ArchiveThreadInput = ThreadCommandInput;
 export type UnarchiveThreadInput = ThreadCommandInput;
@@ -453,6 +457,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
         readonly commandId: CommandId;
         readonly projectId: ProjectId;
         readonly force?: boolean;
+        readonly erase?: true;
       },
 ) {
   return yield* request(WS_METHODS.projectsMutate, mutation);
@@ -509,6 +514,7 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
     commandId: yield* allocateCommandId(input),
     projectId: input.projectId,
     ...(input.force === undefined ? {} : { force: input.force }),
+    ...(input.erase === true ? { erase: true as const } : {}),
   });
 });
 
@@ -529,6 +535,7 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
+    ...(input.erase === true ? { erase: true as const } : {}),
   });
 });
 

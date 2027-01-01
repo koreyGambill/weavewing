@@ -41,6 +41,14 @@ import { getThreadListV2OrderedSection } from "../threads/threadListV2";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
 
+/** Whether this computer erases the messages of a deleted thread; an older one only hides them. */
+export function erasesThreads(environmentId: EnvironmentThreadShell["environmentId"]) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadErasure === true
+  );
+}
+
 function environmentConfigLoaded(environmentId: EnvironmentThreadShell["environmentId"]) {
   return appAtomRegistry.get(environmentServerConfigsAtom).has(environmentId);
 }
@@ -173,7 +181,10 @@ function useThreadActionExecutor(
                       : deleteMutation
               )({
                 environmentId: thread.environmentId,
-                input: { threadId: thread.id },
+                input: {
+                  threadId: thread.id,
+                  ...(action === "delete" ? { erase: erasesThreads(thread.environmentId) } : {}),
+                },
               }),
         (result) => result._tag === "Success",
       );
@@ -205,7 +216,7 @@ function confirmThreadDeletion(
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
   const title = "Delete thread?";
-  const message = `Delete “${thread.title}” and its terminal history? ${threadDeletionText("thread")}`;
+  const message = `Delete “${thread.title}” and its terminal history? ${threadDeletionText("thread", [erasesThreads(thread.environmentId)])}`;
   Dialog.confirm({
     title,
     message,

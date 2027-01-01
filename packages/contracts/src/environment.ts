@@ -359,6 +359,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   contextCarry: Schema.optionalKey(Schema.Boolean),
   /** Server honors `contextCarry` `{ mode: "summary" }` on provider-switch sends. */
   contextCarrySummary: Schema.optionalKey(Schema.Boolean),
+  /** A deletion with `erase` erases the messages. Without this they stay, and the apps say so. */
+  threadErasure: Schema.optionalKey(Schema.Boolean),
   /** Server honors `contextCarry` on folder and machine moves. */
   contextCarryMoves: Schema.optionalKey(Schema.Boolean),
   /**

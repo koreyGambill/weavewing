@@ -1,3 +1,4 @@
+import { erasesThreads } from "../home/useThreadListActions";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -234,6 +235,7 @@ function ProjectOverviewContent(props: {
     const plan = planProjectRemoval({
       members: members.map((member) => ({
         ...member,
+        erases: erasesThreads(member.environmentId),
         environmentLabel: props.environments.find(
           (entry) => entry.environmentId === member.environmentId,
         )?.label,
@@ -258,7 +260,11 @@ function ProjectOverviewContent(props: {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, force: true },
+              input: {
+                projectId: member.id,
+                force: true,
+                erase: erasesThreads(member.environmentId),
+              },
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {

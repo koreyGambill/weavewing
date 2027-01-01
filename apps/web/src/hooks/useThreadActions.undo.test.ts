@@ -281,7 +281,7 @@ describe("delete navigation", () => {
       for (const listener of router.history.listeners) listener({ action: { type } });
       return { _tag: "Success", value: undefined };
     });
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect((await useThreadActions().deleteThread(target, { erase: true }))._tag).toBe("Success");
     expect(router.navigate).toHaveBeenCalledTimes(fallsBack ? 1 : 0);
     expect(router.history.listeners.size).toBe(0);
   });
@@ -407,6 +407,10 @@ describe("archive and delete Undo expiry", () => {
   const failure = { _tag: "Failure", cause: Cause.fail(new Error("Request failed")) };
 
   describe.each(["archiveThread", "deleteThread"] as const)("%s", (lifecycle) => {
+    const end = (actions: ReturnType<typeof useThreadActions>) =>
+      lifecycle === "deleteThread"
+        ? actions.deleteThread(target, { erase: true })
+        : actions.archiveThread(target);
     it.each([
       ["settleThread", "unsettle"],
       ["snoozeThread", "unsnooze"],
@@ -422,7 +426,7 @@ describe("archive and delete Undo expiry", () => {
             : sidebar[handler](ref));
         }
         const staleUndo = currentUndo();
-        await header[lifecycle](target);
+        await end(header);
         await staleUndo();
         expect(commands[inverse]).toHaveBeenCalledTimes(2);
         expect(commands[inverse]).not.toHaveBeenCalledWith(
@@ -438,7 +442,7 @@ describe("archive and delete Undo expiry", () => {
       const actions = useThreadActions();
       await actions.settleThread(target);
       commands[lifecycle === "archiveThread" ? "archive" : "delete"].mockResolvedValue(failure);
-      await actions[lifecycle](target);
+      await end(actions);
       expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Settled" });
       await currentUndo()();
       expect(commands.unsettle).toHaveBeenCalledOnce();
@@ -452,7 +456,7 @@ describe("archive and delete Undo expiry", () => {
       await actions.archiveThread(target);
       const staleUndo = currentUndo();
       shellLoaded.current = loaded;
-      await actions.deleteThread(target);
+      await actions.deleteThread(target, { erase: true });
       expect(useThreadUndoNotice.getState().notice).toBeNull();
       await staleUndo();
       expect(commands.unarchive).not.toHaveBeenCalled();

@@ -2,6 +2,7 @@ import { isListedThreadLineage } from "@weave/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { PRODUCT_NAME } from "../productName.ts";
+import { ERASING_LEAVES } from "./threadDeletionText.ts";
 
 export function planProjectRemoval<
   Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">,
@@ -9,6 +10,8 @@ export function planProjectRemoval<
   readonly members: ReadonlyArray<
     Pick<EnvironmentProject, "id" | "environmentId" | "title" | "workspaceRoot"> & {
       readonly environmentLabel?: string | null;
+      /** Its computer erases the messages of threads that are deleted with the project. */
+      readonly erases?: boolean;
     }
   >;
   readonly groupMemberCount: number;
@@ -31,6 +34,13 @@ export function planProjectRemoval<
   const targetKind = hasOtherMembers || !isWholeGroup ? "checkout" : "project";
   const singleMember = members.length === 1 ? members[0]! : null;
   const targetLabel = singleMember?.title ?? displayName;
+  const older = members.filter((member) => member.erases !== true).length;
+  const whatHappens = (which: string) =>
+    older === members.length
+      ? `${which} are removed from ${PRODUCT_NAME}. Their messages stay in the database on the computer they ran on. Provider sessions are kept.`
+      : older === 0
+        ? `${which} and their messages are erased for good. ${ERASING_LEAVES}`
+        : `${which} and their messages are erased for good, except on computers with an older ${PRODUCT_NAME}: there the messages stay in the database. ${ERASING_LEAVES}`;
   const confirmationMessage = [
     threadCount > 0
       ? `Remove ${targetKind} "${targetLabel}" and delete its ${threadCount} thread${threadCount === 1 ? "" : "s"}?`
@@ -43,13 +53,9 @@ export function planProjectRemoval<
             : []),
         ]
       : [`This removes ${members.length} grouped project entries.`]),
-    ...(threadCount > 0
-      ? [
-          `Those threads and any archived threads are removed from ${PRODUCT_NAME}. Their messages stay in the database on the computer they ran on. Provider sessions are kept.`,
-        ]
-      : [
-          `Any archived threads are removed from ${PRODUCT_NAME}. Their messages stay in the database on the computer they ran on. Provider sessions are kept.`,
-        ]),
+    whatHappens(
+      threadCount > 0 ? "Those threads and any archived threads" : "Any archived threads",
+    ),
     isWholeGroup && !hasOtherMembers
       ? "This removes only the project entries, not the files on disk."
       : "Other entries in this grouped project are unaffected.",

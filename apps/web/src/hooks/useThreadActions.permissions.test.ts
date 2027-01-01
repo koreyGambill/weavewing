@@ -24,7 +24,11 @@ function deferred<T>() {
 }
 
 const state = vi.hoisted(() => ({
-  serverConfig: { shellThreadFamilies: false },
+  serverConfig: {
+    shellThreadFamilies: false,
+    environment: { capabilities: { threadErasure: true } },
+  },
+  asksBeforeDeleting: true,
   familyLookupFails: false,
   scopes: new Map<string, Set<string>>(),
   threads: [] as {
@@ -46,7 +50,11 @@ const state = vi.hoisted(() => ({
     id: ThreadId;
     lineage: { parentThreadId: ThreadId | null; sideChat?: boolean };
   }[],
-  requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
+  requests: [] as {
+    action: string;
+    environmentId: string;
+    input: { threadId?: string; erase?: boolean };
+  }[],
   localEffects: [] as string[],
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
   toasts: [] as string[],
@@ -202,7 +210,7 @@ vi.mock("./useSettings", () => ({
   useClientSettings: (select: (settings: unknown) => unknown) =>
     select({
       sidebarThreadSortOrder: "createdAt",
-      confirmThreadDelete: true,
+      confirmThreadDelete: state.asksBeforeDeleting,
       confirmThreadUnpin: true,
     }),
 }));
@@ -268,6 +276,8 @@ const operations = [
 ] as const;
 
 beforeEach(() => {
+  state.asksBeforeDeleting = true;
+  state.serverConfig.environment.capabilities.threadErasure = true;
   state.serverConfig.shellThreadFamilies = false;
   state.familyLookupFails = false;
   state.familyThreads = [];
@@ -365,6 +375,29 @@ describe("thread action permissions", () => {
     expect(state.requests).toEqual([]);
   });
 
+  it.each([
+    { asks: true, erases: true, question: "erases the thread and its messages for good" },
+    { asks: true, erases: false, question: "Its messages stay in the database" },
+    // Switched off, the question still comes where deleting can't be taken back.
+    { asks: false, erases: true, question: "erases the thread and its messages for good" },
+    { asks: false, erases: false, question: null },
+  ])(
+    "asks for erasing only what it said (setting $asks, computer erases $erases)",
+    async ({ asks, erases, question }) => {
+      state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+      state.asksBeforeDeleting = asks;
+      state.serverConfig.environment.capabilities.threadErasure = erases;
+      state.confirm.mockResolvedValue(true);
+      await useThreadActions().confirmAndDeleteThread(target);
+      expect(state.confirm.mock.calls.map(([text]) => text)).toEqual(
+        question === null ? [] : [expect.stringContaining(question)],
+      );
+      expect(
+        state.requests.filter(({ action }) => action === "delete").map(({ input }) => input.erase),
+      ).toEqual([erases]);
+    },
+  );
+
   it("deletes an archived thread only with its own environment's grant", async () => {
     state.serverConfig.shellThreadFamilies = true;
     state.familyThreads = [
@@ -381,11 +414,11 @@ describe("thread action permissions", () => {
     state.threads = [];
     seedThreadPanelState(target);
     const actions = useThreadActions();
-    await actions.deleteThread(target);
+    await actions.deleteThread(target, { erase: true });
     expect(state.requests).toEqual([]);
     expect(threadPanelStatePresence(target)).toEqual(panelStateKept);
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
-    expect((await actions.deleteThread(target))._tag).toBe("Success");
+    expect((await actions.deleteThread(target, { erase: true }))._tag).toBe("Success");
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "delete", environmentId: secondary }),
     ]);
@@ -405,7 +438,7 @@ describe("thread action permissions", () => {
     state.familyLookupFails = true;
     state.requests = [];
     state.localEffects = [];
-    expect((await actions.deleteThread(target))._tag).toBe("Success");
+    expect((await actions.deleteThread(target, { erase: true }))._tag).toBe("Success");
     expect(state.requests).toEqual([
       expect.objectContaining({ action: "delete", environmentId: secondary }),
     ]);
@@ -417,7 +450,7 @@ describe("thread action permissions", () => {
     state.threads[0]!.session = { status: "ready" };
     state.afterRequest = () => state.scopes.get(secondary)!.clear();
     seedThreadPanelState(target);
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Failure");
+    expect((await useThreadActions().deleteThread(target, { erase: true }))._tag).toBe("Failure");
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession"]);
     expect(state.localEffects).toEqual([]);
     expect(threadPanelStatePresence(target)).toEqual(panelStateKept);
@@ -431,7 +464,7 @@ describe("thread action permissions", () => {
     state.threads[0]!.worktreePath = "/worktrees/thread";
     state.sessionLookupFails = sessionLookupFails;
     seedThreadPanelState(target);
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect((await useThreadActions().deleteThread(target, { erase: true }))._tag).toBe("Success");
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
     expect(state.localEffects).toContain("clear-terminal-ui");
@@ -445,7 +478,7 @@ describe("thread action permissions", () => {
       .add(AuthSourceControlWriteScope);
     state.threads[0]!.worktreePath = "/hand-made/worktree";
     state.managedWorktree = false;
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect((await useThreadActions().deleteThread(target, { erase: true }))._tag).toBe("Success");
     expect(state.confirm).not.toHaveBeenCalled();
     expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
   });
@@ -466,7 +499,7 @@ describe("thread action permissions", () => {
         sideChat: true,
       },
     });
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect((await useThreadActions().deleteThread(target, { erase: true }))._tag).toBe("Success");
     expect(state.confirm).toHaveBeenCalledOnce();
     expect(state.requests.map((request) => request.action)).toEqual([
       "stopSession",
@@ -494,7 +527,7 @@ describe("thread action permissions", () => {
         lineage: { ...parent.lineage, parentThreadId: parent.id },
       },
     );
-    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect((await useThreadActions().deleteThread(target, { erase: true }))._tag).toBe("Success");
     expect(state.localEffects).toEqual(
       expect.arrayContaining(["release-uploads:side-chat", "clear-draft:side-chat"]),
     );
@@ -510,7 +543,7 @@ describe("thread action permissions", () => {
     state.afterRequest = () => state.scopes.get(secondary)!.delete(AuthSourceControlWriteScope);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const result = await useThreadActions().deleteThread(target);
+      const result = await useThreadActions().deleteThread(target, { erase: true });
       expect(result._tag).toBe("Success");
       expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
       expect(state.toasts).toContain("Failed to delete worktree");

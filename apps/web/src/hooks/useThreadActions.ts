@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useRouter } from "@tanstack/react-router";
 
+import { erasesThreads } from "../state/threadErasure";
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
@@ -439,7 +440,7 @@ export function useThreadActions() {
 
   const deleteThread = async (
     target: ScopedThreadRef,
-    opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
+    opts: { readonly erase: boolean; readonly deletedThreadKeys?: ReadonlySet<string> },
   ) => {
     const permissionFailure = threadOperationFailure(target);
     if (permissionFailure) return permissionFailure;
@@ -461,7 +462,7 @@ export function useThreadActions() {
       }
       const result = await deleteThreadMutation({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId },
+        input: { threadId: target.threadId, erase: opts.erase },
       });
       if (result._tag === "Success") {
         for (const ref of [
@@ -602,7 +603,7 @@ export function useThreadActions() {
     });
     const deleteResult = await deleteThreadMutation({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: { threadId: threadRef.threadId, erase: opts.erase },
     }).finally(stopWatchingHistory);
     if (deleteResult._tag === "Failure") {
       return deleteResult;
@@ -1009,11 +1010,12 @@ export function useThreadActions() {
     const localApi = readLocalApi();
     const resolved = resolveThreadTarget(target);
 
-    if (confirmThreadDelete && localApi) {
+    const erase = localApi !== undefined && erasesThreads(target.environmentId);
+    if ((confirmThreadDelete || erase) && localApi) {
       const title = resolved?.thread.title ?? knownTitle ?? "this thread";
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
-          [`Delete thread "${title}"?`, threadDeletionText("thread")].join("\n"),
+          [`Delete thread "${title}"?`, threadDeletionText("thread", [erase])].join("\n"),
           { variant: "destructive" },
         ),
       );
@@ -1025,7 +1027,7 @@ export function useThreadActions() {
       }
     }
 
-    return deleteThread(target);
+    return deleteThread(target, { erase });
   };
 
   return {

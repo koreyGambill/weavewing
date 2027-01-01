@@ -338,6 +338,7 @@ export const make = Effect.gen(function* () {
       freshContext: true,
       contextCarry: true,
       contextCarrySummary: true,
+      threadErasure: true,
       contextCarryMoves: true,
       ...(PROVIDER_SWITCH_CONSENT_AVAILABLE ? { providerSwitchConsent: true } : {}),
       scheduledTaskThreadModes: true,
