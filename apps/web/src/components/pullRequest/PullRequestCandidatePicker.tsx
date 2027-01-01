@@ -93,6 +93,7 @@ export function PullRequestCandidatePicker<T>({
           details.cancel();
           return;
         }
+        if (nextOpen) onQueryChange("");
         onOpenChange(nextOpen);
       }}
     >

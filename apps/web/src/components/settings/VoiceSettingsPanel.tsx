@@ -907,7 +907,7 @@ function SpeechModelBrowser(props: {
             onChange={(e) => setSearch(e.target.value)}
           />
         </InputGroup>
-        <Menu>
+        <Menu onOpenChange={(open) => open && setLanguageSearch("")}>
           <MenuTrigger
             render={<Button variant="outline" className="max-w-56" />}
             aria-label={`Filter by language: ${languagesLabel}`}
