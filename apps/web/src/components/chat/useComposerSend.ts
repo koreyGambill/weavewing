@@ -1642,114 +1642,116 @@ export function useComposerSend(input: ComposerSendInput) {
         const cause = squashAtomCommandFailure(result);
         return cause instanceof Error ? cause.message : "Could not preview the provider switch.";
       };
-      const progress = threadEnvironment.handoffProgressAtom(routeThreadKey);
-      appAtomRegistry.set(progress, "Preparing handoff…");
-      try {
-        const draftAtPreview = draftBeforePreparation;
-        const attachmentsResult = await settlePromise(() =>
-          prepareTurnAttachments({
-            environmentId,
-            attachments: composerAttachmentsSnapshot,
-            usesAttachmentUploads: turnUsesAttachmentUploads,
-            draftTarget: composerDraftTarget,
-          }),
-        );
-        if (attachmentsResult._tag === "Failure")
-          return holdForSwitch(failureText(attachmentsResult));
-        if (draftChangedDuringPreparation()) {
-          return holdForSwitch(
-            "Draft changed while preparing this message. Review it and send again.",
-          );
-        }
-        await awaitPendingRuntimeModeApply(composerDraftTarget);
-        const switchRuntimeModeChange = readRuntimeModeChange(
-          composerDraftTarget,
-          activeThread.runtimeMode,
-        );
-        const settingsResult = await persistThreadSettingsForNextTurn({
-          threadId: threadIdForSend,
-          createdAt: messageCreatedAt,
-          ...(localCheckoutBranchMismatch
-            ? { branch: localCheckoutBranchMismatch.currentBranch }
-            : {}),
-          interactionMode: DEFAULT_INTERACTION_MODE,
-        });
-        if (settingsResult._tag === "Failure") return holdForSwitch(failureText(settingsResult));
-        const prepared = await prepareTurnCommand({
-          environmentId,
-          input: {
-            threadId: threadIdForSend,
-            message: {
-              messageId: messageIdForSend,
-              origin: { kind: "user" as const },
-              role: "user",
-              attachments: attachmentsResult.value,
-              ...withMessageContext({
-                text: outgoingMessageText,
-                context: buildOutgoingMessageContext(
-                  boundAttachmentIds(attachmentsResult.value, composerAttachmentsSnapshot),
-                ),
-              }),
-            },
-            modelSelection: ctxSelectedModelSelection,
-            titleSeed: deriveThreadTitleSeed({
-              text: messageTextForSend,
+      const previewResult = await threadEnvironment.prepareHandoff(
+        appAtomRegistry,
+        routeThreadKey,
+        async () => {
+          const draftAtPreview = draftBeforePreparation;
+          const attachmentsResult = await settlePromise(() =>
+            prepareTurnAttachments({
+              environmentId,
               attachments: composerAttachmentsSnapshot,
-              fallbackLabels: sendTitleFallbackLabels(sendSnapshot),
+              usesAttachmentUploads: turnUsesAttachmentUploads,
+              draftTarget: composerDraftTarget,
             }),
-            runtimeMode,
-            ...switchRuntimeModeChange,
-            interactionMode: DEFAULT_INTERACTION_MODE,
-            dispatchMode: turnDispatchMode,
-            ...(freshArm === undefined ? {} : { freshContext: true }),
-            ...(contextCarry === undefined ? {} : { contextCarry }),
-            ...(refreshArm === undefined ? {} : { refreshSideChatContext: true }),
-          },
-        });
-        if (prepared._tag === "Failure") return holdForSwitch(failureText(prepared));
-        const previewed = await previewProviderSwitch({
-          environmentId,
-          input: { command: prepared.value, planId: randomUUID() },
-        });
-        if (previewed._tag === "Failure") return holdForSwitch(failureText(previewed));
-        const consent = consentFromPreview(previewed.value, {
-          command: prepared.value,
-          draftTarget: composerDraftTarget,
-          draft: draftAtPreview,
-          baseline: switchState,
-          sent: {
-            ...(switchRuntimeModeChange === undefined
-              ? {}
-              : { runtimeModeChange: switchRuntimeModeChange.runtimeModeChange }),
-            ...(answerDraft === undefined ? {} : { answerDraft }),
-            ...(refreshArm === undefined ? {} : { refreshArm }),
-          },
-          // An idle thread's no_switch needs no review; one that started a run meanwhile would
-          // queue this send, which could then switch without it.
-          holdNoSwitch: threadRunsKeepBusy(
-            appAtomRegistry.get(
-              environmentThreadDetails.quietThreadAtom({
-                environmentId,
-                threadId: threadIdForSend,
-              }),
-            )?.projection?.runs ?? [],
-          ),
-          notApprovableMessage: providerSwitchNotApprovableMessage,
-        });
-        if (consent !== null) {
-          setThreadError(threadIdForSend, null);
-          appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), consent);
-          return holdForSwitch(null);
-        }
-        if (draftChangedDuringPreparation()) {
-          return holdForSwitch(
-            "Draft changed while preparing this message. Review it and send again.",
           );
-        }
-        previewedAttachments = attachmentsResult.value;
-      } finally {
-        appAtomRegistry.set(progress, null);
-      }
+          if (attachmentsResult._tag === "Failure")
+            return holdForSwitch(failureText(attachmentsResult));
+          if (draftChangedDuringPreparation()) {
+            return holdForSwitch(
+              "Draft changed while preparing this message. Review it and send again.",
+            );
+          }
+          await awaitPendingRuntimeModeApply(composerDraftTarget);
+          const switchRuntimeModeChange = readRuntimeModeChange(
+            composerDraftTarget,
+            activeThread.runtimeMode,
+          );
+          const settingsResult = await persistThreadSettingsForNextTurn({
+            threadId: threadIdForSend,
+            createdAt: messageCreatedAt,
+            ...(localCheckoutBranchMismatch
+              ? { branch: localCheckoutBranchMismatch.currentBranch }
+              : {}),
+            interactionMode: DEFAULT_INTERACTION_MODE,
+          });
+          if (settingsResult._tag === "Failure") return holdForSwitch(failureText(settingsResult));
+          const prepared = await prepareTurnCommand({
+            environmentId,
+            input: {
+              threadId: threadIdForSend,
+              message: {
+                messageId: messageIdForSend,
+                origin: { kind: "user" as const },
+                role: "user",
+                attachments: attachmentsResult.value,
+                ...withMessageContext({
+                  text: outgoingMessageText,
+                  context: buildOutgoingMessageContext(
+                    boundAttachmentIds(attachmentsResult.value, composerAttachmentsSnapshot),
+                  ),
+                }),
+              },
+              modelSelection: ctxSelectedModelSelection,
+              titleSeed: deriveThreadTitleSeed({
+                text: messageTextForSend,
+                attachments: composerAttachmentsSnapshot,
+                fallbackLabels: sendTitleFallbackLabels(sendSnapshot),
+              }),
+              runtimeMode,
+              ...switchRuntimeModeChange,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+              dispatchMode: turnDispatchMode,
+              ...(freshArm === undefined ? {} : { freshContext: true }),
+              ...(contextCarry === undefined ? {} : { contextCarry }),
+              ...(refreshArm === undefined ? {} : { refreshSideChatContext: true }),
+            },
+          });
+          if (prepared._tag === "Failure") return holdForSwitch(failureText(prepared));
+          const previewed = await previewProviderSwitch({
+            environmentId,
+            input: { command: prepared.value, planId: randomUUID() },
+          });
+          if (previewed._tag === "Failure") return holdForSwitch(failureText(previewed));
+          const consent = consentFromPreview(previewed.value, {
+            command: prepared.value,
+            draftTarget: composerDraftTarget,
+            draft: draftAtPreview,
+            baseline: switchState,
+            sent: {
+              ...(switchRuntimeModeChange === undefined
+                ? {}
+                : { runtimeModeChange: switchRuntimeModeChange.runtimeModeChange }),
+              ...(answerDraft === undefined ? {} : { answerDraft }),
+              ...(refreshArm === undefined ? {} : { refreshArm }),
+            },
+            // An idle thread's no_switch needs no review; one that started a run meanwhile would
+            // queue this send, which could then switch without it.
+            holdNoSwitch: threadRunsKeepBusy(
+              appAtomRegistry.get(
+                environmentThreadDetails.quietThreadAtom({
+                  environmentId,
+                  threadId: threadIdForSend,
+                }),
+              )?.projection?.runs ?? [],
+            ),
+            notApprovableMessage: providerSwitchNotApprovableMessage,
+          });
+          if (consent !== null) {
+            setThreadError(threadIdForSend, null);
+            appAtomRegistry.set(providerSwitchConsentAtom(routeThreadKey), consent);
+            return holdForSwitch(null);
+          }
+          if (draftChangedDuringPreparation()) {
+            return holdForSwitch(
+              "Draft changed while preparing this message. Review it and send again.",
+            );
+          }
+          return attachmentsResult.value;
+        },
+      );
+      if (!previewResult) return;
+      previewedAttachments = previewResult;
     }
     const pendingTurn =
       !shouldQueueBehindActiveRun && multipleModelSelections === null

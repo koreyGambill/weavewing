@@ -108,6 +108,19 @@ export function createThreadEnvironmentAtoms<R, E>(
   const handoffProgressAtom = Atom.family((_threadKey: string) =>
     Atom.make<"Preparing handoff…" | "Sending handoff…" | null>(null).pipe(Atom.keepAlive),
   );
+  const prepareHandoff = async <T>(
+    registry: AtomRegistry.AtomRegistry,
+    threadKey: string,
+    prepare: () => Promise<T>,
+  ) => {
+    const progress = handoffProgressAtom(threadKey);
+    registry.set(progress, "Preparing handoff…");
+    try {
+      return await prepare();
+    } finally {
+      registry.set(progress, null);
+    }
+  };
   const progressFor = ({
     environmentId,
     input,
@@ -572,6 +585,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     regenerateTitle,
     rowActionsAtom,
     handoffProgressAtom,
+    prepareHandoff,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     settle: optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
