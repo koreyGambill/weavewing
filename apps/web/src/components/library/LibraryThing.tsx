@@ -94,17 +94,25 @@ export type LibraryViewed =
   | { readonly kind: "picture"; readonly entry: ScopedLibraryEntry }
   | { readonly kind: "page"; readonly entry: ScopedLibraryEntry; readonly src: string };
 
-function PictureThumbnail({ entry }: { readonly entry: ScopedLibraryEntry }) {
+/** An address that failed is not tried again, but a new one is, as after a reconnect. */
+function PictureThumbnail({
+  entry,
+  failedUrl,
+  onFail,
+}: {
+  readonly entry: ScopedLibraryEntry;
+  readonly failedUrl: string | null;
+  readonly onFail: (url: string) => void;
+}) {
   const url = useAssetUrlState(entry.environmentId, pictureResource(pictureOf(entry)));
-  const [broken, setBroken] = useState(false);
-  return url._tag === "Success" && !broken ? (
+  return url._tag === "Success" && url.url !== failedUrl ? (
     <img
       src={url.url}
       alt=""
       loading="lazy"
       decoding="async"
       className="size-full object-cover object-left-top"
-      onError={() => setBroken(true)}
+      onError={() => onFail(url.url)}
     />
   ) : (
     <ImageIcon aria-hidden className="size-4" />
@@ -122,6 +130,7 @@ export function ThingIcon({
   readonly small?: boolean;
 }) {
   const [near, setNear] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const theme = useRenderedAppearance();
   const Icon =
     entry?.kind === "page"
@@ -135,8 +144,9 @@ export function ThingIcon({
       // A busy browser reports several places at once, the latest last.
       (places) => {
         if (!places.at(-1)?.isIntersecting) return;
-        observer.disconnect();
         setNear(true);
+        // Scrolled back to, so a failure that has passed by now does not stay.
+        setFailedUrl(null);
       },
       { rootMargin: "300px 0px" },
     );
@@ -152,7 +162,7 @@ export function ThingIcon({
       )}
     >
       {near && entry ? (
-        <PictureThumbnail entry={entry} />
+        <PictureThumbnail entry={entry} failedUrl={failedUrl} onFail={setFailedUrl} />
       ) : kind === "file" && entry?.target !== undefined ? (
         <PierreEntryIcon
           pathValue={entry.target}
