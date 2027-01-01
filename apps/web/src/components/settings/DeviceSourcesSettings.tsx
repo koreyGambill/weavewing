@@ -3,6 +3,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
+import { squashCause } from "@weave/client-runtime/errors";
 import {
   AuthSettingsWriteScope,
   type DevicePlatform,
@@ -55,7 +56,7 @@ const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (envi
 );
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error ? error.message : String(error);
 };
 

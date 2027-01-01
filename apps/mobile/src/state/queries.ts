@@ -1,3 +1,4 @@
+import { squashLoadCause } from "@weave/client-runtime/errors";
 import {
   legacyThreadPullRequestKey,
   threadPullRequestKeyOf,
@@ -31,7 +32,6 @@ import {
 import { THREAD_SEARCH_QUERY_MAX_LENGTH } from "@weave/contracts";
 import { messageSearchTokens } from "@weave/shared/paletteSearch";
 import { useAtomValue } from "@effect/atom-react";
-import * as Cause from "effect/Cause";
 import { turnItemDetailRevision } from "@weave/client-runtime/work-log/item-detail";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -377,7 +377,7 @@ export function usePaginatedBranches(target: VcsRefTarget) {
   const error =
     failed?._tag === "Failure"
       ? (() => {
-          const cause = Cause.squash(failed.cause);
+          const cause = squashLoadCause(failed.cause);
           return cause instanceof Error && cause.message.trim().length > 0
             ? cause.message
             : "Failed to load refs.";

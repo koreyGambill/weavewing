@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useId, useRef, useState } from "react";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import { squashCause } from "@weave/client-runtime/errors";
 import {
   isSecretReference,
   type DeviceEasAccount,
@@ -38,7 +39,7 @@ const CREDENTIAL_SOURCES: Record<DeviceEasAccount["credentialSource"], string> =
 };
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error ? error.message : String(error);
 };
 

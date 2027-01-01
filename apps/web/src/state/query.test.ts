@@ -1,7 +1,9 @@
+import { noteUnanswered } from "@weave/client-runtime/errors";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { environmentQueryDataAtom } from "./query";
+import { environmentQueryDataAtom, formatEnvironmentQueryError } from "./query";
 
 interface Metadata {
   readonly kind: "file" | "directory";
@@ -35,4 +37,10 @@ describe("environmentQueryDataAtom", () => {
     unsubscribe();
     registry.dispose();
   });
+});
+
+it("names the computer that dropped out while something loads", () => {
+  expect(formatEnvironmentQueryError(noteUnanswered(Cause.interrupt(1), "Studio"))).toBe(
+    "Studio didn't answer.",
+  );
 });

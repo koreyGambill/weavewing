@@ -1,3 +1,4 @@
+import { squashCause } from "@weave/client-runtime/errors";
 import type { EnvironmentId, SourceControlSignInPrompt } from "@weave/contracts";
 import {
   readHostCredentialSettings,
@@ -20,7 +21,7 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error ? error.message : String(error);
 };
 

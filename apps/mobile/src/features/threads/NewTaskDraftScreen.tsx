@@ -13,11 +13,11 @@ import { useRememberThreadProject } from "./useRememberThreadProject";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { AppBar } from "../../components/ui/AppBar";
+import { squashCause } from "@weave/client-runtime/errors";
 import { ThreadId } from "@weave/contracts";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { pickableProjectGroups } from "@weave/client-runtime/state/project-grouping";
 import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
@@ -232,7 +232,7 @@ export function NewTaskDraftScreen(props: {
   ) => {
     const result = await action();
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(title, error instanceof Error ? error.message : "An error occurred.");
     }
   };
@@ -245,7 +245,7 @@ export function NewTaskDraftScreen(props: {
       input: { projectId: removed.id },
     });
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         "Failed to remove project",
         error instanceof Error ? error.message : "An error occurred.",
