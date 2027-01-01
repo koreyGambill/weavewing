@@ -315,6 +315,10 @@ field gets its own undo back. Terminals always keep their native shortcut.
 `navigation.back` (`mod+[` by default) and `navigation.forward` (`mod+]`) move
 through the pages you have visited, like a browser's back and forward buttons.
 
+Back, Forward and reloading the app return a thread to where you were reading. If that is far back in
+a long thread, the chat shows the end while it loads the way there. Select **Stop**, press **Escape**
+or scroll to stay where you are. A thread you open from the list starts at its end.
+
 `chat.new` (`mod+n`) starts a thread at your default place: your default project, or else [the default folder](./thread-sidebar.md#start-in-the-default-folder).
 `chat.newLocal` (`mod+shift+n`) starts one in the current thread's project. Both use your
 [new-thread defaults](./thread-sidebar.md#start-a-thread). `projectPicker.open`
