@@ -30,8 +30,10 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 
 it("names the app's own settings file when it can't be read, and starts once it is repaired", async () => {
   await using stack = new AsyncDisposableStack();
+  const path = String.raw`C:\Users\me\.weave\userdata\client-settings.json`;
   let isRepaired = false;
   Object.assign(window.desktopBridge!, {
+    getClientSettingsPath: async () => path,
     getClientSettings: async () => {
       if (!isRepaired)
         throw new Error("Desktop client settings read failed during decode-document");
@@ -47,9 +49,8 @@ it("names the app's own settings file when it can't be read, and starts once it 
   stack.use(await render(<AppRoot router={router} />, { router: false }));
 
   await expect.element(page.getByText("Could not read settings")).toBeVisible();
-  await expect
-    .element(page.getByText(/client-settings\.json.*Repair it, or move it/))
-    .toBeVisible();
+  await expect.element(page.getByText(/Repair it, or move it away/)).toBeVisible();
+  await expect.element(page.getByText(path, { exact: true })).toBeVisible();
   expect(page.getByText(/decode-document/).query()).toBeNull();
 
   isRepaired = true;

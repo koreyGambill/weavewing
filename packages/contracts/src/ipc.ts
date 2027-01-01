@@ -1176,6 +1176,8 @@ export interface DesktopBridge {
   /** Null when the server rejected the app's credential. Rejects when the sign-in only failed. */
   getLocalEnvironmentBearerToken: () => Promise<string | null>;
   getClientSettings: () => Promise<ClientSettings | null>;
+  /** Where the app's own settings are stored, for the user to repair a file that can't be read. */
+  getClientSettingsPath?: () => Promise<string>;
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   /** Whether the last `getConnectionCatalog` answered null for a catalog it could not decrypt. */
