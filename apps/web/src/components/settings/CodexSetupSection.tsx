@@ -48,7 +48,7 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsRow } from "./settingsLayout";
 import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
 import { getOnboardingProviderState } from "../../onboarding/providerReadiness.logic";
-import { getProviderSummary } from "./providerStatus";
+import { welcomeHeadline } from "./providerStatus";
 import {
   settleAuthorizationPage,
   settleHandoffAuthorizationPage,
@@ -104,6 +104,8 @@ interface CodexSetupSectionProps {
   readonly displayName?: string | undefined;
   readonly onAutoStartConsumed?: () => void;
   readonly onSignInCancelled?: (() => void) | undefined;
+  /** Puts the onboarding card away. */
+  readonly onClose?: (() => void) | undefined;
 }
 
 export function CodexSetupSection(props: CodexSetupSectionProps) {
@@ -118,10 +120,11 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
   const existingReady = props.enabled && existingState === "ready";
   const existingAuthenticated = props.provider?.auth.status === "authenticated";
   const existingChecking = existingState === "checking";
-  const existingSummary = getProviderSummary(props.provider);
+  const existingHeadline = welcomeHeadline(props.provider);
   const content =
     props.mode === "existing" && props.presentation === "onboarding" ? (
       <CodexWelcomeCard
+        onClose={props.onClose}
         title={props.displayName || props.provider?.displayName || "Codex"}
         description={
           existingReady ? (
@@ -143,7 +146,7 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
           ) : existingChecking ? (
             "Checking your Codex CLI..."
           ) : props.provider?.installed ? (
-            existingSummary.headline
+            existingHeadline
           ) : (
             "Code with your ChatGPT subscription."
           )
@@ -157,7 +160,7 @@ export function CodexSetupSection(props: CodexSetupSectionProps) {
           ) : existingChecking ? (
             <span className="text-xs text-muted-foreground">Checking...</span>
           ) : existingAuthenticated ? (
-            <span className="text-xs text-muted-foreground">{existingSummary.headline}</span>
+            <span className="text-xs text-muted-foreground">{existingHeadline}</span>
           ) : (
             <ManagedControl reason={chatGptDenial}>
               <ChatGptConnectionButton
@@ -263,6 +266,7 @@ function ManagedCodexSetup({
   enabled,
   readOnly,
   onModeChange,
+  onClose,
   autoStart,
   onAutoStartConsumed,
   allowExistingCli = true,
@@ -818,6 +822,7 @@ function ManagedCodexSetup({
       <>
         {accountPicker}
         <CodexWelcomeCard
+          onClose={authActive || installActive ? undefined : onClose}
           title={displayName || provider?.displayName || "Codex"}
           description={
             installActive ? (
@@ -1180,12 +1185,15 @@ function CodexSignInDescription({
 }
 
 function CodexWelcomeCard({
+  onClose,
   title,
   description,
   control,
   secondaryControl,
   children,
 }: {
+  /** Left out while a sign-in or download runs, which has its own Cancel. */
+  readonly onClose?: (() => void) | undefined;
   readonly title: string;
   readonly description: ReactNode;
   readonly control?: ReactNode;
@@ -1195,6 +1203,13 @@ function CodexWelcomeCard({
   const footer = Children.toArray(children);
   return (
     <div className="rounded-lg border border-border bg-background px-4 py-4">
+      {onClose ? (
+        <div className="-mt-2 -mr-2 flex justify-end">
+          <Button size="xs" variant="ghost-muted" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <OpenAI className="size-5 shrink-0 fill-foreground" />
         <div className="min-w-0 flex-1">

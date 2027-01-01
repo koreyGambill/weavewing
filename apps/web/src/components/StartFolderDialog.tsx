@@ -82,10 +82,12 @@ function StartFolderQuestion() {
       </DialogHeader>
     );
 
+  const homeOf = (environmentId: EnvironmentId) =>
+    environments.find((entry) => entry.environmentId === environmentId)?.serverConfig
+      ?.homeDirectory;
   /** The entry of a folder, made with it unless it is there, as after a try that failed halfway. */
   const enter = async (environmentId: EnvironmentId, folder: string) => {
-    const home = environments.find((entry) => entry.environmentId === environmentId)?.serverConfig
-      ?.homeDirectory;
+    const home = homeOf(environmentId);
     const existing = findProjectByPath(
       readProjects().filter((project) => project.environmentId === environmentId),
       expandHomeFolder(folder, home),
@@ -164,10 +166,16 @@ function StartFolderQuestion() {
     await goOn(prepared.value);
   };
   const chooseAnother = () => {
+    const home = homeOf(choice.environmentId);
     closeStartFolderQuestion(true);
     openCommandPalette({
       open: "add-project",
-      addProjectStart: { step: "folder", environmentId: choice.environmentId, query: "~/" },
+      addProjectStart: {
+        step: "folder",
+        environmentId: choice.environmentId,
+        query: home ? `${home}${home.includes("\\") ? "\\" : "/"}` : "~/",
+        forNewThreads: true,
+      },
       onProjectReady: async (projectRef) => {
         const project = await waitForProject(projectRef);
         await save(project, project.workspaceRoot);

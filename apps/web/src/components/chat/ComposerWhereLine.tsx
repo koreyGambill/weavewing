@@ -5,6 +5,7 @@ import {
   scopeThreadRef,
 } from "@weave/client-runtime/environment";
 import { projectPickerPathLabel } from "@weave/client-runtime/project-picker";
+import { findProjectByPath } from "@weave/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 import {
@@ -103,7 +104,13 @@ export function ComposerWhereLine({
     (resolved.kind === "project"
       ? resolved.projectRef.environmentId === environmentId &&
         resolved.projectRef.projectId === projectId
-      : resolved.kind === "scratch" && isScratch && resolved.environmentId === environmentId);
+      : resolved.kind === "scratch" &&
+        resolved.environmentId === environmentId &&
+        // A project can be in the default folder too, and new threads then start in it.
+        (isScratch ||
+          (project !== null &&
+            serverConfig?.scratchWorkspaceRoot !== undefined &&
+            findProjectByPath([project], serverConfig.scratchWorkspaceRoot) !== undefined)));
   // A fallback place is not the default: it is lit, and says why the default could not be used.
   const unavailable = atResolvedPlace && resolved.kind !== "none" ? resolved.unavailable : null;
   const atDefaultPlace = atResolvedPlace && unavailable === null;

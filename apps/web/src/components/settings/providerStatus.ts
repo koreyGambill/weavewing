@@ -45,6 +45,10 @@ export function getProviderStatusKey(provider: ServerProvider | undefined): Prov
   return provider?.status ?? "warning";
 }
 
+/** The headline in the Welcome page's words, for somebody new. */
+export const welcomeHeadline = (provider: Parameters<typeof getProviderSummary>[0]) =>
+  getProviderSummary(provider).headline.replace(/^Not authenticated/, "Not signed in");
+
 export function getProviderSummary(provider: ServerProvider | undefined) {
   if (!provider) {
     return {

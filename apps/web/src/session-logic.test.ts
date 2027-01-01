@@ -200,7 +200,7 @@ describe("V2 session presentation", () => {
         retry: { ...retryItem.retry, attempt: 10 },
         completedAt: now,
       }),
-    ).toMatchObject({ label: "Provider error after 10/10 retries" });
+    ).toMatchObject({ label: "Agent error after 10/10 retries" });
   });
 
   it("assigns run rollback to the turn-start message instead of a later steer", () => {
@@ -574,7 +574,7 @@ describe("V2 session presentation", () => {
     expect(errorEntry?.kind).toBe("work");
     if (errorEntry?.kind === "work") {
       expect(errorEntry.entry.projectedItem).toBe(visibleTurnItems[5]);
-      expect(errorEntry.entry.label).toBe("Provider error");
+      expect(errorEntry.entry.label).toBe("Agent error");
       expect(errorEntry.entry.detail).toBe("Invalid reasoning effort.");
       expect(errorEntry.entry.tone).toBe("info");
       expect(errorEntry.entry.toolLifecycleStatus).toBe("failed");

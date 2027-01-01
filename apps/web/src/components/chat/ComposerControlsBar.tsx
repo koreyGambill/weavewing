@@ -250,7 +250,13 @@ export function ComposerControlsBar(props: {
     />
   );
   if (agentSetup !== null) {
-    return <AgentSetupControl environmentId={environmentId} hint={agentSetup} />;
+    return (
+      <AgentSetupControl
+        environmentId={environmentId}
+        hint={agentSetup}
+        draftTarget={draftId ?? routeThreadRef}
+      />
+    );
   }
   return showProviderUnavailable ? (
     <ComposerControl

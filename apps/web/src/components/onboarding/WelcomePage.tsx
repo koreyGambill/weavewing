@@ -77,7 +77,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { getProviderSummary } from "../settings/providerStatus";
+import { welcomeHeadline } from "../settings/providerStatus";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
 import { CodexSetupSection } from "../settings/CodexSetupSection";
@@ -298,6 +298,7 @@ export function WelcomePage({
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, "Welcome")}
+      data-welcome-page
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
@@ -436,8 +437,7 @@ export function WelcomePage({
                 <WelcomeSection title="Projects">
                   <p className="mb-2 text-sm text-muted-foreground">
                     Already worked with Claude, Codex or Pi on this computer? Find the folders you
-                    used, from the history of agents that are on and have usage access in Settings →
-                    Providers.
+                    used, from the history of agents that are on and have usage access in Settings.
                   </p>
                   <Button variant="outline" size="sm" onClick={() => setScanRequested(true)}>
                     Find my projects
@@ -835,9 +835,7 @@ function AgentsSection({
           <RowIcon>
             <ACPRegistryIcon className="size-4" />
           </RowIcon>
-          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-            More agents in the ACP Registry
-          </span>
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">More agents</span>
           <Button
             size="xs"
             variant="outline"
@@ -892,6 +890,7 @@ function AgentsSection({
             onUseCliChange={(useCli) =>
               setCliTerminalFor(useCli ? codexSetupProvider.instanceId : null)
             }
+            onClose={() => setCodexSetupId(null)}
           />
         </div>
       ) : null}
@@ -990,7 +989,7 @@ function ProjectsSection({
         <p className="text-sm text-muted-foreground" role="status">
           {scan.data?.truncated
             ? SCAN_LIMIT_MESSAGE
-            : "No projects found. You can allow usage access in Settings → Providers."}
+            : "No projects found. You can allow usage access in Settings."}
         </p>
         <Button variant="outline" size="sm" onClick={scan.refresh}>
           Scan again
@@ -1186,12 +1185,14 @@ function OnboardingCodexSetup({
   provider,
   serverConfig,
   onUseCliChange,
+  onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly provider: ServerProvider;
   readonly serverConfig: ServerConfig;
   // True asks for the CLI's install or sign-in terminal once Codex has checked the CLI.
   readonly onUseCliChange: (useCli: boolean) => void;
+  readonly onClose: () => void;
 }) {
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
@@ -1240,6 +1241,7 @@ function OnboardingCodexSetup({
       existingCliDisabled={!canOperateTerminal}
       displayName={agentName(provider)}
       onModeChange={changeMode}
+      onClose={onClose}
     />
   );
 }
@@ -1290,8 +1292,8 @@ function AgentRow({
           ? (provider.unavailableReason ??
             brokenMessage ??
             provider.message ??
-            getProviderSummary(provider).headline)
-          : (brokenMessage ?? getProviderSummary(provider).headline);
+            welcomeHeadline(provider))
+          : (brokenMessage ?? welcomeHeadline(provider));
   return (
     <div className="flex min-h-9 items-center gap-3 py-0.5">
       <RowIcon>
