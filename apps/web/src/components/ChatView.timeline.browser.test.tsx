@@ -1273,6 +1273,56 @@ it("keeps Scroll to end off while it follows a long answer on a slow computer", 
   expect(lit).toBe(0);
 });
 
+it.each(["a turn", "plain text", "the output of a command"])(
+  "a press on %s while the list is behind a growing answer",
+  async (pressed) => {
+    const thread = threadEndingInFolds(`press-${pressed.replaceAll(" ", "-")}`);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    await using _app = await openTimelineAtEnd([thread]);
+    const { grow } = await askInThread(thread.id);
+    await grow(4);
+    if (pressed === "the output of a command")
+      for (const fold of [/^Worked for/, /^Ran 6 commands/, /run late 5/]) {
+        await act(() => lastFold(fold).click());
+        await expect.poll(() => lastFold(fold).ariaExpanded).toBe("true");
+        await expectSettledAtEnd();
+      }
+    const target = {
+      "a turn": () => lastFold(/^Worked for/),
+      "plain text": () => page.getByText("New line 1", { exact: true }).element(),
+      // It lies in the command's row, which is a button.
+      "the output of a command": () =>
+        lastFold(/run late 5/).querySelector<HTMLElement>("[data-opened-content] *")!,
+    }[pressed]!();
+    const scroller = timelineScroller();
+    // With real presses, in the task in which the answer has grown, before the list moves after it.
+    const behind = new Promise<number>((resolve) => {
+      const size = new ResizeObserver(() => {
+        if (timelineFromEnd() < 100) return;
+        size.disconnect();
+        resolve(timelineFromEnd());
+        target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+        target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+      size.observe(scroller.firstElementChild!);
+    });
+    const run = RunId.make(`${thread.id}-new`);
+    const text = Array.from({ length: 30 }, (_, line) => `New line ${line}`).join("\n\n");
+    const payload = assistantItem(thread.id, run, `${thread.id}-answer`, 100, text, true);
+    await act(() => emitThreadEvent(thread.id, { type: "turn-item.updated", payload }));
+    expect(await behind).toBeGreaterThan(100);
+    if (pressed === "a turn") {
+      await expect.poll(() => lastFold(/^Worked for/).ariaExpanded).toBe("true");
+      await grow(40, 60);
+    } else {
+      const toEnd = page.getByRole("button", { name: /^Scroll to end/ });
+      await expect.element(toEnd).toBeEnabled();
+      await expect.element(target).toBeInViewport();
+    }
+  },
+);
+
 it.each(["Scroll to end", "the minimap"])(
   "%s shows the last line when rows on the way were never drawn",
   async (way) => {
