@@ -24,10 +24,10 @@ function settingsProblemText(problem: SettingsProblem, profiles: ProfileList) {
     problem.profileId === undefined ? first : id === problem.profileId,
   );
   const applies = problem.isKept
-    ? "Until it's repaired, the last settings apply and no change can be saved."
+    ? "Until you repair the file, the last settings apply and no change can be saved."
     : problem.profileId === undefined
-      ? "Until it's repaired, new threads and automations ask before they act, and agents can't use the browser or devices. Existing threads, and automations that go on in them, keep their permission."
-      : `Until it's repaired, threads and automations of ${profile?.name ?? "this profile"} wait.`;
+      ? "Until you repair the file, new threads and automations ask before they act, and agents can't use the browser or devices. Existing threads, and automations that go on in them, keep their permission."
+      : `Until you repair the file, threads and automations of ${profile?.name ?? "this profile"} wait.`;
   return {
     title: profile
       ? `The settings of ${profile.name} can't be read`
