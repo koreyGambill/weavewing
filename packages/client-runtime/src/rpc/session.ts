@@ -1,4 +1,7 @@
 import {
+  type EnvironmentId,
+  OPEN_PROFILE_HEADER,
+  type ProfileId,
   type ServerConfig,
   type ServerConfigStreamEvent,
   WsRpcGroup,
@@ -9,6 +12,7 @@ import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@weave/shared/socketFrameParts";
+import { AskedIn } from "./askedIn.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -77,6 +81,8 @@ export interface RpcSessionOptions {
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly pingInterval?: Duration.Input;
+  /** The profile open in this window on that computer, named with every request to it. */
+  readonly openProfile?: (environmentId: EnvironmentId) => ProfileId | null;
 }
 
 export class RpcSessionFactory extends Context.Service<
@@ -269,7 +275,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.map((protocol) => {
           // A span for each protocol message would duplicate request tracing.
           const send = Effect.fnUntraced(function* (...args: Parameters<typeof protocol.send>) {
-            const [, request] = args;
+            const [clientId, request, ...rest] = args;
             if (request._tag === "Request") {
               const rpc = WsRpcGroup.requests.get(request.tag);
               // Some subscriptions wait for an event before sending a first frame.
@@ -279,7 +285,24 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             } else if (Deferred.isDoneUnsafe(disconnected)) {
               return;
             }
-            yield* protocol.send(...args);
+            // What the user asked for keeps the profile they asked in. All else, such as a
+            // subscription, is for the one that is open now, while the socket stays open.
+            const askedIn = yield* AskedIn;
+            const open =
+              request._tag !== "Request"
+                ? null
+                : askedIn === undefined
+                  ? (options.openProfile?.(connection.environmentId) ?? null)
+                  : askedIn?.environmentId === connection.environmentId
+                    ? askedIn.id
+                    : null;
+            yield* request._tag !== "Request" || open === null
+              ? protocol.send(...args)
+              : protocol.send(
+                  clientId,
+                  { ...request, headers: [...request.headers, [OPEN_PROFILE_HEADER, open]] },
+                  ...rest,
+                );
           });
           return { ...protocol, send };
         }),

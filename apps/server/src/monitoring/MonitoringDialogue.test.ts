@@ -1,3 +1,4 @@
+import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -427,6 +428,7 @@ it.effect("reassesses from a fresh snapshot and rejects citations outside it", (
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(MonitoringRunner.MonitoringRunner)({ validateModel: () => Effect.void }),
+          ServerSettings.layerTest(),
           ServerConfig.layerTest(process.cwd(), { prefix: "weave-monitor-followup-" }).pipe(
             Layer.provide(NodeServices.layer),
           ),

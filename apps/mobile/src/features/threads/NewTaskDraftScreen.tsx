@@ -73,6 +73,7 @@ import { useProjectClone } from "../../state/projectClones";
 import { projectEnvironment } from "../../state/projects";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useFullAccessNotice } from "./useFullAccessNotice";
 import { ProjectCloneBanner } from "./ProjectCloneBanner";
 import {
   describeUnavailableModelSelection,
@@ -574,6 +575,14 @@ export function NewTaskDraftScreen(props: {
     locked: isComposerInteractionLocked,
   });
 
+  const fullAccessNotice = useFullAccessNotice({
+    environmentId: selectedProject?.environmentId ?? null,
+    projectId: selectedProject?.id ?? null,
+    runtimeMode: flow.runtimeMode,
+    provider: flow.selectedProviderStatus,
+    onRuntimeModeChange: flow.setRuntimeMode,
+  });
+
   async function handleStart(): Promise<import("@weave/contracts").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
@@ -965,8 +974,19 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
-  const draftControls = (viewportHeight: number) => (
-    <View className="pb-1">
+  const draftControls = (viewportHeight: number, composerHeight: number | null) => (
+    <View
+      className="pb-1"
+      // Large text would push the notice over the header, so there it shrinks to the room left.
+      style={
+        fullAccessNotice === null || composerHeight === null
+          ? undefined
+          : { maxHeight: Math.max(viewportHeight - composerHeight, 0) }
+      }
+    >
+      {fullAccessNotice === null || composerHeight === null ? null : (
+        <View className="shrink px-1 pb-2">{fullAccessNotice}</View>
+      )}
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner

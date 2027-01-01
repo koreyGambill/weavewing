@@ -46,6 +46,7 @@ export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
   selection: ModelSelection,
 ): boolean {
+  if (settings.withheldProviderInstances.includes(selection.instanceId)) return false;
   const generator = textGeneratorForSelection(settings, selection.instanceId);
   if (generator !== undefined) return generator.enabled;
   const instanceConfig = Object.hasOwn(settings.providerInstances, selection.instanceId)

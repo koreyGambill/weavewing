@@ -50,7 +50,8 @@ export function ProfilesSettings() {
       <p className="px-3 text-xs leading-relaxed text-muted-foreground sm:px-4">
         Profiles sort your work and keep agents to their own threads and arcs. They are not a lock:
         an agent that may run commands can read every file on this computer, reach your other
-        profiles and change these settings. The phone shows everything.
+        profiles and change these settings. The built-in browser is signed in to the same websites
+        in every profile, also for agents that may use it. The phone shows everything.
       </p>
     </SettingsPageContainer>
   );

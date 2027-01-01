@@ -46,7 +46,7 @@ export class Guide extends Context.Service<
 const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   // A settings file that cannot be read leaves every topic on, as the default does.
-  const topicsOn = settings.getSettings.pipe(
+  const topicsOn = settings.settingsOfCaller.pipe(
     Effect.map(({ disabledGuideTopics }) =>
       GUIDE_TOPICS.map(({ name }): string => name).filter(
         (name) => !disabledGuideTopics.includes(name),

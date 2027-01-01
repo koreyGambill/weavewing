@@ -323,7 +323,10 @@ it("selects with Ctrl on a symbol once a thread is selected, and filters by it b
   const { mount, of, shown } = await openList(stack);
   await using _app = await mount();
   const all = shown();
+  const hint = () => symbolOf(all[4]!).getAttribute("aria-description");
+  expect(hint()).toMatch(/to hide$/);
   await ctrlClick(all[0]!);
+  await expect.poll(hint).toMatch(/to select the thread$/);
   await userEvent.click(symbolOf(all[4]!), { modifiers: ["ControlOrMeta"] });
   expect(selected(all)).toEqual([all[0], all[1], all[4]]);
   expect(shown()).toEqual(all);

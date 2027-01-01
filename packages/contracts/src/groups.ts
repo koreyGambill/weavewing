@@ -1363,6 +1363,7 @@ export type GroupTicketStates = typeof GroupTicketStates.Type;
 export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
   reason: Schema.Literals([
     "group-not-found",
+    "profile-not-found",
     "project-not-found",
     "thread-not-found",
     "group-exists",
@@ -1446,6 +1447,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     switch (this.reason) {
       case "group-not-found":
         return "That arc, goal or folder no longer exists in this environment.";
+      case "profile-not-found":
+        return "This profile no longer exists. Choose another one and try again.";
       case "project-not-found":
         return "The home project does not exist in this environment.";
       case "thread-not-found":

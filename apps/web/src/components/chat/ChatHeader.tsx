@@ -276,6 +276,7 @@ export const ChatHeader = memo(function ChatHeader({
               threadId={activeThreadId}
               seed={glyphSeed}
               working={glyphWorking}
+              tight
               className="size-6"
             />
           </TooltipTrigger>

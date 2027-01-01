@@ -63,6 +63,8 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+/** A slow start shows a saved chat, and is asked for its history, long before it has connected. */
+const HISTORY_CONNECTION_WAIT = "60 seconds";
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ClientThreadProjection>,
@@ -345,6 +347,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
+  const whenPrepared = SubscriptionRef.get(supervisor.prepared).pipe(
+    Effect.flatMap(
+      Option.match({
+        onSome: Effect.succeed,
+        onNone: () =>
+          SubscriptionRef.changes(supervisor.prepared).pipe(
+            Stream.filter(Option.isSome),
+            Stream.map((value) => value.value),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          ),
+      }),
+    ),
+  );
   let runningJump: RunningHistoryJump | undefined;
   /** A jump that failed. Another try goes on from its last page. */
   let failedJump: HistoryJump | undefined;
@@ -841,7 +857,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       let cursor = pages.at(-1)?.nextCursor ?? startCursor;
       const seen = new Set([startCursor, ...pages.map(({ nextCursor }) => nextCursor)]);
       while (true) {
-        const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+        const prepared = yield* whenPrepared.pipe(Effect.timeoutOption(HISTORY_CONNECTION_WAIT));
         if (Option.isNone(prepared) || Option.isNone(httpClient))
           return { _tag: "error", message: "Environment is not connected." } as const;
         const fetched = yield* fetchEnvironmentThreadHistoryPage({
@@ -1267,20 +1283,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* Ref.set(socketOnlyOpen, socketOnly);
 
         if (Option.isNone(current.data) && !socketOnly) {
-          const prepared = yield* SubscriptionRef.get(supervisor.prepared).pipe(
-            Effect.flatMap(
-              Option.match({
-                onSome: Effect.succeed,
-                onNone: () =>
-                  SubscriptionRef.changes(supervisor.prepared).pipe(
-                    Stream.filter(Option.isSome),
-                    Stream.map((value) => value.value),
-                    Stream.runHead,
-                    Effect.map(Option.getOrThrow),
-                  ),
-              }),
-            ),
-          );
+          const prepared = yield* whenPrepared;
           const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
             yield* snapshotLoader.load(prepared, threadId);
           switch (httpResult._tag) {

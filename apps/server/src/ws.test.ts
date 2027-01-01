@@ -43,6 +43,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   AuthSessionId,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
@@ -59,6 +60,7 @@ import {
   GroupId,
   ORCHESTRATION_V2_WS_METHODS,
   MessageId,
+  ProfileId,
   ProjectId,
   ThreadId,
   TurnItemId,
@@ -1094,7 +1096,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(MessageSummaryService.MessageSummaryService)({}),
   Layer.mock(CommentService.CommentService)({}),
   Layer.mock(ProviderSwitchConsentService.ProviderSwitchConsentService)({}),
-  Layer.mock(ThreadSearch.ThreadSearch)({}),
+  Layer.mock(ThreadSearch.ThreadSearch)({ hasMessages: Effect.succeed(true) }),
   Layer.mock(UsageService.UsageService)({}),
   Layer.mock(VcsProvisioningService.VcsProvisioningService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
@@ -1137,6 +1139,7 @@ const serveWsRoute = (session: {
     | ThreadManagement.ThreadManagementService
     | ProjectService.ProjectService
   >;
+  readonly settings?: Layer.Layer<ServerSettings.ServerSettingsService>;
 }) =>
   Effect.gen(function* () {
     const fixture = Layer.mergeAll(
@@ -1226,8 +1229,10 @@ const serveWsRoute = (session: {
       ProviderInstallationGate.layer,
       FetchHttpClient.layer,
     );
+    const served =
+      session.settings === undefined ? fixture : Layer.merge(fixture, session.settings);
     const services =
-      session.services === undefined ? fixture : Layer.merge(fixture, session.services);
+      session.services === undefined ? served : Layer.merge(served, session.services);
     const context = yield* Layer.build(
       HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1876,6 +1881,8 @@ it.effect(
   "server.getConfig gates OS homeDirectory on filesystem:read and reports the build commit to any session",
   () =>
     Effect.gen(function* () {
+      let hasMessages: Effect.Effect<boolean, ThreadSearch.ThreadSearchError> =
+        Effect.succeed(false);
       const keybindings = yield* Keybindings.Keybindings;
       const settings = yield* ServerSettings.ServerSettingsService;
       const baseConfig = yield* ServerConfigModule.ServerConfig;
@@ -1928,6 +1935,7 @@ it.effect(
         }),
         Layer.succeed(Keybindings.Keybindings, keybindings),
         Layer.succeed(ServerSettings.ServerSettingsService, settings),
+        Layer.mock(ThreadSearch.ThreadSearch)({ hasMessages: Effect.suspend(() => hasMessages) }),
       );
       const fetchConfigForScopes = (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
         Effect.gen(function* () {
@@ -1967,6 +1975,16 @@ it.effect(
         });
 
       const orchestrationOnly = yield* fetchConfigForScopes([AuthOrchestrationReadScope]);
+      assert.isTrue(orchestrationOnly.awaitsFirstMessage);
+      // A client takes silence for "has written", also when the server cannot tell.
+      for (const answer of [
+        Effect.succeed(true),
+        Effect.fail(new ThreadSearch.ThreadSearchError({ operation: "query", cause: "locked" })),
+      ]) {
+        hasMessages = answer;
+        const config = yield* fetchConfigForScopes([AuthOrchestrationReadScope]);
+        assert.isFalse("awaitsFirstMessage" in config);
+      }
       assert.equal(orchestrationOnly.legacyScratchWorkspaceRoot, "/opt/worker-one/.weave/scratch");
       assert.isFalse("homeDirectory" in orchestrationOnly);
       assert.isUndefined(orchestrationOnly.homeDirectory);
@@ -3472,6 +3490,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       ran: true,
       nativeId: "owned-session",
     });
+    const personal = ProfileId.make("personal");
     const launches: ThreadLaunchService.ThreadLaunchInput[] = [];
     const repaired: Array<ThreadId> = [];
     const deleted: Array<string> = [];
@@ -3506,8 +3525,15 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const dependencies = Layer.mergeAll(
       layerUnusedConfigRpcServices,
       Layer.fresh(layerConfigSources),
+      Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.map(ServerSettings.ServerSettingsService, (settings) => ({
+          ...settings,
+          homeOfCaller: Effect.succeed(personal),
+        })),
+      ).pipe(Layer.provide(ServerSettings.layerTest())),
       Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(Tailcat.Tailcat)({ status: Effect.succeedNone, changes: Stream.empty }),
@@ -3644,6 +3670,16 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     assert.deepEqual(
       launches.map((input) => input.groupSource),
       [groupSource],
+    );
+    // A session is imported into the profile of whoever imports it, like any thread they start.
+    yield* client[WS_METHODS.serverImportAcpRegistrySession]({
+      instanceId: acpInstanceId,
+      projectId: acpProjectId,
+      sessionId: "new",
+    }).pipe(Effect.exit);
+    assert.deepEqual(
+      launches.map(({ homeProfileId }) => homeProfileId),
+      [personal, personal],
     );
   }).pipe(
     Effect.provide(
@@ -3813,3 +3849,40 @@ describe("provider switch consent over RPC", () => {
       ).pipe(Effect.provide(rpcLayers)),
   );
 });
+
+it.live.each(["create", "upsert"] as const)(
+  "leaves an account that %s adds to the profile that asked, before it is there",
+  (operation) =>
+    Effect.gen(function* () {
+      const offered: unknown[] = [];
+      const settings = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.map(ServerSettings.ServerSettingsService, (settings) => ({
+          ...settings,
+          offerOnlyToCaller: (ids: ReadonlyArray<ProviderInstanceId>) =>
+            Effect.map(settings.getSettings, ({ providerInstances }) => {
+              offered.push(ids, Object.keys(providerInstances).includes("codex_own"));
+            }).pipe(Effect.orDie),
+        })),
+      ).pipe(Layer.provide(ServerSettings.layerTest()), Layer.orDie);
+      const origin = yield* serveWsRoute({
+        subject: "one-time-token",
+        scopes: [AuthOrchestrationReadScope, AuthSettingsWriteScope, AuthProvidersManageScope],
+        settings,
+      });
+      const socket = yield* openWebSocket(
+        `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
+      );
+      // What "Add provider" and "Turn on" send: the account is in the second part alone.
+      const saved = yield* rawRequest(socket, "1", WS_METHODS.serverUpdateSettings, {
+        patch: {},
+        providerInstanceMutation: {
+          operation,
+          instanceId: "codex_own",
+          instance: { driver: "codex", enabled: true },
+        },
+      });
+      assert.equal(saved.exit?._tag, "Success");
+      assert.deepEqual(offered, [["codex_own"], false]);
+    }).pipe(Effect.scoped),
+);

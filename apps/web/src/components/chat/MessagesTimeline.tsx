@@ -1290,6 +1290,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     return true;
   };
   const stopHistoryJump = () => {
+    if (loadingRememberedRow) abandonPosition(listIdentityKey);
     const entryId = historyControls?.jump?.throughEntryId;
     if (entryId === undefined) return;
     if (activeFindMatch?.entryId === entryId) leaveThreadFindMatch(listIdentityKey);
@@ -1497,7 +1498,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewportRef,
     onAbandoned: abandonPosition,
   });
-  const restoreReady = restoringThreadPosition && rows.length > 0 && !loadingRememberedRow;
+  // Until the row is there the chat shows its end, and stays there when the reader ends the wait.
+  const [endShownFor, setEndShownFor] = useState<string | null>(null);
+  if (loadingRememberedRow) {
+    if (endShownFor !== listIdentityKey) setEndShownFor(listIdentityKey);
+  } else if (endShownFor !== null && restoreRowIndex >= 0) {
+    setEndShownFor(null);
+  }
+  const historyJump =
+    historyControls?.jump ??
+    (loadingRememberedRow
+      ? {
+          throughEntryId: rememberedPosition?.throughEntryId ?? "",
+          turnsAway: null,
+          turnsLeft: null,
+        }
+      : undefined);
+  const restoreReady = restoringThreadPosition && rows.length > 0;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
   // must land before paint, after LegendList's own layout effects applied the
@@ -1515,10 +1532,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       viewport,
       listIdentityKey,
       listOpenedOn,
-      rememberedPosition,
+      rememberedPosition: loadingRememberedRow ? undefined : rememberedPosition,
       citationPending: citationRequest !== null,
-      releaseForFind: findOpenAtOpening,
+      releaseForFind: findOpenAtOpening && !loadingRememberedRow,
       onPositioned: (identity) => {
+        if (loadingRememberedRow) return;
         // The row may be missing here, or go again with the loaded entries.
         if (entriesFromMemory && rememberedPosition?.atEnd === false) return;
         setPositionedThreadKey(identity);
@@ -1533,6 +1551,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listIdentityKey,
     listOpenedOn,
     listRef,
+    loadingRememberedRow,
     rememberedPosition,
     restoreReady,
     viewportRef,
@@ -2328,7 +2347,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   const maintainScrollAtEnd =
     citationPositioning ||
-    (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
+    (restoringThreadPosition && rememberedPosition?.atEnd === false && !loadingRememberedRow) ||
     anchoredEndSpace ||
     !liveFollowEnabled ||
     fullscreenAppRowId !== null
@@ -2389,9 +2408,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
             {commentsEnabled && citationThreadRef ? (
               <CommentComposer threadRef={citationThreadRef} />
             ) : null}
-            {historyControls?.jump ? (
+            {historyJump ? (
               <TimelineHistoryJump
-                jump={historyControls.jump}
+                jump={historyJump}
+                showAtOnce={loadingRememberedRow}
                 viewportRef={viewportRef}
                 top={findOpen ? THREAD_FIND_BAR_RESERVED_HEIGHT + 12 : 12}
                 onStop={stopHistoryJump}
@@ -2426,7 +2446,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   initialScrollAtEnd={
                     !findActiveAtOpening &&
                     citationRequest === null &&
-                    rememberedPosition?.atEnd !== false
+                    (rememberedPosition?.atEnd !== false || endShownFor === listIdentityKey)
                   }
                   // Legend needs a data refresh to mount new pins without a scroll event.
                   dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}

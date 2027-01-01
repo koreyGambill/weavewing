@@ -180,6 +180,21 @@ const quote = serializeAssistantCitation({
   suffix: "harbor",
 });
 
+it.effect("ThreadSearch knows whether anybody has written yet", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const search = yield* ThreadSearch.ThreadSearch;
+    const project = ProjectId.make("project:first-message");
+    const threadId = ThreadId.make("thread:first-message");
+    yield* createProject(project);
+    // The thread that the server opens by itself is no message.
+    yield* projections.apply(thread(threadId, project));
+    assert.isFalse(yield* search.hasMessages);
+    yield* projections.apply(message(threadId, "first", "user", "Hello", { minute: 1 }));
+    assert.isTrue(yield* search.hasMessages);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([true, false])(
   "ThreadSearch excludes bootstrap text before the hit and candidate limits (indexed: %s)",
   (indexed) =>

@@ -7,18 +7,10 @@ import {
   type ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
-  type ServerSettings,
+  type SignInSettings,
 } from "@weave/contracts";
 
 import { getOnboardingProviderState } from "./providerReadiness.logic";
-
-type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
-
-// Ready agents first, then ones that need a sign-in or a look. Never ranked by vendor.
-const FOUND_ORDER = { ready: 0, signIn: 1, attention: 2 } as const;
-type FoundState = keyof typeof FOUND_ORDER;
-
-const isFoundState = (state: string): state is FoundState => state in FOUND_ORDER;
 
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 
@@ -29,7 +21,7 @@ const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
  */
 export function welcomeAgentState(
   provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
+  settings: SignInSettings | null | undefined,
 ) {
   if (!isProviderAvailable(provider)) return "attention";
   if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
@@ -42,34 +34,22 @@ export function welcomeAgentState(
 }
 
 /**
- * Splits a computer's allowed providers into agents already on it and agents the user can add.
- * Order inside each group is by state, then by the name the user sees. Agents still being
- * checked are listed with the ones to add, so a slow check never drops an agent.
+ * The agents a computer's policy allows, by the name the user sees. Never ranked by vendor or by
+ * state, so a slow check moves nothing.
  */
-export function groupWelcomeAgents(
+export function listWelcomeAgents(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
-  settings: ComputerSettings | null | undefined,
+  settings: SignInSettings | null | undefined,
   nameOf: (provider: ServerProvider) => string,
   isAllowed: (provider: ServerProvider) => boolean,
 ) {
-  const found: Array<{ readonly provider: ServerProvider; readonly state: FoundState }> = [];
-  const available: ServerProvider[] = [];
-  let checking = providers == null;
-  let readyCount = 0;
-  for (const provider of providers ?? []) {
-    if (!isAllowed(provider)) continue;
-    const state = welcomeAgentState(provider, settings);
-    if (state === "ready") readyCount += 1;
-    if (state === "checking") checking = true;
-    if (isFoundState(state)) found.push({ provider, state });
-    else available.push(provider);
-  }
-  const byName = (a: ServerProvider, b: ServerProvider) => nameOf(a).localeCompare(nameOf(b));
-  found.sort(
-    (a, b) => FOUND_ORDER[a.state] - FOUND_ORDER[b.state] || byName(a.provider, b.provider),
-  );
-  available.sort(byName);
-  return { checking, readyCount, found: found.map((entry) => entry.provider), available };
+  const agents = (providers ?? [])
+    .filter(isAllowed)
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const readyCount = agents.filter(
+    (provider) => welcomeAgentState(provider, settings) === "ready",
+  ).length;
+  return { agents, readyCount };
 }
 
 /** Older settings can also keep `enabled: false` inside `config`, which still turns the agent off. */
@@ -98,7 +78,7 @@ export function isBrokenVersion(provider: ServerProvider) {
  */
 export function cliTerminalStep(
   provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
+  settings: SignInSettings | null | undefined,
 ) {
   if (provider.setup?.canAuthenticate === true) return "wait";
   const state = welcomeAgentState(provider, settings);
@@ -120,7 +100,7 @@ export function cliTerminalStep(
  */
 export function codexNeedsSetup(
   provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
+  settings: SignInSettings | null | undefined,
 ) {
   if (
     provider.driver !== "codex" ||
@@ -158,7 +138,7 @@ export function codexCardProvider(input: {
   readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
   readonly instanceId: ProviderInstanceId | null;
   readonly last: ServerProvider | null;
-  readonly settings: ComputerSettings | null | undefined;
+  readonly settings: SignInSettings | null | undefined;
 }) {
   if (input.instanceId === null) return null;
   const provider =

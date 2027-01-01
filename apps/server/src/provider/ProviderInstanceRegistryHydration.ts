@@ -6,7 +6,7 @@ import {
   resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
-  ServerSettings,
+  type SharedServerSettings,
 } from "@weave/contracts";
 import * as NodeUtil from "node:util";
 
@@ -53,7 +53,7 @@ type ProviderInstanceRegistryHydrationEnv =
   | SqlClient.SqlClient;
 
 export const deriveProviderInstanceConfigMap = (
-  settings: ServerSettings,
+  settings: SharedServerSettings,
 ): ProviderInstanceConfigMap => {
   const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
 
@@ -128,13 +128,13 @@ export const seedDevReplayInstance = Effect.fn(
 });
 
 // A label is display-only, so only kind and config can change what a vault returns.
-const vaultConfigs = (settings: ServerSettings) =>
+const vaultConfigs = (settings: SharedServerSettings) =>
   Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
 
 export const layerSettingsWatcher = (
-  settingsChanges: Stream.Stream<ServerSettings>,
+  settingsChanges: Stream.Stream<SharedServerSettings>,
   // The settings the registry was built from: a change queued during startup differs from these.
-  initialSettings: ServerSettings | undefined,
+  initialSettings: SharedServerSettings | undefined,
 ) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -181,9 +181,8 @@ export const layer: Layer.Layer<
     );
     // Subscribe before the seed read so saves during registry construction are queued.
     const settingsChanges = yield* serverSettings.subscribeChanges;
-    const initialSettings: ServerSettings | undefined = yield* serverSettings.getSettings.pipe(
-      Effect.orElseSucceed(() => undefined),
-    );
+    const initialSettings: SharedServerSettings | undefined =
+      yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
     const initialConfigMap =
       initialSettings === undefined
         ? ({} as ProviderInstanceConfigMap)

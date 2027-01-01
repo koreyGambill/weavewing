@@ -235,8 +235,11 @@ export const layerAutoPullPolicy = Layer.effect(
         function* (cwd: string) {
           const project = yield* projects.findActiveByWorkspaceRoot(cwd);
           if (project._tag === "None") return false;
-          const settings = yield* serverSettings.getSettings;
-          return resolveProjectSettings(settings, project.value.projectId).settings.defaultAutoPull;
+          // The checkout is the same in every profile, so one that wants it pulled is enough.
+          return (yield* serverSettings.settingsOfEveryProfile).some(
+            ({ settings }) =>
+              resolveProjectSettings(settings, project.value.projectId).settings.defaultAutoPull,
+          );
         },
         Effect.orElseSucceed(() => false),
       ),

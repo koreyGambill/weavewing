@@ -28,6 +28,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.sendApprovedProviderSwitch]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.cancelProviderSwitch]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverPreviewCompactionReplacement]: AuthProvidersManageScope,
+  [WS_METHODS.serverRereadSettings]: AuthSettingsWriteScope,
   [WS_METHODS.threadSetCompactionOverride]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.linksSearch]: AuthOrchestrationReadScope,

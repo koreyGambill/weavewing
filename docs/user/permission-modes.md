@@ -10,6 +10,15 @@ Projects can override the environment default. New threads use this setting rath
 mode of the thread you were viewing. The initial default is **Full access**; existing threads
 and modes you choose in a draft keep their permissions.
 
+Before your very first message, a notice by the message box explains Full access. **Ask me first**
+sets that thread, every other thread without a message and the default for new threads to
+**Supervised**, on each connected computer. A project with its own permission keeps it. If a computer
+could not be changed, a message names it, and you can try again while that chat stays open.
+**Keep** changes nothing. Cursor and agents from the ACP Registry decide by themselves when to ask,
+so they get no such choice. The notice does not come back after your answer or your first message, and it does not appear when
+you already have threads, chose another default, may not change settings or have a managed policy
+for permissions.
+
 | Mode                  | Behavior                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------- |
 | **Supervised**        | Requests approval for commands and file changes.                                      |
@@ -199,3 +208,19 @@ To see what you approved before, and why you were asked, open
 **Answered approvals** in [Collaboration](./reviews.md).
 
 See the [provider guides](./install.md#providers) for setup and provider-specific limits.
+
+## When the settings file can't be read
+
+If you edit the server's `settings.json` by hand and make a mistake, Weavewing never falls back to
+**Full access**. It shows a notice that names the file, and leaves the file as it is. The web and
+desktop app shows one for every connected computer, such as WSL. The same happens when Weavewing
+isn't allowed to read the file.
+
+- While the server runs, your last settings keep applying, and no change to them can be saved. The
+  same goes if the file is deleted.
+- After a restart, new threads and automations start in **Supervised**, and agents can't use the
+  browser or devices. Existing threads, and automations that continue in them, keep their mode. All
+  other settings are at their defaults, so accounts you switched off can be used again.
+
+Repair the file, or put it back, and choose **Check again**. If there is no file when Weavewing
+starts, it uses its defaults, as in a new installation.

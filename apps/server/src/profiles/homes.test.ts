@@ -62,12 +62,10 @@ it.effect("starts a thread where the user is, and where an agent belongs", () =>
     yield* setUp;
     const mine = yield* start("mine", { homeProfileId: personal });
     assert.equal(yield* homeOf(mine), personal);
-    // The first profile is never named, and one that is gone leaves its threads to the first.
+    // The first profile is never named, and one that is gone gets no new thread.
     const plain = yield* start("plain", { homeProfileId: work });
     assert.isUndefined(yield* homeOf(plain));
-    assert.isUndefined(
-      yield* homeOf(yield* start("lost", { homeProfileId: ProfileId.make("deleted") })),
-    );
+    yield* Effect.flip(start("lost", { homeProfileId: ProfileId.make("deleted") }));
 
     // An agent can't choose: not for itself, not through its command line, and not from outside.
     const byAgent = yield* start("by-agent", { homeProfileId: work }).pipe(as({ thread: mine }));

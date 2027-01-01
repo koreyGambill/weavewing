@@ -194,7 +194,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     }
   },
   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),
+  flushStorage: () => ipcRenderer.invoke(IpcChannels.FLUSH_STORAGE_CHANNEL),
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
+  getClientSettingsPath: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_PATH_CHANNEL),
   setClientSettings: (settings) =>
     ipcRenderer.invoke(IpcChannels.SET_CLIENT_SETTINGS_CHANNEL, settings),
   requestSnapShotPermissions: (includeAccessibility) =>

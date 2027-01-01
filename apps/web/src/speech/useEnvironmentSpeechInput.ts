@@ -1,3 +1,4 @@
+import { openProfileOfWindow } from "~/profiles/openProfileOfWindow";
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -310,6 +311,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           () => hasAudioConsent() && preferences.cleanupGrant === readCleanupGrant(),
           current.threadId,
           current.projectId,
+          openProfileOfWindow(current.environmentId),
         ),
         options,
       ).then((result) => result.text);

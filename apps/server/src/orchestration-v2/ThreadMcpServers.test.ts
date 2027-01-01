@@ -1,3 +1,4 @@
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -19,7 +20,6 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadMcpServers from "./ThreadMcpServers.ts";
 
 const threadId = ThreadId.make("thread-mcp");
@@ -43,7 +43,7 @@ function layer(input: {
   return ThreadMcpServers.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.mock(ServerSettings.ServerSettingsService)({
+        mockServerSettings({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
             mcpServers: {

@@ -9,8 +9,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
-import { mayOpenConnections } from "../environments/primary/earlyStart";
+import { mayOpenConnection } from "../environments/primary/earlyStart";
 import * as Runtime from "../lib/runtime";
+import { openProfileOfWindow } from "../profiles/openProfileOfWindow";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import * as ConnectionPlatform from "./platform";
 
@@ -38,7 +39,16 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       usageLimitSources: true,
       machinePressure: true,
       usageLimitsCommand: true,
-      mayConnect: Effect.promise(mayOpenConnections),
+      openProfile: openProfileOfWindow,
+      mayConnect: (entry) =>
+        Effect.promise(() =>
+          mayOpenConnection(
+            entry && {
+              environmentId: entry.target.environmentId,
+              isPrimary: entry.target._tag === "PrimaryConnectionTarget",
+            },
+          ),
+        ),
     }),
   ),
   Layer.provideMerge(

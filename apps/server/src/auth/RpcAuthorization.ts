@@ -34,6 +34,8 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 
+import { OpenProfile, openProfileOf } from "../profiles/openProfile.ts";
+
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
@@ -134,6 +136,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverApproveWingToolLedger]: AuthProvidersManageScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
+  [WS_METHODS.serverRereadSettings]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,
   [WS_METHODS.serverPrepareAcpRegistryAgent]: AuthProvidersManageScope,
   [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: AuthProvidersManageScope,
@@ -370,7 +373,7 @@ export const layer = (
     Pick<ServerSettings, "projectSettingsOverrides"> | undefined
   > = Effect.undefined,
 ) =>
-  Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) =>
+  Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload, headers }) =>
     Effect.gen(function* () {
       const current =
         rpc._tag === WS_METHODS.serverUpdateSettings ? yield* currentSettings : undefined;
@@ -380,7 +383,7 @@ export const layer = (
       return yield* onAuthorized === undefined
         ? effect
         : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
-    }),
+    }).pipe(Effect.provideService(OpenProfile, openProfileOf(headers))),
   );
 
 /** Retrying can install or restart tools even though ordinary listing is readable. */

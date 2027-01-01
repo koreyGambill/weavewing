@@ -100,6 +100,7 @@ async function openEmptyApp(options: {
       saved.push(scratchStartDirectory);
       setFakeServerSettings(
         { scratchStartDirectory },
+        undefined,
         options.refusesFolder ? {} : { scratchWorkspaceRoot: CODE },
       );
       return { ...DEFAULT_SERVER_SETTINGS, scratchStartDirectory };

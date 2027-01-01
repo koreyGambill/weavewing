@@ -26,6 +26,7 @@ import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { furtherProfileAtom } from "../profiles/openProfileOfWindow";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, themeEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
@@ -34,6 +35,7 @@ import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 // Subscribe to every environment's themes; primary can change without reconnecting or updating the subscription.
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  openProfileIdAtom: furtherProfileAtom,
   environmentThemes: true,
   usageLimitSources: true,
   machinePressure: true,

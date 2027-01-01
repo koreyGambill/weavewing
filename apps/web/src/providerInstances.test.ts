@@ -87,6 +87,7 @@ describe("applyProviderInstanceSettings", () => {
             enabled: false,
           },
         },
+        withheldProviderInstances: [],
         projectSettingsOverrides: {},
       },
       null,
@@ -108,6 +109,7 @@ describe("applyProviderInstanceSettings", () => {
         entries,
         {
           providerInstances: {},
+          withheldProviderInstances: [],
           projectSettingsOverrides: {},
         },
         null,
@@ -135,6 +137,7 @@ describe("applyProviderInstanceSettings", () => {
             enabled: false,
           },
         },
+        withheldProviderInstances: [],
         projectSettingsOverrides: {},
       },
       null,
@@ -152,6 +155,7 @@ describe("applyProviderInstanceSettings", () => {
       entries,
       {
         providerInstances: {},
+        withheldProviderInstances: [],
         projectSettingsOverrides: {},
       },
       null,
@@ -180,6 +184,7 @@ describe("deriveProviderEntriesByEnvironment", () => {
                   config: { agentId, registryIconUrl: `https://example.com/${agentId}.svg` },
                 },
               },
+              withheldProviderInstances: [],
               projectSettingsOverrides: {},
             },
           ] as const,
@@ -240,6 +245,7 @@ describe("deriveProviderEntriesByEnvironment", () => {
           providerInstances: {
             [ProviderInstanceId.make("codex_work")]: { driver: codex, enabled: false },
           },
+          withheldProviderInstances: [],
           projectSettingsOverrides: {
             [ProjectId.make("project-work")]: {
               providerInstances: { [ProviderInstanceId.make("codex_work")]: { enabled: true } },
@@ -262,6 +268,7 @@ describe("brandProviderInstanceEntries", () => {
       providerInstances: {
         [ProviderInstanceId.make("codex_work")]: { driver: codex, enabled: false },
       },
+      withheldProviderInstances: [],
       projectSettingsOverrides: {
         [ProjectId.make("project-work")]: {
           providerInstances: { [ProviderInstanceId.make("codex_work")]: { enabled: true } },
@@ -552,6 +559,7 @@ describe("provider icon metadata", () => {
       snapshots,
       {
         providerInstances: { [instanceId]: { driver, enabled: true, config: registryConfig } },
+        withheldProviderInstances: [],
         projectSettingsOverrides: {},
       },
       null,
@@ -569,6 +577,7 @@ describe("provider icon metadata", () => {
             config: { ...registryConfig, source: "local", commandPath: "dsh" },
           },
         },
+        withheldProviderInstances: [],
         projectSettingsOverrides: {},
       },
       null,
@@ -582,6 +591,7 @@ describe("provider icon metadata", () => {
       localEntry ? [localEntry] : [],
       {
         providerInstances: { [instanceId]: { driver, enabled: true, config: registryConfig } },
+        withheldProviderInstances: [],
         projectSettingsOverrides: {},
       },
       null,

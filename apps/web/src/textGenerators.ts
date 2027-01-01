@@ -10,6 +10,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerSettings,
+  type SignInSettings,
   type TextGeneratorConfig,
   type TextGeneratorKind,
   type TextGeneratorModel,
@@ -277,10 +278,7 @@ function textGeneratorSnapshot(
  */
 export function useTextGenerationTargets(input: {
   readonly environmentId: EnvironmentId | null;
-  readonly settings: Pick<
-    ServerSettings,
-    "providerInstances" | "projectSettingsOverrides" | "textGenerators"
-  >;
+  readonly settings: SignInSettings & Pick<ServerSettings, "textGenerators">;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId: ProjectId | null;
   readonly selections: ReadonlyArray<ModelSelection | null | undefined>;

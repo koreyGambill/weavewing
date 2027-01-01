@@ -3627,8 +3627,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projectOverride !== undefined
           ? !projectOverride
           : machineInstance !== undefined && !resolveProviderInstanceEnabled(machineInstance);
+      const withheld = yield* serverSettings
+        .settingsOfHome({ homeProfileId: projection.thread.homeProfileId })
+        .pipe(
+          Effect.map(({ withheldProviderInstances }) =>
+            withheldProviderInstances.includes(queuedRun.providerInstanceId),
+          ),
+          // Unreadable settings offer nothing, so the queue waits for the user.
+          Effect.orElseSucceed(() => true),
+        );
       if (
         worktreeMissing ||
+        withheld ||
         instanceDisabledForProject ||
         (failureClass !== undefined &&
           failureClass !== "validation_error" &&
@@ -14302,7 +14312,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const thread = yield* projectionStore
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
-        const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+        const settings = yield* serverSettings
+          .settingsOfHome({ homeProfileId: thread.homeProfileId })
+          .pipe(mapDispatchError(command));
         if (
           !resolveProjectProviderInstanceEnabled(
             settings,
@@ -19807,6 +19819,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .getThread(command.threadId)
           .pipe(mapDispatchError(command));
         if (runtimeMode === command.runtimeMode) break;
+        if (command.type === "thread.runtime-mode.set" && command.onlyIfUnused === true) {
+          // Checked under the thread lock: a message sent since the client looked goes on as it is.
+          const usage = yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs", "messages"])
+            .pipe(mapDispatchError(command));
+          if (usage.runs.length > 0 || usage.messages.length > 0) break;
+        }
         const running = yield* activeRunForRuntimeModeChange(command);
         if (running === undefined) {
           yield* dispatchThreadMutation(

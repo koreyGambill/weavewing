@@ -149,6 +149,7 @@ describe("resolveInitialServerAuthGateState", () => {
 
     const testWindow = installTestBrowser("http://localhost/");
     testWindow.desktopBridge = {
+      getLocalEnvironmentBearerToken: async () => "token",
       getLocalEnvironmentBootstraps: () => [
         {
           id: "primary",
@@ -195,6 +196,7 @@ describe("resolveInitialServerAuthGateState", () => {
 
     const testWindow = installTestBrowser("http://localhost/");
     testWindow.desktopBridge = {
+      getLocalEnvironmentBearerToken: async () => "token",
       getLocalEnvironmentBootstraps: () => [
         {
           id: "primary",
@@ -259,6 +261,7 @@ describe("resolveInitialServerAuthGateState", () => {
     const testWindow = installTestBrowser("http://localhost/");
     testWindow.desktopBridge = {
       getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBearerToken: async () => "token",
       getLocalEnvironmentBootstraps: () => [
         {
           id: "primary",
@@ -299,6 +302,7 @@ describe("resolveInitialServerAuthGateState", () => {
     });
     const testWindow = installTestBrowser("http://localhost/");
     testWindow.desktopBridge = {
+      getLocalEnvironmentBearerToken: async () => "token",
       getLocalEnvironmentBootstraps: () => [{ id: "primary", bootstrapToken: "token" }],
     } as unknown as DesktopBridge;
     let asked = 0;
@@ -320,6 +324,48 @@ describe("resolveInitialServerAuthGateState", () => {
     ]);
     expect(gate).toMatchObject({ status: "requires-auth" });
     expect("refused" in gate).toBe(refused);
+  });
+
+  it("ends a question that nobody answers, and asks anew the next time", async () => {
+    let asked = 0;
+    let isAborted = false;
+    const testApi = await installEnvironmentHttpTest({
+      session: () => {
+        asked += 1;
+        if (asked > 1) return Effect.succeed(authenticatedSession(DESKTOP_AUTH));
+        // The server has taken the connection and says nothing.
+        return Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (isAborted = true))));
+      },
+    });
+    disposeHttpTest = testApi.dispose;
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+    const { isRefusal, SIGN_IN_ANSWER_TIMEOUT_MS } = await import("./environments/primary/auth");
+    vi.useFakeTimers();
+    const first = resolveInitialServerAuthGateState().catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(SIGN_IN_ANSWER_TIMEOUT_MS - 1);
+    expect(isAborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const failure = await first;
+    expect(failure).toMatchObject({ _tag: "PrimaryEnvironmentRequestError" });
+    expect(isRefusal(failure)).toBe(false);
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
+  });
+
+  it("waits for the answer to a pairing code however long it takes, as the code works once", async () => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const testApi = await installAuthApi({
+      session: () => authenticatedSession(LOOPBACK_AUTH),
+      browserSession: () =>
+        Effect.promise(() => answered).pipe(Effect.as(browserSession(["orchestration:read"]))),
+    });
+    const { submitServerAuthCredential } = await import("./environments/primary");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const done = submitServerAuthCredential("pairing-code");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    answer();
+    await expect(done).resolves.toBeUndefined();
+    expect(testApi.calls.browserSession).toEqual([{ credential: "pairing-code" }]);
   });
 
   it("strips a pairing token from the location hash", async () => {

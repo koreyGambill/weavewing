@@ -81,6 +81,7 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelExpansionMotion } from "../panelAnimations";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { useThreadShell } from "../state/entities";
+import { ToolCounts } from "./ThreadToolsAttention";
 import { DeferEnvironmentQueries } from "../state/query";
 import { useEnvironmentThread } from "../state/threads";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -281,12 +282,19 @@ function useToolAppearance() {
 
 type ToolAppearance = ReturnType<typeof useToolAppearance>;
 
-export function ToolSidebarLayout({ children }: { children: ReactNode }) {
+export function ToolSidebarLayout({
+  children,
+  offersTools = true,
+}: {
+  children: ReactNode;
+  /** False during setup, when the tools have nothing to show and their icons explain nothing. */
+  offersTools?: boolean;
+}) {
   const appearance = useToolAppearance();
-  const open = useToolSidebarStore((state) => state.open);
+  const open = useToolSidebarStore((state) => state.open) && offersTools;
   const width = useToolSidebarStore((state) => state.width);
   const maximized = useToolSidebarStore((state) => state.maximized);
-  const stripVisible = useToolSidebarStore((state) => state.stripVisible);
+  const stripVisible = useToolSidebarStore((state) => state.stripVisible) && offersTools;
   const stripExpanded = useToolSidebarStore((state) => state.stripExpanded);
   const dragging = useViewDragStore((state) => state.drag !== null);
   const pinned = useToolSidebarStore((state) => state.pinned);
@@ -508,27 +516,29 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
             )}
           </>
         )}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                ref={toggleRef}
-                data-side-area-toggle
-                aria-label="Toggle side panel"
-                aria-pressed={isWide ? stripVisible : open}
-                aria-controls={isWide ? "side-area-strip" : "side-area"}
-                size="icon-sm"
-                variant="ghost"
-                onClick={toggleSideArea}
-              />
-            }
-          >
-            <PanelRight className="size-4" />
-          </TooltipTrigger>
-          <TooltipPopup side="bottom">
-            Toggle side panel{shortcut ? ` (${shortcut})` : ""}
-          </TooltipPopup>
-        </Tooltip>
+        {offersTools ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  ref={toggleRef}
+                  data-side-area-toggle
+                  aria-label="Toggle side panel"
+                  aria-pressed={isWide ? stripVisible : open}
+                  aria-controls={isWide ? "side-area-strip" : "side-area"}
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={toggleSideArea}
+                />
+              }
+            >
+              <PanelRight className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              Toggle side panel{shortcut ? ` (${shortcut})` : ""}
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
       </div>
       {isWide && stripVisible ? (
         <SideAreaStrip appearance={(open || closing) && !floating ? appearance : null} />
@@ -1291,9 +1301,9 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
           }
           const entry = viewDefinition(item.id);
           const hint = entry.CountHint ? (
-            <DeferEnvironmentQueries value>
+            <ToolCounts threadRef={thread}>
               <entry.CountHint />
-            </DeferEnvironmentQueries>
+            </ToolCounts>
           ) : null;
           const hintId = hint ? `side-area-strip-hint-${entry.id}` : undefined;
           return (
@@ -1386,9 +1396,9 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                         <entry.icon />
                         {entry.title}
                         {entry.PickerCount ? (
-                          <DeferEnvironmentQueries value>
+                          <ToolCounts threadRef={thread}>
                             <entry.PickerCount target={{ threadRef: thread, draft: null }} />
-                          </DeferEnvironmentQueries>
+                          </ToolCounts>
                         ) : null}
                       </MenuItem>
                     ))}
@@ -2106,9 +2116,9 @@ function StripViewMark({
   dot?: true;
 }) {
   return entry.PickerCount ? (
-    <DeferEnvironmentQueries value>
+    <ToolCounts threadRef={target.threadRef}>
       <entry.PickerCount target={target} mark={dot ? "dot" : "badge"} />
-    </DeferEnvironmentQueries>
+    </ToolCounts>
   ) : null;
 }
 
@@ -2188,9 +2198,9 @@ function ViewPicker({ definition }: { definition: (typeof PANEL_VIEW_DEFINITIONS
                           <entry.icon className="text-muted-foreground" />
                           {entry.title}
                           {open && entry.PickerCount ? (
-                            <DeferEnvironmentQueries value>
+                            <ToolCounts threadRef={countTarget.threadRef}>
                               <entry.PickerCount target={countTarget} />
-                            </DeferEnvironmentQueries>
+                            </ToolCounts>
                           ) : null}
                         </span>
                       </TooltipTrigger>

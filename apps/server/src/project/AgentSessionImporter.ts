@@ -171,10 +171,13 @@ const make = Effect.gen(function* () {
     }
     // Imports run in full access, except under a policy ceiling: then in the project's default,
     // which the policy keeps under it, so imported threads never sit above the ceiling.
+    const homeProfileId = yield* settingsService.homeOfCaller.pipe(
+      Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
+    );
     const runtimeMode =
       ceiling === undefined
         ? DEFAULT_RUNTIME_MODE
-        : yield* settingsService.getSettings.pipe(
+        : yield* settingsService.settingsOfHome({ homeProfileId }).pipe(
             Effect.mapError(
               (cause) => new AgentSessionScanError({ operation: "read-settings", cause }),
             ),
@@ -341,6 +344,7 @@ const make = Effect.gen(function* () {
             activeOrderKey: null,
             lastVisitedAt: null,
             deletedAt: null,
+            ...(homeProfileId === undefined ? {} : { homeProfileId }),
           };
           const providerThread = importedProviderThread({
             id: providerThreadId,

@@ -87,6 +87,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.peerLinksUnlink]: "peerLinks",
   [WS_METHODS.peerLinksAnswerRequest]: "peerLinks",
   [WS_METHODS.serverUpdateSettings]: "server",
+  [WS_METHODS.serverRereadSettings]: "server",
   [WS_METHODS.serverPreviewCompactionReplacement]: "server",
   [WS_METHODS.threadSetCompactionOverride]: "orchestrationV2",
   [WS_METHODS.serverSearchAcpRegistry]: "server",

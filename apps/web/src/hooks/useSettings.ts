@@ -6,6 +6,7 @@ import {
   AuthSettingsWriteScope,
   requiredScopesForServerSettingsPatch,
   type EnvironmentId,
+  type ProfileId,
   type ProviderInstanceMutation,
   type ProviderInstanceId,
   ServerSettings,
@@ -54,7 +55,20 @@ import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { carryOverSidebar } from "./carryOverSidebar";
-import { useTheme } from "./useTheme";
+import { refreshTheme, useTheme } from "./useTheme";
+import { furtherProfileAtom } from "~/profiles/openProfileOfWindow";
+import {
+  __resetOwnClientSettingsForTests,
+  clientSettingsOf,
+  hasStartedClientSettings,
+  keepOwnClientSettings,
+  savedClientSettingsOf,
+  startOwnClientSettings,
+  storedPartOf,
+  subscribeOwnClientSettings,
+  withOwnClientSettings,
+  writeOwnClientSettings,
+} from "~/profiles/ownClientSettings";
 import {
   environmentSession,
   environmentSessionStatesAtom,
@@ -71,7 +85,12 @@ type UnifiedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 const clientSettingsListeners = new Set<() => void>();
 const clientSettingsHydrationListeners = new Set<() => void>();
 type ClientSettingsHydrationStatus = "pending" | "ready" | "failed" | "retrying";
-let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+/** What the device's one file holds: the device's settings and the first profile's. */
+let storedClientSettings = DEFAULT_CLIENT_SETTINGS;
+/** The last of those written or read, so a change of a further profile alone leaves the file. */
+let savedClientSettings: ClientSettings | null = null;
+/** How many changes of a further profile are shown already and still have to be saved. */
+const unsavedChanges = new Map<ProfileId, number>();
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
@@ -95,14 +114,23 @@ function restoreClientSettings(persisted: ClientSettings | null): ClientSettings
   return carryOverSidebar({ ...DEFAULT_CLIENT_SETTINGS, ...persisted });
 }
 
-function getClientSettingsSnapshot(): ClientSettings {
-  return clientSettingsSnapshot;
+const furtherProfile = () => appAtomRegistry.get(furtherProfileAtom);
+
+/** The settings shown for a profile, by default the open one; null is the first. */
+function getClientSettingsSnapshot(profile = furtherProfile()): ClientSettings {
+  return clientSettingsOf(profile, storedClientSettings);
 }
 
-function replaceClientSettingsSnapshot(settings: ClientSettings): void {
-  clientSettingsSnapshot = settings;
+function replaceClientSettingsSnapshot(settings: ClientSettings, profile: ProfileId | null): void {
+  if (profile === null) storedClientSettings = settings;
+  else {
+    storedClientSettings = storedPartOf(settings, storedClientSettings);
+    keepOwnClientSettings(profile, settings);
+  }
   emitClientSettingsChange();
 }
+
+appAtomRegistry.subscribe(furtherProfileAtom, emitClientSettingsChange);
 
 function setClientSettingsHydrationStatus(nextStatus: ClientSettingsHydrationStatus): void {
   if (clientSettingsHydrationStatus === nextStatus) {
@@ -136,6 +164,20 @@ export function subscribeClientSettingsHydration(listener: () => void): () => vo
   };
 }
 
+function replaceStoredClientSettings(persisted: ClientSettings | null) {
+  storedClientSettings = restoreClientSettings(persisted);
+  savedClientSettings = storedClientSettings;
+  emitClientSettingsChange();
+}
+
+function subscribeOtherTabs() {
+  const stops = [
+    subscribeBrowserClientSettingsWrites(refreshClientSettingsFromOtherTab),
+    subscribeOwnClientSettings(emitClientSettingsChange),
+  ];
+  return () => stops.forEach((stop) => stop());
+}
+
 async function hydrateClientSettings(): Promise<void> {
   if (clientSettingsHydrationStatus === "ready") {
     return;
@@ -156,10 +198,8 @@ async function hydrateClientSettings(): Promise<void> {
       if (hydrationGeneration !== clientSettingsHydrationGeneration) {
         return;
       }
-      replaceClientSettingsSnapshot(restoreClientSettings(persistedSettings));
-      unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
-        refreshClientSettingsFromOtherTab,
-      );
+      replaceStoredClientSettings(persistedSettings);
+      unsubscribeOtherTabClientSettings ??= subscribeOtherTabs();
       setClientSettingsHydrationStatus("ready");
     } catch (error) {
       if (hydrationGeneration === clientSettingsHydrationGeneration) {
@@ -186,9 +226,7 @@ async function hydrateClientSettings(): Promise<void> {
 function refreshClientSettingsFromOtherTab(): void {
   void enqueueClientSettingsPersistence(async () => {
     const persistedSettings = await ensureLocalApi().persistence.getClientSettings();
-    if (persistedSettings) {
-      replaceClientSettingsSnapshot(restoreClientSettings(persistedSettings));
-    }
+    if (persistedSettings) replaceStoredClientSettings(persistedSettings);
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} refresh failed`, {
       operation: "refresh",
@@ -197,7 +235,9 @@ function refreshClientSettingsFromOtherTab(): void {
   });
 }
 
-const defaultClientSettingsPersistence = (settings: ClientSettings): Promise<void> =>
+type PersistClientSettings = (settings: ClientSettings) => Promise<void>;
+
+const persistStoredClientSettings: PersistClientSettings = (settings) =>
   ensureLocalApi().persistence.setClientSettings(settings);
 
 function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A> {
@@ -209,17 +249,60 @@ function enqueueClientSettingsPersistence<A>(work: () => Promise<A>): Promise<A>
   return result;
 }
 
+/**
+ * Changes a further profile, on top of what another tab may have saved since. The profile is the one
+ * that was open when the user made the change, however long it waits here.
+ */
+function changeFurtherProfile(
+  profile: ProfileId,
+  change: (current: ClientSettings) => ClientSettings,
+): Promise<ClientSettings> {
+  return enqueueClientSettingsPersistence(async () => {
+    await hydrateClientSettings();
+    return withOwnClientSettings(profile, async () => {
+      const next = change(savedClientSettingsOf(profile, storedClientSettings));
+      const stored = storedPartOf(next, storedClientSettings);
+      if (stored !== savedClientSettings) await persistStoredClientSettings(stored);
+      savedClientSettings = stored;
+      writeOwnClientSettings(profile, next);
+      return next;
+    });
+  });
+}
+
+function patchFurtherProfile(profile: ProfileId, patch: ClientSettingsPatch): Promise<void> {
+  const change = (current: ClientSettings) => ({ ...current, ...patch });
+  if (clientSettingsHydrationStatus === "ready")
+    replaceClientSettingsSnapshot(change(getClientSettingsSnapshot(profile)), profile);
+  unsavedChanges.set(profile, (unsavedChanges.get(profile) ?? 0) + 1);
+  const settle = (saved: ClientSettings | null) => {
+    const left = (unsavedChanges.get(profile) ?? 1) - 1;
+    unsavedChanges.set(profile, left);
+    // A later change is on the screen already, and what is saved here lacks it.
+    if (left === 0 && saved !== null) replaceClientSettingsSnapshot(saved, profile);
+  };
+  return changeFurtherProfile(profile, change).then(settle, (error) => {
+    settle(null);
+    console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
+      operation: "persist",
+      ...safeErrorLogAttributes(error),
+    });
+  });
+}
+
 export function persistClientSettingsPatch(
   patch: ClientSettingsPatch,
-  persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
+  persist: PersistClientSettings = persistStoredClientSettings,
 ): Promise<void> {
+  const profile = furtherProfile();
+  if (profile !== null) return patchFurtherProfile(profile, patch);
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
   if (deferPatch) {
     deferredClientSettingsPatchCount += 1;
   } else {
-    replaceClientSettingsSnapshot({ ...getClientSettingsSnapshot(), ...patch });
+    replaceClientSettingsSnapshot({ ...getClientSettingsSnapshot(null), ...patch }, null);
   }
   return enqueueClientSettingsPersistence(async () => {
     if (deferPatch) {
@@ -232,13 +315,13 @@ export function persistClientSettingsPatch(
       }
     }
     // Also reapplies an optimistic patch that a refresh from another tab replaced.
-    const current = getClientSettingsSnapshot();
+    const current = getClientSettingsSnapshot(null);
     if (
       !Object.entries(patch).every(([key, value]) => current[key as keyof ClientSettings] === value)
     ) {
-      replaceClientSettingsSnapshot({ ...current, ...patch });
+      replaceClientSettingsSnapshot({ ...current, ...patch }, null);
     }
-    await persist(getClientSettingsSnapshot());
+    await persist(getClientSettingsSnapshot(null));
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
       operation: "persist",
@@ -250,22 +333,42 @@ export function persistClientSettingsPatch(
 /** Reapply to newer snapshots after pending writes to avoid losing concurrent changes. */
 export async function persistClientSettingsUpdate(
   update: (current: ClientSettings) => ClientSettings,
-  persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
+  persist: PersistClientSettings = persistStoredClientSettings,
 ): Promise<ClientSettings> {
+  const profile = furtherProfile();
+  if (profile !== null) {
+    const saved = await changeFurtherProfile(profile, update);
+    replaceClientSettingsSnapshot(saved, profile);
+    return saved;
+  }
   return enqueueClientSettingsPersistence(async () => {
     if (clientSettingsHydrationStatus !== "ready") {
       await hydrateClientSettings();
     }
     for (;;) {
-      const current = getClientSettingsSnapshot();
+      const current = getClientSettingsSnapshot(null);
       const next = update(current);
       await persist(next);
-      if (getClientSettingsSnapshot() === current) {
-        replaceClientSettingsSnapshot(next);
+      if (getClientSettingsSnapshot(null) === current) {
+        replaceClientSettingsSnapshot(next, null);
         return next;
       }
     }
   });
+}
+
+/**
+ * Gives a further profile its settings on this device, once, when the device first sees it. If the
+ * browser doesn't keep them, the next start tries again.
+ */
+export async function startClientSettingsOf(profile: ProfileId, from: "fresh" | "copy") {
+  await hydrateClientSettings();
+  await withOwnClientSettings(profile, async () => {
+    if (!hasStartedClientSettings(profile))
+      startOwnClientSettings(profile, from, storedClientSettings);
+  });
+  emitClientSettingsChange();
+  if (profile === furtherProfile()) refreshTheme({ preservePreview: true });
 }
 
 const SERVER_SETTINGS_KEYS = new Set<string>(Struct.keys(ServerSettings.fields));
@@ -376,7 +479,7 @@ function migrateModelPreferences(): void {
     modelPreferencesMigrationTargetsAtom,
   )) {
     if (attemptedMigrationGenerations.get(environmentId) === generation) continue;
-    const patch = modelPreferencesMigrationPatch(settings, clientSettingsSnapshot);
+    const patch = modelPreferencesMigrationPatch(settings, storedClientSettings);
     if (!patch) continue;
     attemptedMigrationGenerations.set(environmentId, generation);
     void runAtomCommand(
@@ -781,7 +884,9 @@ export function updateClientSettings(patch: ClientSettingsPatch): Promise<void> 
 
 export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationGeneration += 1;
-  clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
+  storedClientSettings = DEFAULT_CLIENT_SETTINGS;
+  savedClientSettings = null;
+  __resetOwnClientSettingsForTests();
   clientSettingsHydrationStatus = "pending";
   clientSettingsHydrationPromise = null;
   clientSettingsPersistenceQueue = Promise.resolve();
@@ -794,7 +899,7 @@ export function __resetClientSettingsPersistenceForTests(): void {
 
 export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsHydrationGeneration += 1;
-  clientSettingsSnapshot = settings;
+  storedClientSettings = settings;
   clientSettingsHydrationStatus = "ready";
   clientSettingsHydrationPromise = null;
 }

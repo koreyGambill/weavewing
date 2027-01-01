@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -36,7 +37,6 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerConfig from "../config.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import { SkillSources } from "../agentContext/SkillSources.ts";
 import {
@@ -581,7 +581,7 @@ const serviceLayer = (input: {
         Layer.mock(ProviderInstanceRegistry)({
           getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
         }),
-        Layer.mock(ServerSettingsService)({
+        mockServerSettings({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
             promptSectionEdits: { questions: { text: "- Ask me twice." } },

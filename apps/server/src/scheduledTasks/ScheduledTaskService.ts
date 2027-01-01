@@ -105,7 +105,7 @@ import { belongsTo } from "../profiles/channels.ts";
 import {
   agentHome,
   makeStoreReads,
-  storedHome,
+  askedHome,
   threadHome,
   threadsElsewhere,
 } from "../profiles/homes.ts";
@@ -1023,11 +1023,16 @@ export const layer = Layer.effect(
             wakeId: next.id,
           });
         }
-        const { feedName } = yield* serverSettings.getSettings;
+        const feedNames = new Map(
+          (yield* serverSettings.settingsOfEveryProfile).map(({ homeProfileId, settings }) => [
+            homeProfileId,
+            settings.feedName,
+          ]),
+        );
         const { moved, feedChanged } = yield* EventTriggers.recordChannelWake(
           next,
           yield* eventCandidates("channel_post"),
-          feedName,
+          (homeProfileId) => feedNames.get(homeProfileId) ?? "",
           yield* localNow,
         ).pipe(
           withSql,
@@ -2305,6 +2310,7 @@ export const layer = Layer.effect(
           );
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
         const boundThreadId = active.threadId;
+        const isStrict = yield* serverSettings.isStrict;
         const result =
           active.agent?.type === "review"
             ? yield* asTask(
@@ -2351,10 +2357,11 @@ export const layer = Layer.effect(
                         commandId,
                         threadId: AutomationLimits.automationThreadId(fireKey),
                         projectId: active.projectId,
-                        ...(origin?.home == null ? {} : { homeProfileId: origin.home }),
+                        homeProfileId: origin?.home ?? undefined,
                         title: active.title,
                         modelSelection: active.modelSelection,
-                        runtimeMode: active.runtimeMode,
+                        // Damaged settings may have forbidden more than this automation asks for.
+                        runtimeMode: isStrict ? "approval-required" : active.runtimeMode,
                         interactionMode: active.interactionMode,
                         workspaceStrategy: active.workspaceStrategy,
                         wordsOf,
@@ -3035,7 +3042,7 @@ export const layer = Layer.effect(
     ) {
       if (threadId !== null) return yield* threadHome(sql, threadId);
       const caller = yield* agentHome(sql);
-      return caller === undefined ? yield* storedHome(sql, asked) : caller.homeProfileId;
+      return caller === undefined ? yield* askedHome(sql, asked) : caller.homeProfileId;
     });
 
     const requireFeedOf = Effect.fn("ScheduledTaskService.requireFeedOf")(function* (
@@ -3161,13 +3168,20 @@ export const layer = Layer.effect(
       const agent = input.agent ?? existingTask?.agent;
       const review = agent?.type === "review" ? agent : null;
       if (review !== null && Option.isSome(monitor))
-        yield* monitor.value.validateModel(input.modelSelection, review.kind).pipe(
-          // The operation is the user-facing reason; the error's message wraps it for logs.
+        yield* newTaskHome(null, input.homeProfileId).pipe(
           Effect.mapError((cause) =>
-            taskError(`${cause.operation.charAt(0).toUpperCase()}${cause.operation.slice(1)}.`, {
-              taskId: id,
-              cause,
-            }),
+            taskError("Could not read the task's profile.", { taskId: id, cause }),
+          ),
+          Effect.flatMap((home) =>
+            monitor.value.validateModel(input.modelSelection, home, review.kind).pipe(
+              // The operation is the user-facing reason; the error's message wraps it for logs.
+              Effect.mapError((cause) =>
+                taskError(
+                  `${cause.operation.charAt(0).toUpperCase()}${cause.operation.slice(1)}.`,
+                  { taskId: id, cause },
+                ),
+              ),
+            ),
           ),
         );
       const threadMode = review !== null ? "new_thread" : resolveThreadMode(input, existingTask);
@@ -3362,11 +3376,13 @@ export const layer = Layer.effect(
           return yield* taskError("Another thread already listens to this feed.", { taskId: id });
         }
         if (listen === "addressed") {
-          const { feedName } = yield* serverSettings.getSettings.pipe(
-            Effect.mapError((cause) =>
-              taskError("Could not read your name in feeds.", { taskId: id, cause }),
-            ),
-          );
+          const { feedName } = yield* serverSettings
+            .settingsOfThread(threadId)
+            .pipe(
+              Effect.mapError((cause) =>
+                taskError("Could not read your name in feeds.", { taskId: id, cause }),
+              ),
+            );
           if (feedName === "") {
             return yield* taskError("Set your name in feeds first.", { taskId: id });
           }

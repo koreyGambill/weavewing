@@ -220,8 +220,10 @@ const make = Effect.gen(function* () {
         };
       }
       const settings = settingsForThread(
-        resolveProjectSettings(yield* serverSettings.getSettings, projection.thread.projectId)
-          .settings,
+        resolveProjectSettings(
+          yield* serverSettings.settingsOfThread(projection.thread.id),
+          projection.thread.projectId,
+        ).settings,
         projection.thread.modelSelection,
       );
       // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
@@ -238,6 +240,7 @@ const make = Effect.gen(function* () {
         ...(inherited === undefined ? {} : { forkSource: inherited }),
         instructions: settings.threadTitleInstructions,
         modelSelection: settings.textGenerationModelSelection,
+        homeProfileId: projection.thread.homeProfileId,
         projectId: projection.thread.projectId,
       });
       const generatedTitle = result.title.trim();

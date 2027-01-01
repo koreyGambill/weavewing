@@ -239,6 +239,10 @@
       "types": "./src/errors/index.ts",
       "default": "./src/errors/index.ts"
     },
+    "./rpc/askedIn": {
+      "types": "./src/rpc/askedIn.ts",
+      "default": "./src/rpc/askedIn.ts"
+    },
     "./rpc": {
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
@@ -246,6 +250,10 @@
     "./operations": {
       "types": "./src/operations/index.ts",
       "default": "./src/operations/index.ts"
+    },
+    "./state/newcomer": {
+      "types": "./src/state/newcomer.ts",
+      "default": "./src/state/newcomer.ts"
     },
     "./operations/projects": {
       "types": "./src/operations/projects.ts",

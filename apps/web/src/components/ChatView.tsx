@@ -411,6 +411,7 @@ import {
   shouldShowProviderStatusBanner,
   useProviderStatusBannerDismissed,
 } from "./chat/ProviderStatusBanner";
+import { useFullAccessNotice } from "./chat/useFullAccessNotice";
 import {
   getThreadErrorBannerKey,
   isThreadErrorBannerDismissedForSession,
@@ -471,7 +472,7 @@ import { useComposerHandleContext } from "../composerHandleContext";
 import { clampFileAttachmentUploadBytes } from "@weave/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
-import { confirmingSignInAtom } from "../environments/primary/earlyStart";
+import { slowSignInAtom, waitsForSignInAtom } from "../environments/primary/earlyStart";
 import { canSendOrQueueAtom } from "../state/offlineOutbox";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -492,6 +493,7 @@ import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
 } from "./chat/useSystemComposerBanners";
+import { useSettingsOfHome, useSignInNotOfferedItems } from "../profiles/threadSignIns";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import {
@@ -1433,7 +1435,8 @@ export default function ChatView(props: ChatViewProps) {
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const missingEnvironmentLabel = useMissingEnvironmentLabel(environmentId);
-  const confirmingSignIn = useAtomValue(confirmingSignInAtom);
+  const confirmingSignIn = useAtomValue(waitsForSignInAtom(environmentId));
+  const slowSignIn = useAtomValue(slowSignInAtom);
   const activeEnvironmentUnavailable =
     activeEnvironment === null
       ? missingEnvironmentLabel !== null
@@ -1585,9 +1588,12 @@ export default function ChatView(props: ChatViewProps) {
     automaticEnvironment,
     autoUpdateEnvironments,
   });
+  // One source for the sentence, the message box and what Send asks for.
+  const homeSettings = useSettingsOfHome(environmentId, serverThread);
+  const accountSettings = homeSettings ?? settings;
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
-    settings,
+    accountSettings,
     activeProject?.id ?? null,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
@@ -1601,6 +1607,12 @@ export default function ChatView(props: ChatViewProps) {
     ],
     lockedProvider,
     lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
+  });
+  const signInNotOfferedItems = useSignInNotOfferedItems({
+    thread: serverThread,
+    settings: homeSettings,
+    entries: providerInstanceEntries,
+    next: selectedProviderEntry,
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
@@ -3041,6 +3053,7 @@ export default function ChatView(props: ChatViewProps) {
       return [
         ...feedbackBannerItems,
         ...fallbackItems,
+        ...signInNotOfferedItems,
         ...limitRecoveryItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
@@ -3054,6 +3067,7 @@ export default function ChatView(props: ChatViewProps) {
     return [
       ...feedbackBannerItems,
       ...fallbackItems,
+      ...signInNotOfferedItems,
       ...limitRecoveryItems,
       ...extensionStatusItems,
       ...usageLimitsItems,
@@ -3391,6 +3405,16 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   );
+  const fullAccessNotice = useFullAccessNotice({
+    environmentId,
+    storedThreadId: serverThread?.id ?? null,
+    projectId: activeThread?.projectId ?? null,
+    runtimeMode,
+    provider: activeProviderStatus,
+    onRuntimeModeChange: handleRuntimeModeChangeStable,
+  });
+  const shownBannerItems =
+    fullAccessNotice === null ? composerBannerItems : [fullAccessNotice, ...composerBannerItems];
   const { onSend: sendNow, onSendLater } = useComposerSend({
     waitingCardsEnabled: settings.waitingCardsEnabled,
     interruptSubmittedTurn,
@@ -3503,24 +3527,25 @@ export default function ChatView(props: ChatViewProps) {
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
-  const hasServerProjection = serverProjection !== null;
+  // A saved thread shows before the providers are known. The handoff found then is no new switch.
+  const canSwitchProvider = pendingHandoffSelectionUsable ? serverProjection !== null : false;
   const hasPendingHandoff = pendingHandoff !== null;
   const previousPendingHandoffRef = useRef<PendingHandoffRevealState>({
     threadKey: routeThreadKey,
-    ready: hasServerProjection,
+    ready: canSwitchProvider,
     pending: hasPendingHandoff,
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- brings the pending handoff row into view when a provider switch becomes pending
   useEffect(() => {
     const current: PendingHandoffRevealState = {
       threadKey: routeThreadKey,
-      ready: hasServerProjection,
+      ready: canSwitchProvider,
       pending: hasPendingHandoff,
     };
     const previous = previousPendingHandoffRef.current;
     previousPendingHandoffRef.current = current;
     if (shouldRevealPendingHandoff(previous, current)) scrollToEnd(true);
-  }, [routeThreadKey, hasServerProjection, hasPendingHandoff, scrollToEnd]);
+  }, [routeThreadKey, canSwitchProvider, hasPendingHandoff, scrollToEnd]);
   const onExpandTimelineImage = (preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview, true);
   };
@@ -4515,7 +4540,9 @@ export default function ChatView(props: ChatViewProps) {
                               isRevertingCheckpoint={isRevertingCheckpoint}
                               sendDisabledReason={
                                 confirmingSignIn
-                                  ? "Signing in"
+                                  ? slowSignIn === null
+                                    ? "Signing in"
+                                    : `${slowSignIn} isn't answering yet`
                                   : missingEnvironmentLabel !== null
                                     ? `${missingEnvironmentLabel} is not available`
                                     : !canSendOrQueue
@@ -4534,9 +4561,9 @@ export default function ChatView(props: ChatViewProps) {
                               }
                               isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                               bannerItems={
-                                isDraftHeroState || composerBannerItems.length === 0
+                                isDraftHeroState || shownBannerItems.length === 0
                                   ? EMPTY_COMPOSER_BANNER_ITEMS
-                                  : composerBannerItems
+                                  : shownBannerItems
                               }
                               sideChatAvailable={sideChat.available}
                               sideChatDisabledReason={sideChatDisabledReason}
@@ -4577,6 +4604,7 @@ export default function ChatView(props: ChatViewProps) {
                               threadCost={activeThreadApiCost}
                               resolvedTheme={resolvedTheme}
                               settings={settings}
+                              accountSettings={accountSettings}
                               keybindings={keybindings}
                               getShortcutContext={getShortcutContextStable}
                               terminalOpen={Boolean(terminalUiState.terminalOpen)}
@@ -4732,12 +4760,12 @@ export default function ChatView(props: ChatViewProps) {
                         </div>
                       </div>
                     </ComposerSurface.Shell>
-                    {isDraftHeroState && composerBannerItems.length > 0 ? (
+                    {isDraftHeroState && shownBannerItems.length > 0 ? (
                       // Out of flow, like the headline, so a notice never moves the centered composer.
                       // Short windows pin the composer to the bottom, where an out-of-flow notice
                       // would fall off-screen, so there it takes space and lifts the composer.
                       <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
-                        <ComposerBannerStack items={composerBannerItems} detached />
+                        <ComposerBannerStack items={shownBannerItems} detached />
                       </div>
                     ) : null}
                   </div>

@@ -89,6 +89,74 @@ it("shows how many threads are selected, moves none of them, and goes with Escap
   await expect.element(bar()).not.toBeInTheDocument();
 });
 
+it("clears the selection with Escape from the message box, after the box's own menu", async () => {
+  await using stack = new AsyncDisposableStack();
+  const threads = ["typing-open", "typing-one"].map((name) => threadWithHistory(name, 1));
+  await openThreads(stack, threads);
+  await select(threads[1]!);
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("hello /");
+  const commands = page.getByRole("listbox");
+  await expect.element(commands).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(commands).not.toBeInTheDocument();
+  await expect.element(bar()).toHaveTextContent("2 selected");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(bar()).not.toBeInTheDocument();
+  await expect.element(editor).toHaveTextContent("hello /");
+  await expect.element(editor).toHaveFocus();
+});
+
+it("has room for a long number in the narrowest list", async () => {
+  await using stack = new AsyncDisposableStack();
+  const threads = Array.from({ length: 15 }, (_, index) => threadWithHistory(`many-${index}`, 1));
+  await openThreads(stack, threads);
+  const tops = topsOf(threads);
+  const byPlace = threads.toSorted((a, b) => tops[threads.indexOf(a)]! - tops[threads.indexOf(b)]!);
+  await select(byPlace[1]!);
+  await userEvent.click(titleOf(byPlace[0]!), { modifiers: ["Shift"] });
+  await userEvent.click(titleOf(byPlace[14]!), { modifiers: ["Shift"] });
+  document
+    .querySelector<HTMLElement>('[style*="--sidebar-width"]')!
+    .style.setProperty("--sidebar-width", "152px");
+
+  await expect.element(bar()).toHaveTextContent("15 selected");
+  // The list takes a moment to get there.
+  await expect.poll(() => bar().element().getBoundingClientRect().width).toBe(140);
+  const number = bar().element().firstElementChild!;
+  expect(number.scrollWidth).toBeLessThanOrEqual(number.clientWidth);
+  const { left, right } = bar().element().getBoundingClientRect();
+  for (const button of bar().getByRole("button").elements()) {
+    const box = button.getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(left);
+    expect(box.right).toBeLessThanOrEqual(right);
+  }
+  await expect.element(action("Labels")).not.toBeInTheDocument();
+  await userEvent.click(action("More actions"));
+  await expect.element(page.getByRole("menuitem", { name: "Labels", exact: true })).toBeVisible();
+});
+
+it("offers Settle only while one of the selected threads is not settled", async () => {
+  await using stack = new AsyncDisposableStack();
+  const at = DateTime.makeUnsafe("2026-03-18T00:00:00.000Z");
+  const names = ["settle-open", "settle-one"];
+  const threads = names.map((name) => threadWithHistory(name, 1));
+  await openThreads(stack, threads);
+  await select(threads[1]!);
+  await expect.element(action("Settle")).toBeEnabled();
+
+  const settle = (thread: FakeThread) =>
+    emitThreadShell({ ...thread, shell: { settledOverride: "settled", settledAt: at } });
+  await settle(threads[0]!);
+  await expect.element(action("Settle")).toBeEnabled();
+  await settle(threads[1]!);
+
+  await expect.element(action("Settle")).toBeDisabled();
+});
+
 it("gives a label of some selected threads to all, and then takes it from all", async () => {
   await using stack = new AsyncDisposableStack();
   const threads = [

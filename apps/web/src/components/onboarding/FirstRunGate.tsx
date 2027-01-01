@@ -1,7 +1,8 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
 
 import {
@@ -26,6 +27,7 @@ import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { Button } from "../ui/button";
 import { APP_BASE_NAME } from "~/branding";
+import { isElectron } from "~/env";
 
 /** Pending blocks all rendering, including EventRouter welcome navigation. */
 
@@ -181,6 +183,22 @@ export function FirstRunGate({
   return children;
 }
 
+/** An older desktop app doesn't say where its file is. */
+const clientSettingsPathAtom = Atom.make(
+  Effect.promise(
+    async () =>
+      (await window.desktopBridge?.getClientSettingsPath?.().catch(() => undefined)) ??
+      "client-settings.json",
+  ),
+);
+
+function ClientSettingsPath() {
+  const path = useAtomValue(clientSettingsPathAtom);
+  return AsyncResult.isSuccess(path) ? (
+    <code className="mt-3 break-all text-xs select-text">{path.value}</code>
+  ) : null;
+}
+
 function FirstRunRecovery({
   reason,
   retrying = false,
@@ -197,9 +215,12 @@ function FirstRunRecovery({
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {settingsReadFailed
-            ? "Your saved settings could not be loaded."
+            ? isElectron
+              ? "The file with this app's own settings can't be read, and was left as it is. Repair it, or move it away to start with the defaults. It holds settings such as the theme, and no threads."
+              : "This browser's saved settings could not be loaded."
             : `${APP_BASE_NAME} could not confirm this workspace.`}
         </p>
+        {settingsReadFailed && isElectron ? <ClientSettingsPath /> : null}
         <Button
           className="mt-5"
           size="sm"

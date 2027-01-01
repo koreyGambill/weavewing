@@ -44,6 +44,9 @@ const isKept = (actor: Actor | undefined): actor is KeptActor =>
 const isServer = (actor: Actor | undefined) =>
   actor !== undefined && "unlimited" in actor && actor.unlimited !== "user";
 
+/** Whether the server works for itself, so that nobody's profile is meant. */
+export const isServerWork = Effect.map(ActsFor, isServer);
+
 /** Whether the current work is an agent's, and so kept to a profile. */
 export const isKeptToProfile = Effect.gen(function* () {
   const actor = yield* ActsFor;

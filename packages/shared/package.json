@@ -479,6 +479,10 @@
       "types": "./src/usageFormat.ts",
       "import": "./src/usageFormat.ts"
     },
+    "./fullAccessNotice": {
+      "types": "./src/fullAccessNotice.ts",
+      "import": "./src/fullAccessNotice.ts"
+    },
     "./firstReadyAgent": {
       "types": "./src/firstReadyAgent.ts",
       "import": "./src/firstReadyAgent.ts"

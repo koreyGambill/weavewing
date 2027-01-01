@@ -235,6 +235,26 @@ describe("searchSettings", () => {
     expect(ids(true)).toContain("welcome-page");
   });
 
+  it("offers the shortcuts for profiles only once there are several", () => {
+    const ids = (hasSeveralProfiles: boolean) =>
+      searchSettings(
+        "profile.",
+        filterAvailableSettingsSearchItems({
+          hasEnvironment: true,
+          hasProviderSettingsEnvironment: true,
+          canManageLocalBackend: false,
+          isWslSettingsRowVisible: false,
+          hasThreadAutoSettlement: false,
+          hasSeveralProfiles,
+        }),
+      )
+        .map((item) => item.id)
+        .filter((id) => id.startsWith("keybinding-profile."));
+    expect(ids(false)).toEqual([]);
+    expect(ids(true)).toContain("keybinding-profile.next");
+    expect(ids(true)).toContain("keybinding-profile.open.9");
+  });
+
   it("finds keybinding commands by label, command id, and default key", () => {
     expect(searchSettings("toggle sidebar")[0]?.id).toBe("keybinding-sidebar.toggle");
     expect(searchSettings("sidebar.toggle")[0]?.id).toBe("keybinding-sidebar.toggle");

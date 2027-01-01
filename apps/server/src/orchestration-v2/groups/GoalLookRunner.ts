@@ -1,4 +1,5 @@
 import {
+  type ProfileId,
   DEFAULT_MODEL,
   GoalKeepChecking,
   GroupId,
@@ -201,11 +202,19 @@ const make = Effect.gen(function* () {
    * The server's Codex model for new threads. The project's own choice does not count: agents can
    * change it, and a small model says "fine" too easily.
    */
-  const lookModel = Effect.gen(function* () {
-    const instances = (yield* providers.listInstances).filter(
-      ({ enabled, driverKind }) => enabled && driverKind === CODEX,
+  const lookModel = Effect.fn("GoalLookRunner.lookModel")(function* (
+    homeProfileId: ProfileId | undefined,
+  ) {
+    const instances = yield* Effect.filter(yield* providers.listInstances, (instance) =>
+      instance.enabled && instance.driverKind === CODEX
+        ? settings
+            .signInRefusal({ homeProfileId }, instance.instanceId)
+            .pipe(Effect.map((refusal) => refusal === null))
+        : Effect.succeed(false),
     );
-    const { defaultModelSelection: chosen } = yield* settings.getSettings;
+    const { defaultModelSelection: chosen } = yield* settings.settingsOfHome({
+      homeProfileId,
+    });
     if (chosen !== null && instances.some(({ instanceId }) => instanceId === chosen.instanceId))
       return chosen;
     const [codex] = instances;
@@ -259,11 +268,11 @@ const make = Effect.gen(function* () {
     look: GoalPendingLook,
   ) {
     const projectPath = yield* projectFolder(projectId, watch);
-    const modelSelection = yield* lookModel;
+    const homeProfileId = yield* groupHome(sql, goalId);
+    const modelSelection = yield* lookModel(homeProfileId);
     const results = yield* resultsPath(watch);
     const logs = yield* logPaths;
     const threadId = goalLookThreadId(look.id);
-    const homeProfileId = yield* groupHome(sql, goalId);
     yield* threads.dispatch({
       type: "thread.create",
       commandId: goalLookCommandId(look.id, "create"),

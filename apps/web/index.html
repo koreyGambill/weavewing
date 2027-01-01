@@ -37,6 +37,31 @@
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "weave:theme-follow-system";
         const THEME_APPEARANCE_MODE_STORAGE_KEY = "weave:theme-appearance-mode";
         const THEME_HALVES_STORAGE_KEY = "weave:theme-halves:v1";
+        // By the rules of `readWindow`: the further profile, "" for the first, null when damaged.
+        const windowOf = (storage) => {
+          try {
+            const kept = JSON.parse(storage.getItem("weave:open-profile:v1"));
+            const { open, further, last } = kept;
+            const isName = (value) => value === null || typeof value === "string";
+            const isValid =
+              isName(open) &&
+              isName(further) &&
+              further !== "" &&
+              further?.trim() === (further ?? undefined);
+            return isValid && typeof last === "object" && last !== null ? (further ?? "") : null;
+          } catch {
+            return null;
+          }
+        };
+        // The same name as `profileKeyOf` gives: a further profile has a theme of its own.
+        const ofProfile = (key) => {
+          try {
+            const further = windowOf(window.sessionStorage) ?? windowOf(window.localStorage);
+            return further ? `${key}@${further}` : key;
+          } catch {
+            return key;
+          }
+        };
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
@@ -252,7 +277,7 @@
         };
 
         try {
-          const storedTheme = window.localStorage.getItem("weave:theme");
+          const storedTheme = window.localStorage.getItem(ofProfile("weave:theme"));
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           const LEGACY_THEME_IDS = {
             "t3-chat-dark": "t3-chat",
@@ -286,9 +311,11 @@
             : (builtInModes?.[0] ?? "light");
           const systemMode = prefersDark ? "dark" : "light";
           const storedAppearanceMode = window.localStorage.getItem(
-            THEME_APPEARANCE_MODE_STORAGE_KEY,
+            ofProfile(THEME_APPEARANCE_MODE_STORAGE_KEY),
           );
-          const storedFollowSystem = window.localStorage.getItem(THEME_FOLLOW_SYSTEM_STORAGE_KEY);
+          const storedFollowSystem = window.localStorage.getItem(
+            ofProfile(THEME_FOLLOW_SYSTEM_STORAGE_KEY),
+          );
           const preferenceMode =
             theme === "light" || theme === "dark" ? theme : (legacyMode ?? baseAppearance);
           const appearanceMode = isThemePreferenceMode(storedAppearanceMode)
@@ -308,7 +335,7 @@
           let halfCustomTheme = null;
           try {
             const halvesRaw = JSON.parse(
-              window.localStorage.getItem(THEME_HALVES_STORAGE_KEY) ?? "null",
+              window.localStorage.getItem(ofProfile(THEME_HALVES_STORAGE_KEY)) ?? "null",
             );
             const candidate = isRecord(halvesRaw) ? halvesRaw[wantedMode] : null;
             if (typeof candidate === "string") {

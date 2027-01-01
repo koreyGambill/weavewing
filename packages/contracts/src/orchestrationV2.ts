@@ -581,6 +581,8 @@ export type OrchestrationV2ToolCapabilities = typeof OrchestrationV2ToolCapabili
 
 export const OrchestrationV2ApprovalCapabilities = Schema.Struct({
   supportsCommandApproval: Schema.Boolean,
+  /** The agent can ask, but its own rules decide when, whatever the thread's permission mode. */
+  asksByOwnRules: Schema.optionalKey(Schema.Boolean),
   supportsFileReadApproval: Schema.Boolean,
   supportsFileChangeApproval: Schema.Boolean,
   supportsApplyPatchApproval: Schema.Boolean,
@@ -4522,6 +4524,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runtimeMode: RuntimeMode,
+    /** Leaves a thread alone that holds a message or a run by the time the command runs. */
+    onlyIfUnused: Schema.optional(Schema.Boolean),
   }),
   /** Sets the runtime mode and restarts a running turn under it; an idle thread only saves it. */
   Schema.Struct({

@@ -25,6 +25,7 @@ import {
 } from "@weave/contracts";
 import { type ReviewCommentContext } from "../../reviewCommentContext";
 import { composerTargetKey } from "../../composerDraftStore";
+import { clearThreadSelectionFirst } from "../../threadSelectionStore";
 import {
   type ComposerListEdit,
   listContinuationForEnter,
@@ -244,7 +245,8 @@ export function composerCommandKeyHandler(input: {
         dismissPromptSuggestion();
         return true;
       }
-      if (!menuIsActive) return false;
+      // The editor keeps every Escape to itself, so none reaches the bar of the selected threads.
+      if (!menuIsActive) return clearThreadSelectionFirst();
       dismissComposerTrigger(trigger);
       composerMenuOpenRef.current = false;
       return true;

@@ -107,7 +107,7 @@ describe("seedDevReplayInstance", () => {
         Effect.provideService(ServerConfig.ServerConfig, { ...config, devUrl }),
       );
       const settings = yield* ServerSettingsService;
-      return (yield* settings.getSettings).providerInstances[DEV_REPLAY_INSTANCE_ID];
+      return (yield* settings.settingsOfCaller).providerInstances[DEV_REPLAY_INSTANCE_ID];
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -186,7 +186,7 @@ describe("layerSettingsWatcher", () => {
     () =>
       Effect.gen(function* () {
         const settings = yield* ServerSettingsService;
-        const { reloads, change } = yield* watch(yield* settings.getSettings);
+        const { reloads, change } = yield* watch(yield* settings.settingsOfCaller);
 
         yield* change(yield* settings.updateSettings({ secretProviders: provider("Personal") }));
         expect(reloads()).toBe(1);
@@ -202,7 +202,7 @@ describe("layerSettingsWatcher", () => {
     () =>
       Effect.gen(function* () {
         const settings = yield* ServerSettingsService;
-        const started = yield* settings.getSettings;
+        const started = yield* settings.settingsOfCaller;
         const saved = yield* settings.updateSettings({ secretProviders: provider("Personal") });
         const { reloads, change } = yield* watch(started);
 

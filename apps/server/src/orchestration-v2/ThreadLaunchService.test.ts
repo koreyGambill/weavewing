@@ -1,3 +1,4 @@
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import { CommentId, GroupId, type OrchestrationV2Run } from "@weave/contracts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -154,7 +155,7 @@ interface HarnessOptions {
   readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
-  readonly getLaunchSettings?: ServerSettings.ServerSettingsService["Service"]["getSettings"];
+  readonly getLaunchSettings?: ServerSettings.ServerSettingsService["Service"]["settingsOfCaller"];
   /** What the settings service reports as the worktree policy alongside `getLaunchSettings`. */
   readonly launchWorktreeProvider?: "weave" | "xwing" | "off";
   readonly providers?: ReadonlyArray<ServerProvider>;
@@ -290,7 +291,7 @@ function makeHarness(options: HarnessOptions = {}) {
         IdAllocator.layer,
         options.getLaunchSettings === undefined
           ? Layer.empty
-          : Layer.mock(ServerSettings.ServerSettingsService)({
+          : mockServerSettings({
               getSettings: options.getLaunchSettings,
               worktreeProvider: Effect.succeed(options.launchWorktreeProvider ?? "weave"),
             }),
@@ -362,6 +363,7 @@ function launchInput(input: {
   readonly workspace?: ThreadLaunch.ThreadLaunchWorkspaceStrategy;
 }) {
   return {
+    homeProfileId: undefined,
     commandId: CommandId.make(input.command),
     threadId: ThreadId.make(input.thread),
     projectId,

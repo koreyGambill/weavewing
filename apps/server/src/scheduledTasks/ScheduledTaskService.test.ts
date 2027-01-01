@@ -809,12 +809,20 @@ const followerLayer = (input: {
   readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
   /** As with two profiles, where a thread is only read for somebody. */
   readonly onlyForSomebody?: true;
+  /** As after a start with a settings file that can't be read. */
+  readonly isStrict?: boolean;
 }) =>
   ScheduledTaskService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         ManagedPolicy.layerTest(),
-        ServerSettings.layerTest(),
+        Layer.effect(
+          ServerSettings.ServerSettingsService,
+          Effect.map(ServerSettings.ServerSettingsService, (settings) => ({
+            ...settings,
+            isStrict: Effect.succeed(input.isStrict === true),
+          })),
+        ).pipe(Layer.provide(ServerSettings.layerTest())),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)(
           input.launch === undefined ? {} : { launch: input.launch },
         ),
@@ -962,6 +970,42 @@ it.effect("a sent run stays open for its follower when only the completion recor
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect.each([
+  { isStrict: false, runtimeMode: "full-access" },
+  { isStrict: true, runtimeMode: "approval-required" },
+])("starts its thread in $runtimeMode while damaged settings apply: $isStrict", (example) =>
+  Effect.gen(function* () {
+    const launched = yield* Deferred.make<string>();
+    const layer = followerLayer({
+      ended: yield* Deferred.make<void>(),
+      sentMessage: yield* Ref.make(""),
+      isStrict: example.isStrict,
+      launch: ({ runtimeMode }) =>
+        Deferred.succeed(launched, runtimeMode).pipe(
+          Effect.as({ threadId: ThreadId.make("thread:followed"), resumed: false } as never),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const id = ScheduledTaskId.make("task:damaged");
+      yield* service.upsert({
+        id,
+        title: "Check",
+        prompt: "Check",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* service.runNow({ id });
+      assert.equal(yield* Deferred.await(launched), example.runtimeMode);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a run whose dispatch fails is recorded as failed without a thread", () =>
   Effect.gen(function* () {
     const launchedText = yield* Ref.make("");
@@ -1022,7 +1066,9 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
   Effect.gen(function* () {
     const scratch = ProjectId.make("project:scratch");
     const promoted = ProjectId.make("project:promoted");
-    const sends = yield* Ref.make<Array<{ projectId: ProjectId; commandId: string }>>([]);
+    const sends = yield* Ref.make<
+      Array<{ projectId: ProjectId; commandId: string; namesPermission: boolean }>
+    >([]);
     // Saving reads it first. Then the rebind lands, and the promotion commits between the shell
     // read and the retry.
     const shellProjects = yield* Ref.make([promoted, scratch, promoted]);
@@ -1039,7 +1085,11 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
             sendToThread: (input) =>
               Ref.updateAndGet(sends, (all) => [
                 ...all,
-                { projectId: input.projectId, commandId: input.commandId },
+                {
+                  projectId: input.projectId,
+                  commandId: input.commandId,
+                  namesPermission: "runtimeMode" in input,
+                },
               ]).pipe(
                 Effect.flatMap((all) =>
                   all.length < 3
@@ -1091,6 +1141,8 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
         [promoted, scratch, promoted],
       );
       assert.equal(new Set(attempts.map((attempt) => attempt.commandId)).size, 1);
+      // The task was saved with full access; its thread may ask first by now, and decides.
+      assert.isFalse(attempts.some((attempt) => attempt.namesPermission));
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

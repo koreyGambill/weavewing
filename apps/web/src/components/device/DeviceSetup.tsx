@@ -1,3 +1,4 @@
+import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import type { DevicePlatform, DeviceServiceState, EnvironmentId } from "@weave/contracts";
 import { Check, CircleAlert } from "lucide-react";
@@ -151,6 +152,8 @@ export function DeviceSetup(props: {
   readonly onComplete?: () => void;
 }) {
   const canConfigure = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  // Each profile decides it, and the hub's own state holds only the last one changed.
+  const { enableAgentDeviceAccess } = useEnvironmentSettings(props.environmentId);
   const configure = useAtomCommand(deviceEnvironment.configure);
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const [pending, setPending] = useState<"hub" | "check" | "agent" | "complete" | null>(null);
@@ -237,7 +240,7 @@ export function DeviceSetup(props: {
             <div className="flex items-start justify-between gap-4">
               <p className="text-muted-foreground">{agentDeviceDescription}</p>
               <Switch
-                checked={props.state.agentAccessEnabled}
+                checked={enableAgentDeviceAccess}
                 disabled={!canConfigure || !enabled || busy || pending !== null}
                 aria-label="Allow agents to control devices"
                 onCheckedChange={(checked) =>
@@ -245,7 +248,11 @@ export function DeviceSetup(props: {
                 }
               />
             </div>
-            <AgentDeviceSetupStatus state={props.state} pending={pending === "agent"} />
+            <AgentDeviceSetupStatus
+              agentAccessEnabled={enableAgentDeviceAccess}
+              state={props.state}
+              pending={pending === "agent"}
+            />
             <p className="text-xs text-muted-foreground">
               Leave this off to keep manual device controls without giving agents access.
             </p>
@@ -341,6 +348,7 @@ function DevicePlatformSetup(props: {
 
 export function AgentDeviceSetupStatus(props: {
   readonly state: DeviceServiceState;
+  readonly agentAccessEnabled: boolean;
   readonly pending: boolean;
   readonly compact?: boolean;
 }) {
@@ -365,7 +373,7 @@ export function AgentDeviceSetupStatus(props: {
     );
   }
   if (
-    props.state.agentAccessEnabled &&
+    props.agentAccessEnabled &&
     deviceHubReadiness(props.state).ready &&
     props.state.hosts.some((host) => host.agentDeviceInstalled)
   ) {

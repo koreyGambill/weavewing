@@ -13,6 +13,9 @@ import {
   TrackedAnswerDraft,
 } from "./composerDraftStore";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
+import { furtherProfileAtom } from "./profiles/openProfileOfWindow";
+import { profileKeyOf } from "./profiles/profileStorage";
+import { appAtomRegistry } from "./rpc/atomRegistry";
 
 export const PROMPT_STASH_STORAGE_KEY = "weave:prompt-stash:v2";
 const LEGACY_PROMPT_STASH_STORAGE_KEY = "weave:prompt-stash:v1";
@@ -95,14 +98,23 @@ const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStor
 
 const unpersistedFinalizedEntryIds = new Set<string>();
 
+/** Each profile stashes its own prompts. `entries` holds the open one's. */
+const openStashKey = () =>
+  profileKeyOf(PROMPT_STASH_STORAGE_KEY, appAtomRegistry.get(furtherProfileAtom));
+/** Where this window stashed an entry whose images are still being encoded. */
+const stashKeyByEntryId = new Map<string, string>();
+
 // Clear the composer only after a durable write; debounce cannot confirm durability.
-function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
+function persistEntries(
+  entries: ReadonlyArray<PromptStashEntry>,
+  key = openStashKey(),
+): {
   written: boolean;
   durable: boolean;
 } {
   try {
     baseStashStorage.setItem(
-      PROMPT_STASH_STORAGE_KEY,
+      key,
       JSON.stringify({
         version: PROMPT_STASH_STORAGE_VERSION,
         state: { entries },
@@ -116,9 +128,9 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
   }
 }
 
-function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
+function readStoredEntries(key = openStashKey()): ReadonlyArray<PromptStashEntry> | null {
   try {
-    const raw = baseStashStorage.getItem(PROMPT_STASH_STORAGE_KEY);
+    const raw = baseStashStorage.getItem(key);
     if (typeof raw !== "string" || raw.length === 0) return null;
     const parsed: unknown = JSON.parse(raw);
     const state = (parsed as { state?: unknown } | null)?.state;
@@ -137,8 +149,11 @@ function readPersistedEntries(): ReadonlyArray<PromptStashEntry> | null {
  * Starts each write from storage so other tabs' stashes, takes and finalized images survive.
  * Local encoding and failed finalize writes retain ownership while the stored entry exists.
  */
-function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<PromptStashEntry> {
-  const stored = readStoredEntries();
+function latestEntries(
+  memory: ReadonlyArray<PromptStashEntry>,
+  key = openStashKey(),
+): ReadonlyArray<PromptStashEntry> {
+  const stored = readStoredEntries(key);
   if (!stored) return memory;
   const storedIds = new Set(stored.map((entry) => entry.id));
   for (const id of unpersistedFinalizedEntryIds) {
@@ -213,6 +228,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     if (!written) {
       return { evicted: null, written: false, durable: false };
     }
+    if (entry.pendingImageCount) stashKeyByEntryId.set(entry.id, openStashKey());
     set(() => ({ entries: nextEntries }));
     return { evicted, written: true, durable };
   },
@@ -230,7 +246,11 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     return { entry, written: true };
   },
   finalizeEntryImages: (entryId, images) => {
-    const entries = latestEntries(get().entries);
+    const key = stashKeyByEntryId.get(entryId) ?? openStashKey();
+    stashKeyByEntryId.delete(entryId);
+    // The user may have switched to another profile while the images were being encoded.
+    const isOpen = key === openStashKey();
+    const entries = latestEntries(isOpen ? get().entries : [], key);
     const index = entries.findIndex((candidate) => candidate.id === entryId);
     const existing = index === -1 ? undefined : entries[index];
     if (!existing) return { attached: false, durable: true };
@@ -242,9 +262,9 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       unreadableImageNames: images.unreadableImageNames,
       pendingImageCount: 0,
     };
-    const { written, durable } = persistEntries(nextEntries);
+    const { written, durable } = persistEntries(nextEntries, key);
     if (!written) unpersistedFinalizedEntryIds.add(entryId);
-    set(() => ({ entries: nextEntries }));
+    if (isOpen) set(() => ({ entries: nextEntries }));
     return { attached: true, durable };
   },
 }));
@@ -258,6 +278,10 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     usePromptStashStore.setState({ entries: persisted });
   }
 }
+
+appAtomRegistry.subscribe(furtherProfileAtom, () =>
+  usePromptStashStore.setState({ entries: readPersistedEntries() ?? [] }),
+);
 
 export function writePromptStashStorageForTest(raw: string): void {
   baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, raw);

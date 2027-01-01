@@ -1237,6 +1237,22 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("says that a registry agent asks by its own rules", () =>
+    Effect.gen(function* () {
+      for (const agentId of ["gemini", "github-copilot-cli"]) {
+        const adapter = yield* makeAcpRegistryAdapterV2({
+          selfInvocation: yield* resolveSelfInvocation(),
+          instanceId: ProviderInstanceId.make("acp-registry-approvals"),
+          settings: yield* decodeAcpRegistryAdapterSettings({ agentId }),
+          environment: {},
+        }).pipe(Effect.provide(layerInjectedRuntimeCatalog));
+        const { approvals } = yield* adapter.getCapabilities();
+        assert.isTrue(approvals.asksByOwnRules);
+        assert.isTrue(approvals.supportsCommandApproval);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #26695 cancelling a Copilot prompt kills its background agents
   it.effect("never steers Copilot by cancelling its prompt", () =>
     Effect.gen(function* () {

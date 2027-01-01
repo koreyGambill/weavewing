@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ProfileId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
 
 /** One of the user's profiles, such as Work and Personal. */
 export const Profile = Schema.Struct({
@@ -17,6 +18,12 @@ export type Profile = typeof Profile.Type;
 /** In the user's order. Empty until there is a second profile. */
 export const ProfileList = Schema.Array(Profile);
 export type ProfileList = typeof ProfileList.Type;
+
+/**
+ * The header of a request that names the profile open in its window. Without it the server answers
+ * with the first profile's settings.
+ */
+export const OPEN_PROFILE_HEADER = "weave-open-profile";
 
 /** What the user picks from. `Profile` takes any, as an app may read a newer server's. */
 export const PROFILE_SYMBOLS = [
@@ -47,6 +54,10 @@ export const ProfilesUpdateInput = Schema.Union([
   Schema.TaggedStruct("create", {
     first: Schema.optionalKey(ProfileLook),
     profile: ProfileLook,
+    /** `fresh` is Weavewing's defaults, also for what agents may do. `copy` is the first profile's. */
+    settings: Schema.Literals(["fresh", "copy"]),
+    /** The accounts it leaves out, saved with the profile. Without it, none, or those a copy brings. */
+    withheldProviderInstances: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   }),
   Schema.TaggedStruct("edit", {
     id: ProfileId,

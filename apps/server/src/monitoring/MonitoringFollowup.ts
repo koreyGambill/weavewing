@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as MonitoringSnapshot from "./MonitoringSnapshot.ts";
 import * as MonitoringRunner from "./MonitoringRunner.ts";
 import * as MonitoringDialogue from "./MonitoringDialogue.ts";
@@ -36,13 +37,21 @@ export const layer = Layer.effect(
     const snapshots = yield* MonitoringSnapshot.MonitoringSnapshot;
     const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const config = yield* ServerConfig.ServerConfig;
+    const settings = yield* ServerSettings.ServerSettingsService;
     return MonitoringDialogue.MonitoringFollowup.of({
       reassess: Effect.fn("MonitoringFollowup.reassess")(function* ({
         profile,
         finding,
         leadResponse,
       }) {
-        yield* runner.validateModel(profile.modelSelection);
+        const homeProfileId = yield* settings
+          .homeOfThread(finding.threadId)
+          .pipe(
+            Effect.mapError(
+              (cause) => new MonitoringError({ operation: "find the profile", cause }),
+            ),
+          );
+        yield* runner.validateModel(profile.modelSelection, homeProfileId);
         const instance = yield* registry.getInstance(profile.modelSelection.instanceId);
         const generate = instance?.textGeneration.generateMonitoringAssessment;
         if (!generate)

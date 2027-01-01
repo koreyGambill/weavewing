@@ -305,9 +305,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     pageScrollControllerRef.current?.releaseActiveKey();
   };
   const onComposerPageScrollReleaseStable = useStableCallback(onComposerPageScrollRelease);
-  const scrollToEnd = (animated: boolean = false) => {
-    // Stops a running position restore; follow itself is re-armed below.
-    viewportRef.current?.navigate({ releasesFollow: false });
+  const followToEnd = (animated: boolean) => {
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
@@ -316,7 +314,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     // list lands short of the real end.
     requestAnimationFrame(() => {
       const list = legendListRef.current;
-      if (!list) return;
+      // The way to a loaded row can have begun since.
+      if (!list || readCurrentFollow().mode !== "following") return;
       void Promise.resolve(
         list.scrollToEnd?.({
           animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -330,7 +329,14 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       );
     });
   };
+  const scrollToEnd = (animated: boolean = false) => {
+    // Stops a running position restore; follow itself is re-armed after it.
+    viewportRef.current?.navigate({ releasesFollow: false });
+    followToEnd(animated);
+  };
   const scrollToEndStable = useStableCallback(scrollToEnd);
+  // Nobody asked to go there, so the chat still returns to a row that is loading.
+  const keepAtEnd = useStableCallback(() => followToEnd(false));
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
   // above the composer (a new notice) would cover the last rows instead.
   const followedInsetRef = useRef(composerTimelineInset);
@@ -338,8 +344,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   useLayoutEffect(() => {
     const grew = composerTimelineInset > followedInsetRef.current;
     followedInsetRef.current = composerTimelineInset;
-    if (grew && readCurrentFollow().mode === "following") scrollToEndStable();
-  }, [composerTimelineInset, readCurrentFollow, scrollToEndStable]);
+    if (grew && readCurrentFollow().mode === "following") keepAtEnd();
+  }, [composerTimelineInset, keepAtEnd, readCurrentFollow]);
 
   const handleNavigation = (navigation: TimelineNavigation) => {
     // The browser scrolls to the end it knows, before the last rows are measured, and stops short.
@@ -489,7 +495,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // The list ignores footer layout, so a new queued turn or status line there would land
   // under the composer. Follow it when the reader was following the end.
   const onTimelineFooterGrow = () => {
-    if (readFollow().mode === "following") scrollToEndStable();
+    if (readFollow().mode === "following") keepAtEnd();
   };
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 

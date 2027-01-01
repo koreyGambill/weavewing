@@ -36,6 +36,7 @@ import * as ServerConfig from "../config.ts";
 import { parseBase64DataUrl } from "../imageMime.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { profileFileName } from "../profiles/profileFiles.ts";
 
 export class ThreadNotes extends Context.Service<
   ThreadNotes,
@@ -59,14 +60,11 @@ export class ThreadNotes extends Context.Service<
 
 const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 /**
- * The file of the environment's page, or of a further profile's. It never changes with the
- * profile's name, and an id that is no plain name becomes a hash, so it stays in the folder. A
- * thread's file is `thread-<hash>.md`, so none shares its name.
+ * The file of the environment's page, or of a further profile's. A thread's file is
+ * `thread-<hash>.md`, so none shares its name.
  */
 const pageFile = (profileId: ProfileId | undefined) =>
-  profileId === undefined
-    ? "Notes.md"
-    : `Notes-${/^[a-z0-9-]{1,40}$/.test(profileId) ? profileId : `profile-${digest(profileId).slice(0, 12)}`}.md`;
+  profileId === undefined ? "Notes.md" : `Notes-${profileFileName(profileId)}.md`;
 const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 // Raster formats only: an SVG can carry script, and the preview serves these files to the browser.
 const IMAGE_EXTENSIONS: Record<string, string> = {

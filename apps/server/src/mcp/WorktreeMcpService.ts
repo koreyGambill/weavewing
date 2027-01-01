@@ -269,7 +269,7 @@ const make = Effect.gen(function* () {
     );
 
   const readDefaultStartFromOrigin = (projectId: ProjectId) =>
-    serverSettings.getSettings.pipe(
+    serverSettings.settingsOfCaller.pipe(
       Effect.map(
         (settings) =>
           resolveProjectSettings(settings, projectId).settings.newWorktreesStartFromOrigin,
