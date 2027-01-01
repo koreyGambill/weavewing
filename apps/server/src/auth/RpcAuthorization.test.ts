@@ -963,12 +963,14 @@ describe("settings mutation authorization", () => {
           ),
         ),
       );
-      expect(
-        yield* client[WS_METHODS.serverUpdateSettings]({
-          patch: {},
-          providerInstanceMutation,
-        }).pipe(Effect.flip),
-      ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+      // A setting the grant does cover never carries a provider change along.
+      for (const patch of [{}, { continueThreadsAfterServerUpdate: false }])
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({
+            patch,
+            providerInstanceMutation,
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
       expect(
         yield* client[WS_METHODS.serverUpdateSettings]({
           patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },

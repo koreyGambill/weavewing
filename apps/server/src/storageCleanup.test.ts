@@ -2127,6 +2127,20 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live("keeps a worktree when a terminal opens in it after the first check", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* pausedMeasurementFixture();
+        const cleanup = yield* fixture.service.runNow.pipe(Effect.forkChild);
+        yield* Deferred.await(fixture.measuring);
+        yield* fixture.openTerminal({ cwd: fixture.worktree, worktreePath: fixture.worktree });
+        yield* Deferred.succeed(fixture.resume, undefined);
+        const report = yield* Fiber.join(cleanup);
+        expect(report.entries[0]).toMatchObject({ outcome: "kept", reason: "Open terminal" });
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+      }),
+    ),
+  );
   it.live("keeps a worktree whose .git file git-annex replaced with a symlink", () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -2539,6 +2553,25 @@ describe("storage cleanup reports and local file policies", () => {
         expect(yield* fs.exists(config.logsDir + "/server.log")).toBe(true);
         expect(yield* fs.exists(config.logsDir + "/server.log.1")).toBe(false);
         expect(yield* fs.exists(config.logsDir + "/server.log.2")).toBe(false);
+      }),
+    ),
+  );
+  it.live("never follows a linked folder out of the logs", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, config, enableFiles, disable } = yield* cleanupFixture();
+        disable();
+        enableFiles();
+        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "outside-logs-" });
+        yield* fs.makeDirectory(config.logsDir, { recursive: true });
+        yield* fs.symlink(outside, `${config.logsDir}/elsewhere`);
+        for (const file of [`${outside}/other.log.1`, `${config.logsDir}/server.log.1`]) {
+          yield* fs.writeFileString(file, "log");
+          yield* fs.utimes(file, 1, 1);
+        }
+        yield* service.runNow;
+        expect(yield* fs.exists(`${config.logsDir}/server.log.1`)).toBe(false);
+        expect(yield* fs.exists(`${outside}/other.log.1`)).toBe(true);
       }),
     ),
   );
