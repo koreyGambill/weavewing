@@ -1444,6 +1444,178 @@ it("switches Scroll to end off after a jump from far up to the last message", as
   await expect.element(toEnd).toBeDisabled();
 });
 
+/** A running answer at the end of a thread; each call sets how many lines it has. */
+async function startPlainAnswer(threadId: ThreadId) {
+  const active = runningRun(threadId, `${threadId}-new`, 7, `${threadId}-new-user`);
+  await act(() => emitThreadEvent(threadId, { type: "run.created", payload: active }));
+  return (lines: number) => {
+    const text = Array.from({ length: lines }, (_, line) => `New line ${line}`).join("\n\n");
+    const payload = assistantItem(threadId, active.id, `${threadId}-answer`, 100, text, true);
+    return act(() => emitThreadEvent(threadId, { type: "turn-item.updated", payload }));
+  };
+}
+
+/** Moves the chat as a wheel or trackpad does: first the event, then the scroll. */
+const wheelBy = (deltaY: number) =>
+  act(() => {
+    timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true }));
+    timelineScroller().scrollTop += deltaY;
+  });
+
+/** Moves the chat down by a finger, or up with a negative distance. */
+const touchBy = (distance: number) =>
+  act(() => {
+    const target = timelineScroller().querySelector("[data-timeline-row-id]")!;
+    const at = (clientY: number) => [new Touch({ identifier: 1, target, clientX: 300, clientY })];
+    for (const [type, y] of [
+      ["touchstart", 300],
+      ["touchmove", 300 - distance],
+    ] as const)
+      target.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: at(y) }));
+    timelineScroller().scrollTop += distance;
+  });
+
+it.each([
+  [5, "wheel"],
+  [30, "wheel"],
+  [10, "finger"],
+] as const)(
+  "leaves a reader %s px above the end by %s while an answer grows, gets shorter and grows again",
+  async (up, by) => {
+    const thread = threadEndingInFolds(`small-scroll-${up}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    const say = await startPlainAnswer(thread.id);
+    await say(6);
+    await expectSettledAtEnd();
+    await (by === "wheel" ? wheelBy : touchBy)(-up);
+    const place = timelineScroller().scrollTop;
+    // The button shows that the chat has noticed each change.
+    const toEnd = page.getByRole("button", { name: /^Scroll to end/ });
+    await say(10);
+    await expect.element(toEnd).toBeEnabled();
+    await say(6);
+    await expect.element(toEnd).toBeDisabled();
+    // A list near its end starts to follow by itself once it has rested for a moment.
+    let looks = 0;
+    await vi.waitFor(
+      () => {
+        looks += 1;
+        expect(looks).toBeGreaterThan(20);
+      },
+      { timeout: 5_000 },
+    );
+    await say(40);
+    await expect.element(toEnd).toBeEnabled();
+    expect(timelineScroller().scrollTop).toBeCloseTo(place, 0);
+  },
+);
+
+it.each([
+  ["comes down to 30 px above the end", [-200, 100, 70]],
+  ["runs on at the end", [-200, 150, 50, 20, 10, 4, 1]],
+] as const)("follows again when a reader %s", async (_how, steps) => {
+  const thread = threadEndingInFolds(`comes-down-${steps.length}`);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const say = await startPlainAnswer(thread.id);
+  await say(6);
+  await expectSettledAtEnd();
+  for (const step of steps) await wheelBy(step);
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(31));
+  for (const lines of [20, 40, 60]) await say(lines);
+  await expect.element(page.getByText("New line 59", { exact: true })).toBeInViewport();
+});
+
+it("follows again when a reader drags the scrollbar up from the end and back in one go", async () => {
+  const thread = threadEndingInFolds("bar-up-and-back");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const say = await startPlainAnswer(thread.id);
+  await say(12);
+  await expectSettledAtEnd();
+  const scroller = timelineScroller();
+  const { right, top } = scroller.getBoundingClientRect();
+  const bar = { bubbles: true, button: 0, pointerId: 1, clientX: right - 2, clientY: top + 300 };
+  await act(() => scroller.dispatchEvent(new PointerEvent("pointerdown", bar)));
+  for (const step of [-100, -100, 80, 130]) {
+    const before = scroller.scrollTop;
+    const scrolled = new Promise((resolve) =>
+      scroller.addEventListener("scroll", resolve, { once: true }),
+    );
+    await act(() => {
+      scroller.scrollTop += step;
+    });
+    if (scroller.scrollTop !== before) await scrolled;
+  }
+  await act(() => window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 })));
+  for (const lines of [20, 40, 60]) await say(lines);
+  await expect.element(page.getByText("New line 59", { exact: true })).toBeInViewport();
+});
+
+it("a press on text keeps its place also when the list is only a little behind", async () => {
+  const thread = threadEndingInFolds("press-little-behind");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const say = await startPlainAnswer(thread.id);
+  await say(6);
+  await expectSettledAtEnd();
+  const text = page.getByText("New line 1", { exact: true }).element();
+  const behind = new Promise<number>((resolve) => {
+    const size = new ResizeObserver(() => {
+      const fromEnd = timelineFromEnd();
+      if (fromEnd < 3) return;
+      size.disconnect();
+      resolve(fromEnd);
+      text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    });
+    size.observe(timelineScroller().firstElementChild!);
+  });
+  await say(7);
+  expect(await behind).toBeLessThan(40);
+  await say(40);
+  await expect.element(page.getByRole("button", { name: /^Scroll to end/ })).toBeEnabled();
+  await expect.element(text).toBeInViewport();
+});
+
+it.each([5, 20, 60, 200, "press"] as const)(
+  "holds the text being read in a growing answer taller than the window: %s",
+  async (how) => {
+    const thread = threadEndingInFolds(`tall-answer-${how}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    const say = await startPlainAnswer(thread.id);
+    await say(60);
+    await expectSettledAtEnd();
+    const text = page.getByText("New line 50", { exact: true }).element();
+    const onScreen = () => text.getBoundingClientRect().top;
+    let place = Number.NaN;
+    if (how === "press") {
+      const pressed = new Promise<void>((resolve) => {
+        const size = new ResizeObserver(() => {
+          if (timelineFromEnd() < 3) return;
+          size.disconnect();
+          text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+          place = onScreen();
+          resolve();
+        });
+        size.observe(timelineScroller().firstElementChild!);
+      });
+      await say(61);
+      await pressed;
+    } else {
+      await wheelBy(-how);
+      place = onScreen();
+    }
+    for (const lines of [70, 80, 90]) {
+      const before = timelineFromEnd();
+      await say(lines);
+      await expect.poll(timelineFromEnd).toBeGreaterThan(before + 200);
+      expect(onScreen()).toBeCloseTo(place, 0);
+    }
+  },
+);
+
 /** Sends a question at the end of the thread; each call to `grow` lengthens its running answer. */
 async function askInThread(threadId: ThreadId) {
   const send = async (text: string, nth: number) => {
