@@ -1625,7 +1625,9 @@ deleted before. The project's files stay as they are.
 
 Weavewing erases the messages within seconds once the thread's work has ended. Its search finds them
 no more, but the search index can hold fragments of three letters for up to a day, because Weavewing
-rewrites it at most once a day. Your other devices remove their copies when they next connect.
+rewrites it at most once a day. If the database is larger than 10 GB, these fragments stay in the
+index for now, because rewriting it would hold up the app. Only somebody with special tools and
+access to the computer could find them. Your other devices remove their copies when they next connect.
 
 Weavewing starts threads of its own, for example for a quick answer to a comment. It erases them
 without asking once they are done.
