@@ -318,7 +318,9 @@ export const layer: Layer.Layer<
       if (!instance?.enabled) return;
       const check = { at: now, running: true };
       agentChecks.set(providerInstanceId, check);
-      yield* instance.snapshot.refresh.pipe(
+      // A remembered answer from before the failure would hide a sign-out.
+      yield* (instance.invalidateCaches ?? Effect.void).pipe(
+        Effect.andThen(instance.snapshot.refresh),
         Effect.ignoreCause({ log: true }),
         Effect.ensuring(Effect.sync(() => void (check.running = false))),
         Effect.forkIn(scope),

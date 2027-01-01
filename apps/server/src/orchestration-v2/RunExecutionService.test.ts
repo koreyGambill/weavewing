@@ -3349,6 +3349,21 @@ it.effect.each([
     }),
 );
 
+it.effect("blames itself, not the agent, when starting a turn breaks inside Weavewing", () =>
+  Effect.gen(function* () {
+    const { written } = yield* captureRootRunTermination({
+      key: "start-failure:defect",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: () => Stream.never,
+      afterStart: (closed) => Deferred.succeed(closed, undefined),
+      startTurn: () => Effect.die(new TypeError("private defect")),
+    });
+    const error = written.find((item) => item.type === "error");
+    assert.equal(error?.title, "Weavewing could not finish this turn");
+    assert.equal(error?.failure.message, "Send your message again.");
+  }),
+);
+
 it.effect("records a provider's input rejection at turn start in the terminal error", () =>
   Effect.gen(function* () {
     const rejection = "goal objective must be at most 4000 characters";

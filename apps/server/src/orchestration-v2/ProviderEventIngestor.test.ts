@@ -242,9 +242,11 @@ it.effect("says what an agent did that stopped without a reason, and checks it o
     const instanceId = ProviderInstanceId.make("claude-work");
     const driver = ProviderDriverKind.make("claudeAgent");
     const checks = yield* Ref.make(0);
+    const remembered = yield* Ref.make(true);
     const answer = yield* Deferred.make<void>();
     // The first check hangs, then breaks; neither may hold up or change a failure.
-    const refresh = Ref.updateAndGet(checks, (count) => count + 1).pipe(
+    const refresh = Ref.getAndSet(remembered, true).pipe(
+      Effect.flatMap((stale) => Ref.updateAndGet(checks, (count) => (stale ? count : count + 1))),
       Effect.flatMap((count) =>
         count === 1
           ? Deferred.await(answer).pipe(Effect.andThen(Effect.die("check broke")))
@@ -255,6 +257,7 @@ it.effect("says what an agent did that stopped without a reason, and checks it o
       getInstance: () =>
         Effect.succeed({
           enabled: true,
+          invalidateCaches: Ref.set(remembered, false),
           snapshot: {
             getSnapshot: Effect.succeed({ displayName: "Claude", driver } as ServerProvider),
             refresh,

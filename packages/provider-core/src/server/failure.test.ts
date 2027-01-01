@@ -399,8 +399,8 @@ it("says what it saw and what to do when an agent gives no reason", () => {
       'Send "continue" to start it again. If it closes again, check Claude in Settings.',
     ]);
   assert.deepEqual(words(ended, false), [
-    "The agent closed before it finished",
-    "Send your message again. If it closes again, check the agent in Settings.",
+    "Claude closed before it finished",
+    "Send your message again. If it closes again, check Claude in Settings.",
   ]);
   assert.deepEqual(words(makeProviderFailure({}), false, "Claude"), [
     "Weavewing could not finish this turn",

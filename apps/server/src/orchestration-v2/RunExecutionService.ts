@@ -2351,7 +2351,11 @@ export const layer: Layer.Layer<
                           terminal: makeFailedTerminalEvent(
                             makeProviderFailure({
                               cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                              // A defect is Weavewing's own, so the agent gets no blame for it.
+                              class:
+                                Exit.isFailure(shouldStart) || Cause.hasDies(cause)
+                                  ? "unknown"
+                                  : "provider_error",
                             }),
                             latestItemOrdinal + 1,
                           ),

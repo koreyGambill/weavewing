@@ -1,14 +1,15 @@
-import type {
-  NodeId,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderFailureClass,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  ThreadId,
+import {
+  PROVIDER_DISPLAY_NAMES,
+  type NodeId,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderFailureClass,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2TurnItem,
+  type ProviderDriverKind,
+  type ProviderThreadId,
+  type ProviderTurnId,
+  type RunId,
+  type ThreadId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { unexplainedFailureWords } from "@weave/shared/unexplainedFailure";
@@ -374,7 +375,9 @@ export function makeProviderFailureTurnItem(input: {
   readonly agentName?: string | undefined;
 }): Extract<OrchestrationV2TurnItem, { readonly type: "error" }> {
   const { unexplained } = input.failure;
-  const words = unexplained && unexplainedFailureWords(unexplained, input.agentName);
+  const words =
+    unexplained &&
+    unexplainedFailureWords(unexplained, input.agentName ?? PROVIDER_DISPLAY_NAMES[input.driver]);
   return {
     id: IdAllocator.derive.turnItemFromProviderItem({
       driver: input.driver,
