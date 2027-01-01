@@ -17,7 +17,7 @@ import {
   type ProbeState,
 } from "./device.ts";
 import { uuid, type EvalEnvironment } from "./environment.ts";
-import { feedMotion, frameStats, type Metrics } from "./grade.ts";
+import { feedMotion, frameStats, readingDrift, type Metrics } from "./grade.ts";
 
 export type Pose = "phone" | "duo-closed" | "duo-open" | "ipad";
 
@@ -192,6 +192,23 @@ export const SCENARIOS = {
       settledFromEndPx: settledFromEnd(recording.feed),
       contentGrewPx: (recording.feed.at(-1)?.content ?? 0) - (recording.feed[0]?.content ?? 0),
       followingAtEnd: after.feed?.following === true,
+    } satisfies Metrics;
+  }, failure),
+
+  /** Scrolls up by about 20 points in a growing reply taller than the screen, then reads. */
+  readWhileStreaming: Effect.fn("scenario.readWhileStreaming")(function* (ctx: ScenarioContext) {
+    yield* openThread(ctx, ctx.fixtures.longThread);
+    yield* startStream(ctx, ctx.fixtures.longThread, "[[eval:stream:4000:25]]");
+    yield* Effect.sleep("4 seconds");
+    const { height, threadX } = yield* geometry(ctx);
+    const y = Math.round(height * 0.4);
+    yield* ctx.device.run(["gesture", "pan", String(threadX), String(y), "0", "30", "700"]);
+    yield* Effect.sleep("1 second");
+    const recording = yield* recordFor(ctx, true, Effect.sleep("6 seconds"));
+    yield* ctx.env.interruptAll();
+    return {
+      readingDriftPx: readingDrift(recording.feed),
+      contentGrewPx: (recording.feed.at(-1)?.content ?? 0) - (recording.feed[0]?.content ?? 0),
     } satisfies Metrics;
   }, failure),
 

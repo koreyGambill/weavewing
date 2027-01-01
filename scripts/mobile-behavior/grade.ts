@@ -95,6 +95,15 @@ export function feedMotion(samples: ReadonlyArray<FeedSample>, direction: 1 | -1
   };
 }
 
+/** How far the row at the top of the screen, the one being read, strayed from where it began. */
+export function readingDrift(samples: ReadonlyArray<FeedSample>): number | null {
+  const [key, start] = Object.entries(samples[0]?.rows ?? {})[0] ?? [];
+  if (key === undefined || start === undefined) return null;
+  return Math.max(
+    ...samples.map(({ rows }) => Math.abs((rows?.[key] ?? Number.POSITIVE_INFINITY) - start)),
+  );
+}
+
 export function checkFails(check: Check, metrics: Metrics): string | null {
   const value = metrics[check.metric];
   if (value === undefined) return `${check.metric} missing`;

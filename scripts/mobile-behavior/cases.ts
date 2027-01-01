@@ -73,6 +73,19 @@ export const CASES: ReadonlyArray<MobileBehaviorCase> = [
     ],
   },
   {
+    id: "reading-a-growing-reply-stays-still",
+    area: "scroll",
+    kind: "guard",
+    source: "BW-5002",
+    experience: "Scrolling up a little in a reply that is still growing, the text runs away.",
+    scenario: "readWhileStreaming",
+    key: "readingDriftPx",
+    checks: [
+      { metric: "contentGrewPx", min: 200 },
+      { metric: "readingDriftPx", max: 4 },
+    ],
+  },
+  {
     id: "send-in-long-thread-stays-at-end",
     area: "scroll",
     kind: "guard",
