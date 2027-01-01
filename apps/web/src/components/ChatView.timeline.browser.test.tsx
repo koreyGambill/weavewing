@@ -1392,6 +1392,58 @@ it.each(["Scroll to end", "the minimap"])(
   },
 );
 
+it("says that the end is away after a reload further up, and leaves the reader there", async () => {
+  const thread = threadWithHistory("reload-far-up", 6);
+  using _environment = installFakeEnvironment([thread]);
+  {
+    await using _before = await openTimelineAtEnd([thread]);
+    await act(() => {
+      timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -900, bubbles: true }));
+      timelineScroller().scrollTop -= 900;
+    });
+    await expect.element(page.getByRole("button", { name: /^Scroll to end/ })).toBeEnabled();
+  }
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _after = await render(
+    <div style={{ height: 800 }}>
+      <style>{appCss}</style>
+      <AppRoot router={router} />
+    </div>,
+    { router: false },
+  );
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(300), { timeout: 10_000 });
+  await expect.element(page.getByRole("button", { name: /^Scroll to end/ })).toBeEnabled();
+  const place = timelineScroller().scrollTop;
+  const active = runningRun(thread.id, `${thread.id}-new`, 7, `${thread.id}-new-user`);
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: active }));
+  for (const lines of [20, 40, 60]) {
+    const text = Array.from({ length: lines }, (_, line) => `New line ${line}`).join("\n\n");
+    const payload = assistantItem(thread.id, active.id, `${thread.id}-answer`, 100, text, true);
+    await act(() => emitThreadEvent(thread.id, { type: "turn-item.updated", payload }));
+  }
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_500));
+  expect(timelineScroller().scrollTop).toBeCloseTo(place, -1);
+});
+
+it("switches Scroll to end off after a jump from far up to the last message", async () => {
+  const thread = threadWithHistory("jump-to-last", 6);
+  using _environment = installFakeEnvironment([thread]);
+  await using app = await openTimelineAtEnd([thread]);
+  await act(() => {
+    timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -1_200, bubbles: true }));
+    timelineScroller().scrollTop = 0;
+  });
+  const toEnd = page.getByRole("button", { name: /^Scroll to end/ });
+  await expect.element(toEnd).toBeEnabled();
+  const last = MessageId.make(`${thread.id}-assistant-5`);
+  await act(() => app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, thread.id, last)));
+  await expectSettledAtEnd();
+  await expect.element(toEnd).toBeDisabled();
+});
+
 /** Sends a question at the end of the thread; each call to `grow` lengthens its running answer. */
 async function askInThread(threadId: ThreadId) {
   const send = async (text: string, nth: number) => {
