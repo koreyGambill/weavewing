@@ -12,17 +12,30 @@ const shed = ProjectId.make("shed");
 const world = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   let minute = 0;
+  const lend = (source: string, target: string) =>
+    sql`INSERT INTO orchestration_v2_projection_context_transfers ${sql.insert({
+      context_transfer_id: `${source}:${target}`,
+      source_thread_id: source,
+      target_thread_id: target,
+      type: "fork",
+      status: "consumed",
+      updated_at: "2026-06-10T12:00:00.000Z",
+      payload_json: "{}",
+    })}`;
   const thread = Effect.fn("test.thread")(function* (
     name: string,
     project: ProjectId,
     made: {
       readonly sideChatOf?: string;
       readonly helperOf?: string;
+      readonly forkOf?: string;
       readonly deleted?: true;
+      readonly minute?: number;
     } = {},
   ) {
-    const at = `2026-06-10T12:${String((minute += 1)).padStart(2, "0")}:00.000Z`;
-    const parentThreadId = made.sideChatOf ?? made.helperOf ?? null;
+    const at = `2026-06-10T12:${String(made.minute ?? (minute += 1)).padStart(2, "0")}:00.000Z`;
+    const source = made.sideChatOf ?? made.forkOf;
+    const parentThreadId = source ?? made.helperOf ?? null;
     yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
       thread_id: name,
       project_id: project,
@@ -37,32 +50,19 @@ const world = Effect.gen(function* () {
         lineage: {
           parentThreadId,
           relationshipToParent:
-            made.helperOf !== undefined
-              ? "subagent"
-              : made.sideChatOf === undefined
-                ? null
-                : "fork",
+            made.helperOf !== undefined ? "subagent" : source === undefined ? null : "fork",
           ...(made.sideChatOf === undefined ? {} : { sideChat: true }),
         },
       }),
     })}`;
-    if (made.sideChatOf !== undefined)
-      yield* sql`INSERT INTO orchestration_v2_projection_context_transfers ${sql.insert({
-        context_transfer_id: `to:${name}`,
-        source_thread_id: made.sideChatOf,
-        target_thread_id: name,
-        type: "fork",
-        status: "consumed",
-        updated_at: at,
-        payload_json: "{}",
-      })}`;
+    if (source !== undefined) yield* lend(source, name);
   });
   const read = readDeletionScope(sql);
   const parts = (target: Parameters<typeof read>[0]) =>
     Effect.map(read(target), ({ threads }) =>
       Object.fromEntries(threads.map(({ id, part }) => [id, part])),
     );
-  return { thread, read, parts };
+  return { thread, read, parts, lend };
 });
 
 it.effect("leaves the side chats and helpers of a thread that was moved away", () =>
@@ -117,8 +117,64 @@ it.effect("stands for every side chat, but not for helpers, which agents start a
     const second = yield* confirmed;
     assert.notEqual(second[0], first[0]);
     assert.equal(second[0], second[1]);
-    // Newest first, so that children come before their parents.
     assert.deepEqual(Object.keys(yield* parts(targets[1])), ["earlier", "chat", "here"]);
     assert.deepEqual(yield* parts({ threadId: ThreadId.make("nobody") }), {});
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect.each([
+  ["at the same moment", () => 1],
+  ["after a clock that ran backwards", (age: number) => 50 - age],
+  ["one after another", (age: number) => age],
+] as const)("puts children before their parents, made %s", ([, minuteOf]) =>
+  Effect.gen(function* () {
+    const { thread, read, lend } = yield* world;
+    // Ids that sort from parent to child and from child to parent, so neither hides a mistake.
+    const made = [
+      ["m-root", {}],
+      ["a-chat", { sideChatOf: "m-root" }],
+      ["z-chat-below", { sideChatOf: "a-chat" }],
+      ["z-helper", { helperOf: "m-root" }],
+      ["a-helper-below", { helperOf: "z-helper" }],
+      ["z-fork", { forkOf: "m-root" }],
+      // Gone already, but the next one shows its pages and those of the root.
+      ["between", { forkOf: "z-fork", deleted: true }],
+      ["a-fork-below", { forkOf: "between" }],
+      // Subagents have no transfer, so only their parent is known.
+      ["gone-helper", { helperOf: "m-root", deleted: true }],
+      ["gone-below", { helperOf: "gone-helper", deleted: true }],
+      ["z-under-gone", { helperOf: "gone-below" }],
+      // This one's conversation went to a subagent of another thread. Only the transfer knows it.
+      ["m-lender", {}],
+    ] as const;
+    for (const [age, [name, relation]] of made.entries())
+      yield* thread(name, garden, { ...relation, minute: minuteOf(age) });
+    yield* lend("m-lender", "z-helper");
+    const inProject = (yield* read({ projectId: garden })).threads.map(({ id }) => String(id));
+    assert.lengthOf(inProject, made.length - 3);
+    const inThread = (yield* read({ threadId: ThreadId.make("m-root") })).threads.map(({ id }) =>
+      String(id),
+    );
+    assert.deepEqual(inThread, ["z-chat-below", "a-chat", "m-root"]);
+    for (const [child, parent] of [
+      ["a-chat", "m-root"],
+      ["z-chat-below", "a-chat"],
+      ["z-helper", "m-root"],
+      ["a-helper-below", "z-helper"],
+      ["z-fork", "m-root"],
+      ["a-fork-below", "z-fork"],
+      ["z-under-gone", "m-root"],
+      ["z-helper", "m-lender"],
+    ] as const)
+      assert.isBelow(inProject.indexOf(child), inProject.indexOf(parent), `${child}, ${parent}`);
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect("finds an order even if threads name each other", () =>
+  Effect.gen(function* () {
+    const { thread, read } = yield* world;
+    yield* thread("one", garden, { forkOf: "two" });
+    yield* thread("two", garden, { forkOf: "one" });
+    assert.lengthOf((yield* read({ projectId: garden })).threads, 2);
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

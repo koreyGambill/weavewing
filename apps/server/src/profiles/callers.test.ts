@@ -321,7 +321,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "the server's own work, on threads that a person marked in their own profile",
   ],
   "orchestration-v2/deletionScope.ts": [
-    "5 8dfb168b",
+    "9 aa38da63",
     "asked by ProjectService, which asks the wall, and by the deletion of one thread",
   ],
   "orchestration-v2/keptSpend.ts": [

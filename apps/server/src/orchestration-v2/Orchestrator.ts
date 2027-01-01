@@ -20924,7 +20924,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 commandId: command.commandId,
                 threadId,
               });
-            // Parents lock before their children, which are younger.
+            // Parents lock before their children, as everywhere else.
             const sideChatIds = scope.threads
               .flatMap(({ id }) => (id === threadId ? [] : [id]))
               .toReversed();

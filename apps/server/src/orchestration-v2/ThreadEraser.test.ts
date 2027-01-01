@@ -579,6 +579,19 @@ it.effect("takes a completed later turn for a delivery that an older version did
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("erases a source and its forks in one look, in whichever order they come", () =>
+  Effect.gen(function* () {
+    const { thread } = yield* makeThreads;
+    // All were deleted in the same moment, so the ids decide.
+    const made = { deleted: true, marked: true } as const;
+    const first = yield* thread("a-source", "quokka", made);
+    const middle = yield* thread("c-fork", "quokka", { ...made, forkOf: first });
+    const last = yield* thread("b-below", "quokka", { ...made, forkOf: middle });
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [first, last, middle] });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("waits for a copy that has not taken its context yet", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

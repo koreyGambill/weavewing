@@ -10,7 +10,11 @@ import type * as SqlClient from "effect/sql/SqlClient";
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 export interface DeletionScope {
-  /** Newest first: a source deleted while its fork lives keeps the pages that fork shows. */
+  /**
+   * Side chats, helpers and forks come before what they came from, whatever the clock said. Locks
+   * are taken in the reverse order, always parent first, or two operations could wait for each
+   * other. And a source that is deleted while its fork lives keeps the files which that fork shows.
+   */
   readonly threads: ReadonlyArray<{
     readonly id: ThreadId;
     /** A thread of the project or the named one, or what goes along with it. */
@@ -22,6 +26,66 @@ export interface DeletionScope {
    */
   readonly confirmed: string;
 }
+
+interface Link {
+  readonly child: ThreadId;
+  readonly parent: ThreadId;
+}
+
+/**
+ * From these threads up to everything they came from, also through threads that are deleted already
+ * or stay, because a fork of a fork shows the pages of both.
+ */
+const readLinks = (sql: SqlClient.SqlClient, threadIds: ReadonlyArray<ThreadId>) =>
+  sql<Link>`
+  WITH RECURSIVE above(thread_id) AS (
+    SELECT value FROM json_each(${encodeIds(threadIds)})
+    UNION
+    SELECT json_extract(thread.payload_json, '$.lineage.parentThreadId')
+    FROM above JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+    WHERE json_extract(thread.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+    UNION
+    SELECT transfer.source_thread_id
+    FROM above JOIN orchestration_v2_projection_context_transfers AS transfer
+      ON transfer.target_thread_id = above.thread_id AND transfer.type = 'fork'
+  )
+  SELECT thread_id AS child, json_extract(payload_json, '$.lineage.parentThreadId') AS parent
+  FROM above JOIN orchestration_v2_projection_threads USING (thread_id)
+  WHERE parent IS NOT NULL
+  UNION
+  SELECT transfer.target_thread_id, transfer.source_thread_id
+  FROM above JOIN orchestration_v2_projection_context_transfers AS transfer
+    ON transfer.target_thread_id = above.thread_id AND transfer.type = 'fork'
+`.pipe(NodeSqliteClient.readOnly);
+
+/** Puts every child before its parents. Where nothing relates two threads, their order stays. */
+const childrenFirst = <Thread extends { readonly id: ThreadId }>(
+  threads: ReadonlyArray<Thread>,
+  links: ReadonlyArray<Link>,
+) => {
+  const going = new Map(threads.map((thread, index) => [thread.id, { thread, index }]));
+  const place = (id: ThreadId) => going.get(id)?.index ?? threads.length;
+  const childrenOf = Map.groupBy(
+    links.toSorted((a, b) => place(a.child) - place(b.child)),
+    ({ parent }) => parent,
+  );
+  const ordered: Thread[] = [];
+  const seen = new Set<ThreadId>();
+  const open = threads.toReversed().map(({ id }) => ({ id, isDone: false }));
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    if (next.isDone) {
+      const known = going.get(next.id);
+      if (known !== undefined) ordered.push(known.thread);
+      continue;
+    }
+    if (seen.has(next.id)) continue;
+    seen.add(next.id);
+    open.push({ id: next.id, isDone: true });
+    for (const { child } of (childrenOf.get(next.id) ?? []).toReversed())
+      open.push({ id: child, isDone: false });
+  }
+  return ordered;
+};
 
 /**
  * What exactly goes if this deletion is confirmed. The question, the comparison with what was
@@ -78,7 +142,13 @@ export const readDeletionScope = (sql: SqlClient.SqlClient) =>
     `.pipe(NodeSqliteClient.readOnly);
     const asked = rows.flatMap(({ id, part }) => (part === "helper" ? [] : [id]));
     const scope: DeletionScope = {
-      threads: rows,
+      threads: childrenFirst(
+        rows,
+        yield* readLinks(
+          sql,
+          rows.map(({ id }) => id),
+        ),
+      ),
       confirmed: NodeCrypto.createHash("sha256")
         .update(encodeIds(asked.toSorted()))
         .digest("base64url"),
