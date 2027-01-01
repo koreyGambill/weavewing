@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import * as DesktopLegacyLocalStorage from "../../app/DesktopLegacyLocalStorage.ts";
 import * as IpcChannels from "../channels.ts";
-import { makeIpcMethod, makeSyncIpcMethod } from "../DesktopIpc.ts";
+import { makeIpcMethod, makeSyncIpcMethod, type DesktopIpcInvokeEvent } from "../DesktopIpc.ts";
 
 export const takeLegacyLocalStorage = makeSyncIpcMethod({
   channel: IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL,
@@ -16,6 +16,19 @@ export const takeLegacyLocalStorage = makeSyncIpcMethod({
   }),
 });
 
+const flushStorageOf = (event: DesktopIpcInvokeEvent | undefined) => {
+  if (event) Electron.webContents.fromId(event.sender.id)?.session.flushStorageData();
+};
+
+export const flushStorage = makeIpcMethod({
+  channel: IpcChannels.FLUSH_STORAGE_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.flushStorage")((_, event) =>
+    Effect.sync(() => flushStorageOf(event)),
+  ),
+});
+
 export const completeLegacyLocalStorage = makeIpcMethod({
   channel: IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL,
   payload: Schema.Void,
@@ -23,7 +36,7 @@ export const completeLegacyLocalStorage = makeIpcMethod({
   handler: Effect.fn("desktop.ipc.legacyLocalStorage.complete")(function* (_, event) {
     const legacy = yield* DesktopLegacyLocalStorage.DesktopLegacyLocalStorage;
     // Flush Chromium's lazy writes before the marker prevents migration retries.
-    if (event) Electron.webContents.fromId(event.sender.id)?.session.flushStorageData();
+    flushStorageOf(event);
     yield* legacy.complete;
   }),
 });

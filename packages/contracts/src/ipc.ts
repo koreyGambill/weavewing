@@ -1173,6 +1173,8 @@ export interface DesktopBridge {
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
   /** The environment ID recorded in this app's Weave home, such as its own machine's background service. */
   getHostEnvironmentId?: () => Promise<string | null>;
+  /** Writes what the page has stored to disk now; Chromium may wait half a minute or longer. */
+  flushStorage?: () => Promise<void>;
   /** Null when the server rejected the app's credential. Rejects when the sign-in only failed. */
   getLocalEnvironmentBearerToken: () => Promise<string | null>;
   getClientSettings: () => Promise<ClientSettings | null>;
