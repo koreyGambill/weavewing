@@ -114,7 +114,7 @@ it("names the title on top, then the sign-in its check finds, and opens the agen
   setFakeProviders([
     {
       ...claude,
-      status: "warning",
+      status: "error",
       auth: { status: "unauthenticated" },
       checkedAt: new Date(failedAt.epochMilliseconds + 5_000).toISOString(),
     },
@@ -122,6 +122,8 @@ it("names the title on top, then the sign-in its check finds, and opens the agen
   await expect
     .element(page.getByText('Claude is signed out now. Sign in, then send "continue".'))
     .toBeVisible();
+  // The row says it all, so the banner would only cover it.
+  expect(page.getByText("Claude is unauthenticated").elements()).toHaveLength(0);
   await page
     .elementLocator(document.querySelector('[data-v2-item-type="error"]')!)
     .getByRole("button", { name: "Sign in to Claude" })

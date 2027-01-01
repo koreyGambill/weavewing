@@ -52,7 +52,7 @@ export const failureLine = ({ failure, title }: Pick<ErrorTurnItem, "failure" | 
 export function unexplainedFailureHelp(
   { failure, completedAt }: Pick<ErrorTurnItem, "failure" | "completedAt">,
   providers: ReadonlyArray<ServerProvider>,
-): { readonly message: string; readonly button: string } | null {
+): { readonly message: string; readonly button: string; readonly signedOut?: true } | null {
   const { unexplained } = failure;
   const agent = providers.find(({ instanceId }) => instanceId === unexplained?.agentInstanceId);
   if (!unexplained || unexplained.saw === "internal" || !agent) return null;
@@ -70,6 +70,10 @@ export function unexplainedFailureHelp(
       button: `Check ${name}`,
     };
   if (checked && agent.auth.status === "unauthenticated")
-    return { message: `${name} is signed out now. Sign in, ${then}`, button: `Sign in to ${name}` };
+    return {
+      message: `${name} is signed out now. Sign in, ${then}`,
+      button: `Sign in to ${name}`,
+      signedOut: true,
+    };
   return { message: failure.message, button: `Check ${name}` };
 }

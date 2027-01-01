@@ -1,4 +1,6 @@
 import { type EnvironmentId, type ProviderInstanceId, type ServerProvider } from "@weave/contracts";
+import { unexplainedFailureHelp } from "@weave/shared/unexplainedFailure";
+import type { ThreadStructureTurnItem } from "@weave/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, XIcon } from "lucide-react";
@@ -10,9 +12,27 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
 
+const isUnauthenticated = (status: ServerProvider) =>
+  status.status === "error" && status.auth.status === "unauthenticated";
+
+/** Whether a thread's last row already says that this agent is signed out, with its sign-in button. */
+export function lastRowSaysSignedOut(
+  status: ServerProvider,
+  lastItem: ThreadStructureTurnItem | undefined,
+  providers: ReadonlyArray<ServerProvider>,
+): boolean {
+  return (
+    isUnauthenticated(status) &&
+    lastItem?.type === "error" &&
+    lastItem.status === "failed" &&
+    lastItem.failure.unexplained?.agentInstanceId === status.instanceId &&
+    unexplainedFailureHelp(lastItem, providers)?.signedOut === true
+  );
+}
+
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;
-  if (status.status === "error" && status.auth.status === "unauthenticated") return null;
+  if (isUnauthenticated(status)) return null;
   return compatibility?.status === "broken" ||
     (status.status === "ready" && compatibility?.status === "unsupported")
     ? compatibility
@@ -157,9 +177,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
-  const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
   const incompatible = getIncompatibleVersion(status);
-  const title = isUnauthenticated
+  const title = isUnauthenticated(status)
     ? `${providerName} is unauthenticated`
     : incompatible
       ? `${providerName} ${status.version ?? ""} is ${incompatible.status === "broken" ? "known to be broken" : "unsupported"}`

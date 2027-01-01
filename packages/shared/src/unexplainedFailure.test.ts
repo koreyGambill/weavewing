@@ -49,6 +49,7 @@ it("names a state only from a check made after the failure", () => {
   expect(unexplainedFailureHelp(item(), [claude(signedOut)])).toEqual({
     message: 'Claude is signed out now. Sign in, then send "continue".',
     button: "Sign in to Claude",
+    signedOut: true,
   });
   expect(unexplainedFailureHelp(item(false), [claude(signedOut)])?.message).toBe(
     "Claude is signed out now. Sign in, then send your message again.",
