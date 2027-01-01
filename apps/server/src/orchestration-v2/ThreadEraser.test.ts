@@ -436,3 +436,46 @@ it.effect("forgets a helper's words in the search at the start, not after each h
     assert.isFalse(yield* isInTheFile("uok"));
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("erases a large thread in small batches, with a pause after each", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const large = yield* thread("large", "quokka", { deleted: true, marked: true });
+    const count = sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM orchestration_v2_projection_plans
+      WHERE thread_id = ${large}`.pipe(Effect.map((rows) => rows[0]!.count));
+    yield* sql`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 498)
+      INSERT INTO orchestration_v2_projection_plans (plan_id, thread_id, run_id, node_id, kind, status, payload_json)
+      SELECT 'many:' || n, thread_id, run_id, node_id, kind, status, payload_json
+      FROM numbers, (SELECT * FROM orchestration_v2_projection_plans WHERE thread_id = ${large} LIMIT 1)`;
+    const seen = new Set<number>();
+    const eraser = yield* ThreadEraser.make(
+      count.pipe(
+        Effect.orDie,
+        Effect.map((left) => void seen.add(left)),
+      ),
+    );
+    yield* eraser.look;
+    assert.deepEqual([...seen], [500, 300, 100, 0]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("stops deleting as soon as the mark is gone", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const kept = yield* thread("kept", "quokka", { deleted: true, marked: true });
+    yield* sql`CREATE TRIGGER unmark AFTER DELETE ON orchestration_v2_projection_messages
+      BEGIN
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_remove(payload_json, '$.eraseRequestedAt');
+      END`;
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    yield* eraser.look;
+    const left = Map.groupBy(yield* rowsOf(kept), ([table]) => table);
+    assert.lengthOf(left.get("orchestration_v2_projection_turn_items")!, 2);
+    assert.lengthOf(left.get("message_bookmarks")!, 2);
+    assert.include(left.get("orchestration_v2_projection_threads")![0]![1], "quokka title");
+  }).pipe(Effect.provide(layerTest)),
+);

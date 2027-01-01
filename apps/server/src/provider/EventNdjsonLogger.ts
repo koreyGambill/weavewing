@@ -183,14 +183,12 @@ function providerLogPath(directory: string, prefix: string, threadSegment: strin
   return NodePath.join(directory, `${prefix}${threadSegment}.log`);
 }
 
-/** Whether a file is one thread's log, or an older part of it. */
+/** Whether a file is one thread's log, or an older part of it. A segment never holds a dot. */
 export function isProviderLogOfThread(logPath: string, fileName: string, threadId: string) {
   const segment = resolveThreadSegment(threadId);
-  const own = `${providerLogPrefix(logPath)}${segment}.log`;
   return (
     segment !== GLOBAL_THREAD_SEGMENT &&
-    fileName.startsWith(own) &&
-    /^(?:\.\d+)?$/u.test(fileName.slice(own.length))
+    fileName.startsWith(`${providerLogPrefix(logPath)}${segment}.log`)
   );
 }
 
