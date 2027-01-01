@@ -114,6 +114,7 @@ function cacheWithRefs(
     saveShell: () => Effect.void,
     loadThread: () => Effect.succeedNone,
     saveThread: () => Effect.void,
+    listThreads: () => Effect.succeed([]),
     removeThread: () => Effect.void,
     loadServerConfig: () => Effect.succeedNone,
     saveServerConfig: () => Effect.void,

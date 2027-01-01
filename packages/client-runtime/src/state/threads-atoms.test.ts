@@ -181,6 +181,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
               return Option.none();
             }),
           saveThread: () => Effect.void,
+          listThreads: () => Effect.succeed([]),
           removeThread: () => Effect.void,
           loadServerConfig: () => Effect.succeedNone,
           saveServerConfig: () => Effect.void,

@@ -1,6 +1,6 @@
 import { Persistence } from "@weave/client-runtime/platform";
 import { EnvironmentQueryStore } from "@weave/client-runtime/state/query-persistence";
-import { EnvironmentId } from "@weave/contracts";
+import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { TestClock } from "effect/testing";
 
+import { projectionOf, threadWithHistory } from "../../test/fakeEnvironment";
 import * as ConnectionStorage from "./storage";
 
 describe("IndexedDB query cache", () => {
@@ -101,6 +102,28 @@ describe("IndexedDB query cache", () => {
       yield* store.save(environmentId, "diff", "small");
       yield* store.save(environmentId, "diff", "x".repeat(4 * 1024 * 1024 + 1));
       expect(yield* store.load(environmentId, "diff")).toEqual(Option.none());
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+});
+
+describe("IndexedDB thread copies", () => {
+  it.effect("lists the threads of one environment, and not those it dropped", () =>
+    Effect.gen(function* () {
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      const own = EnvironmentId.make("copies-own");
+      const other = EnvironmentId.make("copies-other");
+      const save = (environmentId: EnvironmentId, name: string) =>
+        cache.saveThread(environmentId, {
+          snapshotSequence: 1,
+          projection: projectionOf(threadWithHistory(name, 1)),
+        });
+      yield* save(own, "first");
+      yield* save(own, "second");
+      yield* save(other, "elsewhere");
+      expect(new Set(yield* cache.listThreads(own))).toEqual(new Set(["first", "second"]));
+      yield* cache.removeThread(own, ThreadId.make("first"));
+      expect(yield* cache.listThreads(own)).toEqual(["second"]);
+      expect(yield* cache.listThreads(other)).toEqual(["elsewhere"]);
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );
 });

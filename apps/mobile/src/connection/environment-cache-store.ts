@@ -7,7 +7,7 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
 } from "@weave/client-runtime/platform";
-import { type EnvironmentId, ServerConfig, VcsListRefsResult } from "@weave/contracts";
+import { type EnvironmentId, ServerConfig, ThreadId, VcsListRefsResult } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -180,6 +180,16 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
           ),
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
     }),
+    listThreads: Effect.fn("MobileEnvironmentCache.listThreads")((environmentId) =>
+      database.listCacheKeys(environmentId).pipe(
+        Effect.map((rows) =>
+          rows.flatMap(({ kind, cacheKey }) =>
+            kind === "thread" ? [ThreadId.make(cacheKey)] : [],
+          ),
+        ),
+        Effect.mapError(mapDatabaseError("load-thread")),
+      ),
+    ),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return database

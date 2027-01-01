@@ -1102,6 +1102,20 @@ export const layer = Layer.effectContext(
           ).pipe(Effect.mapError((cause) => persistenceError("clear-vcs-refs", cause)));
         },
       ),
+      listThreads: Effect.fn("Persistence.EnvironmentCacheStore.listThreads")(
+        function (environmentId) {
+          return listDatabaseKeys(
+            database,
+            THREAD_STORE_NAME,
+            IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`),
+          ).pipe(
+            Effect.map((keys) =>
+              keys.map((key) => ThreadId.make(String(key).slice(environmentId.length + 1))),
+            ),
+            Effect.mapError((cause) => persistenceError("load-thread", cause)),
+          );
+        },
+      ),
       removeThread: Effect.fn("Persistence.EnvironmentCacheStore.removeThread")(
         function (environmentId, threadId) {
           threadWriteOrder.removeThread(environmentId, threadId);

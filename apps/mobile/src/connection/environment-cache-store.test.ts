@@ -261,7 +261,13 @@ function makeDatabase() {
           .filter(([key]) => key.split(":")[1] === kind)
           .map(([, payload]) => payload),
       ),
-    listCacheKeys: () => Effect.succeed([]),
+    listCacheKeys: (environmentId) =>
+      Effect.sync(() =>
+        [...values.keys()].flatMap((key) => {
+          const [owner, kind = "", ...cacheKey] = key.split(":");
+          return owner === environmentId ? [{ kind, cacheKey: cacheKey.join(":") }] : [];
+        }),
+      ),
     saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
       Effect.sync(() => {
         const id = cacheId(environmentId, kind, cacheKey);
@@ -295,6 +301,19 @@ function makeDatabase() {
 }
 
 describe("mobile SQLite environment cache store", () => {
+  it.effect("lists the threads of one environment, and nothing else it keeps of it", () => {
+    const { database } = makeDatabase();
+    return Effect.gen(function* () {
+      const store = yield* make();
+      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT);
+      yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
+      expect(yield* store.listThreads(ENVIRONMENT_ID)).toEqual([THREAD_ID]);
+      expect(yield* store.listThreads(EnvironmentId.make("environment-2"))).toEqual([]);
+      yield* store.removeThread(ENVIRONMENT_ID, THREAD_ID);
+      expect(yield* store.listThreads(ENVIRONMENT_ID)).toEqual([]);
+    }).pipe(Effect.provideService(MobileDatabase.MobileDatabase, database));
+  });
+
   it.effect("clears saved answers, such as the arcs and goals, with their environment", () => {
     const { database } = makeDatabase();
     const other = EnvironmentId.make("environment-2");
