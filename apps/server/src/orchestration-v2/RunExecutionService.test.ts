@@ -3323,6 +3323,32 @@ it.effect("refreshes pull requests after a provider stream exits with an error",
   }),
 );
 
+it.effect.each([
+  ["worked", 'Send "continue" to go on.'],
+  ["silent", "Send your message again."],
+] as const)(
+  "says how to go on when a turn of an agent that %s breaks inside Weavewing",
+  ([kind, advice]) =>
+    Effect.gen(function* () {
+      const key = `broke-inside:${kind}`;
+      const ids = backgroundScenarioIds(key);
+      const { written } = yield* captureRootRunTermination({
+        key,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        events: () =>
+          Stream.concat(
+            kind === "worked"
+              ? Stream.make(backgroundTurnItemEvent(ids, "command_execution", "completed", 101))
+              : Stream.empty,
+            Stream.die(new Error("private defect")),
+          ),
+      });
+      const error = written.find((item) => item.type === "error");
+      assert.equal(error?.title, "Weavewing could not finish this turn");
+      assert.equal(error?.failure.message, advice);
+    }),
+);
+
 it.effect("records a provider's input rejection at turn start in the terminal error", () =>
   Effect.gen(function* () {
     const rejection = "goal objective must be at most 4000 characters";

@@ -33,10 +33,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { toolOutputImages } from "@weave/shared/toolOutput";
 import { actingFor } from "../profiles/callerHome.ts";
@@ -234,6 +236,125 @@ function threadCreatedEvent(
 }
 
 const layer = it.layer(layerTest);
+
+it.effect("says what an agent did that stopped without a reason, and checks it once a minute", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("claude-work");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const checks = yield* Ref.make(0);
+    const answer = yield* Deferred.make<void>();
+    // The first check hangs, then breaks; neither may hold up or change a failure.
+    const refresh = Ref.updateAndGet(checks, (count) => count + 1).pipe(
+      Effect.flatMap((count) =>
+        count === 1
+          ? Deferred.await(answer).pipe(Effect.andThen(Effect.die("check broke")))
+          : Effect.succeed({} as ServerProvider),
+      ),
+    );
+    const instances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      getInstance: () =>
+        Effect.succeed({
+          enabled: true,
+          snapshot: {
+            getSnapshot: Effect.succeed({ displayName: "Claude", driver } as ServerProvider),
+            refresh,
+          },
+        } as unknown as ProviderInstance),
+    });
+    yield* Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadEvent = yield* threadCreatedEvent(now);
+      yield* (yield* EventSink.EventSinkV2).write({ events: [threadEvent] });
+      const { threadId } = threadEvent;
+      const providerThreadId = idAllocator.derive.providerThread({
+        driver,
+        nativeThreadId: "silent",
+      });
+      const base = {
+        providerSessionId: yield* idAllocator.allocate.providerSession({
+          providerInstanceId: instanceId,
+          threadId,
+        }),
+        providerInstanceId: instanceId,
+        threadId,
+      };
+      const fail = Effect.fnUntraced(function* (
+        turn: string,
+        failure: Parameters<typeof makeProviderFailure>[0],
+      ) {
+        const stored = yield* ingestor.ingestNormalized({
+          ...base,
+          runId: RunId.make(`run:${turn}`),
+          event: {
+            type: "turn.terminal",
+            driver,
+            providerThreadId,
+            providerTurnId: idAllocator.derive.providerTurn({ driver, nativeTurnId: turn }),
+            runOrdinal: 1,
+            failureItemOrdinal: 9,
+            status: "failed",
+            failure: makeProviderFailure(failure),
+            threadDisposition: "reusable",
+          },
+        });
+        yield* Effect.yieldNow;
+        const event = stored[0]?.event;
+        assert(event?.type === "turn-item.updated" && event.payload.type === "error");
+        return [event.payload.title, event.payload.failure.message];
+      });
+      yield* ingestor.ingestNormalized({
+        ...base,
+        runId: RunId.make("run:worked"),
+        event: {
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            id: TurnItemId.make("item:worked"),
+            threadId,
+            runId: RunId.make("run:worked"),
+            nodeId: null,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "reasoning",
+            text: "Reading the diary.",
+            streaming: false,
+          },
+        },
+      });
+
+      assert.deepEqual(yield* fail("worked", { class: "transport_error", ended: true }), [
+        "Claude closed before it finished",
+        'Send "continue" to start it again. If it closes again, check Claude in Settings.',
+      ]);
+      assert.deepEqual(yield* fail("never-read", { class: "provider_error" }), [
+        "Claude stopped without saying why",
+        "Send your message again. If it stops again, check Claude in Settings.",
+      ]);
+      assert.equal(yield* Ref.get(checks), 1);
+      // Still running after a minute, so no second check joins it.
+      yield* TestClock.adjust("61 seconds");
+      yield* fail("third", { class: "provider_error" });
+      assert.equal(yield* Ref.get(checks), 1);
+      yield* Deferred.succeed(answer, undefined);
+      yield* Effect.yieldNow;
+      yield* fail("with-a-reason", { class: "provider_error", message: "Bad key." });
+      assert.equal(yield* Ref.get(checks), 1);
+      yield* fail("fourth", { class: "provider_error" });
+      yield* fail("fifth", { class: "provider_error" });
+      assert.equal(yield* Ref.get(checks), 2);
+    }).pipe(Effect.provide(makeLayerTest(layerTestEventSink, instances)));
+  }),
+);
 
 it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the snapshot", () =>
   Effect.gen(function* () {
