@@ -167,7 +167,12 @@ function StartFolderQuestion() {
     closeStartFolderQuestion(true);
     openCommandPalette({
       open: "add-project",
-      addProjectStart: { step: "folder", environmentId: choice.environmentId, query: "~/" },
+      addProjectStart: {
+        step: "folder",
+        environmentId: choice.environmentId,
+        query: "~/",
+        forNewThreads: true,
+      },
       onProjectReady: async (projectRef) => {
         const project = await waitForProject(projectRef);
         await save(project, project.workspaceRoot);

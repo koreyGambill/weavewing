@@ -44,8 +44,6 @@ vi.mock("~/lib/utils", { spy: true });
 // The fake server knows this project from the start, as it does not add one on request.
 const MADE = ProjectId.make("made");
 
-// The fake server puts each project in a folder of its own name.
-const CODE = "/workspace/No project";
 const HIDDEN = ProjectId.make("hidden");
 
 /**
@@ -55,7 +53,12 @@ const HIDDEN = ProjectId.make("hidden");
 async function openEmptyApp(options: {
   readonly folderExists: boolean;
   readonly refusesFolder?: boolean;
+  /** The default folder's entry, which is a project of its own unless it has the shared name. */
+  readonly title?: string;
 }) {
+  const { title = "No project" } = options;
+  // The fake server puts each project in a folder of its own name.
+  const code = `/workspace/${title}`;
   await using stack = new AsyncDisposableStack();
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
@@ -68,11 +71,11 @@ async function openEmptyApp(options: {
   vi.mocked(newProjectId).mockReturnValue(MADE);
   stack.use(
     installFakeEnvironment([], {
-      scratchWorkspaceRoot: options.folderExists ? CODE : "/workspace/hidden",
+      scratchWorkspaceRoot: options.folderExists ? code : "/workspace/hidden",
       legacyScratchWorkspaceRoot: "/workspace/hidden",
       homeDirectory: "/workspace",
       extraProjects: [
-        { id: MADE, title: "No project" },
+        { id: MADE, title },
         { id: HIDDEN, title: "hidden" },
       ],
     }),
@@ -101,7 +104,7 @@ async function openEmptyApp(options: {
       setFakeServerSettings(
         { scratchStartDirectory },
         undefined,
-        options.refusesFolder ? {} : { scratchWorkspaceRoot: CODE },
+        options.refusesFolder ? {} : { scratchWorkspaceRoot: code },
       );
       return { ...DEFAULT_SERVER_SETTINGS, scratchStartDirectory };
     });
@@ -239,6 +242,27 @@ it("hands over to the folder search for another folder", async () => {
   await userEvent.click(question().getByRole("button", { name: "Choose another folder" }));
   await expect.element(question()).not.toBeInTheDocument();
   await expect.element(page.getByRole("combobox").last()).toHaveValue("~/");
+
+  // The chosen folder is only the place for new threads, as with "Start here".
+  await userEvent.keyboard("Pictures{Enter}");
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
+  expect(app.mutate.mock.calls[0]![0]).toMatchObject({
+    title: "No project",
+    workspaceRoot: "~/Pictures",
+  });
+  expect(app.saved).toHaveLength(1);
+  await expect
+    .element(page.getByRole("heading", { name: "What should we work on?" }))
+    .toBeVisible();
+  await expect.element(page.getByText("Use default place")).not.toBeInTheDocument();
+});
+
+it("offers no way to the default place from a project that is in it", async () => {
+  const app = await openEmptyApp({ folderExists: true, title: "Photos" });
+  await using _app = app.stack;
+  await userEvent.click(app.list.getByRole("button", { name: "Start new thread" }));
+  await expect.element(page.getByRole("heading", { name: "Photos" })).toBeVisible();
+  await expect.element(page.getByText("Use default place")).not.toBeInTheDocument();
 });
 
 it("says why instead of offering a thread to a connection that can only read", async () => {

@@ -359,7 +359,10 @@ import { ComposerHandleContext, useComposerHandleContext } from "../composerHand
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { pickableProjectGroups } from "@weave/client-runtime/state/project-grouping";
+import {
+  pickableProjectGroups,
+  SCRATCH_PROJECT_DEFAULT_TITLE,
+} from "@weave/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { threadRecentUse } from "@weave/shared/paletteSearch";
 import { APP_BASE_NAME } from "~/branding";
@@ -625,6 +628,10 @@ function OpenCommandPaletteDialog(props: {
   });
   const onProjectReady =
     props.openIntent?.kind === "add-project" ? props.openIntent.onProjectReady : undefined;
+  const isForNewThreads =
+    props.openIntent?.kind === "add-project" &&
+    props.openIntent.start?.step === "folder" &&
+    props.openIntent.start.forNewThreads === true;
   const {
     scratchWorkspaceLabelFor,
     startScratchThread,
@@ -3058,7 +3065,7 @@ function OpenCommandPaletteDialog(props: {
       environmentId: input.environmentId,
       input: {
         projectId,
-        title: inferProjectTitleFromPath(cwd),
+        title: isForNewThreads ? SCRATCH_PROJECT_DEFAULT_TITLE : inferProjectTitleFromPath(cwd),
         workspaceRoot: cwd,
         createWorkspaceRootIfMissing: true,
         defaultModelSelection: null,
