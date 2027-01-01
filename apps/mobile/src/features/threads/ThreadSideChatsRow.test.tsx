@@ -28,6 +28,9 @@ vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: Children) => <span>{children}</span>,
 }));
+vi.mock("../../components/ui/Menu", () => ({
+  Menu: ({ children }: Children) => <div>{children}</div>,
+}));
 vi.mock("./ThreadGlyph", () => ({ ThreadGlyph: () => null }));
 vi.mock("./useOpenLinkedThread", () => ({
   useOpenLinkedThread: () => harness.openLinkedThread,
@@ -87,6 +90,12 @@ describe("ThreadContextArchivesRow", () => {
       expect(container.textContent).toContain("Earlier conversation");
       expect(container.textContent).not.toContain("Regular side chat");
 
+      act(() =>
+        root.render(
+          <ThreadContextArchivesRow compact environmentId={ENV_ID} archives={archives} />,
+        ),
+      );
+      expect(container.textContent).not.toContain("Earlier conversation");
       const button = container.querySelector<HTMLButtonElement>(
         'button[aria-label="Open earlier conversation Earlier conversation"]',
       );

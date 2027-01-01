@@ -27,15 +27,22 @@ const harness = vi.hoisted(() => ({
   shell: {} as Record<string, unknown>,
   cardsOn: true as boolean | null,
   width: 390,
+  goals: 0,
   marks: [] as ReadonlyArray<unknown>,
   openThread: vi.fn(),
   turnAges: new Map<string, number>() as ReadonlyMap<string, number>,
   workspace: null as { flags?: ReadonlyArray<unknown> } | null,
 }));
 
+vi.mock("./MobileGoalsContent", () => ({
+  useMobileThreadGoals: () =>
+    harness.goals ? { kind: "lead", goals: Array(harness.goals) } : null,
+  MobileGoalsSheet: () => <div role="dialog" aria-label="Goals" />,
+}));
+
 vi.mock("react-native", () => ({
   Platform: harness.platform,
-  useWindowDimensions: () => ({ width: harness.width, height: 800 }),
+  useWindowDimensions: () => ({ width: harness.width, height: 800, fontScale: 1 }),
   Pressable: ({
     children,
     onPress,
@@ -809,7 +816,7 @@ describe("flagged passages", () => {
     }
   });
 
-  it("adds no control above the composer, so a flag never reads as waiting work", async () => {
+  it("opens flagged passages from the row without counting them as questions", async () => {
     harness.shell = {
       waitingFlags: [
         { ref: "F1", reason: "Ready to send", state: "open", since: "2026-01-01T00:00:00.000Z" },
@@ -817,8 +824,27 @@ describe("flagged passages", () => {
     };
     const { container, unmount } = await renderOpenSheet(false);
     try {
-      expect(controls(container)).toEqual([]);
+      expect(controls(container)).toEqual(["Flags: 1 flagged for you"]);
+      await act(async () => control(container, "Flags")?.click());
+      expect(sheet(container)?.getAttribute("aria-label")).toBe("Flags");
+      expect(container.textContent).toContain("Ready to send");
     } finally {
+      await unmount();
+    }
+  });
+
+  it("keeps goals reachable beside marks and flags on a narrow phone", async () => {
+    harness.width = 320;
+    harness.goals = 2;
+    harness.marks = [{}];
+    harness.shell = { waitingFlags: [{ ref: "F1", state: "open" }] };
+    const { container, unmount } = await renderOpenSheet(false);
+    try {
+      expect(control(container, "Goals")?.textContent).toBe("2");
+      await act(async () => control(container, "Goals")?.click());
+      expect(sheet(container)?.getAttribute("aria-label")).toBe("Goals");
+    } finally {
+      harness.goals = 0;
       await unmount();
     }
   });

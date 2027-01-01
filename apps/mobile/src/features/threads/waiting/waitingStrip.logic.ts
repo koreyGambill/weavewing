@@ -80,12 +80,12 @@ export function waitingSummary(
 }
 
 /** What the row above the composer can open for the current thread. */
-export type LocalControlKind = "questions" | "answers" | "tasks" | "marks";
+export type LocalControlKind = "questions" | "answers" | "tasks" | "marks" | "flags" | "goals";
 
 export interface LocalControlTab {
   readonly kind: LocalControlKind;
   readonly label: string;
-  /** What waits on the user, shown on the control; always above zero. */
+  /** The number of items on this control, always above zero. */
   readonly count: number;
   /** What the control's sheet holds, for screen readers. */
   readonly spoken: string;
@@ -93,16 +93,13 @@ export interface LocalControlTab {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/**
- * The controls above the composer, in a fixed order, for what waits on the user in this thread
- * alone. A kind shows only while it holds something to act on, so the row clears once the user
- * is caught up; deferred, discussed and owed items stay reachable from Collaboration, so neither
- * the controls nor what they say count them.
- */
+/** Only populated shortcuts appear. Deferred and owed items remain in Collaboration. */
 export function localControlTabs(input: {
   readonly summary: WaitingSummary | null;
   /** The thread's open to-do bookmarks not snoozed. */
   readonly marks: number;
+  readonly flags?: number;
+  readonly goals?: number;
 }): ReadonlyArray<LocalControlTab> {
   const { summary } = input;
   const countOf = (kind: WaitingItemKind) =>
@@ -135,12 +132,28 @@ export function localControlTabs(input: {
       spoken: plural(todo, "task", "tasks"),
     });
   }
+  if (input.flags) {
+    tabs.push({
+      kind: "flags",
+      label: "Flags",
+      count: input.flags,
+      spoken: flaggedPhrase(input.flags),
+    });
+  }
   if (input.marks > 0) {
     tabs.push({
       kind: "marks",
       label: "Marks",
       count: input.marks,
       spoken: plural(input.marks, "open mark", "open marks"),
+    });
+  }
+  if (input.goals) {
+    tabs.push({
+      kind: "goals",
+      label: "Goals",
+      count: input.goals,
+      spoken: plural(input.goals, "goal", "goals"),
     });
   }
   return tabs;

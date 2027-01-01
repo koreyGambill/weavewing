@@ -9,6 +9,7 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => screen,
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
+vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ComposerToolbar", () => ({
   ComposerInlineControl: (props: {
     label: string;
@@ -113,6 +114,7 @@ it("leaves the line to the project at the largest text, and still says the rest"
           project="Project"
           machine="Build Mac"
           path={null}
+          machineKind="laptop"
           branch="main"
         />,
       ),
@@ -120,7 +122,7 @@ it("leaves the line to the project at the largest text, and still says the rest"
     return host.querySelector("button")!;
   };
   try {
-    expect((await show(1)).textContent).toBe("ProjectBuild Mac · main");
+    expect((await show(1)).textContent).toBe("Projectmain");
     const largest = await show(3.6);
     expect(largest.textContent).toBe("Project");
     expect(largest.getAttribute("aria-label")).toBe("Location, Project, Build Mac, main");

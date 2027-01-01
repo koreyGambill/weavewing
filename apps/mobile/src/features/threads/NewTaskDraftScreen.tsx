@@ -883,6 +883,7 @@ export function NewTaskDraftScreen(props: {
   const locationControl = usesPhoneComposer ? (
     <ComposerLocationControl
       project={contextProjectLabel}
+      machineKind={resolveEnvironmentMachineKind(selectedEnvironmentServerConfig)}
       machine={selectedEnvironmentLabel}
       machineOffline={!environmentConnected}
       path={flow.workspaceCwd}

@@ -151,9 +151,9 @@ Agents already running follow a change after they restart.
 ## Waiting on you
 
 Above the composer, **Questions**, **Answers**, **Tasks** and
-**Marks** show only what needs your attention in this thread. The row disappears
-when you’re caught up. Choose a button to see its list without losing your draft.
-On a narrow phone you may see just the icons and counts.
+**Marks** show only what needs your attention in this thread. Choose a button to
+see its list without losing your draft. On mobile, the same row includes **Goals**
+and **Flags** when available. When space is tight, it shows only symbols and counts.
 
 **Questions** includes requests for work only you can do. **Add to message** puts
 your draft answer or discussion in the composer. **Answers** lists replies ready to
@@ -191,7 +191,7 @@ pick. To change or cancel a reminder, open **Marks** beside the chat or choose
 
 Below the composer, **Collaboration** stays beside **Agents**. Open it for snoozed
 questions, discussions, answers still owed, history and other threads waiting on
-you. **Goals** appears here when the thread has goals. On mobile, **Waiting on you**
+you. On mobile, **Waiting on you**
 at the top of the thread list also gives you access to other threads.
 
 A thread whose agent has stopped until you approve or answer something comes first

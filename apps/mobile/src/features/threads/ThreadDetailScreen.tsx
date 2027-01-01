@@ -1351,6 +1351,20 @@ function ThreadDetailBody(
           },
         }
       : null;
+  const conversationLinks = (
+    <>
+      <ThreadContextArchivesRow
+        compact={usesPhoneComposer}
+        environmentId={props.environmentId}
+        archives={sideChatPlacement.contextArchives}
+      />
+      <ThreadSideChatsRow
+        compact={usesPhoneComposer}
+        environmentId={props.environmentId}
+        sideChats={sideChatPlacement.unplaced}
+      />
+    </>
+  );
   const composerContext = props.composerContext ? (
     <AppText className="pt-1 text-center text-xs text-foreground-muted" numberOfLines={1}>
       {props.composerContext}
@@ -2313,14 +2327,7 @@ function ThreadDetailBody(
                     )}
                     {props.draftMode ? null : (
                       <>
-                        <ThreadContextArchivesRow
-                          environmentId={props.environmentId}
-                          archives={sideChatPlacement.contextArchives}
-                        />
-                        <ThreadSideChatsRow
-                          environmentId={props.environmentId}
-                          sideChats={sideChatPlacement.unplaced}
-                        />
+                        {usesPhoneComposer ? null : conversationLinks}
                         {props.selectedThreadDetailRef === null ? null : (
                           <ThreadWakesRow threadRef={props.selectedThreadDetailRef} />
                         )}
@@ -2575,7 +2582,6 @@ function ThreadDetailBody(
                             : (size) => (
                                 <CollaborationShortcuts
                                   key={selectedThreadKey}
-                                  threadRef={collaborationRef}
                                   size={size}
                                   onOpenCollaboration={() => props.onWaitingSheetOpenChange?.(true)}
                                 />
@@ -2659,9 +2665,16 @@ function ThreadDetailBody(
                         }
                         bottomInset={composerBottomInset}
                         footer={
-                          usesPhoneComposer
-                            ? (props.composerLocation ?? composerContext)
-                            : composerContext
+                          !usesPhoneComposer ? (
+                            composerContext
+                          ) : (
+                            <View className="flex-row items-center">
+                              <View className="min-w-0 flex-1">
+                                {props.composerLocation ?? composerContext}
+                              </View>
+                              {props.draftMode ? null : conversationLinks}
+                            </View>
+                          )
                         }
                         onChangeDraftMessage={props.onChangeDraftMessage}
                         onPickDraftMedia={props.onPickDraftMedia}

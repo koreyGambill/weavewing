@@ -1,3 +1,5 @@
+import type { EnvironmentMachineKind } from "@weave/contracts";
+import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { useEffect, useRef, useState } from "react";
 import { Keyboard, useWindowDimensions, View } from "react-native";
 
@@ -12,6 +14,7 @@ import { createInboxDismissal } from "../inbox/inboxDismissal";
 
 interface ComposerLocationProps {
   readonly project: string;
+  readonly machineKind?: EnvironmentMachineKind;
   readonly machine: string | null;
   readonly path: string | null;
   readonly branch?: string | null;
@@ -39,7 +42,7 @@ export function ComposerLocationControl(props: ComposerLocationProps) {
   const summary =
     fontScale > PROJECT_ONLY_FONT_SCALE
       ? ""
-      : [props.machine, props.branch].filter(Boolean).join(" · ");
+      : [props.machineKind ? null : props.machine, props.branch].filter(Boolean).join(" · ");
   return (
     <>
       <ComposerInlineControl
@@ -47,7 +50,7 @@ export function ComposerLocationControl(props: ComposerLocationProps) {
           .filter(Boolean)
           .join(", ")}
         accessibilityHint="Shows the working folder and machine"
-        icon="folder"
+        icon={props.machineKind ? ENVIRONMENT_MACHINE_SYMBOLS[props.machineKind] : "folder"}
         maxWidth="100%"
         label={props.project}
         disabled={props.disabled}

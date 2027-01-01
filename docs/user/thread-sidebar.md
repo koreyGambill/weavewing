@@ -1666,8 +1666,8 @@ tab beside **Main chat**.
 After sending a message in a fork, choose **Bring back** in its header to add a
 removable reference to the source thread’s draft.
 
-On mobile, a thread lists its side chats above the composer. Tap one to open it and
-answer its questions. Choose **Lineage** from a thread's actions menu to see the thread
+On a phone, tap the chat bubbles below the composer to open a side chat. If there
+are several, choose one by name. On a tablet, look above the composer. Choose **Lineage** from a thread's actions menu to see the thread
 it came from, its side chats and forks, and its parent's other branches; tap one to
 open it. Subagents stay under **Agents**.
 
@@ -1685,7 +1685,7 @@ works only within the current provider session.
 
 On web and desktop, expand **Earlier conversation** to read the archived
 messages inline. Open it as a side chat tab or full chat to continue it. On
-mobile, open **Earlier conversation** from the side chat list above the composer.
+a phone, tap the archive box below the composer. On a tablet, choose **Earlier conversation** above it.
 **Bring back** adds a removable reference to your original thread’s draft, even
 before you send a message in the archive.
 

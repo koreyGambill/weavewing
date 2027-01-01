@@ -30,6 +30,7 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   DEFAULT_SERVER_SETTINGS,
+  resolveEnvironmentMachineKind,
   EnvironmentId,
   isProviderNativeSubagentThread,
   isStableForkRun,
@@ -1407,6 +1408,7 @@ function ThreadRouteContent(
               <ComposerLocationControl
                 key={routeThreadIdentity}
                 project={selectedProjectDisplayName}
+                machineKind={resolveEnvironmentMachineKind(serverConfig)}
                 machine={selectedEnvironmentConnection?.environmentLabel ?? null}
                 path={selectedThreadCwd ?? selectedThreadProject?.workspaceRoot ?? null}
                 branch={selectedThread.branch}

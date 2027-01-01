@@ -4,6 +4,7 @@ import { Platform, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import { isNonArchiveSideChat, resolveSideChatAttention } from "./inlineSideChat.logic";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -15,12 +16,15 @@ import { resolveThreadListV2Status } from "./threadListV2";
  * keeping archived history reachable after regular side chats move inline.
  */
 export function ThreadContextArchivesRow(props: {
+  readonly compact?: boolean;
   readonly environmentId: EnvironmentId;
   readonly archives: ReadonlyArray<EnvironmentThreadShell>;
 }) {
   const openLinkedThread = useOpenLinkedThread();
   const archives = props.archives.filter((branch) => !isNonArchiveSideChat(branch));
   if (archives.length === 0) return null;
+  if (props.compact)
+    return <ConversationButton threads={archives} earlier openThread={openLinkedThread} />;
   return (
     <View
       className={cn(
@@ -58,12 +62,15 @@ export function ThreadContextArchivesRow(props: {
  * or has no matching anchor or run. Each opens as a standalone thread so no side chat disappears.
  */
 export function ThreadSideChatsRow(props: {
+  readonly compact?: boolean;
   readonly environmentId: EnvironmentId;
   readonly sideChats: ReadonlyArray<EnvironmentThreadShell>;
 }) {
   const openLinkedThread = useOpenLinkedThread();
   const sideChats = props.sideChats.filter(isNonArchiveSideChat);
   if (sideChats.length === 0) return null;
+  if (props.compact)
+    return <ConversationButton threads={sideChats} openThread={openLinkedThread} />;
   return (
     <View
       className={cn(
@@ -108,5 +115,67 @@ export function ThreadSideChatsRow(props: {
         </View>
       </ScrollView>
     </View>
+  );
+}
+
+function ConversationButton({
+  threads,
+  earlier,
+  openThread,
+}: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly earlier?: boolean;
+  readonly openThread: ReturnType<typeof useOpenLinkedThread>;
+}) {
+  const actions = threads.map((thread) => {
+    const needs = resolveSideChatAttention(thread);
+    const working = resolveThreadListV2Status(thread) === "working";
+    const status = needs ? `needs ${needs}` : working ? "working" : "";
+    return {
+      id: thread.id,
+      title: thread.title || (earlier ? "Earlier conversation" : "Side chat"),
+      ...(status ? { subtitle: status } : {}),
+    };
+  });
+  const needsAttention = threads.some((thread) => resolveSideChatAttention(thread) !== null);
+  const icon = (
+    <SymbolView
+      name={earlier ? "archivebox" : "bubble.left.and.bubble.right"}
+      size={17}
+      tintColorClassName={needsAttention ? "accent-primary-text" : "accent-foreground-muted"}
+    />
+  );
+  const only = threads.length === 1 ? threads[0] : undefined;
+  const open = (thread: EnvironmentThreadShell) =>
+    openThread({ environmentId: thread.environmentId, threadId: thread.id });
+  if (only) {
+    const action = actions[0]!;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${earlier ? "earlier conversation" : "side chat"} ${action.title}${action.subtitle ? ", " + action.subtitle : ""}`}
+        className="size-11 items-center justify-center active:opacity-60"
+        onPress={() => open(only)}
+      >
+        {icon}
+      </Pressable>
+    );
+  }
+  return (
+    <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`${earlier ? "Earlier conversations" : "Side chats"}: ${threads.length}`}
+      actions={actions}
+      onPressAction={({ nativeEvent }) => {
+        const thread = threads.find((item) => item.id === nativeEvent.event);
+        if (thread) open(thread);
+      }}
+    >
+      <View className="min-h-11 min-w-11 flex-row items-center justify-center gap-1">
+        {icon}
+        <Text className="text-xs tabular-nums text-foreground-muted">{threads.length}</Text>
+      </View>
+    </Menu>
   );
 }

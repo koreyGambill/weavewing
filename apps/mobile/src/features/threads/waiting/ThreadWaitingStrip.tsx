@@ -32,6 +32,7 @@ import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { useThreadUserTurnAges } from "../../../state/user-turn-ages";
 import { CHECKLIST_TITLE, ThreadChecklistBody } from "../checklist/ThreadChecklistSheet";
 import { ThreadTaskHistory, WaitingTaskCard } from "../tasks/ThreadTaskCard";
+import { MobileGoalsSheet, useMobileThreadGoals } from "./MobileGoalsContent";
 import { ThreadFollowUpsSheet, useActiveThreadFollowUps } from "../ThreadFollowUps";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { AnswerArtifact } from "./AnswerArtifact";
@@ -51,6 +52,7 @@ import {
   groupWaitingRows,
   listedActionableCount,
   localControlTabs,
+  openFlagCount,
   trackedAnswerCountLabel,
   waitingRowNote,
   waitingSummary,
@@ -76,17 +78,20 @@ const LOCAL_CONTROL_SYMBOL: Record<LocalControlKind, AppSymbolName> = {
   questions: WAITING_KIND_SYMBOL.question,
   answers: ANSWER_SYMBOL,
   tasks: WAITING_KIND_SYMBOL.task,
-  marks: "flag",
+  marks: "bookmark",
+  flags: "flag",
+  goals: "target",
 };
 
 /**
  * What a sheet shows: one kind from its control, or everything from Collaboration below the
- * composer or the header's menu. Marks opens its own sheet.
+ * composer or the header's menu. Marks and Goals open their own sheets.
  */
-type WaitingSheetView = Exclude<LocalControlKind, "marks"> | "all";
+type WaitingSheetView = Exclude<LocalControlKind, "marks" | "goals"> | "all";
 
 const SHEET_TITLE: Record<WaitingSheetView, string> = {
   all: "Collaboration",
+  flags: "Flags",
   questions: "Questions",
   answers: "Answers",
   tasks: "Tasks",
@@ -117,12 +122,7 @@ interface WaitingSheetProps {
   readonly workspaceRoot: string | null;
 }
 
-/**
- * One row of controls above the composer for what waits on the user in the current thread
- * alone: its questions, tracked answers, tasks and open marks, each opening a sheet
- * with only that kind. The row clears once nothing waits. `open` shows Collaboration: everything
- * with deferred, owed and history, and other threads waiting on the user.
- */
+/** Each shortcut opens one kind of item. Collaboration also shows history and deferred items. */
 export function ThreadWaitingStrip(
   props: WaitingSheetProps & {
     readonly open: boolean;
@@ -143,30 +143,41 @@ function LocalControls(
   },
 ) {
   const shell = useThreadShell(props.threadRef);
-  // Questions, tasks and answers are waiting cards; with cards off only marks show.
+  // Marks and goals are independent of waiting cards.
   const cardsOn = useWaitingCardsEnabled(props.threadRef.environmentId) === true;
   const rows = cardsOn ? withQuestionRows(shell?.waiting, props.questionRows) : undefined;
   const counts = cardsOn ? shell?.waitingCounts : undefined;
   const answerRows = cardsOn ? shell?.waitingAnswers : undefined;
   const flagRows = useThreadFlagRows(props.threadRef, cardsOn ? shell?.waitingFlags : undefined);
   const marks = useActiveThreadFollowUps(props.threadRef.environmentId, props.threadRef.threadId);
+  const goals = useMobileThreadGoals(props.threadRef);
   const tabs = localControlTabs({
     summary: waitingSummary(rows, counts),
     marks: marks.length,
+    flags: openFlagCount(flagRows),
+    goals: goals?.kind === "helping" ? 1 : (goals?.goals.length ?? 0),
   });
   const [selected, setSelected] = useState<LocalControlKind | null>(null);
-  const { width } = useWindowDimensions();
-  // Labels give way to icon and count before the row would wrap on a narrow phone.
-  const compact = tabs.length > 3 || (tabs.length > 2 && width < 360);
+  const { width, fontScale } = useWindowDimensions();
+  const [rowWidth, setRowWidth] = useState<number>();
+  const available = Math.min(width, rowWidth ?? width) - 16;
+  // Allow for the icon, gaps and padding plus the longest label and a two-digit count.
+  const compact = tabs.length * (50 + 76 * fontScale) > available;
+  if (selected === "goals" && goals === null) setSelected(null);
   const openTaskId = props.openTaskId ?? null;
   const asked: WaitingSheetView = openTaskId === null ? "all" : "tasks";
-  const view: WaitingSheetView | null = props.open ? asked : selected === "marks" ? null : selected;
+  const view: WaitingSheetView | null = props.open
+    ? asked
+    : selected === "marks" || selected === "goals"
+      ? null
+      : selected;
   return (
     <>
       {tabs.length === 0 ? null : (
         <View
           accessibilityRole="toolbar"
           accessibilityLabel="This thread's items"
+          onLayout={(event) => setRowWidth(event.nativeEvent.layout.width)}
           className={cn(
             "min-h-11 flex-row items-center gap-1 px-2",
             Platform.OS === "android" ? "bg-thread-canvas" : "bg-screen",
@@ -182,6 +193,9 @@ function LocalControls(
           ))}
         </View>
       )}
+      {selected === "goals" && goals && !props.open ? (
+        <MobileGoalsSheet goals={goals} onClose={() => setSelected(null)} />
+      ) : null}
       {selected === "marks" && !props.open ? (
         <ThreadFollowUpsSheet
           kind="todo"
@@ -240,7 +254,7 @@ function LocalControlButton(props: {
       onPress={props.onPress}
       className={cn(
         "min-h-11 shrink-0 flex-row items-center justify-center gap-1.5 rounded-xl active:bg-subtle",
-        props.compact ? "min-w-11 px-2" : "px-2.5",
+        props.compact ? "min-w-11 max-w-20 flex-1 gap-1" : "px-2.5",
       )}
     >
       <SymbolView
@@ -254,7 +268,13 @@ function LocalControlButton(props: {
         </Text>
       )}
       {tab.count > 0 ? (
-        <Text className="font-weave-bold text-xs tabular-nums text-primary-text">{tab.count}</Text>
+        <Text
+          className="shrink font-weave-bold text-xs tabular-nums text-primary-text"
+          numberOfLines={1}
+          adjustsFontSizeToFit
+        >
+          {tab.count}
+        </Text>
       ) : null}
     </Pressable>
   );
@@ -296,9 +316,11 @@ function WaitingSheet(
   const answers =
     view === "answers" ? waitingAnswers.filter((row) => row.state === "answered") : waitingAnswers;
   const answered = closedAnswers(asks);
-  // Flags show only in Collaboration: open ones wait there, received and dismissed under History.
+  // Received and dismissed flags stay in Collaboration history.
   const openFlags =
-    view === "all" ? (props.flagRows ?? []).filter((row) => row.state === "open") : [];
+    view === "all" || view === "flags"
+      ? (props.flagRows ?? []).filter((row) => row.state === "open")
+      : [];
   const settledFlags =
     view === "all" ? (props.flagRows ?? []).filter((row) => row.state !== "open") : [];
   const summary = waitingSummary(
@@ -449,7 +471,9 @@ function WaitingSheet(
       ? groups.length === 0 && answers.length === 0 && openFlags.length === 0
       : view === "answers"
         ? answers.length === 0 && answersRead.error === null && !answersRead.isPending
-        : groups.length === 0;
+        : view === "flags"
+          ? openFlags.length === 0
+          : groups.length === 0;
   const renderWaitingRow = (row: WaitingItemSummary) => {
     const id = `${row.kind}:${row.key}`;
     const isOpen = expanded === id;
