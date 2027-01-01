@@ -359,7 +359,10 @@ import { ComposerHandleContext, useComposerHandleContext } from "../composerHand
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { pickableProjectGroups } from "@weave/client-runtime/state/project-grouping";
+import {
+  pickableProjectGroups,
+  SCRATCH_PROJECT_DEFAULT_TITLE,
+} from "@weave/client-runtime/state/project-grouping";
 import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { threadRecentUse } from "@weave/shared/paletteSearch";
 import { APP_BASE_NAME } from "~/branding";
@@ -625,6 +628,10 @@ function OpenCommandPaletteDialog(props: {
   });
   const onProjectReady =
     props.openIntent?.kind === "add-project" ? props.openIntent.onProjectReady : undefined;
+  const isForNewThreads =
+    props.openIntent?.kind === "add-project" &&
+    props.openIntent.start?.step === "folder" &&
+    props.openIntent.start.forNewThreads === true;
   const {
     scratchWorkspaceLabelFor,
     startScratchThread,
@@ -3058,7 +3065,7 @@ function OpenCommandPaletteDialog(props: {
       environmentId: input.environmentId,
       input: {
         projectId,
-        title: inferProjectTitleFromPath(cwd),
+        title: isForNewThreads ? SCRATCH_PROJECT_DEFAULT_TITLE : inferProjectTitleFromPath(cwd),
         workspaceRoot: cwd,
         createWorkspaceRootIfMissing: true,
         defaultModelSelection: null,
@@ -3070,7 +3077,7 @@ function OpenCommandPaletteDialog(props: {
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Failed to add project",
+            title: isForNewThreads ? "Could not use this folder" : "Failed to add project",
             description: error instanceof Error ? error.message : "An error occurred.",
           }),
         );
@@ -3407,6 +3414,7 @@ function OpenCommandPaletteDialog(props: {
   const canBrowseUp = !relativePathNeedsActiveProject && browsePath.canBrowseUp;
 
   const browseGroups = buildBrowseGroups({
+    label: isForNewThreads ? "Folders" : "Directories",
     browseEntries: visibleBrowseEntries,
     browseQuery: query,
     canBrowseUp,
@@ -3613,9 +3621,13 @@ function OpenCommandPaletteDialog(props: {
     ? willCreateProjectPath
       ? "Create & Clone"
       : "Clone"
-    : willCreateProjectPath
-      ? "Create & Add"
-      : "Add";
+    : isForNewThreads
+      ? willCreateProjectPath
+        ? "Create this folder"
+        : "Use this folder"
+      : willCreateProjectPath
+        ? "Create & Add"
+        : "Add";
   const addShortcutLabel = hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter";
   const hasHighlightedNewProjectItem = newProjectFlow !== null && highlightedItemValue !== null;
   const createShortcutLabel = hasHighlightedNewProjectItem
@@ -4143,6 +4155,7 @@ function OpenCommandPaletteDialog(props: {
               ? browseInputEndPaddingClass({
                   willCreateProjectPath,
                   hasHighlightedBrowseItem,
+                  isForNewThreads,
                 })
               : undefined,
         placeholder: inputPlaceholder,
@@ -4238,8 +4251,9 @@ function OpenCommandPaletteDialog(props: {
                 ? { emptyStateMessage: "Relative paths require an active project." }
                 : willCreateProjectPath
                   ? {
-                      emptyStateMessage:
-                        "Press Enter to create this folder and add it as a project.",
+                      emptyStateMessage: isForNewThreads
+                        ? "Press Enter to create this folder and use it."
+                        : "Press Enter to create this folder and add it as a project.",
                     }
                   : isThreadSearchPending
                     ? { emptyStateMessage: "Searching thread messages…" }

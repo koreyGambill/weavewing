@@ -67,7 +67,11 @@ export function buildLinkedThreadActionItems(
 export function browseInputEndPaddingClass(input: {
   readonly willCreateProjectPath: boolean;
   readonly hasHighlightedBrowseItem: boolean;
+  readonly isForNewThreads: boolean;
 }): string {
+  if (input.isForNewThreads) {
+    return "*:data-[slot=autocomplete-input]:pe-50!";
+  }
   if (input.willCreateProjectPath) {
     return "*:data-[slot=autocomplete-input]:pe-38!";
   }
@@ -689,6 +693,7 @@ export function buildNestedSearchItems(
 }
 
 export function buildBrowseGroups(input: {
+  label: string;
   browseEntries: ReadonlyArray<FilesystemBrowseEntry>;
   browseQuery: string;
   canBrowseUp: boolean;
@@ -727,7 +732,7 @@ export function buildBrowseGroups(input: {
     });
   }
 
-  return [{ value: "directories", label: "Directories", items }];
+  return [{ value: "directories", label: input.label, items }];
 }
 
 export function filterPinnedBrowseEntries(input: {

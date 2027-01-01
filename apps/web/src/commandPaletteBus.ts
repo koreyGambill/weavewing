@@ -26,7 +26,13 @@ export interface CommandPaletteOpenDetail {
 }
 
 export type AddProjectStart =
-  | { readonly step: "folder"; readonly environmentId: EnvironmentId; readonly query: string }
+  | {
+      readonly step: "folder";
+      readonly environmentId: EnvironmentId;
+      readonly query: string;
+      /** The folder becomes the place for new threads, so it gets no project name. */
+      readonly forNewThreads?: boolean;
+    }
   | { readonly step: "clone"; readonly environmentId: EnvironmentId };
 
 export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void {

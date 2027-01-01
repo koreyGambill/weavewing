@@ -105,7 +105,7 @@ it("does not expose arbitrary cause messages and preserves explicit messages", (
     "Session expired. Sign in again.",
     { message: "Session expired. Sign in again." },
   ]) {
-    assert.equal(makeProviderFailure({ cause: value }).message, "Provider turn failed.");
+    assert.equal(makeProviderFailure({ cause: value }).message, "The agent failed.");
     assert.equal(
       makeProviderFailure({ cause: value, message: "Provider connection closed." }).message,
       "Provider connection closed.",
@@ -192,7 +192,7 @@ it("keeps unrecognized reasons and provider text out of category messages", () =
     makeProviderFailure({
       cause: { _tag: "ProviderAdapterProtocolError", reason: "previous_turn_active" },
     }).message,
-    "Provider turn failed.",
+    "The agent failed.",
   );
 });
 
@@ -280,7 +280,7 @@ it("handles cyclic causes and throwing accessors", () => {
     message: "Provider disconnected. Retry the turn.",
   };
   cyclic.cause = cyclic;
-  assert.equal(makeProviderFailure({ cause: cyclic }).message, "Provider turn failed.");
+  assert.equal(makeProviderFailure({ cause: cyclic }).message, "The agent failed.");
   assert.equal(
     makeProviderFailure({
       cause: {
@@ -292,7 +292,7 @@ it("handles cyclic causes and throwing accessors", () => {
         },
       },
     }).message,
-    "Provider turn failed.",
+    "The agent failed.",
   );
 });
 
@@ -307,7 +307,7 @@ it("does not serialize arbitrary provider causes", () => {
 
   assert.deepEqual(failure, {
     class: "transport_error",
-    message: "Provider turn failed.",
+    message: "The agent failed.",
     code: null,
     retryable: null,
   });

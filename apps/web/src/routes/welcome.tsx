@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { parseScopedThreadKey } from "@weave/client-runtime/environment";
 import { createFileRoute, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { EnvironmentId } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
+import { composerDraftHasUserContent, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
@@ -16,6 +18,9 @@ import { primaryServerWelcomeAtom } from "../state/server";
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
 
 export const Route = createFileRoute("/welcome")({
+  // `message` names the draft or thread whose message waits for an agent.
+  validateSearch: (raw: Record<string, unknown>): { message?: string } =>
+    typeof raw.message === "string" && raw.message !== "" ? { message: raw.message } : {},
   beforeLoad: ({ context }) => {
     const { authGateState } = context;
     if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
@@ -27,6 +32,7 @@ export const Route = createFileRoute("/welcome")({
 
 function WelcomeRouteView() {
   const navigate = useNavigate();
+  const { message } = Route.useSearch();
   const hash = useLocation({ select: (location) => location.hash });
   // A ChatGPT sign-in returns here with the computer it set up.
   const resumeEnvironmentId = hash.startsWith("agents:")
@@ -56,6 +62,17 @@ function WelcomeRouteView() {
       environmentId={environmentId}
       onDone={async (projectRef) => {
         setDismissed(true);
+        if (message !== undefined) {
+          const params = parseScopedThreadKey(message);
+          const draftId = DraftId.make(message);
+          const draft = useComposerDraftStore.getState().getComposerDraft(params ?? draftId);
+          if (composerDraftHasUserContent(draft)) {
+            await (params === null
+              ? navigate({ to: "/draft/$draftId", params: { draftId }, replace: true })
+              : navigate({ to: "/$environmentId/$threadId", params, replace: true }));
+            return;
+          }
+        }
         if (projectRef !== undefined) {
           await openNewThread(projectRef, { replace: true }).catch(() =>
             navigate({ to: "/", replace: true }),

@@ -5373,7 +5373,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.promptFailure?.(
             new EffectAcpErrors.AcpRequestError({
               code: error?.code ?? -32603,
-              errorMessage: error?.message ?? "Provider turn failed.",
+              errorMessage: error?.message ?? "The agent failed.",
               ...(error?.data === undefined ? {} : { data: error.data }),
             }),
           ) ??

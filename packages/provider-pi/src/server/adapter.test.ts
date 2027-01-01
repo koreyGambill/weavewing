@@ -5773,7 +5773,7 @@ describe("PiAdapterV2", () => {
           failedRetry.type === "turn_item.updated" &&
           failedRetry.turnItem.type === "error" &&
           failedRetry.turnItem.id === firstRetry.turnItem.id &&
-          failedRetry.turnItem.title === "Provider error" &&
+          failedRetry.turnItem.title === "Agent error" &&
           failedRetry.turnItem.failure.retryable === false &&
           failedRetry.turnItem.retry?.attempt === 3 &&
           failedRetry.turnItem.retry.maxAttempts === 3,

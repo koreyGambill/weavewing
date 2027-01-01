@@ -1883,7 +1883,7 @@ describe("AcpAdapterV2", () => {
               }
             : {
                 class: "provider_error",
-                message: "Provider turn failed.",
+                message: "The agent failed.",
                 code: null,
                 retryable: null,
               },
