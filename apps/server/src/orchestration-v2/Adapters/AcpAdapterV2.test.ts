@@ -1883,7 +1883,8 @@ describe("AcpAdapterV2", () => {
               }
             : {
                 class: "provider_error",
-                message: "The agent failed.",
+                message: "Send your message again. If it stops again, check the agent in Settings.",
+                unexplained: { saw: "stopped", agentHasMessage: false },
                 code: null,
                 retryable: null,
               },

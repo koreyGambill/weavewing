@@ -2,6 +2,7 @@ import { approvalGrantedText } from "@weave/client-runtime/state/thread-requests
 import { outgoingWeaveMessageLabel } from "@weave/client-runtime/weaveToolSummary";
 import { ApprovalStatusBadge } from "./ApprovalCard";
 import { AskedThreadsRow, CollectedRepliesRow } from "./CollectedRepliesRow";
+import { TimelineFailureHelp } from "./TimelineFailureHelp";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
@@ -368,11 +369,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           />
         }
       >
-        {!warning ? (
-          <p className="ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
-            {failureItem.failure.message}
-          </p>
-        ) : null}
+        {!warning ? <TimelineFailureHelp item={failureItem} /> : null}
         {retryRunId !== null && onRetryWorkspacePreparation ? (
           <div className="ms-7 pb-1">
             <Button

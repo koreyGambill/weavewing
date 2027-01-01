@@ -4,6 +4,7 @@ import {
   RunId,
   ThreadId,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -13,6 +14,7 @@ const harness = vi.hoisted(() => ({
   fontScale: 1,
   runStatus: "failed",
   sent: [] as unknown[],
+  providers: null as unknown[] | null,
   settle: () => {},
 }));
 vi.mock("react-native", () => ({
@@ -37,15 +39,24 @@ vi.mock("../../state/threads", () => ({
   environmentThreadDetails: { threadAtom: () => ({}) },
   threadEnvironment: {},
 }));
+vi.mock("../../state/server", () => ({
+  serverEnvironment: { providersValueAtom: () => "providers" },
+}));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (_atom: unknown, select: (thread: unknown) => unknown) =>
-    select({
-      projection: {
-        runs: [
-          { id: "run-1", status: harness.runStatus, workspacePreparation: { type: "worktree" } },
-        ],
-      },
-    }),
+  useAtomValue: (atom: unknown, select: (value: unknown) => unknown) =>
+    atom === "providers"
+      ? select(harness.providers)
+      : select({
+          projection: {
+            runs: [
+              {
+                id: "run-1",
+                status: harness.runStatus,
+                workspacePreparation: { type: "worktree" },
+              },
+            ],
+          },
+        }),
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => (input: unknown) => {
@@ -67,14 +78,14 @@ const item = {
   },
 } as unknown as ComponentProps<typeof WorkLogFailureRow>["item"];
 
-async function show() {
+async function show(shown = item) {
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () =>
     root.render(
       <WorkLogFailureRow
         environmentId={EnvironmentId.make("env-1")}
-        item={item}
+        item={shown}
         summary="Workspace preparation failed"
         createdAt="2026-12-27T11:39:54.000Z"
         icon={null}
@@ -90,6 +101,7 @@ beforeEach(() => {
   harness.fontScale = 1;
   harness.runStatus = "failed";
   harness.sent = [];
+  harness.providers = null;
 });
 
 it("offers Retry outside the row that a screen reader reads as one, and sends once per press", async () => {
@@ -127,4 +139,38 @@ it("puts the time under the title once large text leaves no room beside it", asy
   expect(await sharesLine()).toBe(true);
   harness.fontScale = 3.1;
   expect(await sharesLine()).toBe(false);
+});
+
+it("says that the agent is signed out once its check has found that", async () => {
+  const silent = {
+    ...item,
+    completedAt: DateTime.makeUnsafe("2026-12-27T11:39:54.000Z"),
+    failure: {
+      class: "provider_error",
+      code: null,
+      message: 'Send "continue" to go on. If it stops again, check Claude in Settings.',
+      unexplained: { saw: "stopped", agentHasMessage: true, agentInstanceId: "claude" },
+    },
+  } as unknown as typeof item;
+  const before = await show(silent);
+  expect(before.host.textContent).toContain("to go on. If it stops again");
+  await before.close();
+
+  harness.providers = [
+    {
+      instanceId: "claude",
+      driver: "claudeAgent",
+      displayName: "Claude",
+      enabled: true,
+      installed: true,
+      auth: { status: "unauthenticated" },
+      checkedAt: "2026-12-27T11:39:58.000Z",
+    },
+  ];
+  const after = await show(silent);
+  const text = 'Claude is signed out now. Sign in, then send "continue".';
+  expect(after.host.textContent).toContain(text);
+  expect(after.host.querySelector("section")!.getAttribute("aria-label")).toContain(text);
+  expect(after.host.querySelector("button")).toBeNull();
+  await after.close();
 });

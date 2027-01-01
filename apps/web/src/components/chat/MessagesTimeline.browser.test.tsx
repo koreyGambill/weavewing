@@ -1276,6 +1276,18 @@ function pendingHistoryLoad() {
   return { promise, finish };
 }
 
+/** The chat hears no wheel or scroll before the first drawn frame of a thread. */
+async function waitForDrawnFrame(viewport: HTMLElement) {
+  for (let frame = 0; frame < 2; frame += 1)
+    await new Promise<void>((resolve) => {
+      const drawn = new IntersectionObserver(() => {
+        drawn.disconnect();
+        resolve();
+      });
+      drawn.observe(viewport);
+    });
+}
+
 /**
  * The opening scroll reaches the end before the list finishes loading, and until it loads the
  * list keeps its rows hidden and ignores history gestures.
@@ -1287,6 +1299,7 @@ async function waitForHistoryListLoaded(viewport: HTMLElement) {
       viewport.querySelector("[data-timeline-row-id]")?.checkVisibility({ opacityProperty: true }),
     ).toBe(true);
   });
+  await waitForDrawnFrame(viewport);
 }
 
 function historyWheelUp(viewport: HTMLElement, deltaY = -10) {
@@ -2155,6 +2168,7 @@ describe("MessagesTimeline messages", () => {
     await screen.rerender(timeline());
     expect(props.listRef.current!.getScrollableNode()).toBe(viewport);
     await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(600));
+    await waitForDrawnFrame(viewport);
     // The reader can interrupt a restore that is still waiting on row measurements. Right after the
     // last wheel event, only a stronger one is a new gesture and not the old one coasting on.
     await act(() => historyWheelUp(viewport, -60));

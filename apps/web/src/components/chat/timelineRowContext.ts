@@ -10,6 +10,7 @@ import type {
 } from "@weave/contracts";
 import {
   type EnvironmentId,
+  type ProviderInstanceId,
   type MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
@@ -126,6 +127,8 @@ export interface TimelineRowSharedState {
   onCancelWorktreeSetup: (() => void) | null;
   retryableWorkspacePreparationRunIds: ReadonlySet<RunId>;
   onRetryWorkspacePreparation: ((runId: RunId) => void) | null;
+  /** Opens an agent's settings; absent hides the button, as in the guest view. */
+  onOpenProviderSetup?: ((instanceId: ProviderInstanceId) => void) | undefined;
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;

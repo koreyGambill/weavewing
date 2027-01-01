@@ -7,6 +7,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@weave/contracts";
+import { unexplainedFailureHelp } from "@weave/shared/unexplainedFailure";
 import * as Haptics from "expo-haptics";
 import { type ReactNode, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
@@ -14,6 +15,7 @@ import { useWindowDimensions, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
+import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorkLogIconSlot, WorkLogPressable } from "./work-log-layout";
@@ -70,6 +72,10 @@ export function WorkLogFailureRow(props: {
   const { failure, runId, threadId } = props.item;
   const timeBelow = useWindowDimensions().fontScale > TIME_BELOW_FONT_SCALE;
   const warning = failure.class === "usage_limit";
+  const message = useAtomValue(
+    serverEnvironment.providersValueAtom(props.environmentId),
+    (providers) => unexplainedFailureHelp(props.item, providers ?? [])?.message ?? failure.message,
+  );
   const timestamp = new Date(props.createdAt);
   // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
   const resetTime = failure.resetAt
@@ -99,7 +105,7 @@ export function WorkLogFailureRow(props: {
   return (
     <View>
       <WorkLogPressable
-        accessibilityLabel={warning ? label : `${props.summary}: ${failure.message}`}
+        accessibilityLabel={warning ? label : `${props.summary}: ${message}`}
         accessibilityHint="Long press to copy."
         onLongPress={props.onCopy}
       >
@@ -124,7 +130,7 @@ export function WorkLogFailureRow(props: {
           {timeBelow ? time : null}
           {!warning ? (
             <Text selectable className="ml-7 text-sm text-foreground">
-              {failure.message}
+              {message}
             </Text>
           ) : null}
         </View>

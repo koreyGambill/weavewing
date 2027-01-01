@@ -105,7 +105,7 @@ it("does not expose arbitrary cause messages and preserves explicit messages", (
     "Session expired. Sign in again.",
     { message: "Session expired. Sign in again." },
   ]) {
-    assert.equal(makeProviderFailure({ cause: value }).message, "The agent failed.");
+    assert.equal(makeProviderFailure({ cause: value }).message, "Send your message again.");
     assert.equal(
       makeProviderFailure({ cause: value, message: "Provider connection closed." }).message,
       "Provider connection closed.",
@@ -192,7 +192,7 @@ it("keeps unrecognized reasons and provider text out of category messages", () =
     makeProviderFailure({
       cause: { _tag: "ProviderAdapterProtocolError", reason: "previous_turn_active" },
     }).message,
-    "The agent failed.",
+    "Send your message again.",
   );
 });
 
@@ -280,7 +280,7 @@ it("handles cyclic causes and throwing accessors", () => {
     message: "Provider disconnected. Retry the turn.",
   };
   cyclic.cause = cyclic;
-  assert.equal(makeProviderFailure({ cause: cyclic }).message, "The agent failed.");
+  assert.equal(makeProviderFailure({ cause: cyclic }).message, "Send your message again.");
   assert.equal(
     makeProviderFailure({
       cause: {
@@ -292,7 +292,7 @@ it("handles cyclic causes and throwing accessors", () => {
         },
       },
     }).message,
-    "The agent failed.",
+    "Send your message again.",
   );
 });
 
@@ -307,7 +307,8 @@ it("does not serialize arbitrary provider causes", () => {
 
   assert.deepEqual(failure, {
     class: "transport_error",
-    message: "The agent failed.",
+    message: "Send your message again. If it stops again, check the agent in Settings.",
+    unexplained: { saw: "stopped", agentHasMessage: false },
     code: null,
     retryable: null,
   });
@@ -352,3 +353,64 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+const words = (
+  failure: ReturnType<typeof makeProviderFailure>,
+  agentHasMessage: boolean,
+  agentName?: string,
+) => {
+  const item = makeProviderFailureTurnItem({
+    driver: ProviderDriverKind.make("claudeAgent"),
+    threadId: ThreadId.make("thread-words"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: ProviderThreadId.make("provider-thread:words"),
+    providerTurnId: ProviderTurnId.make("turn-words"),
+    itemOrdinal: 1,
+    failure: failure.unexplained
+      ? { ...failure, unexplained: { ...failure.unexplained, agentHasMessage } }
+      : failure,
+    occurredAt: DateTime.makeUnsafe(0),
+    agentName,
+  });
+  return [item.title, item.failure.message];
+};
+
+it("says what it saw and what to do when an agent gives no reason", () => {
+  const stopped = makeProviderFailure({ class: "provider_error", message: "" });
+  const ended = makeProviderFailure({ class: "transport_error", ended: true });
+  assert.deepEqual(words(stopped, true, "Claude"), [
+    "Claude stopped without saying why",
+    'Send "continue" to go on. If it stops again, check Claude in Settings.',
+  ]);
+  assert.deepEqual(words(stopped, false, "Claude"), [
+    "Claude stopped without saying why",
+    "Send your message again. If it stops again, check Claude in Settings.",
+  ]);
+  for (const failure of [
+    ended,
+    makeProviderFailure({
+      class: "provider_error",
+      cause: { _tag: "AcpInputStreamEndedError" },
+    }),
+  ])
+    assert.deepEqual(words(failure, true, "Claude"), [
+      "Claude closed before it finished",
+      'Send "continue" to start it again. If it closes again, check Claude in Settings.',
+    ]);
+  assert.deepEqual(words(ended, false), [
+    "Claude closed before it finished",
+    "Send your message again. If it closes again, check Claude in Settings.",
+  ]);
+  assert.deepEqual(words(makeProviderFailure({}), false, "Claude"), [
+    "Weavewing could not finish this turn",
+    "Send your message again.",
+  ]);
+});
+
+it("keeps a reason, and a usage limit, as they are", () => {
+  const named = makeProviderFailure({ class: "provider_error", message: "Bad key.", ended: true });
+  assert.deepEqual(words(named, true, "Claude"), ["Agent error", "Bad key."]);
+  const limit = makeProviderFailure({ class: "usage_limit" });
+  assert.deepEqual(words(limit, true, "Claude"), ["Usage limit reached", "Usage limit reached."]);
+});

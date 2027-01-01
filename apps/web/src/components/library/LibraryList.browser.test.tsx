@@ -16,6 +16,7 @@ import {
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { flushSync } from "react-dom";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -24,6 +25,7 @@ import {
   emitThreadShell,
   ENVIRONMENT_ID,
   type FakeDriver,
+  goOffline,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { act } from "../../../test/render";
@@ -348,6 +350,103 @@ it("loads a picture's preview when a busy browser reports the places before and 
   const list = results.element();
   list.scrollTop = list.scrollHeight;
   await vi.waitFor(() => expect(list.querySelector("img")?.src).toBe(preview));
+});
+
+it("tries a failed preview again when its row or its computer is back, and never by itself", async () => {
+  const preview = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=";
+  let isThere = false;
+  let addresses = 0;
+  using _asset = answerRpc(WS_METHODS.assetsCreateUrl, () =>
+    Effect.sync(() => ({
+      relativeUrl: isThere ? preview : `data:image/gif;base64,gone${++addresses}`,
+      expiresAt: 0,
+    })),
+  );
+  const picture: LibraryEntry = {
+    key: "picture:first",
+    kind: "picture",
+    title: "The first picture",
+    at: plan(0).at,
+    threadId: elsewhere.id,
+    threadTitle: elsewhere.title,
+    attachmentId: "picture-first" as never,
+  };
+  let tries = 0;
+  const watch = new MutationObserver((changes) => {
+    for (const { addedNodes } of changes)
+      for (const node of addedNodes) if (node instanceof HTMLImageElement) tries += 1;
+  });
+  onTestFinished(() => watch.disconnect());
+  const { field, results, fixtures } = await mountSearch(({ query, ...all }) =>
+    Effect.succeed({
+      ...answer(all),
+      entries: [...(query === undefined ? [] : [picture]), ...answer(all).entries],
+      nextCursor: null,
+    }),
+  );
+  await using _app = fixtures;
+  await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
+  const list = results.element();
+  // The list alone, since project icons ask for addresses too.
+  watch.observe(list, { childList: true, subtree: true });
+  await field.fill("picture");
+  const row = results.getByRole("button", { name: "The first picture" });
+  await expect.element(row).toBeVisible();
+  const isShown = () =>
+    new Promise<boolean>((resolve) =>
+      new IntersectionObserver(([place]) => resolve(place!.isIntersecting)).observe(row.element()),
+    );
+  const failsOnce = async (count: number) => {
+    await vi.waitFor(() => {
+      expect(tries).toBe(count);
+      expect(list.querySelector("img")).toBeNull();
+    });
+    expect(await isShown()).toBe(true);
+    expect(tries).toBe(count);
+  };
+  await failsOnce(1);
+
+  list.scrollTop = list.scrollHeight;
+  expect(await isShown()).toBe(false);
+  expect(tries).toBe(1);
+  list.scrollTop = 0;
+  await failsOnce(2);
+
+  const offline = await goOffline();
+  isThere = true;
+  offline[Symbol.dispose]();
+  await vi.waitFor(() => expect(list.querySelector("img")?.src).toBe(preview));
+});
+
+it("keeps the reader's place in a redraw right after a scroll, and starts a new search at the top", async () => {
+  const { field, results, fixtures } = await mountSearch(({ query, ...all }) =>
+    Effect.succeed({
+      ...answer(all),
+      entries: answer(all).entries.map((entry) => ({
+        ...entry,
+        title: query === undefined ? entry.title : `${query} ${entry.title}`,
+      })),
+      nextCursor: null,
+    }),
+  );
+  await using _app = fixtures;
+  await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
+  const list = results.element();
+  // The browser reports a scroll in the next frame; this redraw comes before it.
+  const scrollAndRedraw = (top: number, showsEveryPin: boolean) => {
+    list.scrollTop = top;
+    flushSync(() => librarySearchOf(null).store.setState({ showsEveryPin }));
+    expect(list.scrollTop).toBe(top);
+  };
+  scrollAndRedraw(600, true);
+  await vi.waitFor(() => expect(librarySearchOf(null).store.getState().scrollTop).toBe(600));
+  expect(list.scrollTop).toBe(600);
+  scrollAndRedraw(900, false);
+
+  await field.fill("new");
+  await expect.element(results.getByRole("button", { name: "new Plan 0" })).toBeVisible();
+  expect(results.element()).toBe(list);
+  expect(list.scrollTop).toBe(0);
 });
 
 it("shows only the answer to the text in the field, whichever arrives last", async () => {

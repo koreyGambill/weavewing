@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@weave/shared/AgentScope";
+import { agentDisplayName } from "@weave/shared/unexplainedFailure";
 import { modelSelectionsEqual } from "@weave/shared/model";
 import {
   ProviderTurnAnalytics,
@@ -233,6 +234,22 @@ export class ProviderEventIngestorV2 extends Context.Service<
   ProviderEventIngestorV2Shape
 >()("weave/orchestration-v2/ProviderEventIngestor/ProviderEventIngestorV2") {}
 
+/** Items only the agent itself can cause. */
+const AGENT_ACTIVITY = [
+  "assistant_message",
+  "reasoning",
+  "proposed_plan",
+  "todo_list",
+  "user_input_request",
+  "approval_request",
+  "file_change",
+  "command_execution",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "subagent",
+] as const;
+
 function compactUndefined<T extends Record<string, unknown>>(record: T): T {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined)) as T;
 }
@@ -262,6 +279,54 @@ export const layer: Layer.Layer<
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
+    const agentChecks = new Map<ProviderInstanceId, { readonly at: number; running: boolean }>();
+
+    /** What the failure's words need: the agent's name, and whether it did anything in the turn. */
+    const unexplainedAgent = Effect.fn("ProviderEventIngestor.unexplainedAgent")(function* (
+      input: ProviderEventIngestInput,
+    ) {
+      const instance = yield* instances.getInstance(input.providerInstanceId);
+      const { turnItems } =
+        input.runId === undefined
+          ? { turnItems: [] }
+          : yield* projections
+              .getThreadRecords(input.threadId, ["turnItems"], {
+                turnItemRunId: input.runId,
+                turnItemTypes: AGENT_ACTIVITY,
+              })
+              .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })));
+      return {
+        name: instance && agentDisplayName(yield* instance.snapshot.getSnapshot),
+        known: {
+          // Preparing the workspace also runs commands, but outside any turn of the agent.
+          agentHasMessage: turnItems.some((item) => item.providerTurnId !== null),
+          agentInstanceId: input.providerInstanceId,
+        },
+      };
+    });
+
+    /**
+     * Looks once whether the agent is still signed in and installed, with the same free check as
+     * Settings. Many turns can fail together, so an agent gets one check at a time and per minute.
+     */
+    const checkAgent = Effect.fn("ProviderEventIngestor.checkAgent")(function* ({
+      providerInstanceId,
+    }: ProviderEventIngestInput) {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const last = agentChecks.get(providerInstanceId);
+      if (last && (last.running || now - last.at < 60_000)) return;
+      const instance = yield* instances.getInstance(providerInstanceId);
+      if (!instance?.enabled) return;
+      const check = { at: now, running: true };
+      agentChecks.set(providerInstanceId, check);
+      // A remembered answer from before the failure would hide a sign-out.
+      yield* (instance.invalidateCaches ?? Effect.void).pipe(
+        Effect.andThen(instance.snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+        Effect.ensuring(Effect.sync(() => void (check.running = false))),
+        Effect.forkIn(scope),
+      );
+    });
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -738,7 +803,14 @@ export const layer: Layer.Layer<
                         usageLimitResets.resetAt(input.event.driver, endpoint, model),
                       ),
                     );
-              const failure = hubResetAt === null ? reported : { ...reported, resetAt: hubResetAt };
+              const agent = reported.unexplained && (yield* unexplainedAgent(input));
+              const failure = {
+                ...reported,
+                ...(hubResetAt === null ? {} : { resetAt: hubResetAt }),
+                ...(reported.unexplained && agent
+                  ? { unexplained: { ...reported.unexplained, ...agent.known } }
+                  : {}),
+              };
               return [
                 ...dismissed,
                 yield* makeDomainEvent(input, {
@@ -752,6 +824,7 @@ export const layer: Layer.Layer<
                     providerTurnId: input.event.providerTurnId,
                     itemOrdinal: input.event.failureItemOrdinal,
                     failure,
+                    agentName: agent?.name,
                     ...(input.event.retry === undefined ? {} : { retry: input.event.retry }),
                     ...(input.event.retryStartedAt === undefined
                       ? {}
@@ -830,10 +903,11 @@ export const layer: Layer.Layer<
                   if (
                     storedEvents.length === 0 ||
                     input.event.type !== "turn.terminal" ||
-                    input.event.status !== "failed" ||
-                    input.event.failure.class !== "usage_limit"
+                    input.event.status !== "failed"
                   )
                     return;
+                  if (input.event.failure.unexplained) return yield* checkAgent(input);
+                  if (input.event.failure.class !== "usage_limit") return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
                   if (!instance?.snapshot.refreshUsage) return;
                   yield* instance.snapshot.refreshUsage.pipe(

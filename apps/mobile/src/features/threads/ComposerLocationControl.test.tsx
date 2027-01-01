@@ -2,13 +2,17 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
+const screen = vi.hoisted(() => ({ fontScale: 1 }));
+
 vi.mock("react-native", () => ({
   Keyboard: { dismiss: () => {} },
+  useWindowDimensions: () => screen,
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("../../components/ComposerToolbar", () => ({
   ComposerInlineControl: (props: {
     label: string;
+    suffix?: ReactNode;
     accessibilityLabel?: string;
     onPress?: () => void;
   }) => (
@@ -18,6 +22,7 @@ vi.mock("../../components/ComposerToolbar", () => ({
       onClick={props.onPress}
     >
       {props.label}
+      {props.suffix}
     </button>
   ),
 }));
@@ -90,6 +95,37 @@ it("reveals the working location and dismisses it before opening a draft picker"
     expect(host.querySelector('[aria-label="Location"]')).toBeNull();
     expect(chooseMachine).toHaveBeenCalledOnce();
   } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("leaves the line to the project at the largest text, and still says the rest", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const show = async (fontScale: number) => {
+    screen.fontScale = fontScale;
+    await act(() =>
+      root.render(
+        <ComposerLocationControl
+          key={fontScale}
+          project="Project"
+          machine="Build Mac"
+          path={null}
+          branch="main"
+        />,
+      ),
+    );
+    return host.querySelector("button")!;
+  };
+  try {
+    expect((await show(1)).textContent).toBe("ProjectBuild Mac · main");
+    const largest = await show(3.6);
+    expect(largest.textContent).toBe("Project");
+    expect(largest.getAttribute("aria-label")).toBe("Location, Project, Build Mac, main");
+  } finally {
+    screen.fontScale = 1;
     await act(() => root.unmount());
     vi.unstubAllGlobals();
   }

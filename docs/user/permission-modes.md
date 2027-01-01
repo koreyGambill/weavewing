@@ -212,9 +212,9 @@ See the [provider guides](./install.md#providers) for setup and provider-specifi
 ## When the settings file can't be read
 
 If you edit the server's `settings.json` by hand and make a mistake, Weavewing never falls back to
-**Full access**. It shows a notice that names the file, and leaves the file as it is. The web and
-desktop app shows one for every connected computer, such as WSL. The same happens when Weavewing
-isn't allowed to read the file.
+**Full access**. It shows a notice that names the file, and leaves the file as it is. The apps show
+one for every connected computer, such as WSL; on a phone it stands above your threads. The same
+happens when Weavewing isn't allowed to read the file.
 
 - While the server runs, your last settings keep applying, and no change to them can be saved. The
   same goes if the file is deleted.
