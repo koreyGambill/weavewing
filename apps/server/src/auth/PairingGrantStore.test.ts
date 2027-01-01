@@ -70,6 +70,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PairingGrantStor
     ),
   );
 
+  it.effect("refuses a one-time token that was withdrawn or has expired", () =>
+    Effect.gen(function* () {
+      const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
+      const withdrawn = yield* bootstrapCredentials.issueOneTimeToken();
+      expect(yield* bootstrapCredentials.revoke(withdrawn.id)).toBe(true);
+      expect((yield* Effect.flip(bootstrapCredentials.consume(withdrawn.credential)))._tag).toBe(
+        "UnavailableBootstrapCredentialError",
+      );
+
+      const expired = yield* bootstrapCredentials.issueOneTimeToken({ ttl: Duration.minutes(1) });
+      yield* TestClock.adjust(Duration.minutes(1));
+      expect((yield* Effect.flip(bootstrapCredentials.consume(expired.credential)))._tag).toBe(
+        "ExpiredBootstrapCredentialError",
+      );
+    }).pipe(Effect.provide(layerPairingGrantStore())),
+  );
+
   it.effect("accepts a one-time token typed in hyphen- or space-separated groups", () =>
     Effect.gen(function* () {
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;

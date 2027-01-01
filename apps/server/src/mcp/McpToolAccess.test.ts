@@ -241,6 +241,7 @@ const mismatchedProvider = {
 const supervisedClient = clientCaller("approval-required");
 const fullAccessClient = clientCaller("full-access");
 const readOnlyClient = clientCaller("read-only");
+const postingClient = clientCaller("post-to-feeds");
 const linkedClient: McpInvocationContext.McpInvocationScope = {
   ...supervisedClient,
   client: { ...supervisedClient.client!, linked: true },
@@ -261,6 +262,12 @@ it.effect.each([
   ["writes_threads", readOnlyClient, { threadId: supervisedThreadId }, "capability_denied"],
   ["starts_threads", readOnlyClient, {}, "capability_denied"],
   ["writes_environment", readOnlyClient, {}, "capability_denied"],
+
+  ["writes", postingClient, {}, "capability_denied"],
+  ["writes_with_capability", postingClient, {}, "capability_denied"],
+  ["writes_threads", postingClient, { threadId: supervisedThreadId }, "capability_denied"],
+  ["starts_threads", postingClient, {}, "capability_denied"],
+  ["writes_environment", postingClient, {}, "capability_denied"],
 
   ["reads_as_caller", ended, {}, "ran"],
   ["acts_as_caller", supervised, {}, "ran"],

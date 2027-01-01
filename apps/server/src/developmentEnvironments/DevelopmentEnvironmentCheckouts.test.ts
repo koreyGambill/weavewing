@@ -12,9 +12,12 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as XwingEnvironments from "../xwing/XwingEnvironments.ts";
 import * as XwingOperations from "../xwing/XwingOperations.ts";
@@ -516,4 +519,36 @@ it.effect("lists every active environment's present checkouts, of any repository
       ],
     );
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("claims every checkout Xwing holds, and any checkout when it cannot tell", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const sql = yield* SqlClient.SqlClient;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "xwing-removal-owner-" });
+    const [held, alias, other] = ["held", "alias", "other"].map((name) => path.join(root, name));
+    yield* fileSystem.makeDirectory(held!);
+    yield* fileSystem.makeDirectory(other!);
+    yield* fileSystem.symlink(held!, alias!);
+    const now = "2026-11-07T00:00:00Z";
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_development_environment_usage (
+        thread_id, xwing_environment_id, repository_source, checkout_path,
+        environment_name, first_selected_at, last_selected_at
+      ) VALUES ('thread', ${environmentId}, '/code/repo', ${held!}, 'checkout work', ${now}, ${now})
+    `;
+    const ownership = yield* DevelopmentEnvironmentCheckouts.makeRemovalOwnership;
+    const owner = "an Xwing development environment";
+
+    assert.equal(yield* ownership.ownerOf(held!), owner);
+    assert.equal(yield* ownership.ownerOf(alias!), owner);
+    assert.isNull(yield* ownership.ownerOf(other!));
+
+    yield* sql`DROP TABLE orchestration_v2_projection_development_environment_usage`;
+    assert.equal(yield* ownership.ownerOf(other!), owner);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, SqlitePersistence.layerMemory)),
+  ),
 );
