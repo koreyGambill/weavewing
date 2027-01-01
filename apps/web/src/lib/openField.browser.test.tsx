@@ -430,6 +430,8 @@ it("picks the model that a fast word finds", async () => {
   await expect.element(page.getByRole("button", { name: "GPT-5.5" }).first()).toBeVisible();
 });
 
+// The app remembers a search beyond its test, and one left unanswered is never asked again. So the
+// tests below type words that no other test here types.
 const SEARCHES = [
   { name: "file search", mode: "files" },
   { name: "project search", mode: "content" },
@@ -441,8 +443,8 @@ it.each(SEARCHES)(
     const app = await openThread(1);
     await using _app = app.stack;
     await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode }));
-    await press([..."train"].map(letter).concat(ENTER));
-    await vi.waitFor(() => expect(app.wordAtEnter()).toBe("train"));
+    await press([..."first"].map(letter).concat(ENTER));
+    await vi.waitFor(() => expect(app.wordAtEnter()).toBe("first"));
     expect(app.openFiles()).toEqual([]);
     app.giveHits();
     await vi.waitFor(() => expect(app.openFiles()).toEqual(["src/train.ts"]));
@@ -454,8 +456,8 @@ it.each(SEARCHES)("forgets an Enter in the $name once the text changes", async (
   const app = await openThread(1);
   await using _app = app.stack;
   await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode }));
-  await press([...[..."trai"].map(letter), ENTER, letter("n")]);
-  await vi.waitFor(() => expect(app.wordAtEnter()).toBe("trai"));
+  await press([...[..."chang"].map(letter), ENTER, letter("e")]);
+  await vi.waitFor(() => expect(app.wordAtEnter()).toBe("chang"));
   app.giveHits();
   await expect.element(page.getByRole("dialog").getByText("train.ts").first()).toBeVisible();
   expect(app.openFiles()).toEqual([]);
