@@ -288,10 +288,14 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
       ...Object.keys(baseline.draftsByThreadKey),
     ])) {
       const draft = local.draftsByThreadKey[key];
-      if (Equal.equals(draft, baseline.draftsByThreadKey[key])) continue;
+      const before = baseline.draftsByThreadKey[key];
+      if (Equal.equals(draft, before)) continue;
       composerDraftsBesideOwn.delete(key);
       if (persistedDraftHasContent(draft)) composerDraftsTypedHere.add(key);
-      else composerDraftsTypedHere.delete(key);
+      else {
+        composerDraftsTypedHere.delete(key);
+        composerDraftEmptied ||= persistedDraftHasContent(before);
+      }
     }
   }
   const known = composerDraftLastWrite?.known ?? composerDraftLoadedState?.draftsByThreadKey ?? {};
@@ -371,10 +375,47 @@ function stripDraftImageBytes(
   return changed ? { ...state, draftsByThreadKey: drafts } : state;
 }
 
+// Chromium writes a change to disk up to half a minute late, and a crash before that loses the typed
+// text or brings deleted text back. Each early write costs the size of all drafts, or twice that.
+const FLUSH_AFTER_PAUSE_MS = 3_000;
+const FLUSH_WHILE_TYPING_MS = 10_000;
+/** Attached pictures go past this, and megabytes are too much to write this often. */
+const FLUSH_MAX_CHARS = 100_000;
+/** A draft lost its content since the last save. */
+let composerDraftEmptied = false;
+let unflushedSince: number | null = null;
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
+
+function flushComposerDraftsToDisk(): void {
+  clearTimeout(flushTimer);
+  unflushedSince = null;
+  void globalThis.window?.desktopBridge?.flushStorage?.().catch(() => undefined);
+}
+
+function keepComposerDraftsOnDisk(text: string): void {
+  if (!globalThis.window?.desktopBridge?.flushStorage) return;
+  const emptied = composerDraftEmptied;
+  composerDraftEmptied = false;
+  if (emptied) return flushComposerDraftsToDisk();
+  if (text === composerDraftLastWrite?.text) return;
+  clearTimeout(flushTimer);
+  if (text.length > FLUSH_MAX_CHARS) {
+    unflushedSince = null;
+    return;
+  }
+  const now = Date.now();
+  unflushedSince ??= now;
+  flushTimer = setTimeout(
+    flushComposerDraftsToDisk,
+    Math.min(FLUSH_AFTER_PAUSE_MS, Math.max(0, unflushedSince + FLUSH_WHILE_TYPING_MS - now)),
+  );
+}
+
 function writeComposerDraft(name: string, text: string): void {
   const pending = composerDraftPendingWrite;
   composerDraftPendingWrite = null;
   if (tryWriteComposerDraft(name, text)) {
+    keepComposerDraftsOnDisk(text);
     composerDraftLastWrite = pending?.write ?? null;
     reportComposerDraftStoragePressure(null);
     return;
