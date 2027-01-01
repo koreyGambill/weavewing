@@ -736,6 +736,8 @@ const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler
 
 export interface ComposerThreadDraftState {
   prompt: string;
+  /** An earlier page left this text, and nobody has changed it since. In memory only. */
+  isLeftover?: boolean;
   images: ComposerImageAttachment[];
   files: ComposerFileAttachment[];
   nonPersistedImageIds: string[];
@@ -1305,6 +1307,7 @@ export function composerDraftContent({
   contextCarry: _contextCarry,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
+  isLeftover: _isLeftover,
   ...content
 }: ComposerThreadDraftState) {
   return content;
@@ -3969,6 +3972,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...existing,
               prompt,
             };
+            if (prompt !== existing.prompt) delete nextDraft.isLeftover;
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
               delete nextDraftsByThreadKey[threadKey];
@@ -5457,7 +5461,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         const draftsByThreadKey = Object.fromEntries(
           Object.entries(normalizedPersisted.draftsByThreadKey).map(([threadKey, draft]) => [
             threadKey,
-            toHydratedThreadDraft(draft),
+            { ...toHydratedThreadDraft(draft), isLeftover: true },
           ]),
         );
         const draftThreadsByThreadKey = Object.fromEntries(
