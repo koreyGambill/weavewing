@@ -1,7 +1,12 @@
+import { CommandId, ProjectMutationError } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { planProjectRemoval } from "./projectRemoval.ts";
-import { threadDeletionQuestion } from "./threadDeletionText.ts";
+import {
+  type ProjectAsksAgain,
+  projectAsksAgain,
+  threadDeletionQuestion,
+} from "./threadDeletionText.ts";
 
 describe("the question before deleting threads", () => {
   it("says what is erased, and more quietly where copies stay", () => {
@@ -68,7 +73,7 @@ describe("the question before removing a project", () => {
       readonly hasSubagents?: boolean;
     },
     environmentLabel: string | null = null,
-    asksAgain = false,
+    asksAgain: ProjectAsksAgain | null = null,
   ) =>
     planProjectRemoval({
       members: erases.map((erased, index) => ({
@@ -113,9 +118,25 @@ describe("the question before removing a project", () => {
     const preview = { threadCount: 4, hasForks: false };
     const text = "The threads have changed since you were asked.";
     expect(ask([true], preview).text).not.toContain(text);
-    const question = ask([true], preview, null, true);
-    expect(question.title).toBe('Remove "Shed" and erase its 4 threads?');
-    expect(question.text.split("\n")[0]).toBe(text);
+    const refused = (confirmedAreDeleted?: boolean) =>
+      projectAsksAgain(
+        new ProjectMutationError({
+          commandId: CommandId.make("remove"),
+          message: "The project stays.",
+          reason: "threads-changed",
+          ...(confirmedAreDeleted === undefined ? {} : { confirmedAreDeleted }),
+        }),
+      );
+    // An older server says nothing about it, and it deleted nothing.
+    for (const before of [undefined, false]) {
+      const question = ask([true], preview, null, refused(before));
+      expect(question.title).toBe('Remove "Shed" and erase its 4 threads?');
+      expect(question.text.split("\n")[0]).toBe(text);
+    }
+    expect(ask([true], preview, null, refused(true)).text.split("\n")[0]).toBe(
+      "Another thread was added meanwhile, so the project stays. The threads you confirmed are deleted.",
+    );
+    expect(projectAsksAgain(new Error("The disk is full."))).toBeNull();
   });
 
   it("asks briefly without threads", () => {

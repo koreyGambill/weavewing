@@ -19,6 +19,17 @@ export interface DeletionQuestion {
 const isProjectError = Schema.is(ProjectMutationError);
 const isThreadError = Schema.is(OrchestrationV2DispatchCommandError);
 
+/** Why a project has to be asked about again: what the person is told before the next question. */
+export type ProjectAsksAgain = "threads-changed" | "confirmed-are-deleted";
+
+/** Whether the server kept a project because it holds other threads than were confirmed. */
+export const projectAsksAgain = (error: unknown): ProjectAsksAgain | null =>
+  !isProjectError(error) || error.reason !== "threads-changed"
+    ? null
+    : error.confirmedAreDeleted === true
+      ? "confirmed-are-deleted"
+      : error.reason;
+
 /** Whether the server deleted nothing because other threads would go now than were confirmed. */
 export const needsAnotherQuestion = (error: unknown) =>
   (isProjectError(error) || isThreadError(error)) && error.reason === "threads-changed";

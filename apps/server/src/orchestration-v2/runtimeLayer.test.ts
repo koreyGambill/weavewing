@@ -603,7 +603,7 @@ const openProjectDeletion = Effect.fn("test.openProjectDeletion")(function* (key
             erase: { confirmed: erase },
           })
           .pipe(
-            Effect.match({ onSuccess: () => "deleted", onFailure: ({ _tag }) => _tag }),
+            Effect.match({ onSuccess: () => "deleted", onFailure: reasonOf }),
             Effect.ensuring(Effect.sync(() => spy.mockRestore())),
           );
       }),
@@ -622,6 +622,10 @@ const openProjectDeletion = Effect.fn("test.openProjectDeletion")(function* (key
   };
 });
 const BEING_DELETED = "This project is being deleted. Choose another project.";
+const NOTHING_DELETED =
+  "The project's threads have changed since you were asked. Nothing was deleted.";
+const CONFIRMED_ARE_DELETED =
+  "Another thread was added meanwhile, so the project stays. The threads you confirmed are deleted.";
 const WAS_DELETED = "This project was deleted. Choose another project.";
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
@@ -690,7 +694,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       const race = yield* openProjectDeletion("open-again");
       assert.equal(
         yield* race.remove(Effect.void, 1, "what another question counted"),
-        "ProjectThreadsChangedError",
+        NOTHING_DELETED,
       );
       assert.equal(yield* race.create("refused-before"), "created");
       assert.deepEqual(yield* race.threads, { living: ["old", "refused-before"], erased: [] });
@@ -756,9 +760,30 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         Effect.andThen(sql`UPDATE slipped SET thread_id = 'late-thread:slipped'`),
         Effect.andThen(sql`INSERT INTO orchestration_v2_projection_threads SELECT * FROM slipped`),
       );
-      assert.equal(yield* late.remove(slipIn), "ProjectThreadsChangedError");
+      assert.equal(yield* late.remove(slipIn), CONFIRMED_ARE_DELETED);
       assert.deepEqual(yield* late.threads, { living: ["slipped"], erased: ["old"] });
       assert.equal(yield* late.create("next"), "created");
+    }),
+  );
+
+  it.effect("answers a deletion that arrives twice at once as it did the first time", () =>
+    Effect.gen(function* () {
+      const race = yield* openProjectDeletion("sent-twice");
+      const first = yield* Deferred.make<void>();
+      const goOn = yield* Deferred.make<void>();
+      const removal = yield* race
+        .remove(Deferred.succeed(first, undefined).pipe(Effect.andThen(Deferred.await(goOn))))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(first);
+      const again = yield* race
+        .remove(Effect.void)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      // The second one has looked at the project by now, and waits for the first.
+      yield* Effect.repeat(race.threads, { times: 20 });
+      yield* Deferred.succeed(goOn, undefined);
+      assert.equal(yield* Fiber.join(removal), "deleted");
+      assert.equal(yield* Fiber.join(again), "deleted");
+      assert.deepEqual(yield* race.threads, { living: [], erased: ["old"] });
     }),
   );
 
@@ -1958,7 +1983,7 @@ it.layer(layerProjectDeletionOnDisk)("project deletion with a database on disk",
       yield* Effect.raceFirst(Deferred.await(hasRead), Effect.repeat(race.threads, { times: 50 }));
       yield* Deferred.succeed(goOn, undefined);
       assert.equal(yield* Fiber.join(creation), "created");
-      assert.equal(yield* Fiber.join(removal), "ProjectThreadsChangedError");
+      assert.equal(yield* Fiber.join(removal), NOTHING_DELETED);
       spy.mockRestore();
       assert.deepEqual(yield* race.threads, { living: ["old", "unfinished"], erased: [] });
     }),

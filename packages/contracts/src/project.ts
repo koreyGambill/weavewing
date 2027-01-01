@@ -242,8 +242,10 @@ export class ProjectMutationError extends Schema.TaggedError<ProjectMutationErro
   {
     commandId: CommandId,
     message: Schema.String,
-    /** The project's threads aren't the ones that the person confirmed, so nothing was deleted. */
+    /** The project's threads aren't the ones that the person confirmed, so the project stays. */
     reason: Schema.optionalKey(Schema.Literal("threads-changed")),
+    /** The ones they confirmed were deleted before that showed. Otherwise nothing was. */
+    confirmedAreDeleted: Schema.optionalKey(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

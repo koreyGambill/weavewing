@@ -100,10 +100,12 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
 /** Threads came or went after the person was asked, so nobody confirmed erasing these. */
 export class ProjectThreadsChangedError extends Schema.TaggedError<ProjectThreadsChangedError>()(
   "ProjectThreadsChangedError",
-  { projectId: ProjectId },
+  { projectId: ProjectId, confirmedAreDeleted: Schema.Boolean },
 ) {
   override get message(): string {
-    return "The project's threads have changed since you were asked. Nothing was deleted.";
+    return this.confirmedAreDeleted
+      ? "Another thread was added meanwhile, so the project stays. The threads you confirmed are deleted."
+      : "The project's threads have changed since you were asked. Nothing was deleted.";
   }
 }
 
@@ -677,12 +679,15 @@ export const make = Effect.gen(function* () {
       return yield* new ProjectNotEmptyError({ projectId });
     }
     if (input.erase !== undefined && input.erase.confirmed !== confirmed)
-      return yield* new ProjectThreadsChangedError({ projectId });
+      return yield* new ProjectThreadsChangedError({ projectId, confirmedAreDeleted: false });
     yield* deleteEach(input, projectThreads);
     const { threads: late } = yield* readDeletionScope(projectId);
     // Helpers go along unasked, and a provider may have reported one meanwhile. Nothing else may.
     if (late.some(({ part }) => part !== "helper") || (late.length > 0 && input.force !== true))
-      return yield* new ProjectThreadsChangedError({ projectId });
+      return yield* new ProjectThreadsChangedError({
+        projectId,
+        confirmedAreDeleted: projectThreads.length > 0,
+      });
     yield* deleteEach(input, late);
   });
 
@@ -702,33 +707,35 @@ export const make = Effect.gen(function* () {
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
       const { projectId } = input;
-      // Read deleted rows so retries replay receipts and other command ids fail as not found.
-      const existing = yield* readRow(projectId, { includeDeleted: true });
-      if (Option.isNone(existing)) {
-        return yield* new ProjectNotFoundError({ projectId });
-      }
-
-      const isFirstDelete = existing.value.deletedAt === null;
-      yield* threadCommands.withDeletionLock(
-        eventSink
-          .whileDeletingProject(
-            projectId,
-            Effect.gen(function* () {
-              if (isFirstDelete) yield* deleteChildThreads(input);
-              yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
-            }),
-          )
-          .pipe(
-            Effect.catchTags({
-              SqlError: (cause) =>
-                new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
-            }),
-          ),
+      const { workspaceRoot, isFirstDelete } = yield* threadCommands.withDeletionLock(
+        Effect.gen(function* () {
+          // Under the lock, or the same deletion sent twice would compare its threads with none.
+          // Deleted rows too, so retries replay receipts and other command ids fail as not found.
+          const existing = yield* readRow(projectId, { includeDeleted: true });
+          if (Option.isNone(existing)) return yield* new ProjectNotFoundError({ projectId });
+          const { workspaceRoot, deletedAt } = existing.value;
+          const isFirstDelete = deletedAt === null;
+          yield* eventSink
+            .whileDeletingProject(
+              projectId,
+              Effect.gen(function* () {
+                if (isFirstDelete) yield* deleteChildThreads(input);
+                yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
+              }),
+            )
+            .pipe(
+              Effect.catchTags({
+                SqlError: (cause) =>
+                  new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
+              }),
+            );
+          return { workspaceRoot, isFirstDelete };
+        }),
       );
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);
       }
-      yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
+      yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(projectId);
     },
   );
