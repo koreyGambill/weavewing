@@ -1104,23 +1104,60 @@ describe("composerDraftStore in several windows", () => {
     }
   }
 
-  it("has the desktop app write a draft to disk once it is emptied, not at every change", async () => {
-    await withWindows(1, async ({ modules, settle }) => {
-      const flushStorage = vi.fn(async () => {});
+  async function withDesktopApp(
+    run: (app: {
+      readonly type: (text: string) => void;
+      readonly pass: (seconds: number) => Promise<void>;
+      /** After how many tenths of a second drafts were written to disk. */
+      readonly writes: ReadonlyArray<number>;
+    }) => Promise<void>,
+  ) {
+    await withWindows(1, async ({ modules }) => {
+      let tenths = 0;
+      const pass = async (seconds: number) => {
+        for (let step = 0; step < seconds * 10; step += 1) {
+          tenths += 1;
+          await vi.advanceTimersByTimeAsync(100);
+        }
+      };
+      const writes: number[] = [];
+      const flushStorage = async () => void writes.push(tenths);
       Object.assign(window, { desktopBridge: { flushStorage } });
       const { setPrompt } = modules[0]!.useComposerDraftStore.getState();
-      for (const text of ["m", "melon", "melons", "mel"]) {
-        setPrompt(threadRef, text);
-        await settle();
+      await run({ type: (text) => setPrompt(threadRef, text), pass, writes });
+    });
+  }
+
+  it("has the desktop app write an emptied draft to disk at once", async () => {
+    await withDesktopApp(async ({ type, pass, writes }) => {
+      type("melon");
+      await pass(1);
+      expect(writes).toEqual([]);
+      type("");
+      await pass(20);
+      expect(writes).toEqual([13]);
+      expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain("melon");
+    });
+  });
+
+  it("writes typed text to disk after a pause, and now and then while typing goes on", async () => {
+    await withDesktopApp(async ({ type, pass, writes }) => {
+      for (let second = 0; second < 25; second += 1) {
+        type("word ".repeat(second + 1));
+        await pass(1);
       }
-      expect(flushStorage).not.toHaveBeenCalled();
-      setPrompt(threadRef, "");
-      await settle();
-      expect(flushStorage).toHaveBeenCalledOnce();
-      expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain("mel");
-      setPrompt(threadRef, "grape");
-      await settle();
-      expect(flushStorage).toHaveBeenCalledOnce();
+      expect(writes).toEqual([103, 203]);
+      await pass(60);
+      // Three seconds after the last save, and never again without a change.
+      expect(writes).toEqual([103, 203, 273]);
+    });
+  });
+
+  it("does not write drafts to disk early while they are large", async () => {
+    await withDesktopApp(async ({ type, pass, writes }) => {
+      type("x".repeat(200_000));
+      await pass(60);
+      expect(writes).toEqual([]);
     });
   });
 
