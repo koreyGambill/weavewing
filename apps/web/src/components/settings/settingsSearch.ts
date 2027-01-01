@@ -69,6 +69,7 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretsFeatureOnly?: boolean;
+  readonly severalProfilesOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
@@ -96,6 +97,7 @@ export interface SettingsSearchAvailability {
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
+  readonly hasSeveralProfiles?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -197,6 +199,8 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     searchTerms: [command, ...defaultKeys],
     secondary: true,
     ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
+    // They do nothing while there is only one profile.
+    ...(command.startsWith("profile.") ? { severalProfilesOnly: true } : {}),
   };
 });
 
@@ -1762,7 +1766,8 @@ export function filterAvailableSettingsSearchItems(
       (item.capability !== "fastWorktreeCheckout" ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (item.capability !== "gitStarter" || availability.hasGitStarterEnvironment === true) &&
-      (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true),
+      (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
+      (!item.severalProfilesOnly || availability.hasSeveralProfiles === true),
   );
 }
 
