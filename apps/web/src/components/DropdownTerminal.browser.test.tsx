@@ -1038,6 +1038,17 @@ const tabsIn = (ref: ReturnType<typeof dropdownTerminalRef>) =>
   getTileGroups(selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, ref)).map(
     (group) => group.tabs.map(named).join(" "),
   );
+/** The area that has the keyboard, which waits on the tile's frame until the area is there. */
+const areaWithKeyboard = (ref: ReturnType<typeof dropdownTerminalRef>, name?: string) =>
+  vi.waitFor(() => {
+    const tab = keyboardIn();
+    const areas = tabsIn(ref).flatMap((tabs) => tabs.split(" "));
+    expect(
+      areas.filter((area) => !area.startsWith("terminal")),
+      name,
+    ).toContain(tab);
+    return tab;
+  });
 const closeFirstTerminal = (ref: ReturnType<typeof dropdownTerminalRef>) =>
   act(() => {
     const store = useRightPanelStore.getState();
@@ -1888,9 +1899,7 @@ it("keeps the keyboard when any of its tiles closes", async () => {
   const areas = { Files: "e", Notes: "n", "Pull requests": "r", Calendar: "c", Devices: "v" };
   for (const [name, letter] of Object.entries(areas)) {
     await chooseArea(letter);
-    await vi.waitFor(() => expect(keyboardIn()).not.toMatch(/^(terminal|chooser)/));
-    const tab = keyboardIn();
-    expect(tabsIn(ref).join(" "), name).toContain(tab);
+    const tab = await areaWithKeyboard(ref, name);
     await userEvent.hover(areaTile(tab)!);
     await dropdownTerminal().getByRole("button", { name: "Close tile" }).last().click();
     await vi.waitFor(() => expect(tabsIn(ref)).toEqual(["terminal:term-1"]));
@@ -1921,12 +1930,11 @@ it.each(["Close tile", "Minimize tile"])(
     await using _size = await wideWindow();
     using _environment = installFakeEnvironment([]);
     using _chat = installChatBehind();
-    setup();
+    const { local } = setup();
     await using _terminal = await renderOpenTerminal();
     await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
     await chooseArea("e");
-    await vi.waitFor(() => expect(keyboardIn()).not.toMatch(/^(terminal|chooser)/));
-    const tab = keyboardIn();
+    const tab = await areaWithKeyboard(dropdownTerminalRef(local));
     await userEvent.click(areaTile("terminal")!);
     await vi.waitFor(() => expect(keyboardIn()).toBe("terminal:term-1"));
     await userEvent.hover(areaTile(tab)!);
