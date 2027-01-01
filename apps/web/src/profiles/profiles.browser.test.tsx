@@ -626,6 +626,15 @@ async function openSearch(query: string) {
   await expect.element(page.getByRole("dialog").getByRole("combobox")).toHaveFocus();
 }
 
+it("finds the shortcuts for profiles while there are several", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mount(stack);
+  await act(() => openCommandPalette());
+  const palette = page.getByTestId("command-palette");
+  await palette.getByRole("combobox").fill("next profile");
+  await expect.element(palette.getByRole("option", { name: /^Next Profile/ })).toBeVisible();
+});
+
 it("keeps the hits of another profile closed in the search, until they are opened", async () => {
   await using stack = new AsyncDisposableStack();
   const asked: Array<ProfileId | undefined> = [];
