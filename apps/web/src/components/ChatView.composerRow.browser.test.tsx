@@ -40,6 +40,7 @@ import { selectThreadDiffPanelSelection, useDiffPanelStore } from "~/diffPanelSt
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useToolSidebarStore } from "../toolSidebarStore";
+import { useThreadSelectionStore } from "~/threadSelectionStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { openRevertConfirm } from "~/components/chat/ChatOverlayHosts";
@@ -1461,6 +1462,45 @@ it("lets no input reach either thread while one is opening over the other", asyn
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("typed");
   await userEvent.click(approve);
   await vi.waitFor(() => expect(sent().slice(before).length).toBeGreaterThan(0));
+});
+
+it("clears selected threads with the first Escape, and stops the agent with the next", async () => {
+  await import("~/index.css");
+  await using stack = new AsyncDisposableStack();
+  const initial = { width: window.innerWidth, height: window.innerHeight };
+  stack.defer(() => page.viewport(initial.width, initial.height));
+  stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+  await page.viewport(1400, 860);
+  const thread = runningThreadWithApproval();
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    threadStop: true,
+    keybindings: compileResolvedKeybindingsConfig([{ key: "escape", command: "thread.stop" }]),
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  const stops = () => dispatchedCommands().filter(({ type }) => type === "thread.stop").length;
+  const selection = useThreadSelectionStore.getState();
+  await act(() =>
+    selection.toggleThread(scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id))),
+  );
+  const before = stops();
+  await userEvent.click(page.getByTestId("composer-editor"));
+
+  await userEvent.keyboard("{Escape}");
+  expect(selection.hasSelection()).toBe(false);
+  expect(stops()).toBe(before);
+
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(stops()).toBe(before + 1));
 });
 
 it("keeps the sidebar working under the cover, and a shared chord away from the outgoing thread", async () => {

@@ -1,3 +1,4 @@
+import { clearThreadSelectionFirst } from "../../threadSelectionStore";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@weave/contracts";
 import { useContext, useEffect, useEffectEvent } from "react";
 import { OutgoingConversationCheck } from "../../threadHandoff";
@@ -133,7 +134,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     )
       return;
     const run = input.commands[command] ?? composerCommands[command] ?? input.fallback(command);
-    if (!run || run({ event, terminalFocusOwner }) === false) return;
+    const clears = event.key === "Escape" && clearThreadSelectionFirst();
+    if (!clears && (!run || run({ event, terminalFocusOwner }) === false)) return;
     event.preventDefault();
     event.stopPropagation();
   });
