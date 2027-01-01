@@ -4,6 +4,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
+import { failureLine } from "./unexplainedFailure.ts";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */
@@ -34,7 +35,15 @@ export function latestRootProviderFailure(
       latest = item;
     }
   }
-  return latest?.failure ?? null;
+  return threadFailure(latest);
+}
+
+/** A thread's one line about a failure without a reason is its title; the row has the rest. */
+export function threadFailure(
+  item: FailureScanTurnItem | null,
+): OrchestrationV2ProviderFailure | null {
+  if (item?.type !== "error") return null;
+  return item.failure.unexplained ? { ...item.failure, message: failureLine(item) } : item.failure;
 }
 
 export function threadErrorSummary(

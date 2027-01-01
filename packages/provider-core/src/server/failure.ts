@@ -11,6 +11,7 @@ import type {
   ThreadId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
+import { unexplainedFailureWords } from "@weave/shared/unexplainedFailure";
 import * as Cause from "effect/Cause";
 
 import * as IdAllocator from "./IdAllocator.ts";
@@ -46,8 +47,6 @@ export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<Contex
 
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
-
-const DEFAULT_PROVIDER_FAILURE_MESSAGE = "The agent failed.";
 
 // Gateways answer an oversized body with a 413 page; resending the same history fails identically.
 const REQUEST_TOO_LARGE_STATUS = /^\s*(?:(?:API Error|Error|HTTP|status)(?:\s*:)?\s*)?413\b/iu;
@@ -246,6 +245,11 @@ function stringField(value: unknown, key: "message" | "code"): string | undefine
   }
 }
 
+function hasTag(cause: unknown, tag: string): boolean {
+  const error = Cause.isCause(cause) ? Cause.squash(cause) : cause;
+  return typeof error === "object" && error !== null && "_tag" in error && error._tag === tag;
+}
+
 function redactUrl(match: string): string {
   const trailing = /[),.;!?]+$/u.exec(match)?.[0] ?? "";
   const candidate = trailing.length === 0 ? match : match.slice(0, -trailing.length);
@@ -311,6 +315,8 @@ export function makeProviderFailure(input: {
   readonly class?: OrchestrationV2ProviderFailureClass;
   readonly retryable?: boolean | null;
   readonly resetAt?: string | null;
+  /** The adapter saw the agent's program end. */
+  readonly ended?: boolean;
 }): OrchestrationV2ProviderFailure {
   const curated = curatedCauseMessages(input.cause);
   const requestTooLarge =
@@ -318,15 +324,30 @@ export function makeProviderFailure(input: {
     (REQUEST_TOO_LARGE_STATUS.test(input.message) || REQUEST_TOO_LARGE_REASON.test(input.message));
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
-    : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
-  const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
+    : (input.message ?? curated.known ?? curated.category ?? "");
+  const message =
+    boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH) ||
+    (input.class === "usage_limit" ? "Usage limit reached." : "");
+  const failureClass = input.class ?? "unknown";
+  const unexplained = message
+    ? undefined
+    : {
+        saw:
+          input.ended || hasTag(input.cause, "AcpInputStreamEndedError")
+            ? ("ended" as const)
+            : failureClass === "unknown"
+              ? ("internal" as const)
+              : ("stopped" as const),
+        agentHasMessage: false,
+      };
   const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
 
   return {
-    class: input.class ?? "unknown",
-    message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
+    class: failureClass,
+    message: unexplained ? unexplainedFailureWords(unexplained, undefined).message : message,
+    ...(unexplained ? { unexplained } : {}),
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),
     ...(input.class === "usage_limit" &&
@@ -349,7 +370,11 @@ export function makeProviderFailureTurnItem(input: {
   readonly retry?: OrchestrationV2ProviderRetry;
   readonly retryStartedAt?: DateTime.Utc;
   readonly occurredAt: DateTime.Utc;
+  /** Names the agent when the failure has no reason. */
+  readonly agentName?: string | undefined;
 }): Extract<OrchestrationV2TurnItem, { readonly type: "error" }> {
+  const { unexplained } = input.failure;
+  const words = unexplained && unexplainedFailureWords(unexplained, input.agentName);
   return {
     id: IdAllocator.derive.turnItemFromProviderItem({
       driver: input.driver,
@@ -364,12 +389,15 @@ export function makeProviderFailureTurnItem(input: {
     parentItemId: null,
     ordinal: input.itemOrdinal,
     status: "failed",
-    title: input.failure.class === "usage_limit" ? "Usage limit reached" : "Agent error",
+    title:
+      input.failure.class === "usage_limit"
+        ? "Usage limit reached"
+        : (words?.title ?? "Agent error"),
     startedAt: input.retryStartedAt ?? input.occurredAt,
     completedAt: input.occurredAt,
     updatedAt: input.occurredAt,
     type: "error",
-    failure: input.failure,
+    failure: words ? { ...input.failure, message: words.message } : input.failure,
     ...(input.retry === undefined ? {} : { retry: input.retry }),
   };
 }

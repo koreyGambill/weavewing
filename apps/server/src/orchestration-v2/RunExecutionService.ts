@@ -1096,7 +1096,17 @@ export const layer: Layer.Layer<
           runOrdinal: input.run.ordinal,
           failureItemOrdinal,
           status: "failed",
-          failure,
+          failure: failure.unexplained
+            ? {
+                ...failure,
+                unexplained: {
+                  ...failure.unexplained,
+                  // The agent's first item moves the ordinal past the turn's start.
+                  agentHasMessage: failureItemOrdinal > input.providerTurnOrdinal * 100 + 1,
+                  agentInstanceId: input.run.providerInstanceId,
+                },
+              }
+            : failure,
           threadDisposition: "reusable",
         });
         const responseStreamingMode = yield* Effect.gen(function* () {

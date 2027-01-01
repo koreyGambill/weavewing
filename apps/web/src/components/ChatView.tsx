@@ -4287,6 +4287,7 @@ export default function ChatView(props: ChatViewProps) {
                     onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                     retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                     onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
+                    onOpenProviderSetup={openProviderSetupStable}
                     {...(draftId
                       ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                       : {})}

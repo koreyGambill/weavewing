@@ -2310,6 +2310,16 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
   code: Schema.NullOr(OrchestrationV2ProviderFailureCode),
   retryable: Schema.NullOr(Schema.Boolean),
   resetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Set when nobody named a reason, with what Weavewing knows instead. */
+  unexplained: Schema.optionalKey(
+    Schema.Struct({
+      /** The agent stopped, its program ended, or Weavewing itself could not finish the turn. */
+      saw: Schema.Literals(["stopped", "ended", "internal"]),
+      /** The agent did something in the turn, so it has the message. */
+      agentHasMessage: Schema.Boolean,
+      agentInstanceId: Schema.optionalKey(ProviderInstanceId),
+    }),
+  ),
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;
 
