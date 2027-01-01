@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { ScopedThreadRef } from "@weave/contracts";
 
 import { dropdownTerminalToFocus } from "../../dropdownTerminal.logic";
+import { nextFrameForFocus } from "../../lib/nextFrameForFocus";
 import { focusTerminal } from "../../lib/terminalFocus";
 import {
   selectThreadRightPanelState,
@@ -39,12 +40,12 @@ export function focusTileContent(
   surfaceId: string,
   motion?: PromotionMotion,
 ) {
-  requestAnimationFrame(() => {
+  nextFrameForFocus((clicked) => {
     const content = tileWorkspace(owner)?.querySelector<HTMLElement>(
       `[data-tile-content="${CSS.escape(surfaceId)}"]:not([hidden])`,
     );
     if (!content) return;
-    content.focus({ preventScroll: true });
+    if (!clicked) content.focus({ preventScroll: true });
     const group = content.dataset.tileHoverId;
     const frame = group
       ? content.parentElement?.querySelector<HTMLElement>(

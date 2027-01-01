@@ -6,6 +6,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle } from "../ui/dialog";
 import { useTileResizeGesture } from "./useTileResizeGesture";
 import { LeaderKeySign } from "./LeaderKeySign";
+import { nextFrameForFocus } from "../../lib/nextFrameForFocus";
 import { focusThreadDraft } from "../../lib/sideChatPane";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useTileLayoutMotion } from "./useTileLayoutMotion";
@@ -1190,11 +1191,12 @@ export function ThreadTileWorkspace(props: {
   };
   // Letter keys pick an area only while focus is out of the composer and other editors.
   const focusChooser = (groupId: string) =>
-    requestAnimationFrame(() =>
+    nextFrameForFocus((clicked) => {
+      if (clicked) return;
       rootRef.current
         ?.querySelector<HTMLElement>(`[data-tile-chooser="${CSS.escape(groupId)}"]`)
-        ?.focus({ preventScroll: true }),
-    );
+        ?.focus({ preventScroll: true });
+    });
   // The new tile or tab is focused, so an opened terminal takes its place.
   const fillNewTab = (groupId: string, sourceTabId?: string) =>
     threadless ? props.panels.onAddTerminal(sourceTabId) : focusChooser(groupId);
@@ -1288,7 +1290,9 @@ export function ThreadTileWorkspace(props: {
   /** Focuses a tile after another went. A menu item or dialog that asked for it lets go only later. */
   const goOnIn = (groupId: string) => {
     if (document.activeElement?.closest('[role="menu"], [role="alertdialog"]'))
-      requestAnimationFrame(() => focus(groupId));
+      nextFrameForFocus((clicked) => {
+        if (!clicked) focus(groupId);
+      });
     else focus(groupId);
   };
   const closeTileNow = (groupId: string) => {
@@ -1426,11 +1430,11 @@ export function ThreadTileWorkspace(props: {
     activate(group, group.activeTabId);
     const surface = props.panels.surfaces.find((entry) => entry.id === group.activeTabId);
     if (surface?.kind === "terminal") return;
-    requestAnimationFrame(() => {
+    nextFrameForFocus((clicked) => {
       const content = rootRef.current?.querySelector<HTMLElement>(
         `[data-tile-content="${CSS.escape(group.activeTabId)}"]`,
       );
-      if (!content || content.contains(document.activeElement)) return;
+      if (clicked || !content || content.contains(document.activeElement)) return;
       const target =
         group.activeTabId === CONVERSATION_TAB_ID || surface?.kind === "preview"
           ? (content.querySelector<HTMLElement>(
