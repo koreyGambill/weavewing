@@ -62,10 +62,11 @@ export function activeThreadBorder(color: "green" | "yellow" | undefined) {
 }
 
 /**
- * The symbol beside a thread's title and the line below it, as tall as the two together. Its size
- * stands here only: where it lies and where the text starts follow from it.
+ * The symbol beside the middle of a thread's title and the line below it, about two thirds as tall
+ * as the two together. Its size stands here only: where it lies and where the text starts follow
+ * from it.
  */
-export const TALL_GLYPH_ROW = "[--thread-glyph-size:2rem]";
+export const TALL_GLYPH_ROW = "[--thread-glyph-size:1.5rem]";
 export const TALL_GLYPH_INDENT = "ps-[calc(var(--thread-glyph-size)+2px)]";
 /**
  * Outside the lines, so it makes no row taller. Its lines are as thin as those of a small one, and

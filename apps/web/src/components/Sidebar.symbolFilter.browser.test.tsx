@@ -243,10 +243,10 @@ it.each([
   await expect.poll(() => title.getBoundingClientRect().height > 20).toBe(wrap);
   const [rowBox, titleBox, box] = [row, title, symbol].map((each) => each.getBoundingClientRect());
 
-  expect(box!.height).toBe(32);
+  expect(box!.height).toBe(24);
   expect(box!.right).toBeLessThanOrEqual(titleBox!.left);
-  expect(box!.top).toBeGreaterThanOrEqual(rowBox!.top);
-  expect(box!.bottom).toBeLessThanOrEqual(rowBox!.top + 48);
+  // In the middle of the two lines, also where the title takes more.
+  expect(box!.top + box!.height / 2 - rowBox!.top).toBeCloseTo(25, 0);
   // The two lines and the padding around them, as without the symbol.
   if (!wrap) expect(rowBox!.height).toBe(48);
   await userEvent.click(symbol);
