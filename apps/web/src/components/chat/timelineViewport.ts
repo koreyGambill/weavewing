@@ -59,6 +59,7 @@ export type TimelineNavigation =
       readonly pageStep?: { readonly key: PageScrollKey; readonly take: () => void };
     }
   | { readonly source: "scroll"; readonly direction?: TimelineScrollDirection | undefined }
+  | { readonly source: "selection" }
   | { readonly source: "command"; readonly releasesFollow: boolean };
 
 export interface TimelineViewport {
@@ -289,7 +290,35 @@ export function attachTimelineViewport(
     }
     emit({ source: "pointer", onScrollbar, ...(pressesControl(event) && { onControl: true }) });
   };
+  // Only the reader starts a selection with `selectstart`; one that the app makes comes without it.
+  let isSelecting = false;
+  const handleSelectStart = () => {
+    isSelecting = true;
+  };
+  const handleSelectionChange = () => {
+    const selection = document.getSelection();
+    if (!isSelecting || !selection || selection.isCollapsed) return;
+    isSelecting = false;
+    if (scrollNode.contains(selection.anchorNode)) emit({ source: "selection" });
+  };
+  // A double-click selects its word before the button is up, and reports that only afterwards.
+  const handleSelectEnd = () => {
+    handleSelectionChange();
+    isSelecting = false;
+  };
+  let isTabDown = false;
+  const handleTabKey = (event: KeyboardEvent) => {
+    isTabDown = event.type === "keydown" && event.key === "Tab";
+    if (event.type === "keyup") handleSelectEnd();
+  };
+  // The browser brings what gets the focus into view, without a wheel, touch or scroll key.
+  const handleFocusIn = (event: FocusEvent) => {
+    if (!isTabDown || !(event.target instanceof Element)) return;
+    const { top } = event.target.getBoundingClientRect();
+    if (top < scrollNode.getBoundingClientRect().top) emit({ source: "scroll", direction: "up" });
+  };
   const handlePointerEnd = (event: PointerEvent) => {
+    handleSelectEnd();
     if (scrollbarPointer === event.pointerId) scrollbarPointer = undefined;
     if (heldScrollbarPointer === event.pointerId) heldScrollbarPointer = undefined;
   };
@@ -395,6 +424,11 @@ export function attachTimelineViewport(
   scrollNode.addEventListener("touchstart", handleTouchStart, { passive: true });
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
+  scrollNode.addEventListener("selectstart", handleSelectStart);
+  scrollNode.addEventListener("focusin", handleFocusIn);
+  document.addEventListener("selectionchange", handleSelectionChange);
+  window.addEventListener("keydown", handleTabKey, true);
+  window.addEventListener("keyup", handleTabKey, true);
   window.addEventListener("pointerup", handlePointerEnd, true);
   window.addEventListener("pointercancel", handlePointerEnd, true);
   const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown });
@@ -433,6 +467,11 @@ export function attachTimelineViewport(
       stopAwaitingView();
       stopHoldingOldGesture();
       window.removeEventListener("message", handleFrameResize, true);
+      scrollNode.removeEventListener("selectstart", handleSelectStart);
+      scrollNode.removeEventListener("focusin", handleFocusIn);
+      document.removeEventListener("selectionchange", handleSelectionChange);
+      window.removeEventListener("keydown", handleTabKey, true);
+      window.removeEventListener("keyup", handleTabKey, true);
       window.removeEventListener("pointerup", handlePointerEnd, true);
       window.removeEventListener("pointercancel", handlePointerEnd, true);
       listeners.clear();
@@ -477,6 +516,8 @@ export function navigationReleasesFollow(
       return navigation.direction === "up" ? viewport.contentScrollsUp() : viewport.awayFromEnd();
     case "scroll":
       return navigation.direction !== "down";
+    case "selection":
+      return true;
     case "command":
       return navigation.releasesFollow;
   }

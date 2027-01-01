@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useId, useState, type ReactNode } from "react";
+import { squashCause } from "@weave/client-runtime/errors";
 import {
   isSecretReference,
   type EnvironmentId,
@@ -35,7 +36,7 @@ import {
 } from "./simlockDeviceHostsSettings.logic";
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error ? error.message : String(error);
 };
 

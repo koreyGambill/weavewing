@@ -1,4 +1,5 @@
 import { TimeOfDay } from "../ExactTime";
+import { squashCause } from "@weave/client-runtime/errors";
 import type { EnvironmentId, SourceControlSignInPrompt } from "@weave/contracts";
 import {
   readHostCredentialSettings,
@@ -28,7 +29,7 @@ type SignInState =
   | { readonly status: "failed"; readonly message: string };
 
 const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error ? error.message : String(error);
 };
 

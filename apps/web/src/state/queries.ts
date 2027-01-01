@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { squashLoadCause } from "@weave/client-runtime/errors";
 import {
   type CheckpointDiffTarget,
   type ComposerPathSearchTarget,
@@ -30,7 +31,6 @@ import type {
   VcsListRefsResult,
   VcsRef,
 } from "@weave/contracts";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useState } from "react";
@@ -260,7 +260,7 @@ export function usePaginatedBranches(target: VcsRefTarget) {
   const error =
     failed?._tag === "Failure"
       ? (() => {
-          const cause = Cause.squash(failed.cause);
+          const cause = squashLoadCause(failed.cause);
           return cause instanceof Error && cause.message.trim().length > 0
             ? cause.message
             : "Failed to load refs.";

@@ -96,7 +96,7 @@ button and the eye button close them either way.
   A dot marks a field you changed, and **Reset** puts them all back. **Titles** sets their size:
   **Normal**, **Small** or **Extra small**, which also draws the rows closer together.
 
-In Detailed, a thread's own symbol is as tall as its title and the line under it. That line starts with the computer, then names the project and the branch. Its
+In Detailed, a thread's own symbol stands beside its title and the line under it. That line starts with the computer, then names the project and the branch. Its
 symbols and the time are at the right end; point at a symbol to read what it means. An arc's name stands
 on the line below, behind the ring that closes as its goals get done, with the labels beside it.
 
@@ -1625,7 +1625,9 @@ deleted before. The project's files stay as they are.
 
 Weavewing erases the messages within seconds once the thread's work has ended. Its search finds them
 no more, but the search index can hold fragments of three letters for up to a day, because Weavewing
-rewrites it at most once a day. Your other devices remove their copies when they next connect.
+rewrites it at most once a day. If the database is larger than 10 GB, these fragments stay in the
+index for now, because rewriting it would hold up the app. Only somebody with special tools and
+access to the computer could find them. Your other devices remove their copies when they next connect.
 
 Weavewing starts threads of its own, for example for a quick answer to a comment. It erases them
 without asking once they are done.

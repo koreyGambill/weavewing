@@ -1,7 +1,7 @@
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
+import { squashLoadCause } from "@weave/client-runtime/errors";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import { ProjectListEntriesError, type EnvironmentId, type ProjectEntry } from "@weave/contracts";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -262,7 +262,7 @@ export function useFileTreeEntries(input: {
             ),
           };
         }
-        const error = Cause.squash(result.cause);
+        const error = squashLoadCause(result.cause);
         return {
           ...current,
           loading,

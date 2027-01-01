@@ -33,6 +33,11 @@ const BATCH_SIZE = 200;
 /** Whoever else writes waits for a batch, so each is as large as fits into this. */
 const BATCH_MILLIS = 20;
 const SEARCH_MERGE_PAGES = 64;
+/**
+ * A larger database keeps its search index as it is. SQLite rewrites all places of one fragment at
+ * once, and with that many messages everybody who writes would wait for seconds.
+ */
+const SEARCH_REWRITE_MAX_BYTES = 10 * 1024 ** 3;
 /** What SQLite uses while nobody has chosen. */
 const SEARCH_AUTOMERGE = 4;
 /**
@@ -129,14 +134,17 @@ export class ThreadEraser extends Context.Service<
     readonly failures: Stream.Stream<number>;
     /**
      * Removes the erased words from the database's log and, at most once a day, from the search
-     * index. `anyone` does so for the words of Weavewing's own helpers alone, too. False if some
-     * may still be there.
+     * index. `anyone` does so for the words of Weavewing's own helpers alone, too. False if it is
+     * worth another try soon. A large database keeps owing the index, which is none.
      */
     readonly forget: (owedBy: "person" | "anyone") => Effect.Effect<boolean>;
   }
 >()("weave/orchestration-v2/ThreadEraser") {}
 
-export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effect<void>) {
+export const make = Effect.fn("ThreadEraser.make")(function* (
+  rest: Effect.Effect<void>,
+  searchRewriteMaxBytes = SEARCH_REWRITE_MAX_BYTES,
+) {
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -577,6 +585,9 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
       if (!(yield* clearLog)) return false;
       if (!(yield* hasNote(SEARCH_OWED, sql`last_sequence >= ${owedBy === "person" ? 1 : 0}`)))
         return true;
+      const [database] = yield* sql<{ readonly bytes: number }>`
+        SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size`;
+      if (database === undefined || database.bytes > searchRewriteMaxBytes) return true;
       const yesterday = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 1 }));
       if (yield* hasNote(SEARCH_CLEANED, sql`updated_at > ${yesterday}`)) return false;
       yield* note(LOG_OWED);

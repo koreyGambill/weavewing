@@ -1,5 +1,9 @@
 // CDP input follows shared window focus; send directly to unfocused guests to avoid typing into the app.
 
+/** Every guest of a focused window reports focus; only the one with a focused frame has the keyboard. */
+export const holdsKeyboardFocus = (contents: Electron.WebContents) =>
+  contents.isFocused() && contents.focusedFrame !== null;
+
 const FOCUS_ROUTED_INPUT = new Set([
   "Input.insertText",
   "Input.dispatchKeyEvent",

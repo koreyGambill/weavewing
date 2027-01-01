@@ -895,6 +895,49 @@ it.effect("rewrites the search index at most once a day, also after another star
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("leaves the search index of a large database as it is, and keeps owing it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const { dbPath } = yield* ServerConfig.ServerConfig;
+    const { thread } = yield* makeThreads;
+    const index = sql<{ readonly block: string }>`
+      SELECT CAST(id AS TEXT) AS id, hex(block) AS block
+      FROM orchestration_v2_message_search_data ORDER BY orchestration_v2_message_search_data.id`;
+    const holdsPiece = Effect.map(index, (rows) =>
+      rows.some(({ block }) => block.includes(Buffer.from("uok").toString("hex").toUpperCase())),
+    );
+    const owed = sql`SELECT projection_name FROM orchestration_v2_projection_metadata
+      WHERE projection_name LIKE 'erased-words-%' ORDER BY 1`.pipe(
+      Effect.map((rows) => rows.map(({ projection_name }) => projection_name)),
+    );
+    yield* thread("alive", "numbat");
+    yield* thread("gone", "quokka", { deleted: true, marked: true });
+    yield* (yield* ThreadEraser.make(Effect.void)).look;
+    const [{ bytes }] = (yield* sql`
+      SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size`) as [
+      { readonly bytes: number },
+    ];
+
+    const before = yield* index;
+    const tooLarge = yield* ThreadEraser.make(Effect.void, bytes - 1);
+    for (const owedBy of ["person", "anyone"] as const) {
+      // Nothing to try again soon, or it would ask all the time.
+      assert.isTrue(yield* tooLarge.forget(owedBy));
+      assert.deepEqual(yield* index, before);
+    }
+    assert.isTrue(yield* holdsPiece);
+    assert.deepEqual(yield* owed, ["erased-words-in-search"]);
+    // The log is emptied as everywhere.
+    assert.isFalse(Buffer.from(yield* fs.readFile(`${dbPath}-wal`)).includes("quokka"));
+
+    const justFits = yield* ThreadEraser.make(Effect.void, bytes);
+    assert.isTrue(yield* justFits.forget("person"));
+    assert.isFalse(yield* holdsPiece);
+    assert.deepEqual(yield* owed, ["erased-words-cleaned"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps the search index from merging with every batch of messages, and only then", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

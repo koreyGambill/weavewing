@@ -1,6 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { squashLoadCause } from "@weave/client-runtime/errors";
 import {
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
@@ -10,7 +11,6 @@ import {
 } from "@weave/contracts";
 import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { sessionPermissionsUnavailableMessage } from "@weave/shared/authScopeOptions";
-import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
@@ -309,7 +309,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                         void run("check", async () => {
                           const exit = await checkRelease(async () => fromVersion);
                           // `run` owns the error message, so a failed lookup rethrows to it.
-                          if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+                          if (Exit.isFailure(exit)) throw squashLoadCause(exit.cause, "Try again.");
                         });
                       }}
                     />
