@@ -9,39 +9,17 @@ import {
   delegateSettlementConfirmation,
 } from "@weave/client-runtime/state/thread-settled";
 import { CommandId, type EnvironmentId } from "@weave/contracts";
-import { Atom } from "effect/reactivity";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { withProgressNotice } from "../../state/progress-notice";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 type DelegateThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "lineage">;
 
 export const SETTLE_FINISHED_DELEGATES_TITLE = "Settle finished delegates";
-
-export const delegateSettlementProgressAtom = Atom.make<ReadonlyMap<symbol, string>>(
-  new Map(),
-).pipe(Atom.keepAlive);
-
-function withSettlementProgress<A>(title: string, work: () => Promise<A>): Promise<A> {
-  const id = Symbol();
-  const timer = setTimeout(() => {
-    const next = new Map(appAtomRegistry.get(delegateSettlementProgressAtom));
-    next.set(id, title);
-    appAtomRegistry.set(delegateSettlementProgressAtom, next);
-  }, 400);
-  return work().finally(() => {
-    clearTimeout(timer);
-    const current = appAtomRegistry.get(delegateSettlementProgressAtom);
-    if (!current.has(id)) return;
-    const next = new Map(current);
-    next.delete(id);
-    appAtomRegistry.set(delegateSettlementProgressAtom, next);
-  });
-}
 
 function useSupportsConfirmedSettlement() {
   const configs = useAtomValue(environmentServerConfigsAtom);
@@ -100,7 +78,7 @@ export function useSettleFinishedDelegates(): (thread: DelegateThread) => void |
       });
       return;
     }
-    return withSettlementProgress("Finding finished delegates…", () =>
+    return withProgressNotice("Finding finished delegates…", () =>
       review({ environmentId, input }),
     ).then((preview) => {
       if (preview._tag !== "Success") return alertFailure(preview);
@@ -115,7 +93,7 @@ export function useSettleFinishedDelegates(): (thread: DelegateThread) => void |
         message: description,
         confirmText: confirmLabel,
         onConfirm: () =>
-          withSettlementProgress(
+          withProgressNotice(
             `Settling ${threadIds.length} finished ${threadIds.length === 1 ? "delegate" : "delegates"}…`,
             () =>
               review({

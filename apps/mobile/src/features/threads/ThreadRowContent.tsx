@@ -214,7 +214,11 @@ export function ThreadRowContent(props: {
         />
       ) : null}
       {showsMark ? (
-        <WorkStatusMark status={statusLabel.status} size={size} tintClassName={selectedTint} />
+        <WorkStatusMark
+          status={statusLabel.mark ?? statusLabel.status}
+          size={size}
+          tintClassName={selectedTint}
+        />
       ) : null}
     </View>
   );

@@ -11,6 +11,15 @@ it.each([
   ).toMatchObject({ label, status, accessibilityLabel: label });
 });
 
+it("marks a failed thread as an error, though it still needs the user", () => {
+  expect(threadRowStatusPresentation("failed", false, false)).toMatchObject({
+    status: "needs you",
+    mark: "broken",
+    accessibilityLabel: "Failed",
+  });
+  expect(threadRowStatusPresentation("input", false, false)?.mark).toBeUndefined();
+});
+
 it("says that the state is unknown once a computer at work goes out of reach", () => {
   expect(threadRowStatusPresentation("ready", false, false, null, [], "unknown")).toMatchObject({
     status: "open",
