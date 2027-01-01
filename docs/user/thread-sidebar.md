@@ -1614,7 +1614,8 @@ side chats.
 
 Deleting erases a thread and its messages for good, and you can't bring them back. Weavewing always
 asks first, even if you turned off **Delete confirmation**. Deleting a project does the same with all
-its threads, archived ones too. The project's files stay as they are.
+its threads, archived ones too. If threads are added or removed while the question is open, nothing is
+deleted and Weavewing asks again. The project's files stay as they are.
 
 Weavewing erases the messages within seconds once the thread's work has ended, and cleans its search
 index a few minutes later. Your other devices remove their copies when they next connect.
@@ -1629,8 +1630,12 @@ Some words stay in other places:
 - **Backups** of the database keep their copies until you delete them.
 - **Claude, Codex and other agents** keep their own files about the conversation.
 - **Your project** keeps its files, branches and commits.
+- **Unused space in the database file** can hold older versions of a message until Weavewing uses the
+  space again. Someone with access to the file and special tools could find them.
 
-Weavewing also keeps the thread's dates, folder and branch name, so it can clean up after it.
+Weavewing also keeps the thread's dates, folder and branch name, so it can clean up after it. What the
+thread used stays too: the time, model, tokens and cost of each turn, and for an automation which runs
+and subagents it started. Your spending and your automations' limits stay right that way.
 
 If erasing fails several times in a row, a notice says so and offers **Try again**. You also find it
 in **Settings → Maintenance**. Weavewing tries again by itself after its next start, too.

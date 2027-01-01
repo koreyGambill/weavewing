@@ -2,6 +2,8 @@
 type Fate =
   /** Names the column with the thread's id. Several columns mean any of them. */
   | { readonly erased: string | ReadonlyArray<string> }
+  /** As above, except for rows that only hold what was used. `keptSpend` makes them. */
+  | { readonly erased: "thread_id"; readonly but: string }
   /** Keeps the row without its words, so that late messages still find "deleted". */
   | { readonly emptied: string; readonly but: string }
   /** Is cleaned by the triggers or the work of another table. */
@@ -9,6 +11,8 @@ type Fate =
   | { readonly stays: string };
 
 const byThread = { erased: "thread_id" } as const;
+const SPENT = { ...byThread, but: "what each turn used, for spending and limits" } as const;
+const LIMITS = { ...byThread, but: "who started what, for the limits of an automation" } as const;
 const SEARCH = { follows: "orchestration_v2_projection_messages" } as const;
 const GOALS = { stays: "belongs to a goal, an arc or a folder, which outlive their threads" };
 const CHANNELS = { stays: "a post and its answers belong to the channel" };
@@ -25,16 +29,16 @@ const ITSELF = { stays: "is the database's own" };
  */
 export const THREAD_ERASURE: Readonly<Record<string, Fate>> = {
   // What was said and done in the thread.
-  orchestration_v2_projection_messages: byThread,
+  orchestration_v2_projection_messages: LIMITS,
   orchestration_v2_projection_turn_items: byThread,
   orchestration_v2_projection_plans: byThread,
   orchestration_v2_projection_runtime_requests: byThread,
-  orchestration_v2_projection_subagents: byThread,
-  orchestration_v2_projection_runs: byThread,
-  orchestration_v2_projection_run_attempts: byThread,
+  orchestration_v2_projection_subagents: LIMITS,
+  orchestration_v2_projection_runs: LIMITS,
+  orchestration_v2_projection_run_attempts: LIMITS,
   orchestration_v2_projection_nodes: byThread,
-  orchestration_v2_projection_provider_turns: byThread,
-  orchestration_v2_projection_provider_threads: byThread,
+  orchestration_v2_projection_provider_turns: SPENT,
+  orchestration_v2_projection_provider_threads: SPENT,
   orchestration_v2_projection_provider_sessions: byThread,
   orchestration_v2_projection_provider_session_bindings: byThread,
   orchestration_v2_projection_checkpoints: byThread,
@@ -57,7 +61,7 @@ export const THREAD_ERASURE: Readonly<Record<string, Fate>> = {
   orchestration_v2_projection_threads: { emptied: "thread_id", but: "ids, times and deleted_at" },
   orchestration_events: {
     emptied: "stream_id",
-    but: "that it was created and deleted, and the newest, as the thread's last number",
+    but: "that it was created and deleted, the newest, as the thread's last number, and what a turn without totals used",
   },
   orchestration_v2_effect_outbox: {
     emptied: "thread_id",

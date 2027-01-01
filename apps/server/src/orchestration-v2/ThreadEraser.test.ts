@@ -3,13 +3,26 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type BackgroundPolicySnapshot, ThreadId } from "@weave/contracts";
+import {
+  type BackgroundPolicySnapshot,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2Subagent,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+  UsageDay,
+} from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -17,6 +30,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as AutomationLimits from "../scheduledTasks/AutomationLimits.ts";
+import * as RunHistory from "../scheduledTasks/RunHistory.ts";
+import { readAppSpend } from "../usage/appSpend.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { readForksThatStay } from "./deletionPreview.ts";
@@ -298,6 +315,7 @@ it.effect("erases a marked thread from the tables, the search and the files", ()
       orchestration_events: 3,
       orchestration_v2_effect_outbox: 2,
       orchestration_v2_projection_context_transfers: 2,
+      orchestration_v2_projection_provider_turns: 2,
       orchestration_v2_projection_threads: 1,
       orchestration_v2_thread_launch_workflows: 2,
       storage_cleanup_removals: 2,
@@ -638,6 +656,343 @@ it.effect("erases a large thread in small batches, with a pause after each", () 
     );
     yield* eraser.look;
     assert.deepEqual([...seen], [500, 300, 100, 0]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+/** Made by what an erased thread used. Its rows must still be what their readers expect. */
+const SPEND_ROWS = {
+  orchestration_v2_projection_provider_turns: OrchestrationV2ProviderTurn,
+  orchestration_v2_projection_provider_threads: OrchestrationV2ProviderThread,
+  orchestration_v2_projection_runs: OrchestrationV2Run,
+  orchestration_v2_projection_run_attempts: OrchestrationV2RunAttempt,
+  orchestration_v2_projection_messages: OrchestrationV2ConversationMessage,
+  orchestration_v2_projection_subagents: OrchestrationV2Subagent,
+};
+
+it.effect("keeps what an automation's erased threads used, and its limits", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread, insert } = yield* makeThreads;
+    const model = "claude-haiku-5-5";
+    const task = ScheduledTaskId.make("task:check");
+    yield* insert("scheduled_tasks", {
+      task_id: task,
+      title: "Check",
+      prompt: "Check",
+      enabled: 1,
+      schedule_json: '{"type":"interval","everyMs":3600000}',
+      project_id: "project-1",
+      workspace_strategy_json: '{"type":"root"}',
+      model_selection_json: JSON.stringify({ instanceId: "claudeAgent", model }),
+      runtime_mode: "full-access",
+      interaction_mode: "default",
+      created_by: "user",
+      creation_source: "web",
+      created_at: AT,
+      updated_at: AT,
+      last_run_status: "never",
+      run_count: 1,
+      grant_json: '{"budget":{"maxTokens":1000000},"maxRunsPerHour":5}',
+    });
+    const lead = yield* thread(`automation-thread:${task}:1`, "quokka");
+    const helper = yield* thread("helper", "quokka", {
+      lineage: { parentThreadId: lead, relationshipToParent: "subagent" },
+    });
+    const first = RunId.make(`${lead}:run:1`);
+    yield* insert("scheduled_task_runs", {
+      id: "history",
+      task_id: task,
+      started_at: AT,
+      status: "running",
+      trigger_json: '{"type":"schedule","summary":"On schedule"}',
+      thread_id: lead,
+      orchestration_run_id: first,
+    });
+    yield* sql`PRAGMA secure_delete = ON`;
+    for (const table of Object.keys(SPEND_ROWS)) yield* sql`DELETE FROM ${sql(table)}`;
+
+    const message = (id: string, run: string, more: Row) =>
+      insert("orchestration_v2_projection_messages", {
+        message_id: id,
+        thread_id: lead,
+        run_id: run,
+        role: "user",
+        streaming: 0,
+        created_at: AT,
+        updated_at: AT,
+        payload_json: JSON.stringify({
+          creationSource: "web",
+          id,
+          threadId: lead,
+          runId: run,
+          nodeId: null,
+          role: "user",
+          text: "quokka asked",
+          attachments: [],
+          streaming: false,
+          createdAt: AT,
+          updatedAt: AT,
+          ...more,
+        }),
+      });
+    const session = Effect.fn("test.session")(function* (id: ThreadId, driver: string) {
+      const providerThreadId = `provider-thread:${id}:native-quokka`;
+      yield* insert("orchestration_v2_projection_provider_threads", {
+        provider_thread_id: providerThreadId,
+        thread_id: id,
+        provider: driver,
+        driver,
+        provider_instance_id: driver,
+        status: "idle",
+        updated_at: AT,
+        payload_json: JSON.stringify({
+          driver,
+          providerInstanceId: driver,
+          nativeThreadRef: { driver, nativeId: "native-quokka", strength: "strong" },
+          createdAt: AT,
+          updatedAt: AT,
+        }),
+      });
+      return providerThreadId;
+    });
+    let count = 0;
+    const turn = Effect.fn("test.turn")(function* (
+      id: ThreadId,
+      attempt: string | null,
+      session: string,
+      ordinal: number,
+      used: Row | ReadonlyArray<Row>,
+    ) {
+      const reports = Array.isArray(used) ? (used as ReadonlyArray<Row>) : [];
+      const turnId = `provider-turn:native-quokka:${(count += 1)}`;
+      const payload = {
+        id: turnId,
+        providerThreadId: session,
+        nodeId: "node:quokka",
+        runAttemptId: attempt,
+        nativeTurnRef: { driver: "codex", nativeId: "native-quokka", strength: "strong" },
+        ordinal,
+        status: "completed",
+        startedAt: AT,
+        completedAt: AT,
+        model,
+        contextBreakdown: { mcpServers: [{ name: "quokka server" }] },
+      };
+      yield* insert("orchestration_v2_projection_provider_turns", {
+        provider_turn_id: turnId,
+        thread_id: id,
+        provider_thread_id: session,
+        node_id: "node:quokka",
+        run_attempt_id: attempt,
+        ordinal,
+        status: "completed",
+        completed_at: AT,
+        payload_json: JSON.stringify({
+          ...payload,
+          ...(reports.length > 0 ? {} : { turnTokenUsage: used }),
+        }),
+      });
+      for (const [index, report] of reports.entries())
+        yield* insert("orchestration_events", {
+          event_id: `${turnId}:${index}`,
+          aggregate_kind: "thread",
+          stream_id: id,
+          stream_version: count * 100 + index,
+          event_type: "provider-turn.updated",
+          occurred_at: AT,
+          actor_kind: "server",
+          payload_json: JSON.stringify({
+            ...payload,
+            tokenUsage: { usedTokens: 1, updatedAt: AT, ...report },
+          }),
+          metadata_json: "{}",
+          application_event_version: 2,
+        });
+    });
+    const run = Effect.fn("test.run")(function* (
+      id: string,
+      ordinal: number,
+      userMessageId: string,
+      reason: string,
+      more: Row = {},
+    ) {
+      yield* insert("orchestration_v2_projection_runs", {
+        run_id: id,
+        thread_id: lead,
+        ordinal,
+        provider: "claudeAgent",
+        status: "completed",
+        requested_at: AT,
+        payload_json: JSON.stringify({
+          id,
+          threadId: lead,
+          ordinal,
+          providerInstanceId: "claudeAgent",
+          modelSelection: { instanceId: "claudeAgent", model },
+          userMessageId,
+          status: "completed",
+          requestedAt: AT,
+          startedAt: AT,
+          completedAt: AT,
+          ...more,
+        }),
+      });
+      yield* insert("orchestration_v2_projection_run_attempts", {
+        attempt_id: `attempt:${id}`,
+        thread_id: lead,
+        run_id: id,
+        attempt_ordinal: 1,
+        root_node_id: "node:quokka",
+        provider: "claudeAgent",
+        provider_thread_id: "native-quokka",
+        status: "completed",
+        payload_json: JSON.stringify({
+          id: `attempt:${id}`,
+          runId: id,
+          attemptOrdinal: 1,
+          nativeThreadId: "native-quokka",
+          providerInstanceId: "claudeAgent",
+          reason,
+          status: "completed",
+          startedAt: AT,
+          completedAt: AT,
+        }),
+      });
+      return `attempt:${id}`;
+    });
+    const subagent = (id: string, origin: string, child: string | null, model: string) =>
+      insert("orchestration_v2_projection_subagents", {
+        subagent_id: id,
+        thread_id: lead,
+        run_id: first,
+        parent_node_id: "node:quokka",
+        provider: "claudeAgent",
+        child_thread_id: child,
+        origin,
+        status: "completed",
+        updated_at: AT,
+        payload_json: JSON.stringify({
+          id,
+          threadId: lead,
+          runId: first,
+          origin,
+          createdBy: "agent",
+          driver: "claudeAgent",
+          providerInstanceId: "claudeAgent",
+          childThreadId: child,
+          prompt: "quokka, look",
+          title: "quokka",
+          model,
+          status: "completed",
+          result: "quokka found",
+          startedAt: AT,
+          completedAt: AT,
+          updatedAt: AT,
+        }),
+      });
+    const totals = (input: number, output: number, more: Row = {}) => ({
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: false,
+      inputTokens: input,
+      outputTokens: output,
+      ...more,
+    });
+
+    yield* message("m1", first, { createdBy: "agent", scheduledTaskId: task });
+    const attempt = yield* run(first, 1, "m1", "initial");
+    const claude = yield* session(lead, "claudeAgent");
+    // The second turn states all that its session had used before, which only the first one shows.
+    const other = { inputTokens: 900, outputTokens: 90 };
+    yield* turn(
+      lead,
+      attempt,
+      claude,
+      1,
+      totals(900, 90, { otherUsage: { inputTokens: 0, outputTokens: 0 } }),
+    );
+    yield* turn(lead, attempt, claude, 2, totals(300, 30, { otherUsage: other }));
+    // A restart cut this one off, so only its reports say what it used.
+    yield* turn(lead, attempt, claude, 3, [
+      { inputTokens: 500, outputTokens: 5 },
+      { inputTokens: 500, outputTokens: 50, cachedInputTokens: 400 },
+      // One request, whose input a later report corrects.
+      { inputTokens: 700, outputTokens: 7, promptCacheExpiresAt: "2026-06-10T12:05:00.000Z" },
+      { inputTokens: 710, outputTokens: 8, promptCacheExpiresAt: "2026-06-10T12:05:00.000Z" },
+    ]);
+    yield* subagent("native-quokka:task", "provider_native", null, "claude-sonnet-5-6");
+    yield* subagent("node:task", "app_owned", helper, model);
+    const codex = yield* session(helper, "codex");
+    yield* turn(helper, null, codex, 1, totals(4_000, 400));
+    // The agent wrote again, and a person's message restarted that turn. It gets no new budget.
+    yield* message("m2", "run:second", { createdBy: "agent", senderThreadId: lead });
+    yield* message("m3", "run:second", { createdBy: "user" });
+    yield* insert("orchestration_v2_projection_turn_items", {
+      turn_item_id: "item:m3",
+      thread_id: lead,
+      run_id: "run:second",
+      ordinal: 99,
+      type: "user_message",
+      status: "completed",
+      updated_at: AT,
+      payload_json: '{"messageId":"m3","inputIntent":"steer"}',
+    });
+    const second = yield* run("run:second", 2, "m3", "steering_restart");
+    yield* turn(lead, second, claude, 4, totals(20, 2));
+    yield* message("m4", "run:third", { createdBy: "agent", senderThreadId: lead });
+    yield* run("run:third", 3, "m4", "initial");
+
+    const numbers = Effect.gen(function* () {
+      const scope = yield* AutomationLimits.automationForThread(lead);
+      assert.equal(scope?.runId, first);
+      assert.equal((yield* AutomationLimits.automationForThread(helper))?.runId, first);
+      const spent = yield* AutomationLimits.storedSpend(scope!, first, Number.MAX_SAFE_INTEGER);
+      return {
+        spent: [...spent.values()].toSorted((a, b) =>
+          JSON.stringify(a).localeCompare(JSON.stringify(b)),
+        ),
+        run: yield* RunHistory.runUsage(lead, first),
+        recent: yield* RunHistory.countRecentRuns(task, "2026-06-10T11:00:00.000Z"),
+        models: yield* RunHistory.delegatedModels(task),
+        app: yield* readAppSpend({
+          sinceDay: UsageDay.make("2026-06-10"),
+          untilDay: UsageDay.make("2026-06-10"),
+          timeZone: "UTC",
+        }),
+      };
+    }).pipe(
+      Effect.provide(
+        Layer.mock(UsageService.UsageService)({
+          priceRecords: (records) =>
+            Effect.succeed(records.reduce((sum, { totals }) => sum + totals.outputTokens, 0)),
+        }),
+      ),
+    );
+    const before = yield* numbers;
+    assert.lengthOf(before.spent, 5);
+    assert.equal(before.recent, 2);
+    assert.lengthOf(before.app.days, 2);
+
+    // While a fork shows the first run, only the later ones go.
+    const fork = yield* thread("fork", "numbat", { forkOf: lead });
+    for (const id of [lead, helper]) yield* deleteForGood(id);
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [helper], shownByForks: [lead] });
+    assert.deepEqual(yield* numbers, before);
+    yield* deleteForGood(fork);
+    assert.lengthOf((yield* eraser.look).erased, 2);
+    yield* eraser.forgetInSearch("person");
+    assert.deepEqual(yield* numbers, before);
+    assert.isFalse(yield* isInTheFile("quokka"));
+    for (const [table, schema] of Object.entries(SPEND_ROWS)) {
+      const rows = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM ${sql(table)} WHERE thread_id <> ${fork}`;
+      assert.isAbove(rows.length, 0, table);
+      const decodeStored = Schema.decodeUnknownEffect(
+        Schema.toCodecJson(schema as unknown as Schema.Codec<unknown, unknown>),
+      );
+      for (const { payload_json } of rows) yield* decodeStored(JSON.parse(payload_json));
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

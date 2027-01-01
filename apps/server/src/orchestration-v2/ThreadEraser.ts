@@ -20,6 +20,7 @@ import * as ServerConfig from "../config.ts";
 import { isProviderLogOfThread } from "../provider/EventNdjsonLogger.ts";
 import { forkParked } from "../serverActivation.ts";
 import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
+import * as KeptSpend from "./keptSpend.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { removeAttachmentFiles } from "./ResourceCleanupService.ts";
@@ -139,6 +140,8 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
       ),
     );
 
+  const { keepTurns, keepRuns } = KeptSpend.make(sql, { marked, overwriting, rest });
+
   const deleteRows = Effect.fn("ThreadEraser.deleteRows")(function* (
     threadId: ThreadId,
     table: string,
@@ -197,8 +200,9 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     );
 
   const keptEvents = (threadId: ThreadId) =>
-    sql<{ readonly sequence: number; readonly event_type: string }>`
-      SELECT sequence, event_type FROM orchestration_events
+    sql<{ readonly sequence: number; readonly event_type: string; readonly is_spend: number }>`
+      SELECT sequence, event_type, ${KeptSpend.isKeptSpend(sql)} AS is_spend
+      FROM orchestration_events
       WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
         AND (
           (application_event_version = 2 AND event_type IN ('thread.created', 'thread.deleted'))
@@ -216,7 +220,13 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     yield* deleteRows(
       threadId,
       "orchestration_events",
-      sql`aggregate_kind = 'thread' AND stream_id = ${threadId} AND sequence NOT IN ${sql.in(kept)}`,
+      sql`aggregate_kind = 'thread' AND stream_id = ${threadId} AND sequence NOT IN ${sql.in(kept)}
+        -- What a turn without totals has used is known from these alone.
+        AND NOT (event_type = 'provider-turn.updated' AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
+          WHERE turn.provider_turn_id = json_extract(orchestration_events.payload_json, '$.id')
+            AND json_extract(turn.payload_json, '$.turnTokenUsage') IS NULL
+        ))`,
     );
   });
 
@@ -232,7 +242,8 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
       yield* deleteRows(
         threadId,
         table,
-        sql`thread_id = ${threadId} AND ${sql(column)} IN ${later}`,
+        sql`thread_id = ${threadId} AND ${sql(column)} IN ${later}
+          AND NOT ${KeptSpend.isKeptSpend(sql)}`,
       );
     yield* deleteRows(
       threadId,
@@ -286,7 +297,8 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     const { eraseRequestedAt: _asked, erasedAt: _erased, ...before } = emptied;
     const created = encodeStored({ ...before, archivedAt: null, deletedAt: null });
     const deleted = encodeStored(emptied);
-    for (const { sequence, event_type } of yield* keptEvents(threadId)) {
+    for (const { sequence, event_type, is_spend } of yield* keptEvents(threadId)) {
+      if (is_spend === 1) continue;
       const type = event_type === "thread.created" ? event_type : "thread.deleted";
       yield* sql`UPDATE orchestration_events
         SET event_type = ${type},
@@ -368,17 +380,23 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     if (yield* isBusy(threadId)) return "busy" as const;
     if (yield* isAwaitedByCopy(threadId)) return "shownByForks" as const;
     yield* finishAttachments(threadId);
-    yield* deleteEvents(threadId);
     const { with_fork: lastShown } = yield* shownByLiveForks(threadId, threadId);
+    if (lastShown === null) yield* keepTurns(threadId);
+    yield* oweSearch(threadId);
+    yield* keepRuns(threadId, lastShown ?? -1);
+    yield* deleteEvents(threadId);
     if (lastShown !== null) {
-      yield* oweSearch(threadId);
       yield* deleteLaterRuns(threadId, lastShown);
       return "shownByForks" as const;
     }
     for (const [table, fate] of Object.entries(THREAD_ERASURE)) {
       if (!("erased" in fate)) continue;
-      if (table === "orchestration_v2_projection_messages") yield* oweSearch(threadId);
-      yield* deleteRows(threadId, table, rowsOf(table, [fate.erased].flat(), threadId));
+      const rows = rowsOf(table, [fate.erased].flat(), threadId);
+      yield* deleteRows(
+        threadId,
+        table,
+        "but" in fate ? sql`${rows} AND NOT ${KeptSpend.isKeptSpend(sql)}` : rows,
+      );
     }
     yield* removeFiles(threadId);
     yield* emptyThread(threadId);
