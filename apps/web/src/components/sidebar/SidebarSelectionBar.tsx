@@ -143,7 +143,10 @@ export function SidebarSelectionBar({
           </TooltipTrigger>
           <TooltipPopup side="top">{count} selected</TooltipPopup>
         </Tooltip>
-        <Choices id="edit-labels" name="Labels" icon="tag" readMenu={readMenu} />
+        {/* Gives its room to the number in a narrow list; the rest of the menu has it too. */}
+        <span className="contents @max-[12rem]:hidden">
+          <Choices id="edit-labels" name="Labels" icon="tag" readMenu={readMenu} />
+        </span>
         <Named name="Settle">
           <Button
             size="icon-xs"
