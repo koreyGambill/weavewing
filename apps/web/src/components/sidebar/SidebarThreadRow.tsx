@@ -158,6 +158,7 @@ import { SidebarCutOffSign, SidebarNeedSigns } from "./SidebarNeedSigns";
 import { RowFilterSymbol } from "./RowFilterSymbol";
 import { RowSymbol } from "./RowSymbol";
 import { OTHER_COMPUTERS, THIS_COMPUTER } from "@weave/client-runtime/state/sidebar-filters";
+import { pressedFilterMode } from "./pressedFilterMode";
 import { rowPillButtonClass, SidebarRowPill } from "./SidebarRowPill";
 import type { ThreadArc } from "@weave/client-runtime/state/thread-standings";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
@@ -924,6 +925,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const handleClick = (event: ReactMouseEvent) => {
     onThreadClick(event, threadRef);
   };
+  // While threads are selected, the keys that select reach the symbols and links of a row too.
+  const handleClickCapture = (event: ReactMouseEvent) => {
+    const selects = event.shiftKey || pressedFilterMode(event) === "hide";
+    if (!selects || !useThreadSelectionStore.getState().hasSelection()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onThreadClick(event, threadRef);
+  };
   const handleAcknowledgeWokeClick = (event: ReactMouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1616,6 +1625,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       : "py-1.5",
                 )}
                 onClick={handleClick}
+                onClickCapture={handleClickCapture}
                 {...intentPrefetch}
                 onDoubleClick={handleDoubleClick}
                 onKeyDown={handleKeyDown}
