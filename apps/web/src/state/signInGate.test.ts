@@ -740,12 +740,26 @@ it("keeps the threads when an access that was fine runs out, as after a long sle
   stop();
 });
 
-it("leaves a start whose settings can't be read to the page that says so", async () => {
-  const { answer } = setUp({});
-  vi.spyOn(Settings, "ensureClientSettingsHydrated").mockRejectedValue(new Error("damaged"));
-  const gate = resolveAuthGate(start);
-  expect(await isOpen(gate)).toBe(true);
-  answer({ status: "authenticated" } as never);
-  await expect(gate).resolves.toMatchObject({ status: "authenticated" });
-  expect(confirming()).toBe(false);
-});
+it.each([
+  { result: refusal, opens: 0 },
+  { result: { status: "authenticated" } as const, opens: 4 },
+])(
+  "opens no computer because this app's settings can't be read, until $result.status",
+  async ({ result, opens }) => {
+    vi.useFakeTimers();
+    const { answer } = setUp({});
+    vi.spyOn(Settings, "ensureClientSettingsHydrated").mockRejectedValue(new Error("damaged"));
+    const gate = resolveAuthGate(start);
+    const { opened } = watchLocks(OTHER);
+    // The clock runs out meanwhile.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([...opened]).toEqual([]);
+    expect(confirming()).toBe(false);
+
+    answer(result);
+    expect(await gate).toEqual(result);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(opened.size).toBe(opens);
+    expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+  },
+);
