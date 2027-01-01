@@ -1455,6 +1455,18 @@ async function startPlainAnswer(threadId: ThreadId) {
   };
 }
 
+/** A list near its end starts to follow by itself once it has rested for a moment. */
+async function letListRest() {
+  let looks = 0;
+  await vi.waitFor(
+    () => {
+      looks += 1;
+      expect(looks).toBeGreaterThan(20);
+    },
+    { timeout: 5_000 },
+  );
+}
+
 /** Moves the chat as a wheel or trackpad does: first the event, then the scroll. */
 const wheelBy = (deltaY: number) =>
   act(() => {
@@ -1496,15 +1508,7 @@ it.each([
     await expect.element(toEnd).toBeEnabled();
     await say(6);
     await expect.element(toEnd).toBeDisabled();
-    // A list near its end starts to follow by itself once it has rested for a moment.
-    let looks = 0;
-    await vi.waitFor(
-      () => {
-        looks += 1;
-        expect(looks).toBeGreaterThan(20);
-      },
-      { timeout: 5_000 },
-    );
+    await letListRest();
     await say(40);
     await expect.element(toEnd).toBeEnabled();
     expect(timelineScroller().scrollTop).toBeCloseTo(place, 0);
@@ -1615,6 +1619,110 @@ it.each([5, 20, 60, 200, "press"] as const)(
     }
   },
 );
+
+/** Presses, drags and releases the real mouse, at places in the page. */
+async function dragMouse(...places: ReadonlyArray<readonly [x: number, y: number]>) {
+  const frame = window.frameElement?.getBoundingClientRect();
+  const mouse = (
+    type: "mousePressed" | "mouseMoved" | "mouseReleased",
+    [x, y]: (typeof places)[0],
+  ) =>
+    cdp().send("Input.dispatchMouseEvent", {
+      type,
+      x: x + (frame?.left ?? 0),
+      y: y + (frame?.top ?? 0),
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+  await mouse("mousePressed", places[0]!);
+  for (const place of places.slice(1)) await mouse("mouseMoved", place);
+  return () => mouse("mouseReleased", places.at(-1)!);
+}
+
+it.each(["a double-click on a word", "a drag over a line", "a drag to above the view"])(
+  "leaves a reader alone who selects text at the end by %s",
+  async (how) => {
+    const thread = threadEndingInFolds(`selects-by-${how.replaceAll(" ", "-")}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    const say = await startPlainAnswer(thread.id);
+    await say(30);
+    await expectSettledAtEnd();
+    const line = page.getByText("New line 26", { exact: true });
+    const { left, top } = line.element().getBoundingClientRect();
+    const start = timelineScroller().scrollTop;
+    if (how.startsWith("a double-click"))
+      await userEvent.dblClick(line, { position: { x: 8, y: 8 } });
+    else {
+      const above = timelineScroller().getBoundingClientRect().top - 30;
+      const far = how.endsWith("above the view");
+      const release = await dragMouse(
+        [left + 60, top + 8],
+        [left + 30, top + 8],
+        [left + 4, far ? above : top + 8],
+      );
+      try {
+        if (far) await expect.poll(() => timelineScroller().scrollTop).toBeLessThan(start - 200);
+      } finally {
+        await release();
+      }
+    }
+    expect(getSelection()!.toString().trim()).not.toBe("");
+    await letListRest();
+    const seen = page.getByText(how.endsWith("above the view") ? "New line 8" : "New line 20", {
+      exact: true,
+    });
+    const onScreen = () => seen.element().getBoundingClientRect().top;
+    const place = onScreen();
+    await say(50);
+    await letListRest();
+    expect(onScreen()).toBeCloseTo(place, 0);
+    await expect.element(page.getByRole("button", { name: /^Scroll to end/ })).toBeEnabled();
+  },
+);
+
+it("goes on following when the app selects text itself, also after a click", async () => {
+  const thread = threadEndingInFolds("app-selects");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const say = await startPlainAnswer(thread.id);
+  await say(30);
+  await expectSettledAtEnd();
+  const line = page.getByText("New line 26", { exact: true });
+  await userEvent.click(line);
+  const reported = new Promise((resolve) =>
+    document.addEventListener("selectionchange", resolve, { once: true }),
+  );
+  getSelection()!.selectAllChildren(line.element());
+  await reported;
+  await say(50);
+  await expect.element(page.getByText("New line 49", { exact: true })).toBeInViewport();
+});
+
+it("leaves a reader alone who moves up with Shift+Tab before an answer begins", async () => {
+  const thread = threadEndingInFolds("tabs-up");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  await expectSettledAtEnd();
+  const scroller = timelineScroller();
+  const start = scroller.scrollTop;
+  const last = [...scroller.querySelectorAll<HTMLElement>("button, a[href]")].findLast(
+    (each) => each.checkVisibility() && each.tabIndex >= 0,
+  )!;
+  last.focus({ preventScroll: true });
+  for (let presses = 0; presses < 20 && scroller.scrollTop > start - 100; presses += 1)
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  expect(scroller.scrollTop).toBeLessThan(start - 100);
+  const focused = document.activeElement!;
+  expect(scroller.contains(focused)).toBe(true);
+  await letListRest();
+  const place = focused.getBoundingClientRect().top;
+  const say = await startPlainAnswer(thread.id);
+  for (const lines of [3, 20, 40]) await say(lines);
+  await letListRest();
+  expect(focused.getBoundingClientRect().top).toBeCloseTo(place, 0);
+});
 
 /** Sends a question at the end of the thread; each call to `grow` lengthens its running answer. */
 async function askInThread(threadId: ThreadId) {
