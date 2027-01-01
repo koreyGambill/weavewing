@@ -462,16 +462,29 @@ export function navigationReleasesFollow(
 }
 
 /**
- * Whether the timeline keeps the live end in view. An anchored new turn is
- * following with an anchor present (the anchor lives with the thread's
- * timeline state). `atEnd` only matters once released: while following, the
- * list is at its end by definition.
+ * Whether the timeline keeps the live end in view; a new turn can be anchored meanwhile. `fold` is
+ * the row the list holds since the reader pressed it. If it resumes, the chat followed until then.
  */
 export type TimelineFollow =
   | { readonly mode: "following" }
-  | { readonly mode: "released"; readonly atEnd: boolean };
+  | {
+      readonly mode: "released";
+      readonly atEnd: boolean;
+      readonly fold?: PressedFold & { readonly resumes: boolean };
+    };
+
+/** An open fold draws its own row a little lower or higher. Only more than that is the reader. */
+const FOLD_MOVED_BEYOND_PX = 40;
+
+/** The row of a fold, as it was drawn when it was pressed. */
+interface PressedFold {
+  readonly rowId: string;
+  readonly top: number;
+  readonly height: number;
+}
 
 export type TimelineFollowEvent =
+  | { readonly type: "foldPressed"; readonly fold: PressedFold; readonly opens: boolean }
   | { readonly type: "navigated" }
   | { readonly type: "followEnd" }
   | { readonly type: "reachedEnd" }
@@ -488,8 +501,23 @@ export function transitionTimelineFollow(
   event: TimelineFollowEvent,
 ): TimelineFollow {
   switch (event.type) {
+    case "foldPressed": {
+      if (state.mode === "following")
+        return { mode: "released", atEnd: true, fold: { ...event.fold, resumes: true } };
+      // Not every movement sends a signal. Whoever finds the fold elsewhere has moved.
+      const { fold } = state;
+      const stayed =
+        fold?.rowId === event.fold.rowId &&
+        Math.abs(fold.top - event.fold.top) <= FOLD_MOVED_BEYOND_PX;
+      return {
+        mode: "released",
+        // A list that still reports the closing before this press has not reached a new end.
+        atEnd: state.atEnd || event.opens,
+        fold: stayed ? fold : { ...event.fold, resumes: false },
+      };
+    }
     case "navigated":
-      return state.mode === "released" ? state : { mode: "released", atEnd: true };
+      return state.mode === "released" && !state.fold ? state : { mode: "released", atEnd: true };
     case "followEnd":
       return FOLLOWING;
     case "reachedEnd":
@@ -499,6 +527,6 @@ export function transitionTimelineFollow(
     case "leftEnd":
       // While following, the list leaves the end band for a frame on every
       // streamed chunk before the follow scroll catches up.
-      return state.mode === "released" && state.atEnd ? { mode: "released", atEnd: false } : state;
+      return state.mode === "released" && state.atEnd ? { ...state, atEnd: false } : state;
   }
 }

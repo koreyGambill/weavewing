@@ -1,7 +1,6 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type MessageId, type RunId } from "@weave/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@weave/shared/chatList";
-import { Debouncer } from "@tanstack/react-pacer";
 import {
   type SetStateAction,
   useLayoutEffect,
@@ -40,6 +39,13 @@ import type { deriveThreadActivityRun } from "@weave/client-runtime/state/thread
 import type { EnvironmentThreadStatus } from "@weave/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
 
+/** A list that stands still away from its end for one look has stopped. While the chat follows, it
+ * takes eight: on a slow computer the list stands still for a while and then goes on. */
+const LOOKS_WHILE_FOLLOWING = 8;
+const END_WATCH_MS = 250;
+/** The list measures a changed row within a few frames. Past this, it measures something else. */
+const SETTLE_FRAMES = 30;
+
 interface TimelineAnchor {
   readonly threadKey: string | null;
   readonly messageId: MessageId | null;
@@ -56,16 +62,11 @@ interface TimelineFollowVisit {
  * current visit, so a thread switch leaves the old one behind instead of
  * resetting it.
  */
-function createVisitScrollState(
-  visit: TimelineFollowVisit,
-  showScrollToBottom: (visit: TimelineFollowVisit) => void,
-) {
+function createVisitScrollState(visit: TimelineFollowVisit) {
   return {
     visit,
-    // Debounce *showing* the scroll-to-bottom pill so it doesn't flash during
-    // thread switches. LegendList fires scroll events with isAtEnd=false while
-    // initialScrollAtEnd is settling; hiding is always immediate.
-    showScrollDebouncer: new Debouncer(() => showScrollToBottom(visit), { wait: 150 }),
+    endWatch: null as number | null,
+    foldFrame: null as number | null,
     positionedAnchor: null as MessageId | null,
     settledAnchor: null as MessageId | null,
     releaseAnchorScrollHold: null as (() => void) | null,
@@ -77,6 +78,9 @@ function createVisitScrollState(
   };
 }
 type VisitScrollState = ReturnType<typeof createVisitScrollState>;
+
+const pressedFold = (follow: TimelineFollow) =>
+  follow.mode === "released" ? follow.fold : undefined;
 
 function stopAnchorPositioning(scroll: VisitScrollState) {
   scroll.positionedAnchor = null;
@@ -224,13 +228,37 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   /** Only from handlers: the bookkeeping of the visit they run in. */
   const visitScroll = () => {
     if (visitScrollRef.current?.visit !== visit) {
-      visitScrollRef.current = createVisitScrollState(visit, (shownVisit) => {
-        // A debounce that outlived its visit must not overwrite the current one's pill.
-        if (visitScrollRef.current?.visit === shownVisit)
-          setPill({ visit: shownVisit, show: true });
-      });
+      visitScrollRef.current = createVisitScrollState(visit);
     }
     return visitScrollRef.current;
+  };
+  const hideScrollToBottom = () => {
+    const scroll = visitScroll();
+    window.clearTimeout(scroll.endWatch ?? undefined);
+    scroll.endWatch = null;
+    setShowScrollToBottom(false);
+  };
+  /**
+   * Shows the way to the end unless the list gets there or is on its way, whatever the chat believes:
+   * a fault in following must not leave the reader behind without a word.
+   */
+  const watchEnd = (looks = 1) => {
+    const scroll = visitScroll();
+    if (scroll.endWatch !== null) return;
+    const from = legendListRef.current?.getState().scroll ?? 0;
+    const look = () => {
+      if (scroll.endWatch !== timer) return;
+      scroll.endWatch = null;
+      const state = legendListRef.current?.getState();
+      if (visitScrollRef.current !== scroll || resolveTimelineIsAtEnd(state) !== false) return;
+      if (state!.scroll > from + 1) watchEnd();
+      else if (readCurrentFollow().mode === "following" && looks < LOOKS_WHILE_FOLLOWING)
+        watchEnd(looks + 1);
+      else setPill({ visit: scroll.visit, show: true });
+    };
+    // In a frame, because a window in the background draws none, and the list cannot move there.
+    const timer = window.setTimeout(() => requestAnimationFrame(look), END_WATCH_MS);
+    scroll.endWatch = timer;
   };
   // The anchor whose list position LegendList reported ready; until then a
   // newly started run must not re-anchor.
@@ -305,29 +333,32 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     pageScrollControllerRef.current?.releaseActiveKey();
   };
   const onComposerPageScrollReleaseStable = useStableCallback(onComposerPageScrollRelease);
+  const [endRequest, setEndRequest] = useState<{ readonly animated: boolean } | null>(null);
+  // The list takes a request to follow only once it knows that it may, and the anchored end space
+  // must be gone before the scroll measures. Both come with the commit.
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the list after the commit that lets it follow
+  useLayoutEffect(() => {
+    const list = legendListRef.current;
+    // The way to a loaded row can have begun since.
+    if (!endRequest || !list || readCurrentFollow().mode !== "following") return;
+    void Promise.resolve(
+      list.scrollToEnd?.({
+        animated:
+          endRequest.animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      }),
+    ).then(() =>
+      settleListScroll(
+        list,
+        measuredEndOffset,
+        () => readCurrentFollow().mode !== "following" || legendListRef.current !== list,
+      ),
+    );
+  }, [endRequest, legendListRef, readCurrentFollow]);
   const followToEnd = (animated: boolean) => {
     followStore.dispatch(visit, { type: "followEnd" });
-    visitScroll().showScrollDebouncer.cancel();
-    setShowScrollToBottom(false);
+    hideScrollToBottom();
     setTimelineAnchor(releaseChatTimelineAnchor);
-    // The anchored end space must be gone before the scroll measures, or the
-    // list lands short of the real end.
-    requestAnimationFrame(() => {
-      const list = legendListRef.current;
-      // The way to a loaded row can have begun since.
-      if (!list || readCurrentFollow().mode !== "following") return;
-      void Promise.resolve(
-        list.scrollToEnd?.({
-          animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        }),
-      ).then(() =>
-        settleListScroll(
-          list,
-          measuredEndOffset,
-          () => readCurrentFollow().mode !== "following" || legendListRef.current !== list,
-        ),
-      );
-    });
+    setEndRequest({ animated });
   };
   const scrollToEnd = (animated: boolean = false) => {
     // Stops a running position restore; follow itself is re-armed after it.
@@ -358,17 +389,22 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       onComposerPageScrollKeyDownStable(navigation.pageStep.key);
       return;
     }
+    // A press alone moves nothing, and it can be the one that closes the fold.
+    if (navigation.source === "pointer" && !navigation.onScrollbar && pressedFold(readFollow()))
+      return;
     const awayFromEnd = () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false;
     const releases = navigationReleasesFollow(navigation, {
       contentScrollsUp: timelineRealContentOverflowsViewport,
       awayFromEnd,
     });
-    if (releases) {
-      releaseFollowForNavigation();
-      // A press inside the chat releases only away from the end, so coming back to it counts.
-      if (navigation.source === "pointer" && !navigation.onScrollbar)
-        followStore.dispatch(visit, { type: "leftEnd" });
-    }
+    if (releases) releaseFollowForNavigation();
+    // Whoever goes down from above the end comes back to it, also in one movement and before the
+    // list reports that they were away. Not upward: a fold that just closed still has its old end.
+    const canGoDown =
+      navigation.source === "pointer" ||
+      navigation.source === "touch" ||
+      ("direction" in navigation && navigation.direction === "down");
+    if (canGoDown && awayFromEnd()) followStore.dispatch(visit, { type: "leftEnd" });
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
   /**
@@ -500,25 +536,67 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 
   const onIsAtEndChange = (isAtEnd: boolean) => {
-    const scroll = visitScroll();
-    if (!isAtEnd && readFollow().mode === "following") {
-      scroll.showScrollDebouncer.cancel();
-      setShowScrollToBottom(false);
-      return;
-    }
+    const fromEnd = legendListRef.current?.getState().distanceFromEnd ?? 0;
+    // What a fold opened by a few pixels stays put, so the usual leeway does not count here.
+    if (isAtEnd && fromEnd > 1 && pressedFold(readFollow())) return hideScrollToBottom();
     const { before, after } = followStore.dispatch(visit, {
       type: isAtEnd ? "reachedEnd" : "leftEnd",
     });
-    if (after === before) return;
-    if (after.mode === "following") {
-      setTimelineAnchor(releaseChatTimelineAnchor);
-      scroll.showScrollDebouncer.cancel();
-      setShowScrollToBottom(false);
-    } else {
-      scroll.showScrollDebouncer.maybeExecute();
+    if (after !== before && after.mode === "following") {
+      // The list still holds the row of the fold.
+      if (pressedFold(before)) followToEnd(false);
+      else setTimelineAnchor(releaseChatTimelineAnchor);
     }
+    if (isAtEnd) hideScrollToBottom();
+    else watchEnd();
   };
   const onIsAtEndChangeStable = useStableCallback(onIsAtEndChange);
+
+  /** Runs before the control changes its row. */
+  const onFoldPress = (row: HTMLElement, control: Element) => {
+    const isOpen = () =>
+      control.isConnected &&
+      (control.ariaExpanded ?? String(control.closest("details")?.open)) === "true";
+    const closing = isOpen();
+    const scroll = visitScroll();
+    cancelAnimationFrame(scroll.foldFrame ?? 0);
+    const { top, height } = row.getBoundingClientRect();
+    const rowId = row.dataset.timelineRowId!;
+    const held = followStore.dispatch(visit, {
+      type: "foldPressed",
+      fold: { rowId, top, height: closing ? Number.POSITIVE_INFINITY : height },
+      opens: !closing,
+    }).after;
+    const fold = pressedFold(held);
+    const isMessage = row.dataset.timelineRowKind === "message";
+    // What a message opens is drawn at once; the content of a group can come later.
+    if (!fold || (!closing && !isMessage)) return;
+    const fromEnd = legendListRef.current?.getState().distanceFromEnd ?? Number.POSITIVE_INFINITY;
+    const followOnceSettled = (framesLeft: number) => {
+      const state = legendListRef.current?.getState();
+      if (!state || pressedFold(readCurrentFollow()) !== fold) return;
+      const index = state.indexByKey(rowId);
+      const drawn = index === undefined ? null : state.elementAtIndex(index);
+      // Going to an end that still has the old height would move the chat, and then move it back.
+      const isMeasured =
+        !(drawn instanceof HTMLElement) ||
+        Math.abs(drawn.getBoundingClientRect().height - (state.sizeAtIndex(index!) ?? 0)) <= 1;
+      if (framesLeft > 0 && ((closing && isOpen()) || !isMeasured)) {
+        scroll.foldFrame = requestAnimationFrame(() => followOnceSettled(framesLeft - 1));
+        return;
+      }
+      if (closing && isOpen()) return;
+      const heightNow = row.isConnected ? row.getBoundingClientRect().height : 0;
+      // Judged by the row, because an answer can have grown below it meanwhile.
+      const isClosed = fold.resumes && heightNow <= fold.height + 1;
+      if (isClosed || (isMessage && fromEnd + heightNow - height <= 1)) followToEnd(false);
+    };
+    // The list knows the new height two frames on.
+    scroll.foldFrame = requestAnimationFrame(() => {
+      scroll.foldFrame = requestAnimationFrame(() => followOnceSettled(SETTLE_FRAMES));
+    });
+  };
+  const onFoldPressStable = useStableCallback(onFoldPress);
 
   // timelineEntries leave out reasoning rows (their text is not in the
   // structure), and reasoning counts as tool activity, like any work row.
@@ -554,15 +632,16 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     timelineLiveFollowEnabled,
   ]);
 
-  /** Arms the anchor for a message the user just sent, before its run exists. */
-  const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
+  /** Arms the anchor for a message the user just sent, before its run exists. One that waits for a
+   * running answer has no turn yet, and only leads to the end. */
+  const anchorNewTurn = (threadKey: string, messageId: MessageId | null) => {
+    if (messageId === null) return followToEnd(false);
     // Lets go of a row held since a jump or a fold and follows the end at once. Only cancelling the
     // scroll would leave the list not following for half a second, and a quick answer would then
     // grow out of view for good.
     void legendListRef.current?.scrollToEnd({ animated: false });
     followStore.dispatch(visit, { type: "followEnd" });
-    visitScroll().showScrollDebouncer.cancel();
-    setShowScrollToBottom(false);
+    hideScrollToBottom();
     setTimelineAnchor({ threadKey, messageId });
   };
 
@@ -577,6 +656,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,
     onIsAtEndChangeStable,
+    onFoldPressStable,
     anchorNewTurn,
     attachTimelineViewport,
     attachComposerOverlay: followStore.attachComposerOverlay,
