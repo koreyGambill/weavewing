@@ -17,6 +17,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadNotes from "../threadNotes/ThreadNotes.ts";
 
 /** Whether a second profile may be made. Shut until everything it needs is in place. */
@@ -44,6 +45,7 @@ const folded = (name: string) => name.normalize("NFKC").toLowerCase();
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const notes = yield* ThreadNotes.ThreadNotes;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const changes = yield* PubSub.unbounded<ProfileList>();
   /** Lists go out in the order they were stored, or a window would keep an older one. */
   const oneAtATime = yield* Semaphore.make(1);
@@ -81,7 +83,11 @@ const make = Effect.gen(function* () {
       );
       const id = ProfileId.make(`${plain}-${random.map((at) => ID_CHARACTERS[at]).join("")}`);
       // A deleted profile leaves its page behind, and a new one must not open it.
-      if (!(yield* notes.hasPage(id).pipe(Effect.mapError(failed)))) return id;
+      const [page, own] = yield* Effect.all([
+        notes.hasPage(id),
+        settings.hasProfileSettings(id),
+      ]).pipe(Effect.mapError(failed));
+      if (!page && !own) return id;
     }
   });
 
@@ -90,8 +96,9 @@ const make = Effect.gen(function* () {
     place: number,
   ) {
     const at = DateTime.formatIso(yield* DateTime.now);
+    const id = yield* newId(look.name);
     yield* sql`INSERT INTO profiles ${sql.insert({
-      profile_id: yield* newId(look.name),
+      profile_id: id,
       name: look.name,
       symbol: look.symbol,
       color: look.color,
@@ -100,6 +107,7 @@ const make = Effect.gen(function* () {
       created_at: at,
       updated_at: at,
     })}`.pipe(Effect.mapError(failed));
+    return id;
   });
 
   const change = Effect.fnUntraced(function* (input: ProfilesUpdateInput) {
@@ -118,7 +126,10 @@ const make = Effect.gen(function* () {
         if (first) yield* insert(first, 0);
         const [last] = yield* sql<{ readonly place: number }>`
           SELECT max(sort_order) AS place FROM profiles`.pipe(Effect.mapError(failed));
-        return yield* insert(profile, last!.place + 1);
+        const id = yield* insert(profile, last!.place + 1);
+        return yield* settings
+          .createProfileSettings(id, input.settings, input.withheldProviderInstances)
+          .pipe(Effect.mapError(failed));
       }
       case "edit": {
         const { id, name, symbol, color } = input;
@@ -157,6 +168,8 @@ const make = Effect.gen(function* () {
       const now = yield* sql
         .withTransaction(Effect.andThen(change(input), list))
         .pipe(Effect.catchTags({ SqlError: (cause) => Effect.fail(failed(cause)) }));
+      // First its settings: an app that knew the profile without them would use the first one's.
+      if (input._tag === "create") yield* settings.announceProfileSettings;
       yield* PubSub.publish(changes, now);
       return now;
     }, oneAtATime.withPermit),

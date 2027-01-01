@@ -37,6 +37,7 @@ import {
   VcsStatusResult,
   ModelSelection,
   type OrchestrationV2TurnItem,
+  type ProfileId,
   type ProjectId,
   SourceControlProviderError,
   type SourceControlWritingStyleSettings,
@@ -123,6 +124,7 @@ export type GitBranchPullRequest = NonNullable<VcsStatusResult["pr"]> & {
 
 interface SourceControlTextGenerationSettings {
   readonly modelSelection: ModelSelection;
+  readonly homeProfileId: ProfileId | undefined;
   readonly projectId: ProjectId | null;
   readonly style: SourceControlWritingStyleSettings;
 }
@@ -818,11 +820,16 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
-    const settings = yield* serverSettingsService.getSettings;
+    // One answer for both, so no text is written with one profile's settings for another's account.
+    const homeProfileId = yield* thread === null
+      ? serverSettingsService.homeOfCaller
+      : Effect.succeed(thread.homeProfileId);
+    const settings = yield* serverSettingsService.settingsOfHome({ homeProfileId });
     if (!hasProjectSettingsOverrides(settings))
       return {
         settings: settingsForThread(settings, thread?.modelSelection),
         projectId: null as ProjectId | null,
+        homeProfileId,
       };
     const projectId =
       thread?.projectId ??
@@ -837,6 +844,7 @@ export const make = Effect.gen(function* () {
         thread?.modelSelection,
       ),
       projectId,
+      homeProfileId,
     };
   });
   const readThreadContext = Effect.fnUntraced(
@@ -2449,6 +2457,7 @@ export const make = Effect.gen(function* () {
           ...(input.includeBranch ? { includeBranch: true } : {}),
           ...(policy ? { policy } : {}),
           modelSelection: input.settings.modelSelection,
+          homeProfileId: input.settings.homeProfileId,
           projectId: input.settings.projectId,
         })
         .pipe(
@@ -2701,6 +2710,7 @@ export const make = Effect.gen(function* () {
       ...(threadContext ? { threadContext } : {}),
       ...(policy ? { policy } : {}),
       modelSelection: settings.modelSelection,
+      homeProfileId: settings.homeProfileId,
       projectId: settings.projectId,
     });
 
@@ -3833,10 +3843,11 @@ export const make = Effect.gen(function* () {
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
         const textGenerationSettings = yield* projectSettingsFor(input).pipe(
-          Effect.flatMap(({ settings, projectId }) =>
+          Effect.flatMap(({ settings, projectId, homeProfileId }) =>
             settings.sourceControlWriterModelSelection === null
               ? Effect.succeed({
                   modelSelection: settings.textGenerationModelSelection,
+                  homeProfileId,
                   projectId,
                   style: settings.sourceControlWritingStyle,
                 })
@@ -3847,6 +3858,7 @@ export const make = Effect.gen(function* () {
                       providers,
                       projectId,
                     ),
+                    homeProfileId,
                     projectId,
                     style: settings.sourceControlWritingStyle,
                   })),

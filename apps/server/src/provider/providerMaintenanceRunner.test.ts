@@ -1029,7 +1029,7 @@ describe("providerMaintenanceRunner", () => {
         enabled: true,
         snapshot: { getSnapshot: Effect.succeed(baseProvider) } as ProviderInstance["snapshot"],
         orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
-        textGeneration: TextGeneration.TextGeneration.of({
+        textGeneration: {
           generateCommitMessage: () => Effect.die("unused"),
           generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
@@ -1040,7 +1040,7 @@ describe("providerMaintenanceRunner", () => {
               log.push("text generation spawned provider");
               return { title: "Generated title" };
             }),
-        }),
+        },
       };
       const textGeneration = yield* TextGeneration.make.pipe(
         Effect.provide(
@@ -1065,6 +1065,7 @@ describe("providerMaintenanceRunner", () => {
           cwd: "/tmp",
           message: "hello",
           linkedContext: "",
+          homeProfileId: undefined,
           modelSelection: { instanceId: CODEX_INSTANCE_ID, model: "gpt-5" },
         })
         .pipe(Effect.forkScoped);

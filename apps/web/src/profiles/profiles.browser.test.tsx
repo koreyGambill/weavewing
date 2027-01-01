@@ -12,6 +12,8 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   type Profile,
   ProfileId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProjectId,
   ThreadId,
   type ThreadNotesGetInput,
@@ -45,6 +47,9 @@ import {
   type FakeDriver,
   type FakeThread,
   installFakeEnvironment,
+  CODEX_PROVIDER,
+  dispatchedCommands,
+  setFakeProviders,
   setFakeServerSettings,
   shellOf,
   threadWithHistory,
@@ -352,6 +357,99 @@ it("sends a new thread to the open profile, and keeps another's draft for the pr
   expect(launches[0]).toMatchObject({ homeProfileId: personal });
 });
 
+it("starts each thread with the permissions of the profile it goes to", async () => {
+  await using stack = new AsyncDisposableStack();
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  stack.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) => {
+        launches.push(input);
+        return Effect.interrupt;
+      },
+    ),
+  );
+  const { listed, at, row } = await mountForDrafts(stack);
+  await act(() =>
+    setFakeServerSettings(
+      { defaultRuntimeMode: "approval-required" },
+      { [personal]: { defaultRuntimeMode: "auto-accept-edits", defaultThreadEnvMode: "local" } },
+    ),
+  );
+  const editor = page.getByTestId("composer-editor");
+  const inWork = await startDraft(at);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Fix the seats");
+
+  await row.getByRole("button", { name: "Personal" }).click();
+  await expect.poll(listed).toEqual(IN_PERSONAL);
+  await startDraft(at, inWork);
+  await userEvent.click(editor);
+  await userEvent.keyboard("Book the train{Enter}");
+  await expect.poll(() => launches.length).toBe(1);
+  expect(launches[0]).toMatchObject({
+    homeProfileId: personal,
+    runtimeMode: "auto-accept-edits",
+  });
+
+  // The one from before the switch keeps those of Work.
+  await row.getByRole("button", { name: "Work" }).click();
+  await expect.poll(at).toBe(inWork);
+  await expect.element(editor).toHaveTextContent("Fix the seats");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => launches.length).toBe(2);
+  expect(launches[1]!.homeProfileId).toBe("work");
+  expect(launches[1]).toMatchObject({ runtimeMode: "approval-required" });
+});
+
+it("says so when a thread's profile no longer offers its sign-in, and what takes over", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { go, at } = await mount(stack);
+  // Two accounts that can go on with each other's conversations.
+  const continuation = { groupKey: "codex" };
+  const withhold = (...ids: ReadonlyArray<string>) =>
+    act(() =>
+      setFakeServerSettings(
+        {},
+        {
+          [personal]: {
+            withheldProviderInstances: ids.map((id) => ProviderInstanceId.make(id)),
+            providerInstances: {
+              [ProviderInstanceId.make("codex_own")]: { driver: ProviderDriverKind.make("codex") },
+            },
+          },
+        },
+      ),
+    );
+  await act(() =>
+    setFakeProviders([
+      { ...CODEX_PROVIDER, continuation },
+      { ...CODEX_PROVIDER, instanceId: "codex_own", displayName: "Codex at home", continuation },
+    ]),
+  );
+  await withhold("codex");
+  // A thread of Work keeps it, and one of Personal that visits Work follows Personal.
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(composer).toBeVisible();
+  const shown = () => document.body.textContent;
+  expect(shown()).not.toContain("no longer offers");
+  go("frame");
+  await expect.poll(at).toBe("frame");
+  await expect.poll(shown).toContain("Personal no longer offers Codex");
+  expect(shown()).toContain("Your next message goes to Codex at home.");
+  await withhold("codex", "codex_own");
+  await expect.poll(shown).toContain("Choose another model to go on");
+  // Send goes where the sentence said, though the window shows Work, which offers the other one.
+  await withhold("codex");
+  await expect.poll(shown).toContain("Your next message goes to Codex at home.");
+  await userEvent.click(composer);
+  await userEvent.keyboard("Repeat the frame{Enter}");
+  const sent = () => dispatchedCommands().find((command) => command.type === "message.dispatch");
+  await expect.poll(sent).toBeDefined();
+  expect(sent()).toMatchObject({ modelSelection: { instanceId: "codex_own" } });
+});
+
 it("keeps a draft in the profile it was started in", async () => {
   await using stack = new AsyncDisposableStack();
   const { listed, at, row } = await mountForDrafts(stack);
@@ -412,8 +510,11 @@ it("counts and loads the older settled threads of the open profile alone", async
   await expect.element(page.getByText("Old checkout")).toBeVisible();
   expect(page.getByText("Old trip").query()).toBeNull();
   await row.getByRole("button", { name: "Personal" }).click();
-  await expect.element(page.getByText("Old trip")).toBeVisible();
   await expect.element(shelf).toHaveTextContent("Settled1");
+  // Each profile remembers for itself what is open, also before it has settings of its own.
+  await expect.element(shelf).toHaveAttribute("aria-expanded", "false");
+  await shelf.click();
+  await expect.element(page.getByText("Old trip")).toBeVisible();
   // The list fades the old row out.
   await expect.poll(() => page.getByText("Old checkout").query()).toBeNull();
 });
@@ -471,8 +572,7 @@ async function chooseInPalette(option: string) {
 }
 
 it.each([
-  // The first profile is never named, so an older server understands it too.
-  { open: PROFILES[0]!, thread: "checkout", home: {} },
+  { open: PROFILES[0]!, thread: "checkout", home: { homeProfileId: PROFILES[0]!.id } },
   { open: PROFILES[1]!, thread: "trip", home: { homeProfileId: personal } },
 ])("puts a new arc into the open profile: $open.name", async ({ open, thread, home }) => {
   await using stack = new AsyncDisposableStack();
@@ -482,10 +582,10 @@ it.each([
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect.poll(() => created.mock.calls.length).toBe(1);
   const { name, homeProfileId } = created.mock.lastCall![0][0];
-  expect({ name, homeProfileId }).toEqual({ name: "Cookbook", homeProfileId: undefined, ...home });
+  expect({ name, homeProfileId }).toEqual({ name: "Cookbook", ...home });
   expect(homeForNew(ENVIRONMENT_ID)).toEqual(home);
-  // A draft of Work is Work's, also when it is sent while Personal is open.
-  expect(homeOn(ENVIRONMENT_ID, undefined)).toEqual({});
+  // A draft of Work is Work's, also when it is sent while Personal is open, so it says so.
+  expect(homeOn(ENVIRONMENT_ID, undefined)).toEqual({ homeProfileId: PROFILES[0]!.id });
   // Another computer knows none of this one's profiles.
   expect(homeForNew(EnvironmentId.make("other-computer"))).toEqual({});
 });

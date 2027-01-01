@@ -1,3 +1,4 @@
+import { oneProfileSettings } from "../profiles/ProfileSettings.ts";
 import { SourceControlProviderKind } from "@weave/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -722,13 +723,15 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     );
   };
 
+  const readSettings = Ref.update(settingsReadCount, (count) => count + 1).pipe(
+    Effect.andThen(Ref.get(settings)),
+  );
   const serverSettings = ServerSettings.ServerSettingsService.of({
+    ...oneProfileSettings(readSettings),
     start: Effect.void,
     ready: Effect.void,
     worktreeProvider: Effect.succeed("weave" as const),
-    getSettings: Ref.update(settingsReadCount, (count) => count + 1).pipe(
-      Effect.andThen(Ref.get(settings)),
-    ),
+    getSettings: readSettings,
     updateProjectMcpServer: () => Effect.die("Unexpected MCP settings write"),
     withProjectDefaultsWrite: () => Effect.die("Unexpected project defaults write"),
     pruneProjectSettingsOverrides: () => Effect.die("Unexpected project defaults cleanup"),

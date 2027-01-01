@@ -1,7 +1,7 @@
 import type {
   BackgroundScope,
   ChatAttachment,
-  ServerSettings,
+  SharedServerSettings,
   ServerSettingsError,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
@@ -34,14 +34,14 @@ export class ProviderHost extends Context.Service<
   {
     readonly paths: ProviderHostPaths;
     readonly settings: {
-      readonly get: Effect.Effect<ServerSettings, ServerSettingsError>;
+      readonly get: Effect.Effect<SharedServerSettings, ServerSettingsError>;
       /** Runs `use` on a settings snapshot that no settings write can change until it finishes. */
       readonly withSnapshot: <A, E, R>(
-        use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
+        use: (settings: SharedServerSettings) => Effect.Effect<A, E, R>,
       ) => Effect.Effect<A, E | ServerSettingsError, R>;
-      readonly changes: Stream.Stream<ServerSettings>;
+      readonly changes: Stream.Stream<SharedServerSettings>;
       /** Changes buffered from the moment the scoped subscription is acquired. */
-      readonly subscribe: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
+      readonly subscribe: Effect.Effect<Stream.Stream<SharedServerSettings>, never, Scope.Scope>;
     };
     readonly shouldRunBackgroundWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
     /** Completes once server startup finishes; first provider checks wait for it. */

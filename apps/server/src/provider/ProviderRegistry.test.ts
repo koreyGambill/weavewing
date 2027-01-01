@@ -1,3 +1,4 @@
+import { oneProfileSettings } from "../profiles/ProfileSettings.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { adapterWithoutCapabilityReport } from "./ProviderRegistry.testkit.ts";
 import * as CodexErrors from "effect-codex-app-server/errors";
@@ -458,6 +459,7 @@ function makeMutableServerSettingsService(
           yield* PubSub.publish(changes, next);
           return next;
         }),
+      ...oneProfileSettings(Ref.get(settingsRef)),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
       get streamChanges() {
         return Stream.fromPubSub(changes);

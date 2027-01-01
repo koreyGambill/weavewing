@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ProfileId, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -314,6 +314,8 @@ export const EnvironmentSpeechPostProcessingRequest = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   /** The draft's project, for requests with no thread yet. */
   projectId: Schema.optional(ProjectId),
+  /** Whose draft it is, without a thread. With several profiles, one nobody names is refused. */
+  homeProfileId: Schema.optional(ProfileId),
   transcript: Schema.String.check(Schema.isMaxLength(100_000)),
   draft: Schema.Struct({
     text: Schema.String.check(Schema.isMaxLength(100_000)),

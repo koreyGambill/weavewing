@@ -1,10 +1,15 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { KeybindingCommand, Profile, ScopedThreadRef } from "@weave/contracts";
+import { Atom } from "effect/reactivity";
 
 import { toastManager } from "~/components/ui/toast";
+import { startClientSettingsOf } from "~/hooks/useSettings";
 import type { AppRouter } from "~/router";
 import { registerCommands } from "~/shortcuts/dispatcher";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readThreadShells } from "~/state/entities";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { serverEnvironment } from "~/state/server";
 import {
   buildDraftThreadRouteParams,
   buildThreadRouteParams,
@@ -19,12 +24,15 @@ import {
   livesElsewhere,
   openProfile,
   profileElsewhere,
+  profilesAtom,
   type ProfilePlace,
   readPlace,
   readLastPlace,
   readProfiles,
   rememberWindowProfile,
+  tellRequestsOpenProfile,
 } from "./profiles";
+import { setOpenProfileOfWindow } from "./openProfileOfWindow";
 import { ProfileTile } from "./profileLook";
 import { isShownIn } from "./profiles.logic";
 
@@ -133,6 +141,16 @@ function follow(place: ProfilePlace, asked: boolean) {
   });
 }
 
+/** The further profiles whose settings the server sent, and how each was created. */
+const profileStartsAtom = Atom.make((get) => {
+  const environmentId = get(primaryEnvironmentIdAtom);
+  const config = environmentId && get(serverEnvironment.configValueAtom(environmentId));
+  return get(profilesAtom).flatMap(({ id }) => {
+    const from = (config || undefined)?.profileSettings?.[id]?.appSettingsStart;
+    return from === undefined ? [] : [{ id, from }];
+  });
+}).pipe(Atom.withLabel("web-profile-starts"));
+
 /** While there are several profiles: the shortcuts, the question before crossing, and following. */
 export function startProfileSwitching(appRouter: AppRouter) {
   router = appRouter;
@@ -146,6 +164,15 @@ export function startProfileSwitching(appRouter: AppRouter) {
     return (attempt = { allowed: null });
   };
   const stop = [
+    appAtomRegistry.subscribe(
+      profileStartsAtom,
+      (starts) => {
+        for (const { id, from } of starts)
+          // Settings that can't be read are reported where they are read, and tried again there.
+          void startClientSettingsOf(id, from).catch(() => undefined);
+      },
+      { immediate: true },
+    ),
     // Every way to a thread passes here. Back and Forward retrace the user's own steps, unasked.
     appRouter.history.block({
       enableBeforeUnload: false,
@@ -195,6 +222,11 @@ export function startProfileSwitching(appRouter: AppRouter) {
       ),
     }),
   ];
+  stop.push(
+    appAtomRegistry.subscribe(profilesAtom, tellRequestsOpenProfile, { immediate: true }),
+    appAtomRegistry.subscribe(primaryEnvironmentIdAtom, tellRequestsOpenProfile),
+    () => setOpenProfileOfWindow(null),
+  );
   window.addEventListener("focus", rememberWindowProfile);
   return () => {
     for (const end of stop) end();

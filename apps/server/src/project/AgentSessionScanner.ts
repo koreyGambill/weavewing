@@ -13,7 +13,7 @@ import {
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
   type ProviderInstanceConfig,
-  type ServerSettings as ServerSettingsValue,
+  type SharedServerSettings as ServerSettingsValue,
 } from "@weave/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -58,6 +58,7 @@ const goalId = GroupId.make("00000000-0000-4000-8000-000000000002");
 /** No look needs an agent in these tests, but one that is not awaited must not even open it. */
 let sessionsOpened = 0;
 let codexEnabled = true;
+let accounts = [instanceId];
 /** The models Codex lists for the account. */
 let catalog: { readonly slug: string; readonly isDefault?: boolean }[] = [];
 const adapter = {
@@ -90,14 +91,12 @@ const makeLayer = (root: string, agent?: ProviderAdapter.ProviderAdapterV2["Serv
       listInstances: Effect.suspend(() => whileStarting).pipe(
         Effect.map(
           () =>
-            [
-              {
-                instanceId,
-                driverKind: ProviderDriverKind.make("codex"),
-                enabled: codexEnabled,
-                snapshot: { getSnapshot: Effect.sync(() => ({ models: catalog })) },
-              },
-            ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>,
+            accounts.map((instanceId) => ({
+              instanceId,
+              driverKind: ProviderDriverKind.make("codex"),
+              enabled: codexEnabled,
+              snapshot: { getSnapshot: Effect.sync(() => ({ models: catalog })) },
+            })) as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>,
         ),
       ),
     }),
@@ -764,6 +763,22 @@ it.effect("cannot tell once the project was moved to another folder", () =>
       yield* sweep;
       assert.lengthOf(yield* looks, 1);
     }),
+  ),
+);
+
+it.effect("looks with an account that the goal's profile offers, not just the first one", () =>
+  inServer(() =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
+      const own = ProviderInstanceId.make("codex_own");
+      accounts = [instanceId, own];
+      yield* settings.updateSettings({ withheldProviderInstances: [instanceId] });
+      yield* run(watching);
+      yield* sweep;
+      const [look] = yield* looks;
+      assert.equal((yield* getThreadRecords(look!.id, [])).thread.modelSelection.instanceId, own);
+    }).pipe(Effect.ensuring(Effect.sync(() => (accounts = [instanceId])))),
   ),
 );
 

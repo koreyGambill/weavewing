@@ -1,3 +1,4 @@
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@weave/contracts";
@@ -17,7 +18,6 @@ import * as Stream from "effect/Stream";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { writeFakeGo } from "../testUtils/fakeGo.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
 import { PINNED_BITWING } from "./ManagedBitwing.ts";
 import * as WingTools from "./WingTools.ts";
 
@@ -63,7 +63,7 @@ const harness = Effect.fn("harness")(function* (input: {
 
   const settings = yield* Ref.make(withBitwing(input.enabled ?? true));
   const changes = yield* PubSub.unbounded<ServerSettings>();
-  const settingsLayer = Layer.mock(ServerSettingsService)({
+  const settingsLayer = mockServerSettings({
     getSettings: Ref.get(settings),
     subscribeChanges: Effect.succeed(Stream.fromPubSub(changes)),
   });

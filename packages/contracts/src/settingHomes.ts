@@ -1,4 +1,4 @@
-import type { ClientSettings, ServerSettings } from "./settings.ts";
+import type { ClientSettings, ServerSettings, ServerSettingsPatch } from "./settings.ts";
 
 /**
  * Whose each server setting is. `profile`: every profile has its own value. `computer`: one value
@@ -128,6 +128,8 @@ const SERVER_SETTING_HOMES = {
   // One list for the computer. Which of its servers a profile offers will be a setting of its own.
   mcpServers: "computer",
   disabledSkills: "profile",
+  appSettingsStart: "profile",
+  withheldProviderInstances: "profile",
   wingTools: "computer",
 } as const satisfies Record<keyof ServerSettings, "profile" | "computer" | "retired">;
 
@@ -159,7 +161,8 @@ const CLIENT_SETTING_HOMES = {
   browserCustomSearchUrl: "profile",
   browserAutoShowFloatingPreview: "profile",
   browserProfiles: "device",
-  browserDefaultProfileId: "profile",
+  // An agent's tab takes the one of whichever window reported last, so it can't differ by profile yet.
+  browserDefaultProfileId: "device",
   confirmQuit: "device",
   confirmThreadArchive: "profile",
   confirmThreadDelete: "profile",
@@ -251,6 +254,43 @@ type KeysOf<Homes, Home> = {
 
 export type ProfileServerSettingKey = KeysOf<typeof SERVER_SETTING_HOMES, "profile">;
 export type ProfileClientSettingKey = KeysOf<typeof CLIENT_SETTING_HOMES, "profile">;
+
+const isProfileKey = (key: string): key is ProfileServerSettingKey =>
+  (SERVER_SETTING_HOMES as Readonly<Record<string, string>>)[key] === "profile";
+
+export const PROFILE_SERVER_SETTING_KEYS = Object.keys(SERVER_SETTING_HOMES).filter(isProfileKey);
+
+const isProfileClientKey = (key: string): key is ProfileClientSettingKey =>
+  (CLIENT_SETTING_HOMES as Readonly<Record<string, string>>)[key] === "profile";
+
+export const PROFILE_CLIENT_SETTING_KEYS =
+  Object.keys(CLIENT_SETTING_HOMES).filter(isProfileClientKey);
+
+/** Parts of a patch that change a profile's settings under another name. */
+const PROFILE_PATCH_KEYS = {
+  migrateModelPreferences: true,
+  setModelFavorites: true,
+  setModelsHidden: true,
+  setProviderModelOrder: true,
+  // Older apps send `idleCompaction` this way.
+  compactIdleThreads: true,
+} as const satisfies Record<
+  Exclude<keyof ServerSettingsPatch, keyof ServerSettings> | "compactIdleThreads",
+  true
+>;
+
+/** Splits a change into what is the profile's and what is the whole computer's. */
+export function splitServerSettingsPatch(patch: ServerSettingsPatch): {
+  readonly profile: ServerSettingsPatch;
+  readonly computer: ServerSettingsPatch;
+} {
+  const isProfiles = (key: string) => isProfileKey(key) || key in PROFILE_PATCH_KEYS;
+  const changes = Object.entries(patch).filter(([, value]) => value !== undefined);
+  return {
+    profile: Object.fromEntries(changes.filter(([key]) => isProfiles(key))),
+    computer: Object.fromEntries(changes.filter(([key]) => !isProfiles(key))),
+  };
+}
 
 /** What code may read without saying which profile it reads for. */
 export type SharedServerSettings = Omit<ServerSettings, ProfileServerSettingKey>;

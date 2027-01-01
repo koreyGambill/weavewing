@@ -1,3 +1,4 @@
+import { resolveProjectDefaults } from "@weave/shared/projectSettings";
 import type {
   EnvironmentId,
   OrchestrationProjectShell,
@@ -24,7 +25,14 @@ export function createEnvironmentProjectAtoms(input: {
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
   readonly serverConfigValueAtom?: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot" | "legacyScratchWorkspaceRoot"> | null>;
+  ) => Atom.Atom<
+    | (Pick<
+        ServerConfig,
+        "scratchWorkspaceRoot" | "legacyScratchWorkspaceRoot" | "profileSettings"
+      > &
+        Partial<Pick<ServerConfig, "settings">>)
+    | null
+  >;
 }) {
   const environmentProjectsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make(
@@ -62,6 +70,7 @@ export function createEnvironmentProjectAtoms(input: {
     const ref = parseProjectKey(key);
     let previousSource: OrchestrationProjectShell | null = null;
     let previousIsScratch = false;
+    let previousSettings: ServerConfig["settings"] | null = null;
     let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
@@ -69,9 +78,16 @@ export function createEnvironmentProjectAtoms(input: {
         ? get(input.serverConfigValueAtom(ref.environmentId))
         : null;
       const scratch = source !== null && isScratchProject(source, config);
-      if (source === previousSource && scratch === previousIsScratch) {
+      // The list carries the defaults of the profile that was open when it was loaded.
+      const settings = config?.profileSettings === undefined ? null : (config.settings ?? null);
+      if (
+        source === previousSource &&
+        scratch === previousIsScratch &&
+        settings === previousSettings
+      ) {
         return previousValue;
       }
+      previousSettings = settings;
       previousSource = source;
       previousIsScratch = scratch;
       previousValue =
@@ -79,6 +95,7 @@ export function createEnvironmentProjectAtoms(input: {
           ? null
           : {
               ...scopeProject(ref.environmentId, source),
+              ...(settings === null ? {} : resolveProjectDefaults(settings, source)),
               ...(scratch ? { isScratch: true as const } : {}),
             };
       return previousValue;

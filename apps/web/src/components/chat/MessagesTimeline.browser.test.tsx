@@ -1937,6 +1937,73 @@ describe("MessagesTimeline messages", () => {
     expect(Math.abs(tops.get(chosen)! - chosenTop)).toBeLessThanOrEqual(2);
   });
 
+  describe("while the row the reader left loads", () => {
+    const older = Array.from({ length: 40 }, (_, index) =>
+      message(`Earlier ${index} ${"history ".repeat(80)}`, {}, `previous-${index}`),
+    );
+    const leaveFarUp = (name: string) => {
+      const fixture = historyScrollFixture();
+      const threadKey = `${fixture.props.routeThreadKey}-${name}`;
+      const place = { rowId: "entry-previous-5", offsetWithinRow: 24, scrollOffset: 0 };
+      rememberTimelinePosition(
+        threadKey,
+        { ...place, throughEntryId: "previous-5", atEnd: false },
+        false,
+      );
+      const jump = pendingHistoryLoad();
+      fixture.onLoadEarlier.mockReturnValue(jump.promise);
+      return { ...fixture, threadKey, jump };
+    };
+
+    it.each(["with a fresh list", "in the list of another thread"])(
+      "shows the end and says so, then goes to the row once, %s",
+      async (opened) => {
+        const { props, entries, timeline, onLoadEarlier, threadKey, jump } = leaveFarUp(opened);
+        const switches = opened !== "with a fresh list";
+        await using screen = await renderElement(timeline(switches ? {} : { threadKey }));
+        if (switches) {
+          await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+          await screen.rerender(timeline({ threadKey }));
+        }
+        using painted = recordPaintedRows(props.listRef);
+        expect(screen.text()).toContain("Going to an earlier message…");
+        await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledOnce());
+        await painted.next(12);
+        expect(painted.frames.filter(({ fromEnd }) => fromEnd > 1)).toEqual([]);
+        const waited = painted.frames.length;
+
+        await screen.rerender(timeline({ threadKey, items: [...older, ...entries] }));
+        await act(() => jump.finish());
+        await painted.next(12);
+        const viewport = props.listRef.current!.getScrollableNode()!;
+        const top = viewport.getBoundingClientRect().top - 24;
+        const elsewhere = painted.frames
+          .slice(waited)
+          .filter(
+            ({ fromEnd, tops }) =>
+              fromEnd > 1 && Math.abs((tops.get("entry-previous-5") ?? Infinity) - top) > 2,
+          );
+        expect(elsewhere).toEqual([]);
+        expect(painted.frames.at(-1)!.tops.get("entry-previous-5")).toBeCloseTo(top, -0.5);
+        expect(screen.text()).not.toContain("Going to");
+      },
+    );
+
+    it.each(["Stop", "Escape"])("stays at the end after %s", async (ending) => {
+      const { props, entries, timeline, threadKey, jump } = leaveFarUp(`ended-${ending}`);
+      await using screen = await renderElement(timeline({ threadKey }));
+      using painted = recordPaintedRows(props.listRef);
+      await painted.next(4);
+      if (ending === "Stop") await screen.getByRole("button", { name: "Stop" }).click();
+      else await userEvent.keyboard("{Escape}");
+      expect(screen.text()).not.toContain("Going to");
+      await screen.rerender(timeline({ threadKey, items: [...older, ...entries] }));
+      await act(() => jump.finish());
+      await painted.next(12);
+      expect(painted.frames.filter(({ fromEnd }) => fromEnd > 1)).toEqual([]);
+    });
+  });
+
   it("keeps the saved place when a press comes before a thread that still loads was seen", async () => {
     const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
     const threadKey = `${props.routeThreadKey}-pressed-while-loading`;

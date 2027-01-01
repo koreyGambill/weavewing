@@ -142,7 +142,7 @@ const make = Effect.gen(function* () {
       });
     const driver = instance.driverKind;
     const home = yield* HostProcess.HomeDirectory;
-    const configuration = yield* settings.getSettings.pipe(Effect.option);
+    const configuration = yield* settings.settingsOfCaller.pipe(Effect.option);
     const entry = configuration.pipe(
       Option.flatMap((value) =>
         Option.fromNullishOr(value.providerInstances[input.providerInstanceId]),

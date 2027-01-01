@@ -16,6 +16,8 @@ const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() =>
   entities: {
     projects: [] as Array<EnvironmentProject>,
     shellProjectId: null as string | null,
+    homeProfileId: undefined as string | undefined,
+    profiles: [] as Array<{ id: string; first: boolean }>,
   },
   settingsHydration: {
     hydrated: true,
@@ -26,7 +28,10 @@ const { readPreparedConnection, entities, settingsHydration } = vi.hoisted(() =>
 
 vi.mock("~/state/session", () => ({ readPreparedConnection }));
 vi.mock("~/state/entities", () => ({
-  readThreadShell: () => (entities.shellProjectId ? { projectId: entities.shellProjectId } : null),
+  readThreadShell: () =>
+    entities.shellProjectId
+      ? { projectId: entities.shellProjectId, homeProfileId: entities.homeProfileId }
+      : null,
   readProject: (ref: { environmentId: string; projectId: string }) =>
     entities.projects.find(
       (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
@@ -34,6 +39,10 @@ vi.mock("~/state/entities", () => ({
   readProjects: () => entities.projects,
   useProjects: () => entities.projects,
   useQuietThreadShell: () => null,
+}));
+vi.mock("~/profiles/profiles", () => ({
+  readProfiles: () => ({ profiles: entities.profiles, open: null }),
+  useProfiles: () => ({ profiles: entities.profiles, open: null }),
 }));
 vi.mock("./hooks/useSettings", async () => {
   const { DEFAULT_CLIENT_SETTINGS } = await import("@weave/contracts/settings");
@@ -72,6 +81,8 @@ beforeEach(() => {
   readPreparedConnection.mockReturnValue(null);
   entities.projects = [];
   entities.shellProjectId = null;
+  entities.homeProfileId = undefined;
+  entities.profiles = [];
   settingsHydration.hydrated = true;
   settingsHydration.promise = Promise.resolve();
   useComposerDraftStore.setState({ draftThreadsByThreadKey: {} });
@@ -370,6 +381,23 @@ describe("thread project resolution", () => {
       "env-1:/repo": [{ url: "http://localhost:5173/", lastVisitedAt: 1, title: "Dev App" }],
     });
     expect(useBrowserHistoryStore.getState().pendingVisitsByThreadKey).toEqual({});
+  });
+
+  it("keeps a profile's pages out of the first one's history of the same project", () => {
+    entities.projects = [repoProject];
+    entities.shellProjectId = "project-1";
+    entities.profiles = [
+      { id: "work", first: true },
+      { id: "personal", first: false },
+    ];
+    recordVisitForThread(threadRef, "http://localhost:5173/", 1);
+    entities.homeProfileId = "personal";
+    recordVisitForThread({ ...threadRef, threadId: ThreadId.make("trip") }, "http://trip.test/", 2);
+
+    expect(useBrowserHistoryStore.getState().byProjectKey).toEqual({
+      "env-1:/repo": [{ url: "http://localhost:5173/", lastVisitedAt: 1 }],
+      "env-1:/repo@personal": [{ url: "http://trip.test/", lastVisitedAt: 2 }],
+    });
   });
 
   it("files a draft thread's visits under the draft's project", () => {

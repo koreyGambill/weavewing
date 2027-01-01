@@ -13,6 +13,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
+  ProfileId,
   ProjectId,
   TailcatAddress,
   ThreadId,
@@ -726,6 +727,9 @@ export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
 const ServerSourceCommit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 
+/** What applies in each further profile. `settings` beside it is the first one's. */
+const ProfileServerSettings = Schema.optionalKey(Schema.Record(ProfileId, ServerSettings));
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -744,6 +748,7 @@ export const ServerConfig = Schema.Struct({
   tailcat: Schema.optionalKey(ServerTailcatStatus),
   observability: ServerObservability,
   settings: ServerSettings,
+  profileSettings: ProfileServerSettings,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   /**
@@ -880,6 +885,7 @@ export type ServerConfigProviderStatusDeltasPayload =
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettings,
+  profileSettings: ProfileServerSettings,
   /** The default folder after this change; null when it is unavailable, absent from older servers. */
   scratchWorkspaceRoot: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
 });

@@ -1,6 +1,8 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  OPEN_PROFILE_HEADER,
+  ProfileId,
   ServerConfig,
   type ServerConfig as ServerConfigType,
   ServerConfigStreamEvent,
@@ -11,6 +13,7 @@ import {
 } from "@weave/contracts";
 import { splitSocketFrame } from "@weave/shared/socketFrameParts";
 import { describe, expect, it } from "@effect/vitest";
+import { AskedIn } from "./askedIn.ts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -160,6 +163,7 @@ const RpcRequest = Schema.TaggedStruct("Request", {
   id: Schema.Union([Schema.String, Schema.Number]),
   payload: Schema.Unknown,
   tag: Schema.String,
+  headers: Schema.Array(Schema.Tuple([Schema.String, Schema.String])),
 });
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const isRpcRequest = Schema.is(RpcRequest);
@@ -334,6 +338,39 @@ describe("RpcSessionFactory", () => {
       socket.open();
       yield* completeInitialConfig(socket);
       yield* Fiber.join(readyFiber);
+    }),
+  );
+
+  it.effect("names the window's open profile with each request, also after a switch", () =>
+    Effect.gen(function* () {
+      let open: ProfileId | null = null;
+      const { factory, sockets } = yield* makeFactory({
+        openProfile: (environmentId) => (environmentId === PREPARED.environmentId ? open : null),
+      });
+      const session = yield* factory.connect(PREPARED);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      const probe = Effect.fnUntraced(function* (index: number) {
+        yield* Effect.forkChild(session.probe);
+        const { headers } = yield* awaitRequest(socket, index);
+        return headers.filter(([name]) => name === OPEN_PROFILE_HEADER);
+      });
+      yield* completeInitialConfig(socket);
+      expect(yield* probe(1)).toEqual([]);
+      open = ProfileId.make("personal");
+      expect(yield* probe(2)).toEqual([[OPEN_PROFILE_HEADER, "personal"]]);
+      open = ProfileId.make("work");
+      expect(yield* probe(3)).toEqual([[OPEN_PROFILE_HEADER, "work"]]);
+      // A command that waited while the user switched still counts for where they were.
+      yield* session.probe.pipe(
+        Effect.provideService(AskedIn, {
+          environmentId: PREPARED.environmentId,
+          id: ProfileId.make("personal"),
+        }),
+        Effect.forkChild,
+      );
+      const { headers } = yield* awaitRequest(socket, 4);
+      expect(headers).toContainEqual([OPEN_PROFILE_HEADER, "personal"]);
     }),
   );
 

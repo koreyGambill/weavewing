@@ -495,6 +495,8 @@ export interface ChatComposerProps {
 
   resolvedTheme: "light" | "dark";
   settings: UnifiedSettings;
+  /** Those of the thread's own profile, which say what it may run with. */
+  accountSettings: UnifiedSettings;
   keybindings: ResolvedKeybindingsConfig;
   getShortcutContext: (eventTarget: EventTarget | null) => ShortcutMatchContext;
   terminalOpen: boolean;
@@ -623,6 +625,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     contextSwitchPending,
     threadCost,
     resolvedTheme,
+    accountSettings,
     settings,
     keybindings,
     getShortcutContext,
@@ -1026,7 +1029,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerProviderState,
   } = useComposerProviderModel({
     providerStatuses,
-    settings,
+    settings: accountSettings,
     activeProjectId,
     threadRef: composerDraftTarget,
     threadModelSelection: activeThreadModelSelection,
@@ -1140,7 +1143,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadId ? { environmentId, threadId: activeThreadId } : null,
   )?.toolOverrides;
   const disabledSkills = providerAgentTools(selectedProviderStatus?.driver).skills
-    ? resolveThreadAgentTools(settings, activeProjectId, toolOverrides).disabledSkills
+    ? resolveThreadAgentTools(accountSettings, activeProjectId, toolOverrides).disabledSkills
     : [];
   const disabledSkillNames = new Set(disabledSkills.map((name) => name.toLowerCase()));
   const selectedProviderSkills = (

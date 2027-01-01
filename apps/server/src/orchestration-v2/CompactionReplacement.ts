@@ -2,12 +2,9 @@ import {
   compactionOverrideAtGeneration,
   StoredThreadCompaction,
   type ProviderCompactionReplacement,
+  type SharedServerSettings,
 } from "@weave/contracts";
-import {
-  compactionConnectionGeneration,
-  type ServerSettings,
-  ServerSettingsError,
-} from "@weave/contracts/settings";
+import { compactionConnectionGeneration, ServerSettingsError } from "@weave/contracts/settings";
 import { Effect, Schema } from "effect";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -24,7 +21,7 @@ const previewError = (cause: unknown) =>
   });
 
 export const readCompactionReplacementPreview = Effect.fn("compaction.readReplacementPreview")(
-  function* (sql: SqlClient, settings: ServerSettings, input: ProviderCompactionReplacement) {
+  function* (sql: SqlClient, settings: SharedServerSettings, input: ProviderCompactionReplacement) {
     yield* validateCompactionReplacement(settings, input);
     const generation = compactionConnectionGeneration(settings, input.instanceId);
     const path = `$.compactionOverrides.${input.instanceId}`;

@@ -472,7 +472,7 @@ import { useComposerHandleContext } from "../composerHandleContext";
 import { clampFileAttachmentUploadBytes } from "@weave/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
-import { confirmingSignInAtom } from "../environments/primary/earlyStart";
+import { slowSignInAtom, waitsForSignInAtom } from "../environments/primary/earlyStart";
 import { canSendOrQueueAtom } from "../state/offlineOutbox";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -493,6 +493,7 @@ import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
 } from "./chat/useSystemComposerBanners";
+import { useSettingsOfHome, useSignInNotOfferedItems } from "../profiles/threadSignIns";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import {
@@ -1434,7 +1435,8 @@ export default function ChatView(props: ChatViewProps) {
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const missingEnvironmentLabel = useMissingEnvironmentLabel(environmentId);
-  const confirmingSignIn = useAtomValue(confirmingSignInAtom);
+  const confirmingSignIn = useAtomValue(waitsForSignInAtom(environmentId));
+  const slowSignIn = useAtomValue(slowSignInAtom);
   const activeEnvironmentUnavailable =
     activeEnvironment === null
       ? missingEnvironmentLabel !== null
@@ -1586,9 +1588,12 @@ export default function ChatView(props: ChatViewProps) {
     automaticEnvironment,
     autoUpdateEnvironments,
   });
+  // One source for the sentence, the message box and what Send asks for.
+  const homeSettings = useSettingsOfHome(environmentId, serverThread);
+  const accountSettings = homeSettings ?? settings;
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
-    settings,
+    accountSettings,
     activeProject?.id ?? null,
   );
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
@@ -1602,6 +1607,12 @@ export default function ChatView(props: ChatViewProps) {
     ],
     lockedProvider,
     lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
+  });
+  const signInNotOfferedItems = useSignInNotOfferedItems({
+    thread: serverThread,
+    settings: homeSettings,
+    entries: providerInstanceEntries,
+    next: selectedProviderEntry,
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
@@ -3042,6 +3053,7 @@ export default function ChatView(props: ChatViewProps) {
       return [
         ...feedbackBannerItems,
         ...fallbackItems,
+        ...signInNotOfferedItems,
         ...limitRecoveryItems,
         ...extensionStatusItems,
         ...usageLimitsItems,
@@ -3055,6 +3067,7 @@ export default function ChatView(props: ChatViewProps) {
     return [
       ...feedbackBannerItems,
       ...fallbackItems,
+      ...signInNotOfferedItems,
       ...limitRecoveryItems,
       ...extensionStatusItems,
       ...usageLimitsItems,
@@ -3514,24 +3527,25 @@ export default function ChatView(props: ChatViewProps) {
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
-  const hasServerProjection = serverProjection !== null;
+  // A saved thread shows before the providers are known. The handoff found then is no new switch.
+  const canSwitchProvider = pendingHandoffSelectionUsable ? serverProjection !== null : false;
   const hasPendingHandoff = pendingHandoff !== null;
   const previousPendingHandoffRef = useRef<PendingHandoffRevealState>({
     threadKey: routeThreadKey,
-    ready: hasServerProjection,
+    ready: canSwitchProvider,
     pending: hasPendingHandoff,
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- brings the pending handoff row into view when a provider switch becomes pending
   useEffect(() => {
     const current: PendingHandoffRevealState = {
       threadKey: routeThreadKey,
-      ready: hasServerProjection,
+      ready: canSwitchProvider,
       pending: hasPendingHandoff,
     };
     const previous = previousPendingHandoffRef.current;
     previousPendingHandoffRef.current = current;
     if (shouldRevealPendingHandoff(previous, current)) scrollToEnd(true);
-  }, [routeThreadKey, hasServerProjection, hasPendingHandoff, scrollToEnd]);
+  }, [routeThreadKey, canSwitchProvider, hasPendingHandoff, scrollToEnd]);
   const onExpandTimelineImage = (preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview, true);
   };
@@ -4526,7 +4540,9 @@ export default function ChatView(props: ChatViewProps) {
                               isRevertingCheckpoint={isRevertingCheckpoint}
                               sendDisabledReason={
                                 confirmingSignIn
-                                  ? "Signing in"
+                                  ? slowSignIn === null
+                                    ? "Signing in"
+                                    : `${slowSignIn} isn't answering yet`
                                   : missingEnvironmentLabel !== null
                                     ? `${missingEnvironmentLabel} is not available`
                                     : !canSendOrQueue
@@ -4588,6 +4604,7 @@ export default function ChatView(props: ChatViewProps) {
                               threadCost={activeThreadApiCost}
                               resolvedTheme={resolvedTheme}
                               settings={settings}
+                              accountSettings={accountSettings}
                               keybindings={keybindings}
                               getShortcutContext={getShortcutContextStable}
                               terminalOpen={Boolean(terminalUiState.terminalOpen)}

@@ -1,6 +1,6 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import { continuesAfterServerUpdate } from "@weave/shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -251,11 +251,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
       { messageIds: [messageId], turnItemTypes: ["secret_request"] },
     );
-    if (
-      !resolveProjectSettings(enabled, projection.thread.projectId).settings
-        .continueThreadsAfterServerUpdate
-    )
-      return;
+    if (!continuesAfterServerUpdate(enabled, projection.thread.projectId)) return;
     if (projection.messages.some((message) => message.id === messageId)) return;
     const source = projection.runs.find((run) => run.id === input.sourceRunId);
     if (

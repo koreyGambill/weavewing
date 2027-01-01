@@ -1,4 +1,5 @@
 import { migrateSidebarRowItems } from "@weave/contracts/settings";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import { ClientSettingsSchema, type ClientSettings } from "@weave/contracts";
@@ -14,6 +15,12 @@ const StoredClientSettings = Schema.Unknown.pipe(
     encode: SchemaGetter.transform((settings) => settings),
   }),
 );
+
+const storedJson = Schema.fromJsonString(StoredClientSettings);
+/** Null for text that is damaged. */
+export const decodeClientSettings = (text: string): ClientSettings | null =>
+  Option.getOrNull(Schema.decodeOption(storedJson)(text));
+export const encodeClientSettings = Schema.encodeSync(Schema.fromJsonString(ClientSettingsSchema));
 
 const CLIENT_SETTINGS_STORAGE_KEY = "weave:client-settings:v1";
 

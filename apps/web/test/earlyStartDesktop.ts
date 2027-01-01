@@ -1,4 +1,5 @@
 import {
+  AuthStandardClientScopes,
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
   EnvironmentId,
@@ -52,8 +53,28 @@ export const refuseWsl =
           { status: 401 },
         );
 
+/** WSL's server is up, takes the sign-in of this app, and says that it is `environmentId`. */
+export const acceptWsl = (environmentId: EnvironmentId) => (url: URL) =>
+  url.pathname === "/oauth/token"
+    ? Response.json({
+        access_token: "wsl-token",
+        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: AuthStandardClientScopes.join(" "),
+      })
+    : Response.json({
+        environmentId,
+        label: "WSL",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      });
+
 let nameHost = (_: string | null) => {};
 const host = new Promise<string | null>((resolve) => (nameHost = resolve));
+
+const readyListeners = new Set<() => void>();
 
 /** What the desktop app says, and every request to a server that left the page since it loaded. */
 export const desktop = {
@@ -61,6 +82,8 @@ export const desktop = {
   requests: [] as Array<string>,
   /** What the desktop app says when the page asks for its token; null when the server rejected it. */
   token: (): Promise<string | null> => Promise.resolve("token"),
+  /** The desktop app says that one of its servers is ready. */
+  reportReady: () => readyListeners.forEach((listener) => listener()),
   /** Answers which server lies in this app's home. The start waits for it. */
   nameHost: (environmentId: string | null) => nameHost(environmentId),
 };
@@ -79,6 +102,10 @@ const bridge: Partial<DesktopBridge> = {
   isConnectionCatalogUnreadable: async () => false,
   setConnectionCatalog: async () => true,
   getLocalEnvironmentBearerToken: () => desktop.token(),
+  onLocalEnvironmentReady: (listener) => {
+    readyListeners.add(listener);
+    return () => void readyListeners.delete(listener);
+  },
   getLocalEnvironmentBootstraps: () => desktop.machines,
 };
 // The rest of the desktop app stays silent: no events and no answers, and none of its parts.

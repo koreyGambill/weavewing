@@ -2235,7 +2235,7 @@ export const make = Effect.gen(function* () {
               project.api.mergeMessageRewrite !== undefined &&
               input.stackNumber === undefined &&
               (input.action === "merge" || input.action === "enable-auto-merge")
-                ? serverSettings.getSettings.pipe(
+                ? serverSettings.settingsOfCaller.pipe(
                     Effect.map(
                       (settings) =>
                         resolveProjectSettings(settings, project.project.id).settings

@@ -88,7 +88,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
     "MessageSummaryService.execute",
   )(
     function* (input) {
-      const settings = yield* serverSettings.getSettings;
+      const settings = yield* serverSettings.settingsOfThread(input.threadId);
       if (!settings.incomingCardSummaries) return;
       const { thread, messages } = yield* threads.getThreadRecords(input.threadId, ["messages"], {
         messageIds: [input.messageId],
@@ -109,6 +109,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
           resolveProjectSettings(settings, thread.projectId).settings,
           thread.modelSelection,
         ).textGenerationModelSelection,
+        homeProfileId: thread.homeProfileId,
       });
       if (summary.length === 0) return;
       yield* threads.dispatch({
@@ -243,6 +244,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
                 message: transcript,
                 purpose: "handoff",
                 modelSelection: input.modelSelection ?? thread.modelSelection,
+                homeProfileId: thread.homeProfileId,
               })
               .pipe(Effect.orElseSucceed(() => null))
           : null;
@@ -401,6 +403,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       nativeSessionId: nativeBoundary.nativeSessionId,
       nativeTurnId: nativeBoundary.nativeTurnId,
       modelSelection: thread.modelSelection,
+      homeProfileId: thread.homeProfileId,
     }).pipe(
       Effect.map(({ summary }) => {
         const text = summary.trim();

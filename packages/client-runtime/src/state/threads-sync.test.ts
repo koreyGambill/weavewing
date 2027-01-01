@@ -349,6 +349,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastAcceptBoundedSnapshot,
     lastAcceptCompactTurnItems,
     requestedTracking,
+    prepared,
     supervisorState,
     supervisorSession,
     threadSession,
@@ -2087,6 +2088,35 @@ describe("EnvironmentThreads", () => {
           },
         },
       });
+
+    it.effect("waits for the connection when a saved chat is asked before there is one", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        const connection = yield* SubscriptionRef.get(jump.prepared);
+        yield* SubscriptionRef.set(jump.prepared, Option.none());
+        const loading = yield* jump.loadEarlier("message:4").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("25 seconds");
+        expect(jump.asked).toEqual([]);
+        expect(yield* jump.history).toMatchObject({ loading: true, error: null });
+        yield* SubscriptionRef.set(jump.prepared, connection);
+        expect(yield* Fiber.join(loading)).toEqual({ _tag: "loaded" });
+        expect(yield* jump.shown).toEqual(["Message 4", "Message 5"]);
+      }),
+    );
+
+    it.effect("gives up when no connection comes, and stops waiting for one on request", () =>
+      Effect.gen(function* () {
+        const jump = yield* makeJump();
+        yield* SubscriptionRef.set(jump.prepared, Option.none());
+        const given = yield* jump.loadEarlier("message:4").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* Fiber.join(given)).toMatchObject({ _tag: "error" });
+        const stopped = yield* jump.loadEarlier("message:4").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("1 second");
+        yield* jump.stopHistoryJump("message:4");
+        expect(yield* Fiber.join(stopped)).toEqual({ _tag: "stopped" });
+      }),
+    );
 
     it.effect("asks for each page once and shows them together at the entry", () =>
       Effect.gen(function* () {

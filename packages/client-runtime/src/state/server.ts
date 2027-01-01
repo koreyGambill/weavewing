@@ -1,4 +1,5 @@
 import {
+  type ProfileId,
   AuthOrchestrationReadScope,
   type AuthSessionState,
   EnvironmentAuthorizationError,
@@ -963,6 +964,8 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly initialConfigValueAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
+    /** The profile open in this window. Its settings take the place of the first one's. */
+    readonly openProfileIdAtom?: Atom.Atom<ProfileId | null>;
     readonly environmentThemes?: boolean;
     readonly usageLimitSources?: boolean;
     readonly machinePressure?: boolean;
@@ -1024,21 +1027,41 @@ export function createServerEnvironmentAtoms<R, E>(
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
+  /** The config as the server sent it, with the first profile's settings in `settings`. */
+  const storedConfigAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      resolveServerConfigValue(
+        AsyncResult.getOrElse(get(configProjection({ environmentId, input: {} })), () => null),
+        get(options.initialConfigValueAtom(environmentId)),
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:stored-config:${environmentId}`)),
+  );
+  const settingsByProfileAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): Pick<ServerConfig, "settings" | "profileSettings"> | null =>
+      get(storedConfigAtom(environmentId)),
+    ).pipe(
+      Atom.withEquality(
+        (
+          a: Pick<ServerConfig, "settings" | "profileSettings"> | null,
+          b: Pick<ServerConfig, "settings" | "profileSettings"> | null,
+        ) =>
+          a === b ||
+          (a !== null && a.settings === b?.settings && a.profileSettings === b.profileSettings),
+      ),
+      Atom.withLabel(`environment-data:server:settings-by-profile:${environmentId}`),
+    ),
+  );
   const configValueAtom = Atom.family((environmentId: EnvironmentId | null) => {
     if (environmentId === null) {
       return emptyConfigAtom;
     }
     let previousProviders: ServerConfig["providers"] | undefined;
     return Atom.make((get): ServerConfig | null => {
-      const projection = AsyncResult.getOrElse(
-        get(configProjection({ environmentId, input: {} })),
-        () => null,
-      );
-      const config = resolveServerConfigValue(
-        projection,
-        get(options.initialConfigValueAtom(environmentId)),
-      );
-      if (config === null) return null;
+      const stored = get(storedConfigAtom(environmentId));
+      if (stored === null) return null;
+      const open = options.openProfileIdAtom === undefined ? null : get(options.openProfileIdAtom);
+      const own = open === null ? undefined : stored.profileSettings?.[open];
+      const config = own === undefined ? stored : { ...stored, settings: own };
       const merged = withFetchedWorkspaceSnapshots(
         config,
         get(fetchedWorkspaceSnapshotsAtom(environmentId)),
@@ -1577,6 +1600,7 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     updateStateAtom,
     settingsValueAtom,
+    settingsByProfileAtom,
     hiddenThreadTagsAtom,
     usageModelFilterAtom,
     usagePriceRefreshAtom,

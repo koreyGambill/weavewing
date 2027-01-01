@@ -5,7 +5,7 @@ import {
   resolveProviderInstanceEnabled,
   ProviderInstanceId,
   USAGE_CONTRACT_VERSION,
-  type ServerSettings as ServerSettingsValue,
+  type SharedServerSettings as ServerSettingsValue,
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,

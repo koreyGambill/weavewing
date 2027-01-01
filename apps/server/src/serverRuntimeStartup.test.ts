@@ -1,3 +1,4 @@
+import { mockServerSettings } from "./profiles/mockServerSettings.testkit.ts";
 import { ActsFor, theUser } from "./profiles/callerHome.ts";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -49,7 +50,6 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
-import * as ServerSettings from "./serverSettings.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
@@ -199,7 +199,7 @@ it.effect.each([
             return published;
           }),
       }),
-      Layer.mock(ServerSettings.ServerSettingsService)({
+      mockServerSettings({
         start: Effect.void,
         subscribeChanges: Effect.succeed(
           Stream.make({ ...DEFAULT_SERVER_SETTINGS, gitStarter: "on" as const }),

@@ -2383,6 +2383,20 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /**
+   * Sign-ins this profile doesn't offer. They stay on the computer for the others, and no agent of
+   * this profile runs with one, even where a project switches it on.
+   */
+  withheldProviderInstances: Schema.Array(ProviderInstanceId).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /**
+   * How a profile was created. Each device keeps app settings of its own, so it copies the first
+   * profile's when it first sees one made with `copy`. Set once; no patch changes it.
+   */
+  appSettingsStart: Schema.Literals(["fresh", "copy"]).pipe(
+    Schema.withDecodingDefault(Effect.succeed("fresh" as const)),
+  ),
   wingTools: WingToolsSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
@@ -2424,11 +2438,18 @@ export const resolveProviderInstanceEnabled = (
   return instance.enabled ?? configEnabled ?? defaultEnabledForDriver(instance.driver);
 };
 
+/** What decides which sign-ins a thread may use, from the settings of its own profile. */
+export type SignInSettings = Pick<
+  ServerSettings,
+  "providerInstances" | "projectSettingsOverrides" | "withheldProviderInstances"
+>;
+
 export const resolveProjectProviderInstanceEnabled = (
-  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  settings: SignInSettings,
   projectId: ProjectId | null,
   instanceId: ProviderInstanceId,
 ): boolean => {
+  if (settings.withheldProviderInstances.includes(instanceId)) return false;
   const override =
     projectId === null
       ? undefined
@@ -2453,15 +2474,13 @@ export const textGeneratorForSelection = (
 
 /** Whether a text generation selection can run: an enabled text generator or provider instance. */
 export const resolveTextGenerationSelectionEnabled = (
-  settings: Pick<
-    ServerSettings,
-    "providerInstances" | "projectSettingsOverrides" | "textGenerators"
-  >,
+  settings: SignInSettings & Pick<ServerSettings, "textGenerators">,
   projectId: ProjectId | null,
   instanceId: ProviderInstanceId,
 ): boolean =>
-  textGeneratorForSelection(settings, instanceId)?.enabled ??
-  resolveProjectProviderInstanceEnabled(settings, projectId, instanceId);
+  !settings.withheldProviderInstances.includes(instanceId) &&
+  (textGeneratorForSelection(settings, instanceId)?.enabled ??
+    resolveProjectProviderInstanceEnabled(settings, projectId, instanceId));
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 
@@ -2563,6 +2582,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "prepare-directory",
   "write-managed-setting",
   "use-disallowed-provider",
+  "find-profile",
 ]);
 export type ServerSettingsOperation = typeof ServerSettingsOperation.Type;
 
@@ -2848,6 +2868,7 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  withheldProviderInstances: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   wingTools: Schema.optionalKey(WingToolsSettingsPatch),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;

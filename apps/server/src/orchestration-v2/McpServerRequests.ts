@@ -198,7 +198,7 @@ const make = Effect.gen(function* () {
   const readState = Effect.fn("McpServerRequests.readState")(function* (threadId: ThreadId) {
     const records = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
     if (records.thread.deletedAt !== null || records.thread.archivedAt !== null) return undefined;
-    const settings = yield* settingsService.getSettings;
+    const settings = yield* settingsService.settingsOfThread(threadId);
     return { records, state: threadToolsState(settings, records.thread) };
   });
 

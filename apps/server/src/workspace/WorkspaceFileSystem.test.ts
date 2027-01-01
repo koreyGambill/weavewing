@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO, and reads spy on native realpath.
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -14,7 +15,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
 import * as InstructionFileAllowlist from "../threadInsights/InstructionFileAllowlist.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -950,7 +950,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       Layer.provide(
         InstructionFileAllowlist.layer.pipe(
           Layer.provide(
-            Layer.mock(ServerSettingsService)({
+            mockServerSettings({
               getSettings: Effect.succeed({ providerInstances: {} } as never),
             }),
           ),
@@ -1155,7 +1155,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
 
     const layerGrantWrites = () => {
       let grants: ReadonlyArray<OutsideWorkspaceEditGrant> = [];
-      const settings = Layer.mock(ServerSettingsService)({
+      const settings = mockServerSettings({
         getSettings: Effect.sync(
           () => ({ providerInstances: {}, outsideWorkspaceEditGrants: grants }) as never,
         ),

@@ -7,6 +7,8 @@ import {
   type EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
   type PreviewSessionSnapshot,
+  type Profile,
+  type ProfileId,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@weave/contracts";
@@ -22,6 +24,8 @@ import {
   readThreadPreviewState,
   type ThreadPreviewState,
 } from "~/previewStateStore";
+import { readProfiles, useProfiles } from "~/profiles/profiles";
+import { homeOf } from "~/profiles/profiles.logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   readProject,
@@ -374,6 +378,16 @@ function readThreadProjectRef(ref: ScopedThreadRef): ScopedProjectRef | null {
   return draft ? scopeProjectRef(draft.environmentId, draft.projectId) : null;
 }
 
+/** A page visited in one profile is offered only there. The first one's keep their old place. */
+function inHomeOf(
+  homeProfileId: ProfileId | undefined,
+  profiles: ReadonlyArray<Profile>,
+  projectKey: string,
+): string {
+  const home = homeOf({ homeProfileId }, profiles);
+  return home === undefined || home.first ? projectKey : `${projectKey}@${home.id}`;
+}
+
 /**
  * Registers the thread under its current project so queued visits and titles
  * land. Until the project loads, or client settings hydrate (the grouping is
@@ -392,11 +406,16 @@ function resolveThreadProjectKey(ref: ScopedThreadRef): string | undefined {
   const projectRef = readThreadProjectRef(ref);
   const project = projectRef ? readProject(projectRef) : null;
   if (!project) return registered;
-  const projectKey = deriveHistoryProjectKey(
-    project,
-    readProjects(),
-    selectProjectGroupingSettings(getClientSettings()),
-    readPrimaryEnvironmentId(),
+  const thread = readThreadShell(ref) ?? useComposerDraftStore.getState().getDraftSessionByRef(ref);
+  const projectKey = inHomeOf(
+    thread?.homeProfileId,
+    readProfiles().profiles,
+    deriveHistoryProjectKey(
+      project,
+      readProjects(),
+      selectProjectGroupingSettings(getClientSettings()),
+      readPrimaryEnvironmentId(),
+    ),
   );
   state.registerThreadProject(ref, projectKey);
   return projectKey;
@@ -516,7 +535,12 @@ const EMPTY_HISTORY: ReadonlyArray<BrowserHistoryEntry> = [];
 
 function useThreadHistoryProjectKey(ref: ScopedThreadRef): string | null {
   const threadKey = scopedThreadKey(ref);
-  const shellProjectId = useQuietThreadShell(ref)?.projectId ?? null;
+  const shell = useQuietThreadShell(ref);
+  const shellProjectId = shell?.projectId ?? null;
+  const draftHome = useComposerDraftStore(
+    (state) => state.getDraftSessionByRef(ref)?.homeProfileId,
+  );
+  const { profiles } = useProfiles();
   const draftProjectKey = useComposerDraftStore((state) => {
     const draft = state.getDraftSessionByRef(ref);
     return draft ? scopedProjectKey(scopeProjectRef(draft.environmentId, draft.projectId)) : null;
@@ -535,7 +559,11 @@ function useThreadHistoryProjectKey(ref: ScopedThreadRef): string | null {
       scopedProjectKey(scopeProjectRef(candidate.environmentId, candidate.id)) === projectKey,
   );
   return project
-    ? deriveHistoryProjectKey(project, projects, settings, primaryEnvironmentId)
+    ? inHomeOf(
+        shell === null ? draftHome : shell.homeProfileId,
+        profiles,
+        deriveHistoryProjectKey(project, projects, settings, primaryEnvironmentId),
+      )
     : registered;
 }
 

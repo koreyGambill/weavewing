@@ -470,7 +470,7 @@ export const make = Effect.gen(function* () {
       return yield* new ProjectSetupScriptProjectNotFoundError(errorContext);
     }
 
-    const settings = yield* serverSettings.getSettings.pipe(
+    const settings = yield* serverSettings.settingsOfThread(ThreadId.make(input.threadId)).pipe(
       Effect.mapError(
         (cause) =>
           new ProjectSetupScriptOperationError({

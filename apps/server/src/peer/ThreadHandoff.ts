@@ -1156,6 +1156,10 @@ const make = Effect.gen(function* () {
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
+  /** A thread from another computer always arrives in the first profile. */
+  const arrivingSettings = settings
+    .settingsOfHome({ homeProfileId: undefined })
+    .pipe(Effect.mapError(unavailable));
   const links = yield* PeerLinks.PeerLinks;
   const peer = yield* PeerMcpClient.PeerMcpClient;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -3634,7 +3638,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* refused("The destination project is unavailable.");
     }
-    const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+    const currentSettings = yield* arrivingSettings;
     const resolved = resolveProjectSettings(currentSettings, input.projectId, project.value);
     // The source's mode, never broader than a new thread here gets or the link allows.
     const runtimeMode = [resolved.settings.defaultRuntimeMode, linkRuntimeMode].reduce(
@@ -3711,7 +3715,7 @@ const make = Effect.gen(function* () {
     projectDefault: ProviderInstanceId,
     runtimeMode: RuntimeMode,
   ) {
-    const currentSettings = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+    const currentSettings = yield* arrivingSettings;
     const usable = (yield* registry.getProviders).filter(
       (provider) =>
         provider.driver === driver && usableHere(provider, currentSettings, projectId, runtimeMode),
