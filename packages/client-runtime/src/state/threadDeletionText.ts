@@ -31,6 +31,7 @@ export function combineDeletionPreviews(
       readonly threadCount: number;
       readonly hasForks: boolean;
       readonly hasSideChats: boolean;
+      readonly hasSubagents: boolean;
       readonly confirmed: Readonly<Record<string, string>>;
     } | null;
   }>,
@@ -48,6 +49,7 @@ export function combineDeletionPreviews(
     threadCount: known.reduce((sum, { threadCount }) => sum + threadCount, 0),
     hasForks: known.some(({ hasForks }) => hasForks),
     hasSideChats: known.some(({ hasSideChats }) => hasSideChats),
+    hasSubagents: known.some(({ hasSubagents }) => hasSubagents),
     /**
      * What to hand back when the thread or project is deleted. One that the computer didn't name is
      * gone already, and if it isn't, the computer refuses the empty answer.
@@ -62,11 +64,29 @@ export function combineDeletionPreviews(
 export const copiesStay = (hasForks: boolean | undefined) =>
   `Copies stay in ${hasForks === false ? "" : "forks, in "}backups of the database, and in Claude's or Codex's own files.`;
 
-/** What is erased, with the side chats that go along. They count unless the server said no. */
-export const erasedParts = (what: string, their: "its" | "their", hasSideChats?: boolean) =>
-  hasSideChats === false
+/** What is erased, with what goes along. Side chats count unless the server said no. */
+export const erasedParts = (
+  what: string,
+  their: "its" | "their",
+  hasSideChats?: boolean,
+  hasSubagents = false,
+) => {
+  const along = [
+    ...(hasSideChats === false ? [] : [hasSideChats ? "side chats" : "any side chats"]),
+    ...(hasSubagents ? ["subagents"] : []),
+  ].join(", ");
+  return along === ""
     ? `${what} and ${their} messages are erased`
-    : `${what}, ${hasSideChats ? `${their} side chats` : "any side chats"} and all messages are erased`;
+    : `${what}, ${along.startsWith("any ") ? "" : `${their} `}${along} and all messages are erased`;
+};
+
+/** What a project erases that lists no thread any more, or null if nothing is left. */
+export const erasedLeftovers = (hasSideChats: boolean, hasSubagents: boolean) => {
+  const left = [...(hasSideChats ? ["side chats"] : []), ...(hasSubagents ? ["subagents"] : [])];
+  return left.length === 0
+    ? null
+    : `It lists no threads, but ${left.join(" and ")} of deleted ones are left. They and their messages are erased. You can't bring them back.`;
+};
 
 /** The question before deleting threads. */
 export function threadDeletionQuestion(deletion: {

@@ -962,6 +962,27 @@ it.effect("erases a project's threads only as they were counted in the question"
       living.map(({ id }) => id),
       ["elsewhere", "left-chat", "left-helper", "moved"],
     );
+
+    // The thread is gone, but not its helper: nothing is listed, and still something goes.
+    const empty = ProjectId.make("project:empty");
+    yield* service.create({
+      commandId: CommandId.make("command:empty"),
+      projectId: empty,
+      title: "Empty",
+      workspaceRoot: "/work/empty",
+    });
+    yield* add("forgotten", empty, {
+      lineage: {
+        parentThreadId: "gone",
+        rootThreadId: "gone",
+        relationshipToParent: "subagent",
+      },
+    });
+    assert.deepInclude(yield* service.previewDeletion({ projectId: empty }), {
+      threadCount: 0,
+      hasSideChats: false,
+      hasSubagents: true,
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 

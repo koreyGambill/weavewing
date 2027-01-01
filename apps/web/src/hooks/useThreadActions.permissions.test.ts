@@ -131,6 +131,7 @@ vi.mock("../state/use-atom-query-runner", () => ({
               threadCount: 1,
               hasForks: false,
               hasSideChats: false,
+              hasSubagents: false,
               confirmed: { thread: (state.whileAsked?.(), state.confirmed.shift()) },
             })
         : typeof target !== "string"

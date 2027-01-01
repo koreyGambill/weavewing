@@ -65,6 +65,7 @@ describe("the question before removing a project", () => {
       readonly threadCount: number;
       readonly hasForks: boolean;
       readonly hasSideChats?: boolean;
+      readonly hasSubagents?: boolean;
     },
     environmentLabel: string | null = null,
     asksAgain = false,
@@ -83,7 +84,9 @@ describe("the question before removing a project", () => {
       displayName: "Shed",
       threads: [],
       unloadedThreadCount: 2,
-      ...(preview === undefined ? {} : { preview: { hasSideChats: false, ...preview } }),
+      ...(preview === undefined
+        ? {}
+        : { preview: { hasSideChats: false, hasSubagents: false, ...preview } }),
       asksAgain,
     });
 
@@ -122,6 +125,28 @@ describe("the question before removing a project", () => {
       text: "Your files stay as they are.",
     });
     expect(question.note).toBeUndefined();
+  });
+
+  it("names subagents that go along", () => {
+    const text = (hasSideChats: boolean) =>
+      ask([true], { threadCount: 2, hasForks: false, hasSideChats, hasSubagents: true }).text;
+    expect(text(false)).toMatch(/^The threads, their subagents and all messages are erased, /);
+    expect(text(true)).toMatch(
+      /^The threads, their side chats, subagents and all messages are erased, /,
+    );
+  });
+
+  it.each([
+    { hasSideChats: false, hasSubagents: true, left: "subagents" },
+    { hasSideChats: true, hasSubagents: false, left: "side chats" },
+    { hasSideChats: true, hasSubagents: true, left: "side chats and subagents" },
+  ])("says that $left of deleted threads go, although it lists no thread", ({ left, ...goes }) => {
+    const question = ask([true], { threadCount: 0, hasForks: false, ...goes });
+    expect(question.title).toBe('Remove "Shed"?');
+    expect(question.text).toBe(
+      `It lists no threads, but ${left} of deleted ones are left. They and their messages are erased. You can't bring them back.\nYour files stay as they are.`,
+    );
+    expect(question.note).toMatch(/^Copies stay in/);
   });
 
   it("says that an older computer keeps the messages", () => {

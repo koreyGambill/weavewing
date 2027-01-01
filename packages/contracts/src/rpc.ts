@@ -1973,6 +1973,8 @@ const WsProjectsPreviewDeletionRpc = Rpc.make(WS_METHODS.projectsPreviewDeletion
     /** As thread lists count: archived ones too, but no side chats or helpers, which go along. */
     threadCount: NonNegativeInt,
     hasSideChats: Schema.Boolean,
+    /** Whether subagents go along, as with a project. Also ones left from deleted threads. */
+    hasSubagents: Schema.Boolean,
     /** Whether a fork that stays shows a part of them or of their side chats. */
     hasForks: Schema.Boolean,
     /**

@@ -466,7 +466,7 @@ it.effect("keeps the conversation that a helper was started with, until the help
       source_thread_id: source,
       target_thread_id: helper,
       type: "fork",
-      status: "resolved_portable",
+      status: "pending",
       updated_at: AT,
       payload_json: JSON.stringify({ sourcePoint: { threadId: source, runId: "source:run:1" } }),
     });
@@ -474,10 +474,11 @@ it.effect("keeps the conversation that a helper was started with, until the help
       SELECT payload_json AS text FROM orchestration_v2_projection_messages
       WHERE thread_id = ${source}`.pipe(Effect.map((rows) => rows.map(({ text }) => text)));
     const eraser = yield* ThreadEraser.make(Effect.void);
-    // While the helper's first turn is being prepared, all of it may still be needed.
+    // Until the helper's first turn all of it may still be needed.
     assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
     assert.lengthOf(yield* words, 2);
-    yield* sql`UPDATE orchestration_v2_projection_context_transfers SET status = 'consumed'
+    // A copy as text stays in this state for good.
+    yield* sql`UPDATE orchestration_v2_projection_context_transfers SET status = 'resolved_portable'
       WHERE context_transfer_id = 'start'`;
     assert.isTrue(yield* staysInForks(sql)([source]));
     assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
@@ -505,6 +506,76 @@ it.effect("asks again whether there is a search index after a check that failed"
     );
     assert.deepEqual(yield* eraser.look, { ...nothing, busy: [gone] });
     assert.deepEqual(yield* eraser.look, { ...nothing, erased: [gone] });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("waits until what was brought back from a side chat is delivered", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread, insert } = yield* makeThreads;
+    const main = yield* thread("main", "numbat");
+    const chat = yield* thread("chat", "quokka", { deleted: true, marked: true });
+    yield* insert("orchestration_v2_projection_context_transfers", {
+      context_transfer_id: "back",
+      source_thread_id: chat,
+      target_thread_id: main,
+      type: "merge_back",
+      status: "consumed",
+      updated_at: AT,
+      payload_json: "{}",
+    });
+    yield* insert("orchestration_v2_projection_context_handoffs", {
+      context_handoff_id: "handoff",
+      thread_id: main,
+      target_run_id: "main:run:2",
+      to_provider_thread_id: "session",
+      strategy: "fork_delta_summary",
+      status: "ready",
+      updated_at: AT,
+      payload_json: JSON.stringify({ transferId: "back" }),
+    });
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    // Its turn failed, and the next one delivers it.
+    assert.isTrue(yield* staysInForks(sql)([chat]));
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [chat] });
+    yield* sql`UPDATE orchestration_v2_projection_context_handoffs
+      SET payload_json = json_set(payload_json, '$.delivery', json('{"status":"inline"}'))
+      WHERE context_handoff_id = 'handoff'`;
+    assert.isFalse(yield* staysInForks(sql)([chat]));
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [chat] });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("takes a completed later turn for a delivery that an older version didn't record", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread, insert } = yield* makeThreads;
+    const main = yield* thread("main", "numbat");
+    const chat = yield* thread("chat", "quokka", { deleted: true, marked: true });
+    yield* insert("orchestration_v2_projection_context_transfers", {
+      context_transfer_id: "back",
+      source_thread_id: chat,
+      target_thread_id: main,
+      type: "merge_back",
+      status: "consumed",
+      updated_at: AT,
+      payload_json: "{}",
+    });
+    yield* insert("orchestration_v2_projection_context_handoffs", {
+      context_handoff_id: "handoff",
+      thread_id: main,
+      target_run_id: "main:run:1",
+      to_provider_thread_id: "session",
+      strategy: "fork_delta_summary",
+      status: "ready",
+      updated_at: AT,
+      payload_json: JSON.stringify({ transferId: "back" }),
+    });
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [chat] });
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed'
+      WHERE run_id = 'main:run:2'`;
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [chat] });
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -635,12 +706,19 @@ it.effect("starts only after an app is connected, and looks again after a deleti
         type: "context-transfer.updated",
         payload: { type: "fork", status },
       });
-    yield* copied("resolved_portable");
+    yield* copied("pending");
     yield* TestClock.adjust("5 seconds");
     assert.deepEqual(done, []);
-    yield* copied("consumed");
+    yield* copied("resolved_portable");
     yield* TestClock.adjust("5 seconds");
     assert.deepEqual(done, ["look"]);
+    // And so did a turn that got what was brought back.
+    yield* PubSub.publish(deletions, {
+      type: "context-handoff.updated",
+      payload: { delivery: { status: "inline" } },
+    });
+    yield* TestClock.adjust("5 seconds");
+    assert.deepEqual(done, ["look", "look"]);
     // One deletion after another doesn't put the clean-up off for more than half an hour.
     for (let minute = 0; minute < 35; minute += 5) {
       yield* PubSub.publish(deletions, { type: "thread.deleted" });

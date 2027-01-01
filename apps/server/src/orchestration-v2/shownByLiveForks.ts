@@ -34,7 +34,7 @@ const sourceOf = (sql: SqlClient.SqlClient, row: string) => {
       OR json_extract(${row}.payload_json, '$.lineage.contextArchive') IS NOT NULL)`;
   const isHelper = `json_extract(${row}.payload_json, '$.forkedFrom.type') = 'node'
     AND json_extract(${row}.payload_json, '$.lineage.sideChat') IS NOT 1
-    AND transfer.status = 'consumed'`;
+    AND transfer.status NOT IN ('failed', 'superseded')`;
   const either = (fork: string, helper: string) =>
     sql.literal(`CASE WHEN ${isFork} THEN json_extract(${row}.payload_json, '${fork}')
       WHEN ${isHelper} THEN ${helper} END`);
@@ -115,15 +115,31 @@ export const lastRunsShown =
     WHERE keeps
   `.pipe(Effect.map((rows) => rows[0] ?? { with_fork: null, without_fork: null }));
 
-/** A copy gets its context from its source with its first turn, which may never come. */
+/**
+ * Who still has to take something over from `sources`. A copy gets its context with its first turn,
+ * which may never come. What "Bring back" names is read only when it is delivered, which a failed
+ * turn leaves to the next one. The part that a fork shows stays anyway, delivered or not.
+ */
 const awaitedBy = (sql: SqlClient.SqlClient, sources: Statement.Fragment) => sql`
   SELECT target.thread_id FROM orchestration_v2_projection_context_transfers AS transfer
   JOIN orchestration_v2_projection_threads AS target
     ON target.thread_id = transfer.target_thread_id
   WHERE transfer.source_thread_id IN ${sources}
-    -- Its turn start has chosen what to hand over, but not handed it over yet.
-    AND (transfer.status = 'pending'
-      OR (transfer.type = 'fork' AND transfer.status LIKE 'resolved%'))
+    AND (transfer.status = 'pending' OR (transfer.type = 'merge_back' AND EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_context_handoffs AS handoff
+      JOIN orchestration_v2_projection_runs AS target_run
+        ON target_run.run_id = handoff.target_run_id
+      WHERE handoff.thread_id = transfer.target_thread_id
+        AND json_extract(handoff.payload_json, '$.transferId') = transfer.context_transfer_id
+        AND handoff.status = 'ready'
+        AND COALESCE(json_extract(handoff.payload_json, '$.delivery.status'), 'pending') = 'pending'
+        -- Older records don't say that they were delivered.
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS later
+          WHERE later.thread_id = handoff.thread_id AND later.status = 'completed'
+            AND later.ordinal > target_run.ordinal
+        )
+    )))
     AND target.deleted_at IS NULL`;
 
 export const isAwaitedByCopy = (sql: SqlClient.SqlClient) => (threadId: ThreadId) =>

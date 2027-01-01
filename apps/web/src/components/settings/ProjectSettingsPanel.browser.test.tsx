@@ -112,6 +112,7 @@ vi.mock(import("~/hooks/useDeletionQuestion"), async (original) => ({
       threadCount: known.reduce((sum, { threadCount }) => sum + threadCount, 0),
       hasForks: false,
       hasSideChats: false,
+      hasSubagents: false,
       eraseOf: (environmentId) => ({
         confirmed:
           known[targets.findIndex((target) => target.environmentId === environmentId)]!.confirmed,

@@ -170,6 +170,7 @@ export class ProjectService extends Context.Service<
       {
         readonly threadCount: number;
         readonly hasSideChats: boolean;
+        readonly hasSubagents: boolean;
         readonly hasForks: boolean;
         readonly confirmed: Readonly<Record<string, string>>;
       },
@@ -826,6 +827,7 @@ export const make = Effect.gen(function* () {
         return {
           threadCount: parts.filter((part) => part === "thread").length,
           hasSideChats: parts.includes("side-chat"),
+          hasSubagents: parts.includes("helper"),
           hasForks: yield* threadProjections.staysInForks([...going.keys()]),
           confirmed: Object.fromEntries(scopes.map(([id, { confirmed }]) => [id, confirmed])),
         };

@@ -2,7 +2,12 @@ import { isListedThreadLineage } from "@weave/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { PRODUCT_NAME } from "../productName.ts";
-import { copiesStay, type DeletionQuestion, erasedParts } from "./threadDeletionText.ts";
+import {
+  copiesStay,
+  type DeletionQuestion,
+  erasedLeftovers,
+  erasedParts,
+} from "./threadDeletionText.ts";
 
 /** A path as people write it, with `~` for the home folder. */
 const readablePath = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/u, "~");
@@ -29,6 +34,7 @@ export function planProjectRemoval<
     readonly threadCount: number;
     readonly hasForks: boolean;
     readonly hasSideChats: boolean;
+    readonly hasSubagents: boolean;
   };
   /** The threads changed while the person was asked, so this is the next question. */
   readonly asksAgain?: boolean;
@@ -62,12 +68,14 @@ export function planProjectRemoval<
       : threadCount === 0
         ? ""
         : ` and ${verb} its ${threadCount} thread${threadCount === 1 ? "" : "s"}`;
-  const erased = erasedParts("The threads", "their", preview?.hasSideChats);
+  const erased = erasedParts("The threads", "their", preview?.hasSideChats, preview?.hasSubagents);
+  const leftovers =
+    preview === undefined ? null : erasedLeftovers(preview.hasSideChats, preview.hasSubagents);
   const fate =
     older === members.length
       ? `${threadCount === 0 ? "Any archived threads" : "The threads, archived ones too,"} are removed from ${PRODUCT_NAME}. Their messages stay in the database on the computer they ran on. You can't bring them back.`
       : threadCount === 0
-        ? null
+        ? leftovers
         : older === 0
           ? `${erased}, archived ones too. You can't bring them back.`
           : `${erased}, archived ones too, except on computers with an older ${PRODUCT_NAME}: there the messages stay in the database. You can't bring any of them back.`;
@@ -84,7 +92,9 @@ export function planProjectRemoval<
     ]
       .filter((line) => line !== null)
       .join("\n"),
-    ...(verb === "erase" && threadCount !== 0 ? { note: copiesStay(preview?.hasForks) } : {}),
+    ...(verb === "erase" && (threadCount !== 0 || leftovers !== null)
+      ? { note: copiesStay(preview?.hasForks) }
+      : {}),
     confirmLabel: `Remove ${targetKind}`,
     projectThreads,
     isWholeGroup,

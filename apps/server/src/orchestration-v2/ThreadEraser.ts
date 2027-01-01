@@ -615,7 +615,10 @@ export const start = Effect.fn("ThreadEraser.start")(function* (eraser: ThreadEr
       // A copy has taken what it needs, and its source may be waiting for that.
       (event.type === "context-transfer.updated" &&
         event.payload.type === "fork" &&
-        ["consumed", "failed", "superseded"].includes(event.payload.status))
+        event.payload.status !== "pending") ||
+      (event.type === "context-handoff.updated" &&
+        event.payload.delivery !== undefined &&
+        event.payload.delivery.status !== "pending")
         ? Queue.offer(wakes, undefined)
         : Effect.void,
     ).pipe(
