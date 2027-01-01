@@ -281,12 +281,19 @@ function useToolAppearance() {
 
 type ToolAppearance = ReturnType<typeof useToolAppearance>;
 
-export function ToolSidebarLayout({ children }: { children: ReactNode }) {
+export function ToolSidebarLayout({
+  children,
+  offersTools = true,
+}: {
+  children: ReactNode;
+  /** False during setup, when the tools have nothing to show and their icons explain nothing. */
+  offersTools?: boolean;
+}) {
   const appearance = useToolAppearance();
-  const open = useToolSidebarStore((state) => state.open);
+  const open = useToolSidebarStore((state) => state.open) && offersTools;
   const width = useToolSidebarStore((state) => state.width);
   const maximized = useToolSidebarStore((state) => state.maximized);
-  const stripVisible = useToolSidebarStore((state) => state.stripVisible);
+  const stripVisible = useToolSidebarStore((state) => state.stripVisible) && offersTools;
   const stripExpanded = useToolSidebarStore((state) => state.stripExpanded);
   const dragging = useViewDragStore((state) => state.drag !== null);
   const pinned = useToolSidebarStore((state) => state.pinned);
@@ -508,27 +515,29 @@ export function ToolSidebarLayout({ children }: { children: ReactNode }) {
             )}
           </>
         )}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                ref={toggleRef}
-                data-side-area-toggle
-                aria-label="Toggle side panel"
-                aria-pressed={isWide ? stripVisible : open}
-                aria-controls={isWide ? "side-area-strip" : "side-area"}
-                size="icon-sm"
-                variant="ghost"
-                onClick={toggleSideArea}
-              />
-            }
-          >
-            <PanelRight className="size-4" />
-          </TooltipTrigger>
-          <TooltipPopup side="bottom">
-            Toggle side panel{shortcut ? ` (${shortcut})` : ""}
-          </TooltipPopup>
-        </Tooltip>
+        {offersTools ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  ref={toggleRef}
+                  data-side-area-toggle
+                  aria-label="Toggle side panel"
+                  aria-pressed={isWide ? stripVisible : open}
+                  aria-controls={isWide ? "side-area-strip" : "side-area"}
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={toggleSideArea}
+                />
+              }
+            >
+              <PanelRight className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              Toggle side panel{shortcut ? ` (${shortcut})` : ""}
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
       </div>
       {isWide && stripVisible ? (
         <SideAreaStrip appearance={(open || closing) && !floating ? appearance : null} />

@@ -1,3 +1,4 @@
+import { useProfiles } from "../../profiles/profiles";
 import { AuthEnvironmentMaintainScope } from "@weave/contracts";
 
 import { isElectron } from "~/env";
@@ -56,6 +57,7 @@ export function useAvailableSettingsSearchItems() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const canMaintain = useEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope);
   const hasPeerLinkHost = usePeerLinkHosts().length > 0;
+  const hasSeveralProfiles = useProfiles().open !== null;
   const localEnvironmentDisabled = isLocalEnvironmentDisabled() === true;
   const canManageLocalBackend = !localEnvironmentDisabled && canMaintain;
   const desktopWsl = useEnvironmentQuery(
@@ -76,5 +78,6 @@ export function useAvailableSettingsSearchItems() {
     hasGitStarterEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
+    hasSeveralProfiles,
   });
 }

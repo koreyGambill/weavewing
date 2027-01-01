@@ -20,6 +20,7 @@ import {
   AuthTerminalOperateScope,
   AuthEnvironmentMaintainScope,
   isManagedDriverAllowed,
+  managedPolicyDeniedMessage,
   ProviderDriverKind,
   ThreadId,
 } from "@weave/contracts";
@@ -29,7 +30,6 @@ import {
   AlertTriangleIcon,
   CheckIcon,
   ChevronDownIcon,
-  PlusIcon,
   SmartphoneIcon,
   TerminalIcon,
 } from "lucide-react";
@@ -47,6 +47,7 @@ import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSe
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
+  getOnboardingProviderState,
   resolveOnboardingProviderInstallCommand,
   resolveOnboardingProviderLoginCommand,
 } from "../../onboarding/providerReadiness.logic";
@@ -54,7 +55,7 @@ import {
   cliTerminalStep,
   codexCardProvider,
   codexNeedsSetup,
-  groupWelcomeAgents,
+  listWelcomeAgents,
   isBrokenVersion,
   turnedOnInstance,
   welcomeAgentState,
@@ -551,7 +552,7 @@ function useWelcomeAgents(environmentId: EnvironmentId) {
   return {
     providers,
     serverConfig,
-    ...groupWelcomeAgents(providers, serverConfig?.settings, agentName, (provider) =>
+    ...listWelcomeAgents(providers, serverConfig?.settings, agentName, (provider) =>
       isManagedDriverAllowed(managedPolicy, provider.driver),
     ),
   };
@@ -576,8 +577,7 @@ function AgentsSection({
   // The project scan only reads agents that are on, so turning one on can find more history.
   readonly onImportSourceEnabled: () => void;
 }) {
-  const { providers, serverConfig, checking, found, available, readyCount } =
-    useWelcomeAgents(environmentId);
+  const { providers, serverConfig, agents, readyCount } = useWelcomeAgents(environmentId);
   const titleWarnings = useTextGenerationWarnings(
     "titles",
     serverConfig === null
@@ -591,7 +591,6 @@ function AgentsSection({
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const [terminalSession, setTerminalSession] = useState<AgentTerminalSession | null>(null);
-  const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
   const [addingProvider, setAddingProvider] = useState(false);
   const [codexSetupId, setCodexSetupId] = useState<ProviderInstanceId | null>(null);
   const [cliTerminalFor, setCliTerminalFor] = useState<ProviderInstanceId | null>(null);
@@ -601,12 +600,31 @@ function AgentsSection({
     void refreshProviders({ environmentId, input: {} });
   }, [environmentId, refreshProviders]);
 
-  // Opened once the finished checks find nothing, since adding an agent is then the task. A first
-  // status can be wrong, so this waits for the checks, and a later check never closes it.
-  if (moreOpen === null && !checking && found.length === 0) setMoreOpen(true);
-  const showMore = moreOpen ?? false;
   const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
-  const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, serverConfig?.settings);
+  const [turningOn, setTurningOn] = useState<ReadonlySet<ProviderInstanceId>>(new Set());
+  const stillOff = agents.filter(
+    (provider) =>
+      turningOn.has(provider.instanceId) &&
+      welcomeAgentState(provider, serverConfig?.settings) === "disabled",
+  );
+  // Ended by the new status itself, as the reply to a check arrives before it.
+  if (stillOff.length < turningOn.size) {
+    setTurningOn(new Set(stillOff.map((provider) => provider.instanceId)));
+  }
+  const stateOf = (provider: ServerProvider) => {
+    const state = welcomeAgentState(provider, serverConfig?.settings);
+    // From the click on, so the button is gone before it would do the next thing.
+    return state === "disabled" && turningOn.has(provider.instanceId) ? "checking" : state;
+  };
+  const policy = serverConfig?.managedPolicy;
+  // Agents of the ACP Registry are listed once added, so a policy for those alone starts empty.
+  const emptyReason =
+    providers === null || policy?.limits?.providers?.allowedDrivers === undefined
+      ? `Checking ${label}…`
+      : managedPolicyDeniedMessage(
+          policy.organization,
+          acpAllowed ? "agents from outside the ACP Registry" : "any agent",
+        );
   const needsInstallOrSignIn = (provider: ServerProvider) => {
     const state = stateOf(provider);
     return (
@@ -674,15 +692,20 @@ function AgentsSection({
 
   const turnOn = async (provider: ServerProvider) => {
     if (serverConfig === null) return;
-    const instance = serverConfig.settings.providerInstances[provider.instanceId] ?? {
+    const { instanceId } = provider;
+    const instance = serverConfig.settings.providerInstances[instanceId] ?? {
       driver: provider.driver,
     };
+    const settle = () =>
+      setTurningOn((current) => new Set([...current].filter((id) => id !== instanceId)));
+    setTurningOn((current) => new Set([...current, instanceId]));
     const result = await persistProviderInstance({
       operation: "upsert",
-      instanceId: provider.instanceId,
+      instanceId,
       instance: turnedOnInstance(instance),
     });
     if (result._tag === "Failure") {
+      settle();
       if (!isAtomCommandInterrupted(result)) {
         const cause = squashAtomCommandFailure(result);
         toastManager.add({
@@ -693,19 +716,28 @@ function AgentsSection({
       }
       return;
     }
-    void refreshProviders({ environmentId, input: { instanceId: provider.instanceId } });
     if (isImportSource(provider.driver)) onImportSourceEnabled();
+    const checked = await refreshProviders({ environmentId, input: { instanceId } });
+    // A sign-in this profile doesn't offer stays off here, even once the computer has it on.
+    const isOn =
+      checked._tag === "Success" &&
+      !serverConfig.settings.withheldProviderInstances.includes(instanceId) &&
+      checked.value.providers.some(
+        (reported) =>
+          reported.instanceId === instanceId && getOnboardingProviderState(reported) !== "disabled",
+      );
+    if (!isOn) settle();
   };
 
   // One action per agent, the same in the list and in the grid.
   const actionFor = (provider: ServerProvider) => {
     const state = stateOf(provider);
     const name = agentName(provider);
-    const settingsAction = (actionLabel: string) => (
+    const settingsAction = () => (
       <Button
         size="xs"
         variant="outline"
-        aria-label={`${actionLabel}: ${name}`}
+        aria-label={`Set up: ${name}`}
         render={
           <Link
             to="/settings/providers"
@@ -713,7 +745,7 @@ function AgentsSection({
           />
         }
       >
-        {actionLabel}
+        Set up
       </Button>
     );
     if (state === "disabled") {
@@ -721,16 +753,16 @@ function AgentsSection({
         <Button
           size="xs"
           variant="outline"
-          aria-label={`Turn on: ${name}`}
+          aria-label={`Set up: ${name}`}
           disabled={!canManageProviders || serverConfig === null}
           onClick={() => void turnOn(provider)}
         >
-          Turn on
+          Set up
         </Button>
       );
     }
     // Settings updates a broken CLI the way it was installed, including a custom binary path.
-    if (isBrokenVersion(provider)) return settingsAction("Update");
+    if (isBrokenVersion(provider)) return settingsAction();
     if (serverConfig !== null && codexNeedsSetup(provider, serverConfig.settings)) {
       const open = codexSetupId === provider.instanceId;
       return (
@@ -749,7 +781,6 @@ function AgentsSection({
       return (
         <TerminalAction
           name={name}
-          signIn={state === "signIn"}
           disabled={
             terminalSession?.providerInstanceId === provider.instanceId ||
             serverConfig === null ||
@@ -759,14 +790,12 @@ function AgentsSection({
         />
       );
     }
-    return settingsAction(
-      state === "signIn" ? "Sign in" : state === "attention" ? "Details" : "Set up",
-    );
+    return settingsAction();
   };
 
   const notes = [
     !canOperateTerminal &&
-    [...found, ...available].some(
+    agents.some(
       (provider) =>
         needsInstallOrSignIn(provider) || codexNeedsSetup(provider, serverConfig?.settings),
     )
@@ -774,7 +803,7 @@ function AgentsSection({
       : null,
     !canManageProviders &&
     (acpAllowed ||
-      [...found, ...available].some(
+      agents.some(
         (provider) =>
           stateOf(provider) === "disabled" || codexNeedsSetup(provider, serverConfig?.settings),
       ))
@@ -784,16 +813,40 @@ function AgentsSection({
 
   return (
     <WelcomeSection title="Agents">
-      {found.map((provider) => (
-        <AgentRow
-          key={provider.instanceId}
-          provider={provider}
-          state={stateOf(provider)}
-          action={actionFor(provider)}
-        />
-      ))}
-      {checking && found.length === 0 ? (
-        <p className="text-sm leading-10 text-muted-foreground">Checking {label}…</p>
+      <h3 className="pt-2.5 text-sm font-medium text-foreground">Choose an agent</h3>
+      <p className="mt-0.5 mb-2 text-sm text-pretty text-muted-foreground">
+        An agent does the work in your threads. One is enough. You sign in with your own account.
+      </p>
+      {agents.length === 0 ? (
+        <p className="text-sm leading-10 text-muted-foreground">{emptyReason}</p>
+      ) : null}
+      <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
+        {agents.map((provider) => (
+          <AgentRow
+            key={provider.instanceId}
+            provider={provider}
+            state={stateOf(provider)}
+            action={actionFor(provider)}
+          />
+        ))}
+      </div>
+      {acpAllowed ? (
+        <div className="flex min-h-9 items-center gap-3">
+          <RowIcon>
+            <ACPRegistryIcon className="size-4" />
+          </RowIcon>
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
+            More agents in the ACP Registry
+          </span>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canManageProviders}
+            onClick={() => setAddingProvider(true)}
+          >
+            Browse
+          </Button>
+        </div>
       ) : null}
       {readyCount > 0
         ? titleWarnings.map((warning) => (
@@ -830,54 +883,6 @@ function AgentsSection({
           {note}
         </p>
       ))}
-      <Collapsible open={showMore} onOpenChange={setMoreOpen}>
-        <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-          <RowIcon>
-            <PlusIcon className="size-4" />
-          </RowIcon>
-          <span
-            className={cn(
-              "text-sm group-hover:text-foreground",
-              found.length > 0 ? "text-muted-foreground" : "text-foreground",
-            )}
-          >
-            {found.length > 0 ? "Add more agents" : "Set up an agent"}
-          </span>
-          {showMore ? null : <AgentLogoStack providers={available} acp={acpAllowed} />}
-          <ChevronDownIcon className="ml-auto size-4 text-muted-foreground group-data-panel-open:rotate-180" />
-        </CollapsibleTrigger>
-        <CollapsiblePanel>
-          <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
-            {available.map((provider) => (
-              <AgentRow
-                key={provider.instanceId}
-                provider={provider}
-                state={stateOf(provider)}
-                compact
-                action={actionFor(provider)}
-              />
-            ))}
-          </div>
-          {acpAllowed ? (
-            <div className="flex min-h-9 items-center gap-3">
-              <RowIcon>
-                <ACPRegistryIcon className="size-4" />
-              </RowIcon>
-              <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-                More agents in the ACP Registry
-              </span>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canManageProviders}
-                onClick={() => setAddingProvider(true)}
-              >
-                Browse
-              </Button>
-            </div>
-          ) : null}
-        </CollapsiblePanel>
-      </Collapsible>
       {codexSetupProvider !== null && serverConfig !== null ? (
         <div key={codexSetupProvider.instanceId} ref={revealOnMount} className="mt-2">
           <OnboardingCodexSetup
@@ -922,30 +927,6 @@ function AgentsSection({
         />
       ) : null}
     </WelcomeSection>
-  );
-}
-
-// A quiet preview of what the fold holds; the names are inside it.
-function AgentLogoStack({
-  providers,
-  acp,
-}: {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly acp: boolean;
-}) {
-  if (providers.length === 0 && !acp) return null;
-  return (
-    <span className="flex items-center gap-2 opacity-60 grayscale" aria-hidden>
-      {providers.slice(0, 6).map((provider) => (
-        <ProviderInstanceIcon
-          key={provider.instanceId}
-          driverKind={provider.driver}
-          displayName={agentName(provider)}
-          iconClassName="size-3.5"
-        />
-      ))}
-      {acp ? <ACPRegistryIcon className="size-3.5" /> : null}
-    </span>
   );
 }
 
@@ -1265,26 +1246,22 @@ function OnboardingCodexSetup({
 
 function TerminalAction({
   name,
-  signIn,
   disabled,
   onClick,
 }: {
   readonly name: string;
-  readonly signIn: boolean;
   readonly disabled: boolean;
   readonly onClick: () => void;
 }) {
-  const label = signIn ? "Sign in" : "Install";
   return (
     <Button
       size="xs"
       variant="outline"
-      aria-label={`${label}: ${name}`}
+      aria-label={`Set up: ${name}`}
       disabled={disabled}
       onClick={onClick}
     >
-      <TerminalIcon className="size-3.5" />
-      {label}
+      Set up
     </Button>
   );
 }
@@ -1293,16 +1270,12 @@ function AgentRow({
   provider,
   state,
   action,
-  compact = false,
 }: {
   readonly provider: ServerProvider;
   readonly state: ReturnType<typeof welcomeAgentState>;
   readonly action?: ReactNode;
-  // A row in the "Add more agents" grid: the button carries the state, so no detail line.
-  readonly compact?: boolean;
 }) {
   const name = agentName(provider);
-  // Claude Code and Codex tiles show Install or Set up; other agents that are on say why not.
   const brokenMessage = isBrokenVersion(provider)
     ? (provider.compatibilityAdvisory?.message ?? null)
     : null;
@@ -1311,7 +1284,7 @@ function AgentRow({
       ? isInstallableDriver(provider.driver)
         ? null
         : "Not installed"
-      : compact || state === "ready" || state === "checking"
+      : state === "disabled" || state === "ready" || state === "checking"
         ? null
         : state === "attention"
           ? (provider.unavailableReason ??
@@ -1320,18 +1293,16 @@ function AgentRow({
             getProviderSummary(provider).headline)
           : (brokenMessage ?? getProviderSummary(provider).headline);
   return (
-    <div className={cn("flex items-center gap-3", compact ? "min-h-9" : "min-h-10 py-1")}>
+    <div className="flex min-h-9 items-center gap-3 py-0.5">
       <RowIcon>
         <ProviderInstanceIcon
           driverKind={provider.driver}
           displayName={name}
-          iconClassName={compact ? "size-4" : "size-[18px]"}
+          iconClassName="size-4"
         />
       </RowIcon>
       <div className="min-w-0 flex-1">
-        <span className={cn("block truncate text-sm text-foreground", !compact && "font-medium")}>
-          {name}
-        </span>
+        <span className="block truncate text-sm text-foreground">{name}</span>
         {detail ? (
           <p className="line-clamp-2 text-xs leading-relaxed break-words text-muted-foreground">
             {detail}
