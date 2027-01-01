@@ -412,6 +412,7 @@ import {
   useProviderStatusBannerDismissed,
 } from "./chat/ProviderStatusBanner";
 import { useFullAccessNotice } from "./chat/useFullAccessNotice";
+import { useLeftoverTextNote } from "./chat/useLeftoverTextNote";
 import {
   getThreadErrorBannerKey,
   isThreadErrorBannerDismissedForSession,
@@ -3413,8 +3414,10 @@ export default function ChatView(props: ChatViewProps) {
     provider: activeProviderStatus,
     onRuntimeModeChange: handleRuntimeModeChangeStable,
   });
+  const leftoverTextNote = useLeftoverTextNote(baseComposerDraftTarget, serverVisibleTurnItems);
+  const notes = [fullAccessNotice, leftoverTextNote].filter((note) => note !== null);
   const shownBannerItems =
-    fullAccessNotice === null ? composerBannerItems : [fullAccessNotice, ...composerBannerItems];
+    notes.length === 0 ? composerBannerItems : [...notes, ...composerBannerItems];
   const { onSend: sendNow, onSendLater } = useComposerSend({
     waitingCardsEnabled: settings.waitingCardsEnabled,
     interruptSubmittedTurn,
