@@ -112,6 +112,14 @@ describe("navigationReleasesFollow", () => {
     ).toBe(true);
   });
 
+  it("releases on a press of text away from the end, and never on a press of a control", () => {
+    const press = { source: "pointer", onScrollbar: false } as const;
+    expect(navigationReleasesFollow(press, viewport(true, true))).toBe(true);
+    expect(navigationReleasesFollow({ ...press, onControl: true }, viewport(true, true))).toBe(
+      false,
+    );
+  });
+
   it("lets commands decide for themselves", () => {
     expect(
       navigationReleasesFollow({ source: "command", releasesFollow: false }, viewport(true, true)),

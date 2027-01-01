@@ -45,7 +45,12 @@ export type TimelineScrollDirection = "up" | "down";
 export type TimelineNavigation =
   | { readonly source: "wheel"; readonly direction: TimelineScrollDirection }
   | { readonly source: "touch" }
-  | { readonly source: "pointer"; readonly onScrollbar: boolean }
+  | {
+      readonly source: "pointer";
+      readonly onScrollbar: boolean;
+      /** A fold, button or link. Whoever presses text wants to read or select it, so that stays. */
+      readonly onControl?: boolean;
+    }
   | {
       readonly source: "key";
       readonly key: string;
@@ -89,11 +94,19 @@ const DOWN_KEYS = new Set(["PageDown", "End", "ArrowDown", " "]);
 const SPACE_CONTROL_SELECTOR = `${TYPE_TO_FOCUS_INTERACTIVE_SELECTOR},audio,video`;
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
+const PRESS_CONTROL_SELECTOR = `${TYPE_TO_FOCUS_INTERACTIVE_SELECTOR},[role="link"]`;
 const SCROLLBAR_IDLE_MS = 160;
 // A thread in a hidden pane never shows. Past this it hears everything again.
 const FIRST_VIEW_MAX_FRAMES = 120;
 // With no wheel event for this long, a gesture from before the thread is over, also on a busy page.
 const OLD_GESTURE_IDLE_MS = 500;
+
+/** A row can be a button and hold what it opened, which is text to read and not the button. */
+function pressesControl(event: PointerEvent): boolean {
+  const control = event.target instanceof Element && event.target.closest(PRESS_CONTROL_SELECTOR);
+  const opened = event.target instanceof Element && event.target.closest("[data-opened-content]");
+  return !!control && !(opened && control.contains(opened));
+}
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
@@ -274,7 +287,7 @@ export function attachTimelineViewport(
       scrollbarPointer = event.pointerId;
       heldScrollbarPointer = event.pointerId;
     }
-    emit({ source: "pointer", onScrollbar });
+    emit({ source: "pointer", onScrollbar, ...(pressesControl(event) && { onControl: true }) });
   };
   const handlePointerEnd = (event: PointerEvent) => {
     if (scrollbarPointer === event.pointerId) scrollbarPointer = undefined;
@@ -449,7 +462,8 @@ export function navigationReleasesFollow(
     case "key":
       return navigation.direction === "up" ? viewport.contentScrollsUp() : viewport.awayFromEnd();
     case "pointer":
-      return navigation.onScrollbar ? viewport.contentScrollsUp() : viewport.awayFromEnd();
+      if (navigation.onScrollbar) return viewport.contentScrollsUp();
+      return !navigation.onControl && viewport.awayFromEnd();
     case "touch":
       // Touch direction is not observable; an upward flick leaves the end
       // band within its first few events.

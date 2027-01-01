@@ -159,10 +159,21 @@ index 9ebfddc..c3125d5 100644
        });
      }
 diff --git a/react-native.web.js b/react-native.web.js
-index 5155454..3e6d1a2 100644
+index 5155454..fc515a8 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
-@@ -8116,6 +8116,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -2585,6 +2585,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
+   var _a3;
+   const retries = ((_a3 = scrollingTo.landingRetries) != null ? _a3 : 0) + 1;
+   const madeProgress = scrollingTo.landingRetryFrom === void 0 || Math.abs(currentOffset - scrollingTo.landingRetryFrom) > EDGE_POSITION_EPSILON;
++  if (retries > SCROLL_LANDING_MAX_RETRIES && !madeProgress) {
++    finishScrollTo(ctx);
++    return;
++  }
+   const isLastRetry = retries >= SCROLL_LANDING_MAX_RETRIES || !madeProgress;
+   const { averageSizeSnapshot: _averageSizeSnapshot, ...target } = scrollingTo;
+   const index = target.index === void 0 ? void 0 : clampScrollIndex(target.index, ctx.state.props.data.length);
+@@ -8116,6 +8120,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -175,7 +186,7 @@ index 5155454..3e6d1a2 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -8145,7 +8151,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -8145,7 +8155,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -184,7 +195,7 @@ index 5155454..3e6d1a2 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -8166,7 +8172,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8166,7 +8176,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -193,7 +204,7 @@ index 5155454..3e6d1a2 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -8176,7 +8182,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8176,7 +8186,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
@@ -203,10 +214,21 @@ index 5155454..3e6d1a2 100644
        });
      }
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index ce08abe..4c4b7b4 100644
+index ce08abe..c736958 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
-@@ -8095,6 +8095,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -2564,6 +2564,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
+   var _a3;
+   const retries = ((_a3 = scrollingTo.landingRetries) != null ? _a3 : 0) + 1;
+   const madeProgress = scrollingTo.landingRetryFrom === void 0 || Math.abs(currentOffset - scrollingTo.landingRetryFrom) > EDGE_POSITION_EPSILON;
++  if (retries > SCROLL_LANDING_MAX_RETRIES && !madeProgress) {
++    finishScrollTo(ctx);
++    return;
++  }
+   const isLastRetry = retries >= SCROLL_LANDING_MAX_RETRIES || !madeProgress;
+   const { averageSizeSnapshot: _averageSizeSnapshot, ...target } = scrollingTo;
+   const index = target.index === void 0 ? void 0 : clampScrollIndex(target.index, ctx.state.props.data.length);
+@@ -8095,6 +8099,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -219,7 +241,7 @@ index ce08abe..4c4b7b4 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -8124,7 +8130,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -8124,7 +8134,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -228,7 +250,7 @@ index ce08abe..4c4b7b4 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -8145,7 +8151,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8145,7 +8155,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -237,7 +259,7 @@ index ce08abe..4c4b7b4 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -8155,7 +8161,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8155,7 +8165,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
@@ -247,10 +269,21 @@ index ce08abe..4c4b7b4 100644
        });
      }
 diff --git a/react.js b/react.js
-index 5155454..3e6d1a2 100644
+index 5155454..fc515a8 100644
 --- a/react.js
 +++ b/react.js
-@@ -8116,6 +8116,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -2585,6 +2585,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
+   var _a3;
+   const retries = ((_a3 = scrollingTo.landingRetries) != null ? _a3 : 0) + 1;
+   const madeProgress = scrollingTo.landingRetryFrom === void 0 || Math.abs(currentOffset - scrollingTo.landingRetryFrom) > EDGE_POSITION_EPSILON;
++  if (retries > SCROLL_LANDING_MAX_RETRIES && !madeProgress) {
++    finishScrollTo(ctx);
++    return;
++  }
+   const isLastRetry = retries >= SCROLL_LANDING_MAX_RETRIES || !madeProgress;
+   const { averageSizeSnapshot: _averageSizeSnapshot, ...target } = scrollingTo;
+   const index = target.index === void 0 ? void 0 : clampScrollIndex(target.index, ctx.state.props.data.length);
+@@ -8116,6 +8120,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -263,7 +296,7 @@ index 5155454..3e6d1a2 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -8145,7 +8151,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -8145,7 +8155,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -272,7 +305,7 @@ index 5155454..3e6d1a2 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -8166,7 +8172,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8166,7 +8176,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -281,7 +314,7 @@ index 5155454..3e6d1a2 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -8176,7 +8182,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8176,7 +8186,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
@@ -291,10 +324,21 @@ index 5155454..3e6d1a2 100644
        });
      }
 diff --git a/react.mjs b/react.mjs
-index ce08abe..4c4b7b4 100644
+index ce08abe..c736958 100644
 --- a/react.mjs
 +++ b/react.mjs
-@@ -8095,6 +8095,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -2564,6 +2564,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
+   var _a3;
+   const retries = ((_a3 = scrollingTo.landingRetries) != null ? _a3 : 0) + 1;
+   const madeProgress = scrollingTo.landingRetryFrom === void 0 || Math.abs(currentOffset - scrollingTo.landingRetryFrom) > EDGE_POSITION_EPSILON;
++  if (retries > SCROLL_LANDING_MAX_RETRIES && !madeProgress) {
++    finishScrollTo(ctx);
++    return;
++  }
+   const isLastRetry = retries >= SCROLL_LANDING_MAX_RETRIES || !madeProgress;
+   const { averageSizeSnapshot: _averageSizeSnapshot, ...target } = scrollingTo;
+   const index = target.index === void 0 ? void 0 : clampScrollIndex(target.index, ctx.state.props.data.length);
+@@ -8095,6 +8099,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -307,7 +351,7 @@ index ce08abe..4c4b7b4 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -8124,7 +8130,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -8124,7 +8134,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -316,7 +360,7 @@ index ce08abe..4c4b7b4 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -8145,7 +8151,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8145,7 +8155,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -325,7 +369,7 @@ index ce08abe..4c4b7b4 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -8155,7 +8161,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8155,7 +8165,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
