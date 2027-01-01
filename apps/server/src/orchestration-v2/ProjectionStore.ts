@@ -1,5 +1,6 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import { lastRunsShown, readDeletionReach, showsItsSource } from "./shownByLiveForks.ts";
+import { type DeletionScope, readDeletionScope } from "./deletionScope.ts";
+import { lastRunsShown, readDeletedSources, staysInForks } from "./shownByLiveForks.ts";
 import { REVIEW_ANSWER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import { requestLine } from "@weave/shared/waitingApprovals";
@@ -664,13 +665,14 @@ export interface ProjectionStoreV2Shape {
    * owns them, and no message or answer still shown holds them. A file whose owner cannot be told
    * is left out.
    */
-  /** Whether side chats go along with these threads, and whether a fork that stays shows a part. */
-  readonly getDeletionReach: (
+  /** What exactly goes if a deletion is confirmed. */
+  readonly getDeletionScope: (
+    target: { readonly threadId: ThreadId } | { readonly projectId: ProjectId },
+  ) => Effect.Effect<DeletionScope, ProjectionStoreReadError>;
+  /** Whether a part of these threads, which are about to be deleted, stays in a fork. */
+  readonly staysInForks: (
     threadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<
-    { readonly hasSideChats: boolean; readonly hasForks: boolean },
-    ProjectionStoreReadError
-  >;
+  ) => Effect.Effect<boolean, ProjectionStoreReadError>;
   readonly getRemovableAttachmentIds: (
     threadId: ThreadId,
     attachmentIds: ReadonlyArray<string>,
@@ -7913,22 +7915,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       "ProjectionStore.getThreadAttachmentIds",
     )(
       function* (threadId, options) {
-        const deletedSources = yield* sql<{ thread_id: ThreadId }>`
-          WITH RECURSIVE source(thread_id) AS (
-            SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
-            FROM orchestration_v2_projection_threads AS thread
-            WHERE thread.thread_id = ${threadId} AND ${showsItsSource(sql, "thread")}
-            UNION
-            SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
-            FROM orchestration_v2_projection_threads AS thread
-            JOIN source USING (thread_id)
-            WHERE thread.deleted_at IS NOT NULL AND ${showsItsSource(sql, "thread")}
-          )
-          SELECT thread.thread_id
-          FROM source
-          JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
-          WHERE thread.deleted_at IS NOT NULL
-        `;
+        const deletedSources = yield* readDeletedSources(sql)(threadId);
         const afterRun = (ordinal: number | null) => (ordinal === null ? -1 : ordinal + 1);
         const own = yield* lastRunsShownByLiveForks(threadId, threadId);
         const released = yield* Effect.forEach(
@@ -8009,8 +7996,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return shown;
     });
 
-    const getDeletionReach: ProjectionStoreV2Shape["getDeletionReach"] = (threadIds) =>
-      readDeletionReach(sql)(threadIds).pipe(
+    const getDeletionScope: ProjectionStoreV2Shape["getDeletionScope"] = (target) =>
+      readDeletionScope(sql)(target).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectionStoreReadError({
+              threadId: "threadId" in target ? target.threadId : ThreadId.make(target.projectId),
+              cause,
+            }),
+        ),
+      );
+
+    const readStaysInForks: ProjectionStoreV2Shape["staysInForks"] = (threadIds) =>
+      staysInForks(sql)(threadIds).pipe(
         Effect.mapError(
           (cause) => new ProjectionStoreReadError({ threadId: threadIds[0]!, cause }),
         ),
@@ -12094,7 +12092,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       searchThread: ofThread(readOnReader(searchThread)),
       searchThreadStream: ofThread(searchThreadStream),
       getThreadAttachmentIds: ofThread(readOnReader(getThreadAttachmentIds)),
-      getDeletionReach: ofNobody(getDeletionReach),
+      getDeletionScope: ofNobody(getDeletionScope),
+      staysInForks: ofNobody(readStaysInForks),
       getRemovableAttachmentIds: ofThread(readOnReader(getRemovableAttachmentIds)),
     } satisfies DeclaredReads<ProjectionStoreV2Shape>;
   }),

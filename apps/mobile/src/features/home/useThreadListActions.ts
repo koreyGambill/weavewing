@@ -1,4 +1,8 @@
-import { threadDeletionQuestion } from "@weave/client-runtime/state/thread-deletion-text";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import {
+  needsAnotherQuestion,
+  threadDeletionQuestion,
+} from "@weave/client-runtime/state/thread-deletion-text";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import * as ThreadUndo from "@weave/client-runtime/state/thread-undo";
@@ -127,7 +131,11 @@ function useThreadActionExecutor(
     thread: EnvironmentThreadShell,
     onStarted?: () => void,
     restoreUnsettledAt?: string | null,
-    erase = false,
+    deletion?: {
+      readonly erase?: { readonly confirmed: string };
+      /** Other side chats would go now than the person confirmed. */
+      readonly onAskedTooEarly: () => void;
+    },
   ) => {
     if (!checkThreadOperationPermission(thread, actionFailureTitle(action))) return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
@@ -185,11 +193,19 @@ function useThreadActionExecutor(
                 environmentId: thread.environmentId,
                 input: {
                   threadId: thread.id,
-                  ...(action === "delete" ? { erase } : {}),
+                  ...(action === "delete" ? deletion?.erase && { erase: deletion.erase } : {}),
                 },
               }),
         (result) => result._tag === "Success",
       );
+      if (
+        result._tag === "Failure" &&
+        deletion !== undefined &&
+        needsAnotherQuestion(squashAtomCommandFailure(result))
+      ) {
+        deletion.onAskedTooEarly();
+        return false;
+      }
       if (result._tag === "Failure") {
         Dialog.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
         return false;
@@ -216,6 +232,7 @@ async function confirmThreadDeletion(
   preview: ReturnType<typeof useDeletionPreview>,
   executeAction: ReturnType<typeof useThreadActionExecutor>,
   thread: EnvironmentThreadShell,
+  asksAgain = false,
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
   const { environmentId } = thread;
@@ -223,8 +240,16 @@ async function confirmThreadDeletion(
   const answer = erases
     ? await preview([{ environmentId, input: { threadIds: [thread.id] } }])
     : null;
+  if (erases && answer === null) {
+    Dialog.alert(
+      "Could not read what would be erased",
+      "Nothing was deleted. Try again in a moment.",
+    );
+    return;
+  }
   const { title, text, note, confirmLabel } = threadDeletionQuestion({
     what: "thread",
+    asksAgain,
     title: thread.title,
     erases: [erases],
     ...(answer === null ? {} : { hasForks: answer.hasForks, hasSideChats: answer.hasSideChats }),
@@ -236,7 +261,10 @@ async function confirmThreadDeletion(
     destructive: true,
     onConfirm: () => {
       // As the question said, whatever its computer can do by now.
-      void executeAction("delete", thread, undefined, undefined, erases);
+      void executeAction("delete", thread, undefined, undefined, {
+        ...(answer === null ? {} : { erase: answer.eraseOf(environmentId, thread.id) }),
+        onAskedTooEarly: () => void confirmThreadDeletion(preview, executeAction, thread, true),
+      });
     },
   });
 }

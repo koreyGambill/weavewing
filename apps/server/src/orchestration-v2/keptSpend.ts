@@ -302,8 +302,9 @@ export const make = (
   });
 
   /**
-   * For a thread that an automation ran in also who started each run after `afterRun` and which
-   * helpers it started, because its limits go by that.
+   * What else counts of the runs after `afterRun`, or of all: the models that a provider's own
+   * helpers ran on, by which the turns are priced. For a thread that an automation ran in also who
+   * started each run and every helper, because its limits go by that.
    */
   const keepRuns = Effect.fn("KeptSpend.keepRuns")(function* (
     threadId: ThreadId,
@@ -313,67 +314,77 @@ export const make = (
       WHERE ${threadId} LIKE 'automation-thread:%'
         OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE thread_id = ${threadId})
         OR EXISTS (SELECT 1 FROM scheduled_task_runs WHERE thread_id = ${threadId})`;
-    if (automated.length === 0) return;
-    const later = sql`run_id IN (SELECT run_id FROM orchestration_v2_projection_runs
+    const isAutomated = automated.length > 0;
+    const later =
+      afterRun < 0
+        ? sql`1`
+        : sql`run_id IN (SELECT run_id FROM orchestration_v2_projection_runs
       WHERE thread_id = ${threadId} AND ordinal > ${afterRun})`;
-    yield* inBatches(
-      threadId,
-      sql<{
-        readonly run_id: string;
-        readonly payload_json: string;
-        readonly started_by: string | null;
-      }>`
+    if (isAutomated) {
+      yield* inBatches(
+        threadId,
+        sql<{
+          readonly run_id: string;
+          readonly payload_json: string;
+          readonly started_by: string | null;
+        }>`
         SELECT r.run_id, r.payload_json, m.message_id AS started_by
         FROM orchestration_v2_projection_runs r
         LEFT JOIN orchestration_v2_projection_messages m ON ${firstMessage(sql)}
         WHERE r.thread_id = ${threadId} AND r.ordinal > ${afterRun}
           AND json_extract(r.payload_json, '$.erased') IS NOT 1
         LIMIT ${BATCH_SIZE}`,
-      Effect.fnUntraced(function* (row) {
-        const stored = yield* decode(row.payload_json);
-        // A message that restarted the run isn't the one that began it. What told them apart goes.
-        if (typeof stored.userMessageId === "string" && stored.userMessageId !== row.started_by)
-          yield* emptyMessage(stored.userMessageId, "system");
-        if (row.started_by !== null) yield* emptyMessage(row.started_by, "user");
-        const payload = yield* encode({
-          ...pick(stored, RUN),
-          ...KEPT,
-          providerThreadId: null,
-          rootNodeId: null,
-          activeAttemptId: null,
-          checkpointId: null,
-          contextHandoffId: null,
-        });
-        yield* sql`UPDATE orchestration_v2_projection_runs
+        Effect.fnUntraced(function* (row) {
+          const stored = yield* decode(row.payload_json);
+          // A message that restarted the run isn't the one that began it. What told them apart goes.
+          if (typeof stored.userMessageId === "string" && stored.userMessageId !== row.started_by)
+            yield* emptyMessage(stored.userMessageId, "system");
+          if (row.started_by !== null) yield* emptyMessage(row.started_by, "user");
+          const payload = yield* encode({
+            ...pick(stored, RUN),
+            ...KEPT,
+            providerThreadId: null,
+            rootNodeId: null,
+            activeAttemptId: null,
+            checkpointId: null,
+            contextHandoffId: null,
+          });
+          yield* sql`UPDATE orchestration_v2_projection_runs
           SET provider_thread_id = NULL, payload_json = ${payload} WHERE run_id = ${row.run_id}`;
-      }),
-      overwritingMessages,
-    );
-    yield* inBatches(
-      threadId,
-      sql<{ readonly attempt_id: string; readonly payload_json: string }>`
+        }),
+        overwritingMessages,
+      );
+      yield* inBatches(
+        threadId,
+        sql<{ readonly attempt_id: string; readonly payload_json: string }>`
         SELECT attempt_id, payload_json FROM orchestration_v2_projection_run_attempts
         WHERE thread_id = ${threadId} AND ${later} AND NOT ${isKeptSpend(sql)}
         LIMIT ${BATCH_SIZE}`,
-      Effect.fnUntraced(function* ({ attempt_id, payload_json }) {
-        const payload = yield* encode({
-          ...pick(yield* decode(payload_json), ATTEMPT),
-          ...KEPT,
-          rootNodeId: "erased",
-          providerThreadId: "erased",
-          providerTurnId: null,
-        });
-        yield* sql`UPDATE orchestration_v2_projection_run_attempts
+        Effect.fnUntraced(function* ({ attempt_id, payload_json }) {
+          const payload = yield* encode({
+            ...pick(yield* decode(payload_json), ATTEMPT),
+            ...KEPT,
+            rootNodeId: "erased",
+            providerThreadId: "erased",
+            providerTurnId: null,
+          });
+          yield* sql`UPDATE orchestration_v2_projection_run_attempts
           SET root_node_id = 'erased', provider_thread_id = 'erased', provider_turn_id = NULL,
             payload_json = ${payload}
           WHERE attempt_id = ${attempt_id}`;
-      }),
-    );
+        }),
+      );
+    }
     yield* inBatches(
       threadId,
       sql<{ readonly subagent_id: string; readonly payload_json: string }>`
         SELECT subagent_id, payload_json FROM orchestration_v2_projection_subagents
         WHERE thread_id = ${threadId} AND ${later} AND NOT ${isKeptSpend(sql)}
+          AND ${
+            isAutomated
+              ? sql`1`
+              : sql`origin = 'provider_native' AND json_extract(payload_json, '$.model') IS NOT NULL`
+          }
         LIMIT ${BATCH_SIZE}`,
       Effect.fnUntraced(function* ({ subagent_id, payload_json }) {
         const id = unnamed("task");

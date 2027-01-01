@@ -6,7 +6,8 @@ import { Button } from "../../components/ui/Button";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@weave/contracts";
-import { needsAnotherQuestion, planProjectRemoval } from "@weave/client-runtime/state/projects";
+import { planProjectRemoval } from "@weave/client-runtime/state/projects";
+import { needsAnotherQuestion } from "@weave/client-runtime/state/thread-deletion-text";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -246,13 +247,10 @@ function ProjectOverviewContent(props: {
       );
       return;
     }
-    const confirmedOf = new Map(
-      erasing.map((member, index) => [member, preview.confirmed[index]!]),
-    );
     const plan = planProjectRemoval({
       members: members.map((member) => ({
         ...member,
-        erases: confirmedOf.has(member),
+        erases: erasing.includes(member),
         environmentLabel:
           props.environments.length > 1
             ? props.environments.find((entry) => entry.environmentId === member.environmentId)
@@ -279,13 +277,14 @@ function ProjectOverviewContent(props: {
           if (!checkRemovalAccess(members)) return [];
           for (const [index, member] of members.entries()) {
             if (!checkRemovalAccess([member])) return [];
-            const confirmed = confirmedOf.get(member);
             const result = await deleteProject({
               environmentId: member.environmentId,
               input: {
                 projectId: member.id,
                 force: true,
-                ...(confirmed === undefined ? {} : { erase: { confirmed } }),
+                ...(erasing.includes(member)
+                  ? { erase: preview.eraseOf(member.environmentId, member.id) }
+                  : {}),
               },
             });
             if (result._tag === "Failure") {

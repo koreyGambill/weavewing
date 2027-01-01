@@ -1,4 +1,4 @@
-import { useDeletionPreview } from "../../hooks/useDeletionQuestion";
+import { NO_PREVIEW, useDeletionPreview } from "../../hooks/useDeletionQuestion";
 import { readEnvironments } from "../../state/environments";
 import { erasesThreads } from "../../state/threadErasure";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
@@ -11,7 +11,8 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
-import { needsAnotherQuestion, planProjectRemoval } from "@weave/client-runtime/state/projects";
+import { planProjectRemoval } from "@weave/client-runtime/state/projects";
+import { needsAnotherQuestion } from "@weave/client-runtime/state/thread-deletion-text";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@weave/contracts";
 import {
   checkProjectAccess,
@@ -369,14 +370,9 @@ function ProjectDetail({
       asked.map(({ environmentId, id }) => ({ environmentId, input: { projectId: id } })),
     );
     if (preview === null) {
-      toastManager.add({
-        type: "error",
-        title: "Could not read which threads would be erased",
-        description: "Nothing was deleted. Try again in a moment.",
-      });
+      toastManager.add(NO_PREVIEW);
       return;
     }
-    const confirmedOf = new Map(asked.map((member, index) => [member, preview.confirmed[index]!]));
     const { projectThreads, isWholeGroup, title, text, note, confirmLabel } = planProjectRemoval({
       members: targets,
       groupMemberCount: group.memberProjects.length,
@@ -410,14 +406,13 @@ function ProjectDetail({
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
-      const confirmed = confirmedOf.get(member);
       const result = mapAtomCommandResult(
         await deleteProject({
           environmentId: member.environmentId,
           input: {
             projectId: member.id,
             force: true,
-            ...(confirmed === undefined ? {} : { erase: { confirmed } }),
+            ...(member.erases ? { erase: preview.eraseOf(member.environmentId, member.id) } : {}),
           },
         }),
         () => undefined,

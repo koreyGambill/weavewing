@@ -1,3 +1,4 @@
+import { combineDeletionPreviews } from "@weave/client-runtime/state/thread-deletion-text";
 import type { EnvironmentId, ProjectId, ThreadId } from "@weave/contracts";
 
 import { orchestrationEnvironment } from "./orchestration";
@@ -20,14 +21,11 @@ export function useDeletionPreview() {
     }>,
   ) => {
     const answers = await Promise.all(targets.map((target) => ask(target)));
-    const known = answers.flatMap((answer) => (answer._tag === "Success" ? [answer.value] : []));
-    if (known.length < answers.length) return null;
-    return {
-      threadCount: known.reduce((sum, { threadCount }) => sum + threadCount, 0),
-      hasForks: known.some(({ hasForks }) => hasForks),
-      hasSideChats: known.some(({ hasSideChats }) => hasSideChats),
-      /** What each computer calls the threads it answered for, in the order of the targets. */
-      confirmed: known.map(({ confirmed }) => confirmed),
-    };
+    return combineDeletionPreviews(
+      answers.map((answer, index) => ({
+        environmentId: targets[index]!.environmentId,
+        preview: answer._tag === "Success" ? answer.value : null,
+      })),
+    );
   };
 }

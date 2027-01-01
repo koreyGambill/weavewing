@@ -1614,8 +1614,8 @@ side chats.
 
 Deleting erases a thread, its side chats and all messages for good, and you can't bring them back. Weavewing always
 asks first, even if you turned off **Delete confirmation**. Deleting a project does the same with all
-its threads, archived ones too. If threads are added or removed while the question is open, nothing is
-deleted and Weavewing asks again. The project's files stay as they are.
+its threads, archived ones too. If threads or side chats are added or removed while a question is
+open, nothing is deleted and Weavewing asks again. The project's files stay as they are.
 
 Weavewing erases the messages within seconds once the thread's work has ended. Its search finds them
 no more, but the search index can hold fragments of three letters for up to a day, because Weavewing
@@ -1626,7 +1626,8 @@ without asking once they are done.
 
 Some words stay in other places:
 
-- **Forks** keep the part of the thread that they show. It is erased after you delete the last fork.
+- **Forks**, and subagents that started with the conversation, keep the part of the thread that they
+  show or know. It is erased after you delete the last of them.
   A fork that you deleted with an older version keeps its part, too.
 - **Channels** keep posts, **goals** their history, and **automations** their past runs.
 - **Decisions** stay in force.

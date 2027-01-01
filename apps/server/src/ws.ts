@@ -2293,6 +2293,9 @@ export const layerWsRpc = (
                           ...(cause._tag === "OrchestratorAnswersAlreadySentError" && {
                             answersAlreadySent: cause.questionIds,
                           }),
+                          ...(cause._tag === "OrchestratorThreadsChangedError" && {
+                            reason: "threads-changed" as const,
+                          }),
                           cause,
                         });
                       }),

@@ -33,12 +33,14 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as AutomationLimits from "../scheduledTasks/AutomationLimits.ts";
 import * as RunHistory from "../scheduledTasks/RunHistory.ts";
 import { readAppSpend } from "../usage/appSpend.ts";
+import { readThreadCost } from "../usage/threadCost.ts";
 import * as UsageService from "../usage/UsageService.ts";
 import { annotationPath } from "../threadWorkspace/ThreadMarks.ts";
 import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { readDeletionReach } from "./shownByLiveForks.ts";
+import { readDeletionScope } from "./deletionScope.ts";
+import { staysInForks } from "./shownByLiveForks.ts";
 import { THREAD_ERASURE } from "./threadErasure.ts";
 import * as ThreadEraser from "./ThreadEraser.ts";
 
@@ -247,6 +249,17 @@ const deleteForGood = (id: ThreadId) =>
       WHERE thread_id = ${id}`,
   );
 
+/** What the question before deleting these threads would say. */
+const askAbout = Effect.fn("test.askAbout")(function* (ids: ReadonlyArray<ThreadId>) {
+  const sql = yield* SqlClient.SqlClient;
+  const scopes = yield* Effect.forEach(ids, (threadId) => readDeletionScope(sql)({ threadId }));
+  const going = scopes.flatMap(({ threads }) => threads);
+  return {
+    hasSideChats: going.some(({ id, part }) => part === "side-chat" && !ids.includes(id)),
+    hasForks: yield* staysInForks(sql)(going.map(({ id }) => id)),
+  };
+});
+
 const nothing = { erased: [], shownByForks: [], busy: [], failed: [] };
 
 it.effect("leaves every row of threads that were deleted without the mark", () =>
@@ -391,7 +404,7 @@ it.effect("keeps what an old deleted fork shows, and every row of that fork", ()
     const eraser = yield* ThreadEraser.make(Effect.void);
     assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
     assert.deepEqual(yield* Effect.all([rowsOf(old), rowsOf(further), shown]), before);
-    assert.isTrue((yield* readDeletionReach(sql)([source])).hasForks);
+    assert.isTrue(yield* staysInForks(sql)([source]));
 
     // Once both are deleted for good, nothing holds the source any more.
     yield* deleteForGood(old);
@@ -407,9 +420,8 @@ it.effect("keeps what an old deleted fork shows, and every row of that fork", ()
 
 it.effect("keeps what a fork of an earlier conversation shows, and says so in the question", () =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
     const { thread } = yield* makeThreads;
-    const ask = readDeletionReach(sql);
+    const ask = askAbout;
     const source = yield* thread("source", "quokka");
     // A rewind leaves a side chat behind that shows its source's history.
     const earlier = yield* thread("earlier", "quokka", {
@@ -434,6 +446,65 @@ it.effect("keeps what a fork of an earlier conversation shows, and says so in th
     yield* deleteForGood(fork);
     assert.lengthOf((yield* eraser.look).erased, 3);
     assert.lengthOf(yield* shown, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps the conversation that a helper was started with, until the helper goes", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread, insert } = yield* makeThreads;
+    const source = yield* thread("source", "quokka", { deleted: true, marked: true });
+    const helper = yield* thread("helper", "numbat", {
+      lineage: { parentThreadId: source, relationshipToParent: "subagent" },
+    });
+    // A helper names the node that started it. Only the transfer knows the conversation.
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.forkedFrom', json('{"type":"node","nodeId":"n"}'))
+      WHERE thread_id = ${helper}`;
+    yield* insert("orchestration_v2_projection_context_transfers", {
+      context_transfer_id: "start",
+      source_thread_id: source,
+      target_thread_id: helper,
+      type: "fork",
+      status: "resolved_portable",
+      updated_at: AT,
+      payload_json: JSON.stringify({ sourcePoint: { threadId: source, runId: "source:run:1" } }),
+    });
+    const words = sql<{ readonly text: string }>`
+      SELECT payload_json AS text FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${source}`.pipe(Effect.map((rows) => rows.map(({ text }) => text)));
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    // While the helper's first turn is being prepared, all of it may still be needed.
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
+    assert.lengthOf(yield* words, 2);
+    yield* sql`UPDATE orchestration_v2_projection_context_transfers SET status = 'consumed'
+      WHERE context_transfer_id = 'start'`;
+    assert.isTrue(yield* staysInForks(sql)([source]));
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
+    assert.deepEqual(yield* words, [JSON.stringify({ text: "quokka" })]);
+    yield* deleteForGood(helper);
+    assert.lengthOf((yield* eraser.look).erased, 2);
+    assert.lengthOf(yield* words, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("asks again whether there is a search index after a check that failed", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const gone = yield* thread("gone", "quokka", { deleted: true, marked: true });
+    let failures = 1;
+    const flaky = new Proxy(sql, {
+      apply: (target, self, args: [ReadonlyArray<string>]) =>
+        Array.isArray(args[0]) && args[0].join("").includes("sqlite_master") && failures-- > 0
+          ? Effect.die("disk busy")
+          : Reflect.apply(target as never, self, args),
+    });
+    const eraser = yield* ThreadEraser.make(Effect.void).pipe(
+      Effect.provideService(SqlClient.SqlClient, flaky),
+    );
+    assert.deepEqual(yield* eraser.look, { ...nothing, busy: [gone] });
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [gone] });
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -493,7 +564,10 @@ it.effect("starts only after an app is connected, and looks again after a deleti
     let connected = false;
     let forgets = true;
     let busy: ReadonlyArray<ThreadId> = [];
-    const deletions = yield* PubSub.unbounded<{ readonly type: string }>();
+    const deletions = yield* PubSub.unbounded<{
+      readonly type: string;
+      readonly payload?: Row;
+    }>();
     const report = Effect.sync(() => {
       done.push("look");
       return { ...nothing, busy };
@@ -553,6 +627,26 @@ it.effect("starts only after an app is connected, and looks again after a deleti
     forgets = true;
     yield* TestClock.adjust("1 day");
     assert.deepEqual(done.slice(6), ["search person"]);
+
+    // A copy took what it needs with its first turn, so its source may go now.
+    done.length = 0;
+    const copied = (status: string) =>
+      PubSub.publish(deletions, {
+        type: "context-transfer.updated",
+        payload: { type: "fork", status },
+      });
+    yield* copied("resolved_portable");
+    yield* TestClock.adjust("5 seconds");
+    assert.deepEqual(done, []);
+    yield* copied("consumed");
+    yield* TestClock.adjust("5 seconds");
+    assert.deepEqual(done, ["look"]);
+    // One deletion after another doesn't put the clean-up off for more than half an hour.
+    for (let minute = 0; minute < 35; minute += 5) {
+      yield* PubSub.publish(deletions, { type: "thread.deleted" });
+      yield* TestClock.adjust("5 minutes");
+    }
+    assert.include(done, "search person");
   }),
 );
 
@@ -982,11 +1076,17 @@ it.effect("keeps what an automation's erased threads used, and its limits", () =
       });
       return `attempt:${id}`;
     });
-    const subagent = (id: string, origin: string, child: string | null, model: string) =>
+    const subagent = (
+      id: string,
+      origin: string,
+      child: string | null,
+      model: string,
+      owner = lead,
+    ) =>
       insert("orchestration_v2_projection_subagents", {
         subagent_id: id,
-        thread_id: lead,
-        run_id: first,
+        thread_id: owner,
+        run_id: owner === lead ? first : null,
         parent_node_id: "node:quokka",
         provider: "claudeAgent",
         child_thread_id: child,
@@ -995,8 +1095,8 @@ it.effect("keeps what an automation's erased threads used, and its limits", () =
         updated_at: AT,
         payload_json: JSON.stringify({
           id,
-          threadId: lead,
-          runId: first,
+          threadId: owner,
+          runId: owner === lead ? first : null,
           origin,
           createdBy: "agent",
           driver: "claudeAgent",
@@ -1076,6 +1176,7 @@ it.effect("keeps what an automation's erased threads used, and its limits", () =
         run: yield* RunHistory.runUsage(lead, first),
         recent: yield* RunHistory.countRecentRuns(task, "2026-06-10T11:00:00.000Z"),
         models: yield* RunHistory.delegatedModels(task),
+        plain: yield* readThreadCost(ThreadId.make("plain")),
         app: yield* readAppSpend({
           sinceDay: UsageDay.make("2026-06-10"),
           untilDay: UsageDay.make("2026-06-10"),
@@ -1086,20 +1187,44 @@ it.effect("keeps what an automation's erased threads used, and its limits", () =
       Effect.provide(
         Layer.mock(UsageService.UsageService)({
           priceRecords: (records) =>
-            Effect.succeed(records.reduce((sum, { totals }) => sum + totals.outputTokens, 0)),
+            Effect.succeed(
+              records.reduce(
+                (sum, { model, totals }) =>
+                  sum + totals.outputTokens * (model.includes("sonnet") ? 1000 : 1),
+                0,
+              ),
+            ),
         }),
       ),
     );
+    // A person's own thread. Its price goes by the model that the provider's helper ran on.
+    const plain = yield* thread("plain", "quokka");
+    for (const table of Object.keys(SPEND_ROWS))
+      yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${plain}`;
+    const own = yield* session(plain, "claudeAgent");
+    yield* turn(
+      plain,
+      null,
+      own,
+      1,
+      totals(50, 5, { otherUsage: { inputTokens: 70, outputTokens: 7 }, otherUsageIsOwn: true }),
+    );
+    yield* subagent("native-quokka:own", "provider_native", null, "claude-sonnet-5-6", plain);
     const before = yield* numbers;
     assert.lengthOf(before.spent, 5);
+    assert.equal(before.plain.instances[0]?.otherCostUsdEstimate, 7000);
     assert.equal(before.recent, 2);
     assert.lengthOf(before.app.days, 2);
 
     // While a fork shows the first run, only the later ones go.
     const fork = yield* thread("fork", "numbat", { forkOf: lead });
-    for (const id of [lead, helper]) yield* deleteForGood(id);
+    for (const id of [lead, helper, plain]) yield* deleteForGood(id);
     const eraser = yield* ThreadEraser.make(Effect.void);
-    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [helper], shownByForks: [lead] });
+    assert.deepEqual(yield* eraser.look, {
+      ...nothing,
+      erased: [helper, plain],
+      shownByForks: [lead],
+    });
     assert.deepEqual(yield* numbers, before);
     yield* deleteForGood(fork);
     // The app is closed after every single step, and each start goes on from there.
@@ -1151,14 +1276,13 @@ it.effect("stops deleting as soon as the mark is gone", () =>
 
 it.effect("knows whether a fork stays when threads are deleted", () =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
     const { thread, insert } = yield* makeThreads;
     const source = yield* thread("source", "quokka");
     const other = yield* thread("other", "numbat");
     const fork = yield* thread("fork", "numbat", { forkOf: source });
     yield* thread("side-chat", "numbat", { forkOf: other, lineage: { sideChat: true } });
     const staysFor = (ids: ReadonlyArray<ThreadId>) =>
-      Effect.map(readDeletionReach(sql)(ids), ({ hasForks }) => hasForks);
+      Effect.map(askAbout(ids), ({ hasForks }) => hasForks);
     assert.isTrue(yield* staysFor([source]));
     assert.isTrue(yield* staysFor([other, source]));
     // It goes along.

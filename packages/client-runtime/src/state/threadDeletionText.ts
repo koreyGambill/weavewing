@@ -1,3 +1,10 @@
+import {
+  type EnvironmentId,
+  OrchestrationV2DispatchCommandError,
+  ProjectMutationError,
+} from "@weave/contracts";
+import * as Schema from "effect/Schema";
+
 import { PRODUCT_NAME } from "../productName.ts";
 
 /** A question before something that can't be undone: what happens first, what stays below it. */
@@ -7,6 +14,48 @@ export interface DeletionQuestion {
   /** Shown more quietly. */
   readonly note?: string;
   readonly confirmLabel: string;
+}
+
+const isProjectError = Schema.is(ProjectMutationError);
+const isThreadError = Schema.is(OrchestrationV2DispatchCommandError);
+
+/** Whether the server deleted nothing because other threads would go now than were confirmed. */
+export const needsAnotherQuestion = (error: unknown) =>
+  (isProjectError(error) || isThreadError(error)) && error.reason === "threads-changed";
+
+/** What the computers answered together, or null if one of them didn't. */
+export function combineDeletionPreviews(
+  answers: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly preview: {
+      readonly threadCount: number;
+      readonly hasForks: boolean;
+      readonly hasSideChats: boolean;
+      readonly confirmed: Readonly<Record<string, string>>;
+    } | null;
+  }>,
+) {
+  const known = answers.flatMap(({ environmentId, preview }) =>
+    preview === null ? [] : [{ environmentId, ...preview }],
+  );
+  if (known.length < answers.length) return null;
+  const confirmed = new Map(
+    known.flatMap(({ environmentId, confirmed }) =>
+      Object.entries(confirmed).map(([id, value]) => [`${environmentId}:${id}`, value] as const),
+    ),
+  );
+  return {
+    threadCount: known.reduce((sum, { threadCount }) => sum + threadCount, 0),
+    hasForks: known.some(({ hasForks }) => hasForks),
+    hasSideChats: known.some(({ hasSideChats }) => hasSideChats),
+    /**
+     * What to hand back when the thread or project is deleted. One that the computer didn't name is
+     * gone already, and if it isn't, the computer refuses the empty answer.
+     */
+    eraseOf: (environmentId: EnvironmentId, id: string) => ({
+      confirmed: confirmed.get(`${environmentId}:${id}`) ?? "",
+    }),
+  };
 }
 
 /** Where words stay after erasing. Forks count unless the server said that there are none. */
@@ -29,6 +78,8 @@ export function threadDeletionQuestion(deletion: {
   /** Undefined while the server hasn't said. */
   readonly hasForks?: boolean;
   readonly hasSideChats?: boolean;
+  /** Side chats came or went while the person was asked, so this is the next question. */
+  readonly asksAgain?: boolean;
 }): DeletionQuestion {
   const { what, title, erases } = deletion;
   // A side chat rarely has any, so without an answer none are named.
@@ -47,11 +98,13 @@ export function threadDeletionQuestion(deletion: {
     };
   return {
     title: isOne ? `Delete "${title ?? "this thread"}" for good?` : `Delete ${name} for good?`,
-    text: isOne
-      ? `${erasedParts(`The ${what}`, "its", hasSideChats)}. You can't bring them back.`
-      : older === 0
-        ? `${erasedParts("The threads", "their", hasSideChats)}. You can't bring them back.`
-        : `${erasedParts("The threads", "their", hasSideChats)}, except for ${older} on a computer with an older ${PRODUCT_NAME}: there the messages stay in the database. You can't bring any of them back.`,
+    text: `${deletion.asksAgain ? "The side chats have changed since you were asked.\n" : ""}${
+      isOne
+        ? `${erasedParts(`The ${what}`, "its", hasSideChats)}. You can't bring them back.`
+        : older === 0
+          ? `${erasedParts("The threads", "their", hasSideChats)}. You can't bring them back.`
+          : `${erasedParts("The threads", "their", hasSideChats)}, except for ${older} on a computer with an older ${PRODUCT_NAME}: there the messages stay in the database. You can't bring any of them back.`
+    }`,
     note: copiesStay(deletion.hasForks),
     confirmLabel: "Delete for good",
   };

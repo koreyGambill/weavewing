@@ -70,7 +70,7 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
       deletedAt: projection.thread.deletedAt ?? now,
       // Never for one that is deleted already, which was told that its words stay.
       ...(projection.thread.deletedAt === null &&
-      (command.erase === true || isOwnHelper(projection.thread))
+      (command.erase !== undefined || isOwnHelper(projection.thread))
         ? { eraseRequestedAt: now }
         : {}),
       titleRegeneration: null,

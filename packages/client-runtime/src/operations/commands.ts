@@ -103,7 +103,7 @@ export interface DeleteThreadInput extends ThreadCommandInput {
   /** The server deletes only a thread with no runs and no messages. */
   readonly onlyIfUnused?: boolean;
   /** Erase the messages too. Only after a question that said so. */
-  readonly erase?: boolean;
+  readonly erase?: { readonly confirmed: string };
 }
 export type ArchiveThreadInput = ThreadCommandInput;
 export type UnarchiveThreadInput = ThreadCommandInput;
@@ -536,7 +536,7 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
-    ...(input.erase === true ? { erase: true as const } : {}),
+    ...(input.erase === undefined ? {} : { erase: input.erase }),
   });
 });
 

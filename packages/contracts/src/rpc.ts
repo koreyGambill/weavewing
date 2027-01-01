@@ -1975,8 +1975,11 @@ const WsProjectsPreviewDeletionRpc = Rpc.make(WS_METHODS.projectsPreviewDeletion
     hasSideChats: Schema.Boolean,
     /** Whether a fork that stays shows a part of them or of their side chats. */
     hasForks: Schema.Boolean,
-    /** Stands for exactly these threads. Deleting a project hands it back. */
-    confirmed: Schema.String,
+    /**
+     * For each thread that was asked about, or for the project: stands for exactly the threads and
+     * side chats that go. Deleting hands it back.
+     */
+    confirmed: Schema.Record(Schema.String, Schema.String),
   }),
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });

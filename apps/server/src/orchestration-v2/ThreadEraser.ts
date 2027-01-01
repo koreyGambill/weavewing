@@ -43,6 +43,9 @@ const SEARCH_OWED = "erased-words-in-search";
 const LOG_OWED = "erased-words-in-log";
 /** When the index was last rewritten. That writes about its whole size, so once a day is enough. */
 const SEARCH_CLEANED = "erased-words-cleaned";
+/** Several deletions share a clean-up, but they can't put it off for ever. */
+const CLEAN_UP_AFTER_MILLIS = 10 * 60_000;
+const CLEAN_UP_WITHIN_MILLIS = 30 * 60_000;
 /** A locked file or a busy disk passes, so one failure is no reason to worry anybody. */
 const ATTEMPTS = 3;
 /** Halves a batch that took too long, and doubles one that was full and didn't. */
@@ -159,11 +162,15 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
       ),
     );
 
-  const hasIndex = yield* Effect.cached(
-    sql`SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'`.pipe(
-      Effect.map((rows) => rows.length > 0),
-    ),
-  );
+  // Only an answer is kept. A failed check is asked again, or nothing would be erased until the
+  // next start.
+  let indexed: boolean | undefined;
+  const hasIndex = Effect.gen(function* () {
+    indexed ??=
+      (yield* sql`SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'`)
+        .length > 0;
+    return indexed;
+  });
   const tellSearch = (command: string, rank: number | null) =>
     sql`INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search, rank)
       VALUES (${command}, CAST(${rank} AS INTEGER))`;
@@ -604,7 +611,13 @@ export const start = Effect.fn("ThreadEraser.start")(function* (eraser: ThreadEr
   });
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-      event.type === "thread.deleted" ? Queue.offer(wakes, undefined) : Effect.void,
+      event.type === "thread.deleted" ||
+      // A copy has taken what it needs, and its source may be waiting for that.
+      (event.type === "context-transfer.updated" &&
+        event.payload.type === "fork" &&
+        ["consumed", "failed", "superseded"].includes(event.payload.status))
+        ? Queue.offer(wakes, undefined)
+        : Effect.void,
     ).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("the eraser no longer hears about deletions", { cause }),
@@ -619,7 +632,11 @@ export const start = Effect.fn("ThreadEraser.start")(function* (eraser: ThreadEr
         yield* lookUntilDone;
         // Several deletions in a row share one clean-up.
         do {
-          while (Option.isSome(yield* Queue.take(wakes).pipe(Effect.timeoutOption("10 minutes"))))
+          const latest = (yield* Clock.currentTimeMillis) + CLEAN_UP_WITHIN_MILLIS;
+          const quiet = Effect.map(Clock.currentTimeMillis, (now) =>
+            Math.min(CLEAN_UP_AFTER_MILLIS, Math.max(0, latest - now)),
+          );
+          while (Option.isSome(yield* Queue.take(wakes).pipe(Effect.timeoutOption(yield* quiet))))
             yield* lookUntilDone;
         } while (!(yield* eraser.forget(owedBy)));
         yield* Queue.take(wakes);

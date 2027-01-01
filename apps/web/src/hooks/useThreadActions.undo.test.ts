@@ -281,7 +281,9 @@ describe("delete navigation", () => {
       for (const listener of router.history.listeners) listener({ action: { type } });
       return { _tag: "Success", value: undefined };
     });
-    expect((await useThreadActions().deleteThread(target, { erase: true }))._tag).toBe("Success");
+    expect(
+      (await useThreadActions().deleteThread(target, { erase: { confirmed: "these" } }))._tag,
+    ).toBe("Success");
     expect(router.navigate).toHaveBeenCalledTimes(fallsBack ? 1 : 0);
     expect(router.history.listeners.size).toBe(0);
   });
@@ -409,7 +411,7 @@ describe("archive and delete Undo expiry", () => {
   describe.each(["archiveThread", "deleteThread"] as const)("%s", (lifecycle) => {
     const end = (actions: ReturnType<typeof useThreadActions>) =>
       lifecycle === "deleteThread"
-        ? actions.deleteThread(target, { erase: true })
+        ? actions.deleteThread(target, { erase: { confirmed: "these" } })
         : actions.archiveThread(target);
     it.each([
       ["settleThread", "unsettle"],
@@ -456,7 +458,7 @@ describe("archive and delete Undo expiry", () => {
       await actions.archiveThread(target);
       const staleUndo = currentUndo();
       shellLoaded.current = loaded;
-      await actions.deleteThread(target, { erase: true });
+      await actions.deleteThread(target, { erase: { confirmed: "these" } });
       expect(useThreadUndoNotice.getState().notice).toBeNull();
       await staleUndo();
       expect(commands.unarchive).not.toHaveBeenCalled();

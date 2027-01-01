@@ -912,7 +912,7 @@ it.effect("erases a project's threads only as they were counted in the question"
         commandId: CommandId.make(`command:remove-${attempt}`),
         projectId,
         force: true,
-        erase: { confirmed },
+        erase: { confirmed: confirmed[projectId]! },
       });
     // Another window archives one while the question is open, and a helper comes along: the same
     // threads. A new one isn't, whether it is archived by now or not.
@@ -922,14 +922,29 @@ it.effect("erases a project's threads only as they were counted in the question"
       lineage: { ...child, relationshipToParent: "subagent" },
     });
     assert.deepEqual(yield* service.previewDeletion({ projectId }), counted);
-    for (const archivedAt of [null, at]) {
-      yield* add(`new-${archivedAt}`, projectId, { archivedAt });
-      const refused = yield* remove(`too-early-${archivedAt}`, counted).pipe(Effect.flip);
+    const sideChat = { lineage: { ...child, relationshipToParent: "fork", sideChat: true } };
+    for (const [kind, more] of Object.entries({
+      plain: {},
+      archived: { archivedAt: at },
+      sideChat,
+    })) {
+      yield* add(`new-${kind}`, projectId, more);
+      const refused = yield* remove(`too-early-${kind}`, counted).pipe(Effect.flip);
       assert.equal(refused._tag, "ProjectThreadsChangedError");
       assert.deepEqual(yield* marked, []);
       yield* sql`DELETE FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${`new-${archivedAt}`}`;
+        WHERE thread_id = ${`new-${kind}`}`;
     }
+    // This one lives in another project by now. Its side chat and its helper are still here.
+    yield* add("moved", "project:shed");
+    const left = { parentThreadId: "moved", rootThreadId: "moved" };
+    yield* add("left-chat", projectId, {
+      lineage: { ...left, relationshipToParent: "fork", sideChat: true },
+    });
+    yield* add("left-helper", projectId, {
+      lineage: { ...left, relationshipToParent: "subagent" },
+    });
+    assert.deepEqual(yield* service.previewDeletion({ projectId }), counted);
     yield* add("confirmed", projectId);
     yield* remove("confirmed", yield* service.previewDeletion({ projectId }));
     assert.deepEqual(yield* marked, [
@@ -940,6 +955,13 @@ it.effect("erases a project's threads only as they were counted in the question"
       "listed",
       "side-chat",
     ]);
+    const living = yield* sql<{ readonly id: string }>`
+      SELECT thread_id AS id FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL ORDER BY id`;
+    assert.deepEqual(
+      living.map(({ id }) => id),
+      ["elsewhere", "left-chat", "left-helper", "moved"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

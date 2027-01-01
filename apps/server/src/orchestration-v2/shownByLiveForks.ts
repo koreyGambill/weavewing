@@ -23,32 +23,74 @@ const keepsWords = (sql: SqlClient.SqlClient, row: string, keeping: Keeping) =>
   );
 
 /**
- * Whether a thread shows the history of the one it was forked from. A side chat shows only its own,
- * except for an "Earlier conversation", which a rewind leaves behind.
+ * The thread whose history a thread shows or was started with, and the last run of it, as a pair of
+ * expressions over a row of the threads' table and its `transfer`. A side chat shows only its own,
+ * except for an "Earlier conversation", which a rewind leaves behind. A helper names its source
+ * only in the transfer, and takes that history into every new session.
  */
-export const showsItsSource = (sql: SqlClient.SqlClient, row: string) =>
-  sql.literal(`(json_extract(${row}.payload_json, '$.forkedFrom.type') = 'run'
+const sourceOf = (sql: SqlClient.SqlClient, row: string) => {
+  const isFork = `json_extract(${row}.payload_json, '$.forkedFrom.type') = 'run'
     AND (json_extract(${row}.payload_json, '$.lineage.sideChat') IS NOT 1
-      OR json_extract(${row}.payload_json, '$.lineage.contextArchive') IS NOT NULL))`);
+      OR json_extract(${row}.payload_json, '$.lineage.contextArchive') IS NOT NULL)`;
+  const isHelper = `json_extract(${row}.payload_json, '$.forkedFrom.type') = 'node'
+    AND json_extract(${row}.payload_json, '$.lineage.sideChat') IS NOT 1
+    AND transfer.status = 'consumed'`;
+  const either = (fork: string, helper: string) =>
+    sql.literal(`CASE WHEN ${isFork} THEN json_extract(${row}.payload_json, '${fork}')
+      WHEN ${isHelper} THEN ${helper} END`);
+  return {
+    threadId: either("$.forkedFrom.threadId", "transfer.source_thread_id"),
+    runId: either(
+      "$.forkedFrom.runId",
+      "json_extract(transfer.payload_json, '$.sourcePoint.runId')",
+    ),
+  };
+};
+
+/**
+ * Every thread whose history `threadId` shows, as long as the ones in between are deleted. Its
+ * files may go once `threadId` leaves.
+ */
+export const readDeletedSources = (sql: SqlClient.SqlClient) => (threadId: ThreadId) => {
+  const { threadId: source } = sourceOf(sql, "thread");
+  return sql<{ readonly thread_id: ThreadId }>`
+    WITH RECURSIVE source(thread_id) AS (
+      SELECT ${threadId}
+      UNION
+      SELECT ${source}
+      FROM source
+      JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+      JOIN orchestration_v2_projection_context_transfers AS transfer
+        ON transfer.target_thread_id = thread.thread_id AND transfer.type = 'fork'
+      WHERE (thread.deleted_at IS NOT NULL OR thread.thread_id = ${threadId})
+        AND ${source} IS NOT NULL
+    )
+    SELECT thread.thread_id
+    FROM source
+    JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+    WHERE thread.deleted_at IS NOT NULL AND thread.thread_id <> ${threadId}
+  `;
+};
 
 /**
  * Defines `showing`: every thread that shows a part of `sources`, and through which run. A run fork
  * shows its source's history without copying it, and every run fork below it shows that too. The
  * question before deleting and the eraser both go by this, so they can't disagree.
  */
-const showing = (sql: SqlClient.SqlClient, sources: Statement.Fragment, keeping: Keeping) => sql`
+const showing = (sql: SqlClient.SqlClient, sources: Statement.Fragment, keeping: Keeping) => {
+  const fork = sourceOf(sql, "fork");
+  const child = sourceOf(sql, "child");
+  return sql`
   showing(thread_id, keeps, through) AS (
     SELECT fork.thread_id, ${keepsWords(sql, "fork", keeping)}, fork_run.ordinal
     FROM orchestration_v2_projection_context_transfers AS transfer
     JOIN orchestration_v2_projection_threads AS fork
       ON fork.thread_id = transfer.target_thread_id
-    JOIN orchestration_v2_projection_runs AS fork_run
-      ON fork_run.run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
+    JOIN orchestration_v2_projection_runs AS fork_run ON fork_run.run_id = ${fork.runId}
     WHERE transfer.source_thread_id IN ${sources}
       AND transfer.type = 'fork'
       AND fork_run.thread_id = transfer.source_thread_id
-      AND json_extract(fork.payload_json, '$.forkedFrom.threadId') = transfer.source_thread_id
-      AND ${showsItsSource(sql, "fork")}
+      AND ${fork.threadId} = transfer.source_thread_id
     UNION
     SELECT child.thread_id, ${keepsWords(sql, "child", keeping)}, showing.through
     FROM showing
@@ -56,9 +98,9 @@ const showing = (sql: SqlClient.SqlClient, sources: Statement.Fragment, keeping:
       ON transfer.source_thread_id = showing.thread_id AND transfer.type = 'fork'
     JOIN orchestration_v2_projection_threads AS child
       ON child.thread_id = transfer.target_thread_id
-    WHERE json_extract(child.payload_json, '$.forkedFrom.threadId') = showing.thread_id
-      AND ${showsItsSource(sql, "child")}
+    WHERE ${child.threadId} = showing.thread_id
   )`;
+};
 
 /** Returns the last run of a thread that forks show, with and without `leavingForkId`. */
 export const lastRunsShown =
@@ -79,7 +121,9 @@ const awaitedBy = (sql: SqlClient.SqlClient, sources: Statement.Fragment) => sql
   JOIN orchestration_v2_projection_threads AS target
     ON target.thread_id = transfer.target_thread_id
   WHERE transfer.source_thread_id IN ${sources}
-    AND transfer.status = 'pending'
+    -- Its turn start has chosen what to hand over, but not handed it over yet.
+    AND (transfer.status = 'pending'
+      OR (transfer.type = 'fork' AND transfer.status LIKE 'resolved%'))
     AND target.deleted_at IS NULL`;
 
 export const isAwaitedByCopy = (sql: SqlClient.SqlClient) => (threadId: ThreadId) =>
@@ -88,35 +132,18 @@ export const isAwaitedByCopy = (sql: SqlClient.SqlClient) => (threadId: ThreadId
     Effect.map((rows) => rows[0]?.awaited === 1),
   );
 
-/**
- * What the question before deleting these threads says: whether their side chats go along, and
- * whether a part of any of them stays in a fork.
- */
-export const readDeletionReach = (sql: SqlClient.SqlClient) =>
-  Effect.fn("shownByLiveForks.readDeletionReach")(function* (threadIds: ReadonlyArray<ThreadId>) {
-    const leaving = sql`(SELECT thread_id FROM leaving)`;
-    const [row] = yield* sql<{ readonly side_chats: number; readonly stays: number }>`
-      WITH RECURSIVE leaving(thread_id, is_side_chat) AS (
-        SELECT value, 0 FROM json_each(${encodeIds(threadIds)})
-        UNION
-        SELECT chat.thread_id, 1 FROM leaving
-        JOIN orchestration_v2_projection_context_transfers AS transfer
-          ON transfer.source_thread_id = leaving.thread_id AND transfer.type = 'fork'
-        JOIN orchestration_v2_projection_threads AS chat
-          ON chat.thread_id = transfer.target_thread_id
-        WHERE chat.deleted_at IS NULL
-          AND json_extract(chat.payload_json, '$.lineage.sideChat') = 1
-          AND json_extract(chat.payload_json, '$.lineage.parentThreadId') = leaving.thread_id
-      ), ${showing(sql, leaving, "unerased")}
-      SELECT EXISTS (
-        SELECT 1 FROM leaving WHERE is_side_chat = 1
-          AND thread_id NOT IN (SELECT thread_id FROM leaving WHERE is_side_chat = 0)
-      ) AS side_chats,
-      EXISTS (
-        SELECT 1 FROM showing WHERE keeps AND thread_id NOT IN ${leaving}
-      ) OR EXISTS (
-        SELECT 1 FROM (${awaitedBy(sql, leaving)}) WHERE thread_id NOT IN ${leaving}
-      ) AS stays
-    `.pipe(NodeSqliteClient.readOnly);
-    return { hasSideChats: row?.side_chats === 1, hasForks: row?.stays === 1 };
-  });
+/** Whether a part of these threads, which are about to be deleted, stays in a fork. */
+export const staysInForks = (sql: SqlClient.SqlClient) => (threadIds: ReadonlyArray<ThreadId>) => {
+  const leaving = sql`(SELECT value FROM json_each(${encodeIds(threadIds)}))`;
+  return sql<{ readonly stays: number }>`
+    WITH RECURSIVE ${showing(sql, leaving, "unerased")}
+    SELECT EXISTS (
+      SELECT 1 FROM showing WHERE keeps AND thread_id NOT IN ${leaving}
+    ) OR EXISTS (
+      SELECT 1 FROM (${awaitedBy(sql, leaving)}) WHERE thread_id NOT IN ${leaving}
+    ) AS stays
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows[0]?.stays === 1),
+  );
+};

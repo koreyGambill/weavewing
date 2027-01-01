@@ -1,5 +1,4 @@
-import { isListedThreadLineage, ProjectMutationError } from "@weave/contracts";
-import * as Schema from "effect/Schema";
+import { isListedThreadLineage } from "@weave/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { PRODUCT_NAME } from "../productName.ts";
@@ -7,12 +6,6 @@ import { copiesStay, type DeletionQuestion, erasedParts } from "./threadDeletion
 
 /** A path as people write it, with `~` for the home folder. */
 const readablePath = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/u, "~");
-
-const isProjectMutationError = Schema.is(ProjectMutationError);
-
-/** Whether the server deleted nothing because other threads are there now than were confirmed. */
-export const needsAnotherQuestion = (error: unknown) =>
-  isProjectMutationError(error) && error.reason === "threads-changed";
 
 export function planProjectRemoval<
   Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">,

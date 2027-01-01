@@ -320,8 +320,12 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "21 e240c1c9",
     "the server's own work, on threads that a person marked in their own profile",
   ],
+  "orchestration-v2/deletionScope.ts": [
+    "5 8dfb168b",
+    "asked by ProjectService, which asks the wall, and by the deletion of one thread",
+  ],
   "orchestration-v2/keptSpend.ts": [
-    "20 fab9cb86",
+    "20 67365506",
     "behind ThreadEraser, for the thread that it erases",
   ],
   "orchestration-v2/ThreadFind.ts": ["5 67ad5028", "behind searchThread of the thread store"],
@@ -356,7 +360,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "the index; ThreadSearch leaves out hidden threads",
   ],
   "orchestration-v2/presentedRunSql.ts": ["10 2458b2d4", "a part of its callers' queries"],
-  "orchestration-v2/shownByLiveForks.ts": ["9 991aafbf", "a fork and its source, whoever asks"],
+  "orchestration-v2/shownByLiveForks.ts": ["10 c719e293", "a fork and its source, whoever asks"],
   "orchestration-v2/userStopTime.ts": ["3 a796b80f", "a part of its callers' queries"],
   "peer/ThreadHandoff.ts": ["2 c9708a06", "only the first profile reaches another computer"],
   "persistence/OrchestrationEventStore.ts": ["1 89e25875", "how far old events are gone"],

@@ -313,7 +313,7 @@ it.effect("marks a thread for erasing only when a person asked, or it is a helpe
     const base = makeProjection();
     const marked = Effect.fnUntraced(function* (
       thread: Partial<OrchestrationV2ThreadProjection["thread"]>,
-      asked: typeof command & { readonly erase?: true } = command,
+      asked: typeof command & { readonly erase?: { readonly confirmed: string } } = command,
     ) {
       const projection = { ...base, thread: { ...base.thread, ...thread } };
       const { events } = yield* planThreadDeletion({
@@ -326,7 +326,7 @@ it.effect("marks a thread for erasing only when a person asked, or it is a helpe
       const event = events.find(({ type }) => type === "thread.deleted");
       return event?.type === "thread.deleted" ? event.payload.eraseRequestedAt : "no event";
     });
-    const erase = { ...command, erase: true as const };
+    const erase = { ...command, erase: { confirmed: "these" } };
     assert.isUndefined(yield* marked({}));
     assert.deepEqual(yield* marked({}, erase), deletedAt);
     // Deleted before, when the words were to stay. Deleting it again changes nothing.
@@ -340,7 +340,7 @@ it.effect("marks a thread for erasing only when a person asked, or it is a helpe
 );
 
 it("lets only a person ask for erasing", () => {
-  const erase = { ...command, erase: true as const };
+  const erase = { ...command, erase: { confirmed: "these" } };
   assert.equal(asClientCommand(erase, true).type, "thread.delete");
   assert.property(asClientCommand(erase, true), "erase");
   assert.notProperty(asClientCommand(erase, false), "erase");

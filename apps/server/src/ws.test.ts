@@ -1474,7 +1474,7 @@ it.live("lets only a person's session erase the words of a thread or a project",
         type: "thread.delete",
         commandId: `command:erase-${index}`,
         threadId: "thread:erased",
-        erase: true,
+        erase: { confirmed: "these" },
       });
       yield* rawRequest(socket, "2", WS_METHODS.projectsMutate, {
         type: "project.delete",
