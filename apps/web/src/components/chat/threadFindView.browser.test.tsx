@@ -8,7 +8,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
 import {
   closeThreadFind,
@@ -34,7 +34,11 @@ const server = vi.hoisted(() => ({
   counting: false,
 }));
 vi.mock("~/state/orchestration", () => ({
-  orchestrationEnvironment: { threadFindProgressive: (target: unknown) => target },
+  // It counts either way, as a server does that cannot tell the nearest matches early.
+  orchestrationEnvironment: {
+    threadFindProgressive: (target: unknown) => target,
+    threadFindNearest: (target: unknown) => target,
+  },
 }));
 vi.mock("~/state/entities", async (original) => ({
   ...(await original<object>()),
@@ -375,37 +379,47 @@ it("steps over a thought that has the word twice", async () => {
   await expect.element(says).toHaveTextContent("0 above, 0 here, 1 below, at ask");
 });
 
-it("takes presses in both directions in their order once it has counted", async () => {
-  const entries = Array.from({ length: 12 }, (_, index) =>
-    message(
-      `m${index}`,
-      index % 2 === 0 ? "user" : "assistant",
-      index === 5 || index === 6 ? FILLER.repeat(4) : `Marmalade ${index}. ${FILLER}`,
-      RunId.make(`run-${Math.floor(index / 2)}`),
-    ),
-  );
-  await using shown = await show(entries, 260);
-  const { screen, container, viewport, says } = shown;
-  await vi.waitFor(() => {
-    viewport.scrollTop = viewport.scrollHeight / 2;
-    expect(container.querySelector('[data-timeline-row-id="m5"]')).not.toBeNull();
-  });
-  await putAcrossTheEdge(
-    viewport,
-    () => container.querySelector('[data-timeline-row-id="m5"]')!,
-    0,
-  );
-  server.counting = true;
-  find("marmalade");
-  await expect.element(says).toHaveTextContent("none, at nothing");
-  for (const way of ["Go down", "Go up"]) await screen.getByText(way).click();
-  server.counting = false;
-  await screen.rerender(
-    <Chat entries={[...entries]} listRef={shown.listRef} thread={openTest.thread} />,
-  );
-  // Down to m7, and from there up to m4.
-  await expect.element(says).toHaveTextContent("4 above, 0 here, 5 below, at m4");
-});
+it.each([
+  { chat: "stands still", by: 0 },
+  // Then the place is another one than the count began from.
+  { chat: "moves meanwhile", by: 300 },
+])(
+  "takes presses in both directions in their order once it has counted, in a chat that $chat",
+  async ({ by }) => {
+    const entries = Array.from({ length: 12 }, (_, index) =>
+      message(
+        `m${index}`,
+        index % 2 === 0 ? "user" : "assistant",
+        index === 5 || index === 6 ? FILLER.repeat(4) : `Marmalade ${index}. ${FILLER}`,
+        RunId.make(`run-${Math.floor(index / 2)}`),
+      ),
+    );
+    await using shown = await show(entries, 260);
+    const { screen, container, viewport, says } = shown;
+    await vi.waitFor(() => {
+      viewport.scrollTop = viewport.scrollHeight / 2;
+      expect(container.querySelector('[data-timeline-row-id="m5"]')).not.toBeNull();
+    });
+    await putAcrossTheEdge(
+      viewport,
+      () => container.querySelector('[data-timeline-row-id="m5"]')!,
+      0,
+    );
+    server.counting = true;
+    find("marmalade");
+    await expect.element(says).toHaveTextContent("none, at nothing");
+    await act(() => {
+      viewport.scrollTop += by;
+    });
+    for (const way of ["Go down", "Go up"]) await screen.getByText(way).click();
+    server.counting = false;
+    await screen.rerender(
+      <Chat entries={[...entries]} listRef={shown.listRef} thread={openTest.thread} />,
+    );
+    // Down to m7, and from there up to m4.
+    await expect.element(says).toHaveTextContent("4 above, 0 here, 5 below, at m4");
+  },
+);
 
 /** A view that only its reader watches: the chat's own list goes to its end as it shrinks. */
 function PlainView(props: { readonly entries: readonly Entry[]; readonly inset: number }) {
