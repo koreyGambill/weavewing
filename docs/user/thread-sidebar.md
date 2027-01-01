@@ -1622,6 +1622,7 @@ index a few minutes later. Your other devices remove their copies when they next
 Some words stay in other places:
 
 - **Forks** keep the part of the thread that they show. It is erased after you delete the last fork.
+  A fork that you deleted with an older version keeps its part, too.
 - **Channels** keep posts, **goals** their history, and **automations** their past runs.
 - **Decisions** stay in force.
 - **Other threads** keep what they received, such as a helper's task or a message that an agent sent.
@@ -1631,8 +1632,8 @@ Some words stay in other places:
 
 Weavewing also keeps the thread's dates, folder and branch name, so it can clean up after it.
 
-If erasing fails, **Settings → Maintenance** says so and offers **Try again**. Weavewing also tries again
-after its next start.
+If erasing fails several times in a row, a notice says so and offers **Try again**. You also find it
+in **Settings → Maintenance**. Weavewing tries again by itself after its next start, too.
 
 On a computer with an older Weavewing, the messages stay in its database, and the question before
 deleting says so. Threads that you deleted with an older version aren't erased later either.

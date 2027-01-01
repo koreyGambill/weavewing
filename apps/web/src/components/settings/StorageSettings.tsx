@@ -14,6 +14,7 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import { formatBytes } from "../../lib/formatBytes";
+import { erasureFailureText } from "../../state/erasureFailures";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -557,16 +558,13 @@ function ErasureFailures() {
         {failures.map(({ environment, failed, isAllowed }) => (
           <SettingsRow
             key={environment.environmentId}
-            title={
-              failed === 1
-                ? "1 deleted thread couldn't be erased"
-                : `${failed} deleted threads couldn't be erased`
-            }
-            description={`${failed === 1 ? "Its" : "Their"} messages are still in the database${
-              connectedEnvironments.length > 1
-                ? ` on ${distinctEnvironmentLabel(environment, connectedEnvironments)}`
-                : ""
-            }.`}
+            {...erasureFailureText({
+              failed,
+              computer:
+                connectedEnvironments.length > 1
+                  ? distinctEnvironmentLabel(environment, connectedEnvironments)
+                  : null,
+            })}
             control={
               <Button
                 variant="outline"
