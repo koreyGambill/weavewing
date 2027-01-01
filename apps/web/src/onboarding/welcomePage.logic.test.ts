@@ -13,7 +13,7 @@ import {
   cliTerminalStep,
   codexCardProvider,
   codexNeedsSetup,
-  groupWelcomeAgents,
+  listWelcomeAgents,
   turnedOnInstance,
   welcomeOffersPhone,
 } from "./welcomePage.logic";
@@ -40,9 +40,9 @@ const nameOf = (entry: ServerProvider) => entry.displayName ?? entry.driver;
 const names = (entries: ReadonlyArray<ServerProvider>) => entries.map(nameOf);
 const allowAll = () => true;
 
-describe("groupWelcomeAgents", () => {
-  it("lists agents on the computer by state, then name, and everything else by name", () => {
-    const groups = groupWelcomeAgents(
+describe("listWelcomeAgents", () => {
+  it("lists every agent by name, whatever its state", () => {
+    const groups = listWelcomeAgents(
       [
         provider("Zeta", { auth: { status: "unauthenticated" }, status: "error" }),
         provider("Codex"),
@@ -56,14 +56,11 @@ describe("groupWelcomeAgents", () => {
       allowAll,
     );
 
-    expect(names(groups.found)).toEqual(["Claude", "Codex", "Zeta"]);
-    // Cursor is still being checked; it stays listed instead of disappearing.
-    expect(names(groups.available)).toEqual(["Cursor", "Grok", "Pi"]);
-    expect(groups.checking).toBe(true);
+    expect(names(groups.agents)).toEqual(["Claude", "Codex", "Cursor", "Grok", "Pi", "Zeta"]);
     expect(groups.readyCount).toBe(2);
   });
 
-  it("uses this computer's settings and keeps agents that failed to load with the found ones", () => {
+  it("counts as ready only what this computer's settings and versions allow", () => {
     const acpRegistry = ProviderDriverKind.make("acpRegistry");
     const settings: SignInSettings = {
       providerInstances: {
@@ -77,7 +74,7 @@ describe("groupWelcomeAgents", () => {
         },
       },
     };
-    const groups = groupWelcomeAgents(
+    const groups = listWelcomeAgents(
       [
         // The server checks Pi because project A turns it on; new projects still cannot use it.
         provider("Pi"),
@@ -110,30 +107,26 @@ describe("groupWelcomeAgents", () => {
       allowAll,
     );
 
-    expect(names(groups.found)).toEqual(["Broken", "Codex", "Registry"]);
-    expect(names(groups.available)).toEqual(["Pi"]);
+    expect(names(groups.agents)).toEqual(["Broken", "Codex", "Pi", "Registry"]);
     expect(groups.readyCount).toBe(0);
-    expect(groups.checking).toBe(false);
   });
 
   it("leaves out agents the computer's policy does not allow, ready or not", () => {
-    const groups = groupWelcomeAgents(
+    const groups = listWelcomeAgents(
       [provider("Codex"), provider("Blocked")],
       undefined,
       nameOf,
       (entry) => entry.driver !== "blocked",
     );
 
-    expect(names(groups.found)).toEqual(["Codex"]);
+    expect(names(groups.agents)).toEqual(["Codex"]);
     expect(groups.readyCount).toBe(1);
   });
 
-  it("reports checking before the computer has sent its providers", () => {
-    expect(groupWelcomeAgents(undefined, undefined, nameOf, allowAll)).toEqual({
-      checking: true,
+  it("lists nothing before the computer has sent its providers", () => {
+    expect(listWelcomeAgents(undefined, undefined, nameOf, allowAll)).toEqual({
+      agents: [],
       readyCount: 0,
-      found: [],
-      available: [],
     });
   });
 });

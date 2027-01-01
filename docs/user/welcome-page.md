@@ -26,23 +26,20 @@ settings. A failed WSL startup leaves Windows setup available and can be retried
 
 ## Agents
 
-Weavewing lists the agents it found on the computer first, ready ones on top.
-**Add more agents** lists every other agent Weavewing supports, A to Z. When no agent
-is found, it reads **Set up an agent** and opens by itself:
+An agent does the work in your threads. One is enough, and you sign in with your own account.
+Weavewing lists every agent it supports, A to Z. An agent that is installed and signed in says
+**Ready**. **Set up** does what the agent needs next:
 
-- **Turn on** enables an agent that is off on this computer, including one only
-  some projects use. Weavewing then checks whether it is installed and signed in.
-- For Claude Code, **Install** or **Sign in** opens a terminal with the correct
-  command ready to run. Install uses the vendor's own installer, which keeps
-  **Update now** working in Settings.
-- For Codex, **Set up** offers sign-in with your ChatGPT account or your own
-  Codex CLI. **Use existing CLI** opens the terminal to install or sign in, and
+- An agent that is off on this computer, including one only some projects use, is turned on.
+  Weavewing then checks whether it is installed and signed in.
+- For Claude Code, a terminal opens with the command to install it or sign in, ready to run.
+  Install uses the vendor's own installer, which keeps **Update now** working in Settings.
+- For Codex, you choose between sign-in with your ChatGPT account and your own Codex CLI.
+  **Use existing CLI** opens the terminal to install or sign in, and
   **Continue with ChatGPT** stays available until Codex is signed in.
-- When Weavewing knows an installed version does not work with it, **Update** opens
-  the agent in **Settings → Providers**, which shows the version to use and updates it
-  when it can.
-- Other agents, and agents that could not load, open their page in
-  **Settings → Providers**.
+- Other agents, agents that could not load, and versions that do not work with Weavewing open
+  their page in **Settings → Providers**, which shows the version to use and updates it when it
+  can.
 - **Browse** opens the ACP Registry for more agents.
 
 On the desktop app, when the folder of the `weavewing` command is not on your `PATH`,
@@ -90,7 +87,7 @@ projects it found and warns when projects or conversations may be missing.
 
 Imported projects include Claude, Codex and Pi conversations active within the last
 30 days. You can continue those conversations in Weavewing. To include Pi, open
-**Add more agents**, turn Pi on, and allow its usage access. Weavewing reads each
+the Welcome page, select **Set up** beside Pi, and allow its usage access. Weavewing reads each
 allowed Pi instance's session directory, which follows
 `PI_CODING_AGENT_SESSION_DIR` and `PI_CODING_AGENT_DIR` in its environment. A
 Pi conversation imports its active branch, the one Pi reopens.

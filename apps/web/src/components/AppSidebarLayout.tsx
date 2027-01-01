@@ -542,7 +542,7 @@ export function AppSidebarLayout({
           ) : null}
           <SelectedToolSignalsHost>
             <WorkspaceStripControlsHost value={workspaceControlsHost}>
-              <ToolSidebarLayout>{children}</ToolSidebarLayout>
+              <ToolSidebarLayout offersTools={showSidebar}>{children}</ToolSidebarLayout>
             </WorkspaceStripControlsHost>
             {/* Electron resolves app-region rects in DOM order, so a later drag-region header
               would swallow clicks on this fixed cluster. It must follow every titlebar. */}

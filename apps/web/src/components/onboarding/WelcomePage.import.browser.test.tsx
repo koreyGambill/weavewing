@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
@@ -13,8 +14,10 @@ import {
   type AuthSessionState,
   type DesktopBridge,
   type DesktopWslState,
+  type ServerConfig,
   type ServerProvider,
 } from "@weave/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -59,6 +62,7 @@ const state = vi.hoisted(() => ({
   openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   closeTerminal: vi.fn(),
+  mutateProviderInstance: vi.fn(),
 }));
 
 vi.mock(import("@weave/client-runtime/state/session"), async (original) => {
@@ -97,6 +101,7 @@ vi.mock(import("../../state/server"), async (original) => {
       providersValueAtom: (() => state.providers) as never,
       configValueAtom: (() => state.config) as never,
       refreshProviders: "refreshProviders" as never,
+      mutateProviderInstance: "mutateProviderInstance" as never,
     },
   };
 });
@@ -171,7 +176,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       | "refreshProviders"
       | "openTerminal"
       | "writeTerminal"
-      | "closeTerminal",
+      | "closeTerminal"
+      | "mutateProviderInstance",
   ) => state[command]) as never,
 }));
 
@@ -847,7 +853,7 @@ it("keeps saved picks when Start comes before the project list loads", async () 
   expect(localStorage.getItem(welcomeImportSelectionKey(primaryId))).toBe(saved);
 });
 
-it("offers Update for a signed-in agent whose version is broken, and keeps Start off", async () => {
+it("says why a signed-in agent needs a setup whose version is broken, and keeps Start off", async () => {
   using _now = setup();
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
     {
@@ -862,10 +868,10 @@ it("offers Update for a signed-in agent whose version is broken, and keeps Start
   ]);
   await using _screen = await mountWelcome();
   await vi.waitFor(() => expect(pageText()).toContain("Update Claude Code to 2.0 or later."));
-  const update = [...document.querySelectorAll("a")].find(
-    (element) => element.textContent?.trim() === "Update",
+  const setUp = [...document.querySelectorAll("a")].find(
+    (element) => element.textContent?.trim() === "Set up",
   );
-  expect(update?.getAttribute("href")).toContain("/settings/providers");
+  expect(setUp?.getAttribute("href")).toContain("/settings/providers");
   expect(button("Import 2 projects and start").disabled).toBe(true);
 });
 
@@ -879,14 +885,22 @@ it("checks an agent again once its install command finishes in the setup termina
     cwd: "/Users/dev",
     environment: { platform: { os: "darwin" } },
     keybindings: [],
-    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: [],
+    },
   });
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
     { ...readyClaude, installed: false, status: "error", auth: { status: "unknown" } },
   ]);
   await using _screen = await mountWelcome();
-  await vi.waitFor(() => button("Install"));
-  await click("Install");
+  const setUp = await vi.waitFor(() => {
+    const element = document.querySelector<HTMLElement>('[aria-label^="Set up: "]');
+    if (element === null) throw new Error("No agent to set up yet");
+    return element;
+  });
+  await act(async () => setUp.click());
   await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
   const { terminalId } = state.openTerminal.mock.calls[0]![0].input;
   const runningTerminalIds = state.runningTerminalIds as Atom.Writable<ReadonlyArray<string>>;
@@ -914,36 +928,173 @@ it("keeps an import opt-out on the page when storage cannot save it", async () =
   expect(state.createProject).not.toHaveBeenCalled();
 });
 
-it("opens the list of agents to add once the checks find none, even after a wrong first status", async () => {
+it("lists every agent A to Z with the same button, except one that is ready", async () => {
+  using _now = setup();
+  const agent = (driver: string, overrides: object): ServerProvider => ({
+    ...readyClaude,
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    ...overrides,
+  });
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+    agent("pi", { enabled: false, status: "disabled" }),
+    agent("grok", { status: "error", auth: { status: "unauthenticated" } }),
+    agent("claudeAgent", {}),
+    agent("cursor", { installed: false, status: "error", auth: { status: "unknown" } }),
+  ]);
+  await using _screen = await mountWelcome();
+  await vi.waitFor(() => expect(pageText()).toContain("Choose an agent"));
+  expect(pageText()).toMatch(/Claude.*Ready.*Cursor.*Set up.*Grok.*Set up.*Pi.*Set up/s);
+  expect(document.querySelectorAll('[aria-label^="Set up: "]')).toHaveLength(3);
+});
+
+it("shows that an agent is being turned on from the click until its check is back", async () => {
   using _now = setup();
   const pi = {
     ...readyClaude,
     instanceId: ProviderInstanceId.make("pi"),
     driver: ProviderDriverKind.make("pi"),
   };
-  // Pi's first status says installed before its check runs.
-  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
-    { ...pi, status: "warning", auth: { status: "unknown" } },
-  ]);
+  const report = (provider: ServerProvider) =>
+    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
+      provider,
+    ]);
+  report({ ...pi, enabled: false, status: "disabled" });
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthProvidersManageScope])),
+  );
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: [],
+    },
+  });
+  const saved = deferred<unknown>();
+  const checked = deferred<unknown>();
+  state.mutateProviderInstance.mockReset().mockReturnValue(saved.promise);
   await using _screen = await mountWelcome();
-  await act(async () =>
-    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
-      { ...pi, installed: false, status: "error", auth: { status: "unknown" } },
-    ]),
-  );
-  const fold = () =>
-    [...document.querySelectorAll("button")].find((element) =>
-      element.textContent?.startsWith("Set up an agent"),
-    );
-  await vi.waitFor(() => expect(fold()?.getAttribute("aria-expanded")).toBe("true"));
+  state.refreshProviders.mockReturnValue(checked.promise);
+  const setUp = () => document.querySelector<HTMLElement>('[aria-label="Set up: Pi"]');
+  await act(async () => setUp()?.click());
+  expect(setUp()).toBeNull();
+  expect(pageText()).toContain("Checking…");
 
-  // Turning an agent on starts a new check; the open list stays where the user is working.
-  await act(async () =>
-    appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
-      { ...pi, installed: false, status: "warning", auth: { status: "unknown" } },
-    ]),
+  await act(async () => {
+    appAtomRegistry.update(state.config as Atom.Writable<ServerConfig>, (config) => ({
+      ...config,
+      settings: {
+        ...config.settings,
+        providerInstances: { [pi.instanceId]: { driver: pi.driver, enabled: true } },
+      },
+    }));
+    saved.resolve(AsyncResult.success(undefined));
+  });
+  expect(setUp()).toBeNull();
+  const notInstalled: ServerProvider = {
+    ...pi,
+    installed: false,
+    status: "error",
+    auth: { status: "unknown" },
+  };
+  // The reply is back before the list on the page has the new status.
+  await act(async () => checked.resolve(AsyncResult.success({ providers: [notInstalled] })));
+  expect(setUp()).toBeNull();
+  await act(async () => report(notInstalled));
+  expect(setUp()).not.toBeNull();
+  expect(state.mutateProviderInstance).toHaveBeenCalledOnce();
+
+  // Turned off again elsewhere, the row offers the button and doesn't claim to check.
+  await act(async () => report({ ...pi, enabled: false, status: "disabled" }));
+  expect(setUp()).not.toBeNull();
+});
+
+const pi: ServerProvider = {
+  ...readyClaude,
+  instanceId: ProviderInstanceId.make("pi"),
+  driver: ProviderDriverKind.make("pi"),
+};
+it.each([
+  ["is still off after its check", AsyncResult.success({ providers: [] }), []],
+  ["could not be checked", AsyncResult.failure(Cause.fail(new Error("offline"))), []],
+  ["isn't offered by this profile", AsyncResult.success({ providers: [pi] }), [pi.instanceId]],
+])("offers the button again when an agent %s", async (_case, reply, withheld) => {
+  using _now = setup();
+  const off: ServerProvider = { ...pi, enabled: false, status: "disabled" };
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [off]);
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthProvidersManageScope])),
   );
-  expect(fold()?.getAttribute("aria-expanded")).toBe("true");
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: withheld,
+    },
+  });
+  state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  await using _screen = await mountWelcome();
+  const checked = deferred<unknown>();
+  state.refreshProviders.mockReturnValue(checked.promise);
+  const setUp = () => document.querySelector<HTMLElement>('[aria-label="Set up: Pi"]');
+  await act(async () => setUp()?.click());
+  expect(setUp()).toBeNull();
+  await act(async () => checked.resolve(reply));
+  expect(setUp()).not.toBeNull();
+});
+
+it.each([
+  { allowed: "agentFromElsewhere", refused: "any agent" },
+  { allowed: "acpRegistry", refused: "agents from outside the ACP Registry" },
+])("says so when a policy for $allowed leaves no agent to list", async ({ allowed, refused }) => {
+  using _now = setup();
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: [],
+    },
+    managedPolicy: {
+      organization: "Example Corp",
+      lockedSettings: [],
+      limits: { providers: { allowedDrivers: [allowed] } },
+    },
+  });
+  await using _screen = await mountWelcome();
+  await vi.waitFor(() =>
+    expect(pageText()).toContain(`Example Corp's policy does not allow ${refused}.`),
+  );
+  expect(pageText()).not.toContain("Checking");
+});
+
+it("keeps checking when a policy says nothing about agents", async () => {
+  using _now = setup();
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, []);
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: [],
+    },
+    managedPolicy: { organization: "Example Corp", lockedSettings: [] },
+  });
+  await using _screen = await mountWelcome();
+  await vi.waitFor(() => expect(pageText()).toContain("Checking"));
+  expect(pageText()).not.toContain("Example Corp");
 });
 
 it("starts without importing when this connection cannot import projects", async () => {
