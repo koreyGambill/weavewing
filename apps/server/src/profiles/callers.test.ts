@@ -317,7 +317,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
   "orchestration-v2/PendingProviderSwitch.ts": ["5 e9e0eef8", "a thread's own pending switch"],
   "orchestration-v2/ProjectionMaintenance.ts": ["2 2e8c69bf", "rebuilds and trims, for nobody"],
   "orchestration-v2/ThreadEraser.ts": [
-    "19 e373fcf5",
+    "21 e240c1c9",
     "the server's own work, on threads that a person marked in their own profile",
   ],
   "orchestration-v2/keptSpend.ts": [

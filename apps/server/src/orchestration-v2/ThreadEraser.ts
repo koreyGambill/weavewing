@@ -33,6 +33,8 @@ const BATCH_SIZE = 200;
 /** Whoever else writes waits for a batch, so each is as large as fits into this. */
 const BATCH_MILLIS = 20;
 const SEARCH_MERGE_PAGES = 64;
+/** What SQLite uses while nobody has chosen. */
+const SEARCH_AUTOMERGE = 4;
 /**
  * What the database still owes after erasing. Its `last_sequence` is 1 if a person's thread is
  * among those whose words the search index holds.
@@ -44,12 +46,12 @@ const SEARCH_CLEANED = "erased-words-cleaned";
 /** A locked file or a busy disk passes, so one failure is no reason to worry anybody. */
 const ATTEMPTS = 3;
 /** Halves a batch that took too long, and doubles one that was full and didn't. */
-export const nextBatchSize = (size: number, rows: number, millis: number) =>
+export const nextBatchSize = (size: number, rows: number, millis: number, most = BATCH_SIZE) =>
   millis > BATCH_MILLIS
     ? Math.max(1, Math.floor(size / 2))
     : rows < size
       ? size
-      : Math.min(BATCH_SIZE, size * 2);
+      : Math.min(most, size * 2);
 
 const ERASED_TITLE = "Deleted thread";
 
@@ -157,7 +159,37 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
       ),
     );
 
-  const { keepTurns, keepRuns } = KeptSpend.make(sql, { marked, overwriting, rest });
+  const hasIndex = yield* Effect.cached(
+    sql`SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'`.pipe(
+      Effect.map((rows) => rows.length > 0),
+    ),
+  );
+  const tellSearch = (command: string, rank: number | null) =>
+    sql`INSERT INTO orchestration_v2_message_search (orchestration_v2_message_search, rank)
+      VALUES (${command}, CAST(${rank} AS INTEGER))`;
+  // With each commit the search index merges its parts, more the more messages went. That held up
+  // everybody for hundreds of milliseconds. `forget` merges anyway, so it doesn't here. The
+  // setting is back before the commit, so nobody else ever sees it.
+  const overwritingMessages = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+    overwriting(
+      Effect.gen(function* () {
+        if (!(yield* hasIndex)) return yield* work;
+        const [usual] = yield* sql<{ readonly v: number }>`
+          SELECT v FROM orchestration_v2_message_search_config WHERE k = 'automerge'`;
+        yield* tellSearch("automerge", 0);
+        const done = yield* work;
+        yield* tellSearch("flush", null);
+        yield* tellSearch("automerge", usual?.v ?? SEARCH_AUTOMERGE);
+        return done;
+      }),
+    );
+
+  const { keepTurns, keepRuns } = KeptSpend.make(sql, {
+    marked,
+    overwriting,
+    overwritingMessages,
+    rest,
+  });
 
   let batchSize = BATCH_SIZE / 4;
   const deleteRows = Effect.fn("ThreadEraser.deleteRows")(function* (
@@ -169,7 +201,9 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     for (;;) {
       const size = batchSize;
       const started = yield* Clock.currentTimeMillis;
-      const rows = yield* overwriting(sql`
+      const within =
+        table === "orchestration_v2_projection_messages" ? overwritingMessages : overwriting;
+      const rows = yield* within(sql`
         DELETE FROM ${sql(table)}
         WHERE rowid IN (SELECT rowid FROM ${sql(table)} WHERE ${where} LIMIT ${size})
           AND ${marked(threadId)}
@@ -236,14 +270,16 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     );
   });
 
+  const laterRuns = (threadId: ThreadId, lastShown: number) => sql`(
+    SELECT run_id FROM orchestration_v2_projection_runs
+    WHERE thread_id = ${threadId} AND ordinal > ${lastShown}
+  )`;
+
   const deleteLaterRuns = Effect.fn("ThreadEraser.deleteLaterRuns")(function* (
     threadId: ThreadId,
     lastShown: number,
   ) {
-    const later = sql`(
-      SELECT run_id FROM orchestration_v2_projection_runs
-      WHERE thread_id = ${threadId} AND ordinal > ${lastShown}
-    )`;
+    const later = laterRuns(threadId, lastShown);
     for (const [table, column] of Object.entries(ROWS_OF_A_RUN))
       yield* deleteRows(
         threadId,
@@ -366,9 +402,17 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
 
   // Weavewing's own helpers come and go all day, too often to rewrite the index for each. Their
   // words wait for a person's next deletion or the next start.
-  const oweSearch = Effect.fn("ThreadEraser.oweSearch")(function* (threadId: ThreadId) {
+  const oweCleaning = Effect.fn("ThreadEraser.oweCleaning")(function* (
+    threadId: ThreadId,
+    lastShown: number | null,
+  ) {
     const now = DateTime.formatIso(yield* DateTime.now);
-    for (const owed of [SEARCH_OWED, LOG_OWED])
+    // A thread that a fork still shows comes up at every look, mostly with nothing left to delete.
+    const messages = yield* sql`SELECT 1 FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${threadId} AND NOT ${KeptSpend.isKeptSpend(sql)}
+        AND ${lastShown === null ? sql`1` : sql`run_id IN ${laterRuns(threadId, lastShown)}`}
+      LIMIT 1`;
+    for (const owed of messages.length > 0 ? [SEARCH_OWED, LOG_OWED] : [LOG_OWED])
       yield* sql`INSERT INTO orchestration_v2_projection_metadata
           (projection_name, schema_version, last_sequence, updated_at)
         SELECT ${owed}, 1,
@@ -401,7 +445,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     yield* finishAttachments(threadId);
     const { with_fork: lastShown } = yield* shownByLiveForks(threadId, threadId);
     if (lastShown === null) yield* keepTurns(threadId);
-    yield* oweSearch(threadId);
+    yield* oweCleaning(threadId, lastShown);
     yield* keepRuns(threadId, lastShown ?? -1);
     yield* deleteEvents(threadId);
     if (lastShown !== null) {
@@ -485,22 +529,23 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
 
   // The index only marks a deleted message, and its words stay in the file until it is merged.
   const mergeSearch = Effect.gen(function* () {
-    const index = yield* sql`SELECT 1 FROM sqlite_master
-      WHERE name = 'orchestration_v2_message_search'`;
+    if (!(yield* hasIndex)) return;
     const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`.pipe(
       Effect.map((rows) => rows[0]?.count ?? 0),
     );
     // A negative number starts a merge of everything, and the positive ones carry it on.
-    for (let pages = -SEARCH_MERGE_PAGES; index.length > 0; pages = SEARCH_MERGE_PAGES) {
+    for (let size = SEARCH_MERGE_PAGES / 4, pages = -size; ; pages = size) {
+      const started = yield* Clock.currentTimeMillis;
       const changed = yield* overwriting(
         Effect.gen(function* () {
           const before = yield* changes;
-          yield* sql`INSERT INTO orchestration_v2_message_search
-            (orchestration_v2_message_search, rank) VALUES ('merge', ${pages})`;
+          yield* tellSearch("merge", pages);
           return (yield* changes) - before;
         }),
       );
       if (changed < 2) break;
+      const millis = (yield* Clock.currentTimeMillis) - started;
+      size = nextBatchSize(size, size, millis, SEARCH_MERGE_PAGES);
       yield* rest;
     }
   });

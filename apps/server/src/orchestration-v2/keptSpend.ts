@@ -97,6 +97,8 @@ const TASK = [
   "updatedAt",
 ];
 
+type Within = <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError, R>;
+
 /**
  * What a thread has used stays when its words are erased: spending and the limits of automations
  * count it. The rows stay where their readers look, without words or the provider's own ids.
@@ -105,22 +107,23 @@ export const make = (
   sql: SqlClient.SqlClient,
   options: {
     readonly marked: (threadId: ThreadId) => Statement.Fragment;
-    readonly overwriting: <A, E, R>(
-      work: Effect.Effect<A, E, R>,
-    ) => Effect.Effect<A, E | SqlError, R>;
+    readonly overwriting: Within;
+    /** For a batch that changes messages, which the search index follows. */
+    readonly overwritingMessages: Within;
     readonly rest: Effect.Effect<void>;
   },
 ) => {
-  const { marked, overwriting, rest } = options;
+  const { marked, overwriting, overwritingMessages, rest } = options;
 
   /** Empties one batch after another until none is left, each only while the mark is there. */
   const inBatches = Effect.fn("KeptSpend.inBatches")(function* <Row, E, R, E2, R2>(
     threadId: ThreadId,
     read: Effect.Effect<ReadonlyArray<Row>, E, R>,
     empty: (row: Row) => Effect.Effect<unknown, E2, R2>,
+    within: Within = overwriting,
   ) {
     for (;;) {
-      const count = yield* overwriting(
+      const count = yield* within(
         Effect.gen(function* () {
           const permitted = yield* sql`SELECT 1 WHERE ${marked(threadId)}`;
           const rows = permitted.length === 0 ? [] : yield* read;
@@ -344,6 +347,7 @@ export const make = (
         yield* sql`UPDATE orchestration_v2_projection_runs
           SET provider_thread_id = NULL, payload_json = ${payload} WHERE run_id = ${row.run_id}`;
       }),
+      overwritingMessages,
     );
     yield* inBatches(
       threadId,

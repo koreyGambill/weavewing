@@ -353,6 +353,13 @@ it.effect("keeps what a live fork shows, and finishes once the fork is gone", ()
     assert.deepEqual(yield* words, [JSON.stringify({ text: "quokka" })]);
     yield* eraser.forget("person");
     assert.isFalse(yield* isInTheFile("quokka was said"));
+    // Another look has nothing to delete, so it orders no rewrite of the whole index either.
+    yield* eraser.look;
+    assert.lengthOf(
+      yield* sql`SELECT 1 FROM orchestration_v2_projection_metadata
+        WHERE projection_name = 'erased-words-in-search'`,
+      0,
+    );
 
     yield* deleteForGood(fork);
     yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'pending'
@@ -700,6 +707,43 @@ it.effect("rewrites the search index at most once a day, also after another star
     yield* TestClock.adjust("1 hour");
     assert.isTrue(yield* later.forget("person"));
     assert.isFalse(yield* isInTheIndex("bbo"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps the search index from merging with every batch of messages, and only then", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const large = yield* thread("large", "quokka", { deleted: true, marked: true });
+    yield* sql`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 300)
+      INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+      SELECT 'many:' || n, ${large}, 'user', 0, ${AT}, ${AT},
+        json_object('text', hex(randomblob(200)))
+      FROM numbers`;
+    const setting = sql<{ readonly v: number }>`
+      SELECT v FROM orchestration_v2_message_search_config WHERE k = 'automerge'`.pipe(
+      Effect.map((rows) => rows[0]?.v),
+    );
+    yield* sql`CREATE TABLE seen (v)`;
+    yield* sql`CREATE TRIGGER look AFTER DELETE ON orchestration_v2_projection_messages
+      BEGIN
+        INSERT INTO seen SELECT v FROM orchestration_v2_message_search_config WHERE k = 'automerge';
+      END`;
+    const between = new Set<number | undefined>();
+    const eraser = yield* ThreadEraser.make(
+      setting.pipe(
+        Effect.orDie,
+        Effect.map((value) => void between.add(value)),
+      ),
+    );
+    yield* eraser.look;
+    assert.deepEqual(yield* sql`SELECT DISTINCT v FROM seen`, [{ v: 0 }]);
+    // Before the first batch nobody has chosen, and after each it is as usual.
+    assert.deepEqual([...between], [undefined, 4]);
+    assert.isTrue(yield* eraser.forget("person"));
+    yield* sql`INSERT INTO orchestration_v2_message_search(orchestration_v2_message_search)
+      VALUES ('integrity-check')`;
   }).pipe(Effect.provide(layerTest)),
 );
 
