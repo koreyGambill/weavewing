@@ -1631,7 +1631,7 @@ Some words stay in other places:
 
 Weavewing also keeps the thread's dates, folder and branch name, so it can clean up after it.
 
-If erasing fails, **Settings → Storage** says so and offers **Try again**. Weavewing also tries again
+If erasing fails, **Settings → Maintenance** says so and offers **Try again**. Weavewing also tries again
 after its next start.
 
 On a computer with an older Weavewing, the messages stay in its database, and the question before
