@@ -236,6 +236,7 @@ import {
   readThreadUndoNotice,
   snoozedNoticeMessage,
 } from "./thread-undo-notice";
+import { progressNoticesAtom } from "../../state/progress-notice";
 import { useThreadListActions } from "./useThreadListActions";
 
 const primaryEnvironmentId = EnvironmentId.make("primary");
@@ -380,6 +381,31 @@ describe("thread list operation permissions", () => {
     await vi.waitFor(() => expect(state.alerts).toHaveLength(1));
     expect(state.dialogs).toEqual([]);
     expect(state.requests).toEqual([]);
+  });
+
+  it("says what it waits for, and asks the computer only once", async () => {
+    vi.useFakeTimers();
+    state.erases = true;
+    state.deletionPreview = {
+      threadCount: 1,
+      hasForks: false,
+      hasSideChats: false,
+      eraseOf: () => ({ confirmed: "these" }),
+    };
+    let answer = () => {};
+    state.previewHeld = new Promise<void>((resolve) => (answer = resolve));
+    const notices = () => [...appAtomRegistry.get(progressNoticesAtom).values()];
+    const actions = useThreadListActions();
+    actions.confirmDeleteThread(makeThread());
+    actions.confirmDeleteThread(makeThread());
+    expect(notices()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(notices()).toEqual(["Asking Studio what would be erased…"]);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notices()).toEqual([]);
+    expect(state.questions).toBe(1);
+    expect(state.dialogs).toHaveLength(1);
   });
 
   it("says only what is known when the computer drops out of a request", async () => {

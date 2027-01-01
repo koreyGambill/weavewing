@@ -21,6 +21,8 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@weave/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentLabelsAtom } from "../../state/environment-labels";
+import { withProgressNotice } from "../../state/progress-notice";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { useDeletionPreview } from "../../state/use-deletion-preview";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
@@ -237,6 +239,9 @@ function useThreadActionExecutor(
   return executeAction;
 }
 
+/** Threads whose computer is being asked, so a second tap asks nothing. */
+const asking = new Set<string>();
+
 // Hookless use* functions skip compilation, leaving their returned handlers unstable.
 async function confirmThreadDeletion(
   preview: ReturnType<typeof useDeletionPreview>,
@@ -246,9 +251,15 @@ async function confirmThreadDeletion(
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
   const { environmentId } = thread;
+  const key = scopedThreadKey(environmentId, thread.id);
+  if (asking.has(key)) return;
+  const computer = appAtomRegistry.get(environmentLabelsAtom).get(environmentId) ?? "the computer";
   const erases = erasesThreads(environmentId);
+  if (erases) asking.add(key);
   const answer = erases
-    ? await preview([{ environmentId, input: { threadIds: [thread.id] } }])
+    ? await withProgressNotice(`Asking ${computer} what would be erased…`, () =>
+        preview([{ environmentId, input: { threadIds: [thread.id] } }]),
+      ).finally(() => asking.delete(key))
     : null;
   if (erases && answer === null) {
     Dialog.alert(
@@ -271,10 +282,12 @@ async function confirmThreadDeletion(
     destructive: true,
     onConfirm: () => {
       // As the question said, whatever its computer can do by now.
-      void executeAction("delete", thread, undefined, undefined, {
-        ...(answer === null ? {} : { erase: answer.eraseOf(environmentId, thread.id) }),
-        onAskedTooEarly: () => void confirmThreadDeletion(preview, executeAction, thread, true),
-      });
+      void withProgressNotice(`Deleting on ${computer}…`, () =>
+        executeAction("delete", thread, undefined, undefined, {
+          ...(answer === null ? {} : { erase: answer.eraseOf(environmentId, thread.id) }),
+          onAskedTooEarly: () => void confirmThreadDeletion(preview, executeAction, thread, true),
+        }),
+      );
     },
   });
 }
