@@ -208,3 +208,15 @@ To see what you approved before, and why you were asked, open
 **Answered approvals** in [Collaboration](./reviews.md).
 
 See the [provider guides](./install.md#providers) for setup and provider-specific limits.
+
+## When the settings file can't be read
+
+If you edit the server's `settings.json` by hand and make a mistake, Weavewing never falls back to
+**Full access**. It shows a notice that names the file, and leaves the file as it is.
+
+- While the server runs, your last settings keep applying, and no change to them can be saved.
+- After a restart, new threads and automations start in **Supervised**, and agents can't use the
+  browser or devices. Existing threads, and automations that continue in them, keep their mode.
+
+Repair the file and choose **Check again**. If the file is missing altogether, Weavewing starts with
+its defaults, as in a new installation.
