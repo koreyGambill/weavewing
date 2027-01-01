@@ -43,7 +43,7 @@ const world = Effect.gen(function* () {
       scripts_json: "[]",
       created_at: "2026-06-10T12:00:00.000Z",
       updated_at: "2026-06-10T12:00:00.000Z",
-      deleted_at: id === gone ? "2026-06-10T12:00:00.000Z" : null,
+      deleted_at: null,
     })}`;
   yield* start(mine, { homeProfileId: personal });
   const threadOf = (id: string) =>
@@ -153,12 +153,13 @@ it.effect(
   "takes side chats and helpers along to another project, and leaves their own folders",
   () =>
     Effect.gen(function* () {
-      const { below, move, places, threadOf } = yield* world;
+      const { sql, below, move, places, threadOf } = yield* world;
       yield* below("chat", "side-chat");
       yield* below("helper", "helper");
       yield* below("helper-below", "helper", { parent: "helper" });
       yield* below("in-worktree", "helper", { folder: "/worktrees/own" });
       yield* below("stranded", "side-chat", { project: gone });
+      yield* sql`UPDATE projection_projects SET deleted_at = '2026-06-10T12:00:00.000Z' WHERE project_id = ${gone}`;
       const before = yield* threadOf("chat");
       yield* TestClock.adjust("1 hour");
 

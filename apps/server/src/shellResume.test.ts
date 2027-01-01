@@ -107,6 +107,10 @@ const setup = Effect.fnUntraced(function* (seed: number) {
   const projectIds = [0, 1, 2].map((index) => ProjectId.make(`project-${index}`));
   const threadIds: Array<ThreadId> = [];
   const removedProjects = new Set<ProjectId>();
+  const pickOpenProject = () => {
+    const open = projectIds.filter((id) => !removedProjects.has(id));
+    return open[pick(open.length)]!;
+  };
   let step = 0;
   let markers = 0;
   const now = () => DateTime.add(start, { seconds: step });
@@ -200,7 +204,7 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     fields: Partial<OrchestrationV2AppThread> = {},
   ) {
     step += 1;
-    const created = newThread(id, projectIds[pick(projectIds.length)]!, fields);
+    const created = newThread(id, pickOpenProject(), fields);
     threadIds.push(id);
     yield* sink.write({ events: [event(created, "thread.created")] });
   }, Effect.orDie);
@@ -280,7 +284,7 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     }
     if (pick(8) === 0) return yield* say(id);
     if (pick(5) === 0) {
-      return yield* change(id, { title: `Title ${step}`, projectId: projectIds[pick(3)]! });
+      return yield* change(id, { title: `Title ${step}`, projectId: pickOpenProject() });
     }
     const { name } = threadCommands[pick(threadCommands.length)]!;
     // A settle may be dated before the newest settled threads.
