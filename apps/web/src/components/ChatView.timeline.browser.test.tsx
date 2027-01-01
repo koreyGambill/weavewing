@@ -1578,6 +1578,44 @@ it("a press on text keeps its place also when the list is only a little behind",
   await expect.element(text).toBeInViewport();
 });
 
+it.each([5, 20, 60, 200, "press"] as const)(
+  "holds the text being read in a growing answer taller than the window: %s",
+  async (how) => {
+    const thread = threadEndingInFolds(`tall-answer-${how}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    const say = await startPlainAnswer(thread.id);
+    await say(60);
+    await expectSettledAtEnd();
+    const text = page.getByText("New line 50", { exact: true }).element();
+    const onScreen = () => text.getBoundingClientRect().top;
+    let place = Number.NaN;
+    if (how === "press") {
+      const pressed = new Promise<void>((resolve) => {
+        const size = new ResizeObserver(() => {
+          if (timelineFromEnd() < 3) return;
+          size.disconnect();
+          text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+          place = onScreen();
+          resolve();
+        });
+        size.observe(timelineScroller().firstElementChild!);
+      });
+      await say(61);
+      await pressed;
+    } else {
+      await wheelBy(-how);
+      place = onScreen();
+    }
+    for (const lines of [70, 80, 90]) {
+      const before = timelineFromEnd();
+      await say(lines);
+      await expect.poll(timelineFromEnd).toBeGreaterThan(before + 200);
+      expect(onScreen()).toBeCloseTo(place, 0);
+    }
+  },
+);
+
 /** Sends a question at the end of the thread; each call to `grow` lengthens its running answer. */
 async function askInThread(threadId: ThreadId) {
   const send = async (text: string, nth: number) => {
