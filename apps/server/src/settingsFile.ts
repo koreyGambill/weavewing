@@ -16,6 +16,7 @@ import { deriveLegacyProjectOverrides } from "@weave/shared/serverSettings";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
@@ -24,6 +25,31 @@ import type { ManagedSettings } from "./policy/managedSettings.ts";
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty(ServerSettings));
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
+
+const isSettingsError = Schema.is(ServerSettingsError);
+/** Why a file could not be read, where it isn't simply damaged. */
+export const readProblem = (
+  error: unknown,
+): { readonly isForbidden?: true; readonly isMissing?: true } => {
+  const cause = isSettingsError(error) ? error.cause : error;
+  if (!(cause instanceof PlatformError.PlatformError)) return {};
+  if (cause.reason._tag === "PermissionDenied") return { isForbidden: true };
+  return cause.reason._tag === "NotFound" ? { isMissing: true } : {};
+};
+
+/**
+ * What applies while nobody can read what the user chose: agents ask first and reach nothing extra.
+ */
+export const strictSettings = (settings: ServerSettings): ServerSettings => ({
+  ...settings,
+  defaultRuntimeMode: "approval-required",
+  enableAgentBrowserAccess: false,
+  enableAgentDeviceAccess: false,
+  outsideWorkspaceEditGrants: [],
+  // Never resume threads or make Weave worktrees on a guess: the file may forbid both.
+  continueThreadsAfterServerUpdate: false,
+  worktreeProvider: "off",
+});
 
 // Conflicting flags resolve to false to preserve user disables.
 export const foldProviderInstanceEnabledFlags = (settings: ServerSettings): ServerSettings => {

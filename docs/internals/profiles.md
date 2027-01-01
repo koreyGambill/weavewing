@@ -76,6 +76,8 @@ Lists that say who else uses a checkout (`getShellSnapshot`, `readShellSnapshot`
 
 A thread's home and its settings always come from the same answer. Take both from the caller or both from the thread, so nothing runs in one profile with what another one allows.
 
+A file nobody can read must never give agents more than the user chose. While the server runs, the last settings it could read go on. After a start, `strictSettings` apply: agents ask first and reach no browser, devices or folders outside the projects, also in threads that automations start. With several profiles, an account is then refused, because the file says which ones are offered. `settingsProblems` tells the app which file it is. A profile whose own file is damaged is shown strict settings, never another profile's.
+
 The app gets the settings of every profile and shows those of the one open in its window (`configValueAtom`). "Copy all settings" leaves out which files outside the projects the user may edit, because that opens access.
 
 App settings live on each device. The first profile keeps them in the one file that was always there, together with the device's; a further profile has an entry of its own (`ownClientSettings.ts`), and `useSettings.ts` joins the two. The server only says how a profile was created (`appSettingsStart`). A device copies the first profile's settings, theme included, when it first sees one made with "copy".

@@ -24,7 +24,7 @@ import {
   stopHoldingOthers,
   waitsForSignInAtom,
 } from "../environments/primary/earlyStart";
-import { __setClientSettingsForTests } from "../hooks/useSettings";
+import * as Settings from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as Shell from "./shell";
 import { isRefusedAtom, localSignInsAtom } from "./localSignIns";
@@ -77,7 +77,7 @@ function setUp(options: {
   if (options.desktop === false) vi.stubGlobal("window", { location: start });
   __resetEarlyStartForTests();
   __resetSignInGateForTests();
-  __setClientSettingsForTests({
+  Settings.__setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: options.setUpDone === false ? null : "2026-01-01T00:00:00.000Z",
   });
@@ -738,4 +738,14 @@ it("keeps the threads when an access that was fine runs out, as after a long sle
   expect(isHidden(wsl)).toBe(false);
   expect(hasConfirmedSignIn(wsl)).toBe(true);
   stop();
+});
+
+it("leaves a start whose settings can't be read to the page that says so", async () => {
+  const { answer } = setUp({});
+  vi.spyOn(Settings, "ensureClientSettingsHydrated").mockRejectedValue(new Error("damaged"));
+  const gate = resolveAuthGate(start);
+  expect(await isOpen(gate)).toBe(true);
+  answer({ status: "authenticated" } as never);
+  await expect(gate).resolves.toMatchObject({ status: "authenticated" });
+  expect(confirming()).toBe(false);
 });
