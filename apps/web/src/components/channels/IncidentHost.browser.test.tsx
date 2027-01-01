@@ -516,6 +516,11 @@ function Windows({ children }: { children: ReactNode }) {
   );
 }
 const dialog = () => page.getByRole("dialog", { name: "Rename" });
+/**
+ * A dialog takes the focus a frame after it opens, also from an alert reached before that. A busy
+ * computer draws that frame late, so a test that moves the keyboard on waits for it first.
+ */
+const tookFocus = (field: ReturnType<typeof page.getByRole>) => expect.element(field).toHaveFocus();
 /** The app's own command for F6, with its way through the shortcuts. */
 const appKeys = (screen: Awaited<ReturnType<typeof mount>>) =>
   registerWorkspaceFocusCommands(screen.router!);
@@ -565,7 +570,7 @@ it("is reached with F6 from a question over a dialog, and leads back to the same
   using stack = new DisposableStack();
   stack.defer(appKeys(screen));
   const field = page.getByRole("textbox", { name: "Reason" });
-  await userEvent.click(field);
+  await tookFocus(field);
   await userEvent.keyboard("{F6}");
   await expect.element(banner()).toHaveFocus();
   await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
@@ -614,6 +619,7 @@ it("says that the feed opens behind a dialog, which keeps its text and the keybo
   using stack = new DisposableStack();
   stack.defer(appKeys(screen));
   const field = page.getByRole("textbox", { name: "Name" });
+  await tookFocus(field);
   await userEvent.fill(field, "half");
   const behind = banner().getByRole("button", { name: "Opens behind this window" });
   await userEvent.keyboard("{F6}{Tab}");
