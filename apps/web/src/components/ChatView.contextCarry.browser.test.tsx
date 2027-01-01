@@ -12,6 +12,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { rememberTimelinePosition } from "~/components/chat/timelineScrollAnchoring";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
@@ -25,10 +26,11 @@ import {
   dispatchedCommands,
   installFakeEnvironment,
   runningRun,
+  setFakeProviders,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -290,4 +292,44 @@ it("brings the pending handoff row into view on a scrolled thread without yankin
     .toBeVisible();
   expect(scroller().scrollTop).toBe(0);
   expect(carryButtonInViewport()).toBe(false);
+});
+
+it("leaves the reader where they are when the providers arrive after a thread that switched", async () => {
+  await import("~/index.css");
+  await using viewport = new AsyncDisposableStack();
+  const initialSize = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
+  await page.viewport(1100, 720);
+  const thread = {
+    ...codexThread("thread-late-providers", 20),
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-4-6",
+    },
+  };
+  using _environment = installFakeEnvironment([thread], {
+    contextCarry: true,
+    providers: [],
+  });
+  const row = `${thread.id}-user-3`;
+  rememberTimelinePosition(
+    `${ENVIRONMENT_ID}:${thread.id}`,
+    { rowId: row, offsetWithinRow: 0, scrollOffset: 0, atEnd: false },
+    false,
+  );
+  const container = document.createElement("div");
+  container.style.cssText = "height: 720px; width: 1100px;";
+  const { app } = await renderThread(thread.id, container);
+  await using _app = app;
+  await expect.element(page.getByText("question 3", { exact: false })).toBeVisible();
+  const fromTop = () =>
+    (document.querySelector(`[data-timeline-row-id="${row}"]`)?.getBoundingClientRect().top ??
+      Infinity) - document.querySelector(".messages-timeline-scroll")!.getBoundingClientRect().top;
+  await vi.waitFor(() => expect(fromTop()).toBeCloseTo(0, -0.5), 10_000);
+
+  await act(() => setFakeProviders([CODEX_PROVIDER, CLAUDE_PROVIDER]));
+
+  await expect.element(carryControl("Whole conversation")).toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /Scroll to end/ })).toBeVisible();
+  expect(fromTop()).toBeCloseTo(0, -0.5);
 });

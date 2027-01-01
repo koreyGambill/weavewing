@@ -22,7 +22,11 @@ function ChatProbe({
   onNavigate?: (navigation: TimelineNavigation) => void;
 }) {
   const legendListRef = useRef<LegendListRef | null>(null);
-  const { attachTimelineViewport: attachFollow, attachComposerOverlay } = useTimelineFollow({
+  const {
+    attachTimelineViewport: attachFollow,
+    attachComposerOverlay,
+    onTimelineFooterGrowStable,
+  } = useTimelineFollow({
     legendListRef,
     composerTimelineInset: inset,
     routeThreadKey: "page-keys",
@@ -58,6 +62,9 @@ function ChatProbe({
         <button type="button">Fold</button>
         <div style={{ height: 4000 }} />
       </div>
+      <button type="button" onClick={onTimelineFooterGrowStable}>
+        Grow the footer
+      </button>
       <div ref={attachComposerOverlay} style={{ height: COMPOSER_HEIGHT }} />
     </>
   );
@@ -105,10 +112,14 @@ it("leaves the page keys alone while the focus is outside the chat", async () =>
   expect(pressed.mock.results.map(({ value }) => value)).toEqual([false, false]);
 });
 
-it("does not take a growing message box for a command of the reader", async () => {
+it("does not take a growing message box or footer for a command of the reader", async () => {
   const onNavigate = vi.fn();
   await using screen = await render(<ChatProbe onNavigate={onNavigate} />, { router: false });
   await screen.rerender(<ChatProbe inset={40} onNavigate={onNavigate} />);
+  screen
+    .getByRole("button", { name: "Grow the footer" })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
   // It would end the way back to a row that still loads.
   expect(onNavigate).not.toHaveBeenCalled();
 });

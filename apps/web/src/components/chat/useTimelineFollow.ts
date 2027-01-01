@@ -336,7 +336,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   };
   const scrollToEndStable = useStableCallback(scrollToEnd);
   // Nobody asked to go there, so the chat still returns to a row that is loading.
-  const followGrownInset = useStableCallback(() => followToEnd(false));
+  const keepAtEnd = useStableCallback(() => followToEnd(false));
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
   // above the composer (a new notice) would cover the last rows instead.
   const followedInsetRef = useRef(composerTimelineInset);
@@ -344,8 +344,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   useLayoutEffect(() => {
     const grew = composerTimelineInset > followedInsetRef.current;
     followedInsetRef.current = composerTimelineInset;
-    if (grew && readCurrentFollow().mode === "following") followGrownInset();
-  }, [composerTimelineInset, followGrownInset, readCurrentFollow]);
+    if (grew && readCurrentFollow().mode === "following") keepAtEnd();
+  }, [composerTimelineInset, keepAtEnd, readCurrentFollow]);
 
   const handleNavigation = (navigation: TimelineNavigation) => {
     // The browser scrolls to the end it knows, before the last rows are measured, and stops short.
@@ -495,7 +495,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // The list ignores footer layout, so a new queued turn or status line there would land
   // under the composer. Follow it when the reader was following the end.
   const onTimelineFooterGrow = () => {
-    if (readFollow().mode === "following") scrollToEndStable();
+    if (readFollow().mode === "following") keepAtEnd();
   };
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 
