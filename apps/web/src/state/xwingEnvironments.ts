@@ -6,6 +6,7 @@ import {
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useServerConfigs } from "./entities";
+import { subtreeRunSignalAtom } from "./threadInsights";
 
 export const xwingEnvironmentsList = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "xwing-environments:list",
@@ -62,7 +63,7 @@ export const changeThreadFolder = createEnvironmentRpcCommand(connectionAtomRunt
   tag: WS_METHODS.threadsChangeFolder,
 });
 
-/** What goes along to the folder's project. Read again while it is shown, since helpers finish. */
+/** What goes along to the folder's project. Read again when one of them starts or finishes. */
 export const threadFolderChangePreview = createEnvironmentRpcQueryAtomFamily(
   connectionAtomRuntime,
   {
@@ -70,7 +71,8 @@ export const threadFolderChangePreview = createEnvironmentRpcQueryAtomFamily(
     tag: WS_METHODS.threadsPreviewFolderChange,
     staleTimeMs: 0,
     idleTtlMs: 0,
-    refreshIntervalMs: 5_000,
+    refreshTrigger: ({ environmentId, input }) =>
+      subtreeRunSignalAtom(JSON.stringify([environmentId, input.threadId])),
   },
 );
 

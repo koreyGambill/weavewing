@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
   EventId,
@@ -23,6 +23,7 @@ import {
 } from "../profiles/profiles.testkit.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import { OrchestratorV2, OrchestratorWorkspaceSelectionRejectedError } from "./Orchestrator.ts";
+import { ThreadCommandExecutor } from "./ThreadCommandExecutor.ts";
 
 const shed = ProjectId.make("shed");
 const gone = ProjectId.make("gone");
@@ -273,4 +274,41 @@ it.effect("moves nothing while one that goes along still works", () =>
       "helper-below": [shed, null],
     });
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "moves nothing when a helper starts another one meanwhile, rather than leave it behind",
+  () =>
+    Effect.gen(function* () {
+      const { below, move, places } = yield* world;
+      const locks = yield* ThreadCommandExecutor;
+      yield* below("helper", "helper");
+      // The helper gets its turn after the move read what goes along, and before the move locks it.
+      const withLock = locks.withLock;
+      let started = false;
+      const startLate: typeof withLock = (id, effect) => {
+        if (id !== "helper" || started) return withLock(id, effect);
+        started = true;
+        return below("late", "helper", { parent: "helper" }).pipe(
+          Effect.orDie,
+          Effect.andThen(withLock(id, effect)),
+        );
+      };
+      using _lock = vi.spyOn(locks, "withLock").mockImplementation(startLate);
+      const error = yield* Effect.flip(move("race"));
+      assert.isTrue(started);
+      assert.instanceOf(error, OrchestratorWorkspaceSelectionRejectedError);
+      assert.deepEqual([error.reason, error.threadId], ["work-in-progress", ThreadId.make("late")]);
+      assert.deepEqual(yield* places(mine, "helper", "late"), {
+        mine: [garden, null],
+        helper: [garden, null],
+        late: [garden, null],
+      });
+      yield* move("again");
+      assert.deepEqual(yield* places(mine, "helper", "late"), {
+        mine: [shed, null],
+        helper: [shed, null],
+        late: [shed, null],
+      });
+    }).pipe(Effect.provide(layer)),
 );
