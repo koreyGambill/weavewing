@@ -17,6 +17,7 @@ import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThre
 import { pinOrderKeyBetween } from "@weave/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { useDeletionPreview } from "../../state/use-deletion-preview";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope } from "../../state/session";
 import {
@@ -210,15 +211,22 @@ function useThreadActionExecutor(
 }
 
 // Hookless use* functions skip compilation, leaving their returned handlers unstable.
-function confirmThreadDeletion(
+async function confirmThreadDeletion(
+  preview: ReturnType<typeof useDeletionPreview>,
   executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
   thread: EnvironmentThreadShell,
 ) {
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
+  const { environmentId } = thread;
+  const erases = erasesThreads(environmentId);
+  const answer = erases
+    ? await preview([{ environmentId, input: { threadIds: [thread.id] } }])
+    : null;
   const { title, text, note, confirmLabel } = threadDeletionQuestion({
     what: "thread",
     title: thread.title,
-    erases: [erasesThreads(thread.environmentId)],
+    erases: [erases],
+    ...(answer === null ? {} : { hasForks: answer.hasForks }),
   });
   Dialog.confirm({
     title,
@@ -252,6 +260,7 @@ export function useThreadListActions(): {
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
 } {
   const executeAction = useThreadActionExecutor();
+  const previewDeletion = useDeletionPreview();
   const snoozeMutation = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
@@ -778,7 +787,7 @@ export function useThreadListActions(): {
   };
 
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
-    confirmThreadDeletion(executeAction, thread);
+    void confirmThreadDeletion(previewDeletion, executeAction, thread);
 
   // `moveThread` looks up its own row, and refuses while a list holds older rows.
   return {
@@ -807,11 +816,12 @@ export function useArchivedThreadListActions(
     onCompleted(thread);
   };
   const executeAction = useThreadActionExecutor(handleCompleted);
+  const previewDeletion = useDeletionPreview();
   const unarchiveThread = (thread: EnvironmentThreadShell) => {
     void executeAction("unarchive", thread);
   };
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
-    confirmThreadDeletion(executeAction, thread);
+    void confirmThreadDeletion(previewDeletion, executeAction, thread);
 
   return { unarchiveThread, confirmDeleteThread };
 }

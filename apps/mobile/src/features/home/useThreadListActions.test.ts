@@ -30,7 +30,9 @@ const state = vi.hoisted(() => ({
     environmentId: string;
     input: { threadId: string; orderKey?: string; snoozedUntil?: string; reason?: string };
   }[],
-  dialogs: [] as { onConfirm: () => void }[],
+  dialogs: [] as { title: string; message: string; onConfirm: () => void }[],
+  erases: false,
+  deletionPreview: null as { threadCount: number; hasForks: boolean } | null,
   alerts: [] as {
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
@@ -56,13 +58,17 @@ vi.mock("expo-haptics", () => ({
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
-  confirm: (dialog: { onConfirm: () => void }) => state.dialogs.push(dialog),
+  confirm: (dialog: { title: string; message: string; onConfirm: () => void }) =>
+    state.dialogs.push(dialog),
 }));
 vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   refreshArchivedThreadsForEnvironment: (environmentId: string) => {
     state.archivedRefreshes.push(environmentId);
     state.onArchivedRefresh?.();
   },
+}));
+vi.mock("../../state/use-deletion-preview", () => ({
+  useDeletionPreview: () => async () => state.deletionPreview,
 }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
@@ -102,6 +108,7 @@ vi.mock("../../state/atom-registry", async () => {
                             threadPinning: true,
                             threadPinReorder: true,
                             threadTitleRegeneration: true,
+                            threadErasure: state.erases,
                           },
                         },
                       },
@@ -231,6 +238,8 @@ beforeEach(() => {
   state.requests = [];
   state.shells = [];
   state.dialogs = [];
+  state.erases = false;
+  state.deletionPreview = null;
   state.alerts = [];
   state.afterRequest = undefined;
   state.heldActions = new Map();
@@ -272,6 +281,18 @@ describe("thread list operation permissions", () => {
     );
 
     expect(state.requests).toEqual([]);
+  });
+
+  it.each([
+    { erases: false, hasForks: false, says: /stay in the database/ },
+    { erases: true, hasForks: false, says: /are erased.*Copies stay in backups/s },
+    { erases: true, hasForks: true, says: /are erased.*Copies stay in forks/s },
+  ])("says what the computer does: erases $erases, forks $hasForks", async (example) => {
+    state.erases = example.erases;
+    state.deletionPreview = { threadCount: 1, hasForks: example.hasForks };
+    useThreadListActions().confirmDeleteThread(makeThread());
+    await vi.waitFor(() => expect(state.dialogs).toHaveLength(1));
+    expect(state.dialogs[0]!.message).toMatch(example.says);
   });
 
   it("rechecks permission after a retained delete confirmation, then clears the draft", async () => {

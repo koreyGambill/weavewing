@@ -837,6 +837,71 @@ it.layer(layerTest)("ProjectService", (it) => {
   );
 });
 
+it.effect("counts what a deletion erases: archived threads too, side chats and helpers not", () =>
+  Effect.gen(function* () {
+    const service = yield* ProjectService.ProjectService;
+    const sql = yield* SqlClient.SqlClient;
+    const at = "2026-06-10T12:00:00.000Z";
+    const projectId = ProjectId.make("project:garden");
+    for (const id of [projectId, ProjectId.make("project:shed")])
+      yield* service.create({
+        commandId: CommandId.make(`command:${id}`),
+        projectId: id,
+        title: id,
+        workspaceRoot: `/work/${id.slice(8)}`,
+      });
+    const add = (id: string, project: string, more: Record<string, unknown> = {}) => {
+      const payload = {
+        createdBy: "user",
+        creationSource: "web",
+        id,
+        projectId: project,
+        title: id,
+        providerInstanceId: "codex",
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+        forkedFrom: null,
+        createdAt: at,
+        updatedAt: at,
+        archivedAt: null,
+        deletedAt: null,
+        ...more,
+      };
+      return sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+        thread_id: id,
+        project_id: project,
+        title: id,
+        default_provider: "codex",
+        runtime_mode: payload.runtimeMode,
+        interaction_mode: payload.interactionMode,
+        created_at: at,
+        updated_at: at,
+        archived_at: payload.archivedAt,
+        deleted_at: payload.deletedAt,
+        payload_json: JSON.stringify(payload),
+      })}`;
+    };
+    const child = { parentThreadId: "listed", rootThreadId: "listed" };
+    yield* add("listed", projectId);
+    yield* add("archived", projectId, { archivedAt: at });
+    yield* add("side-chat", projectId, {
+      lineage: { ...child, relationshipToParent: "fork", sideChat: true },
+    });
+    yield* add("helper", projectId, { lineage: { ...child, relationshipToParent: "subagent" } });
+    yield* add("gone", projectId, { deletedAt: at });
+    yield* add("elsewhere", "project:shed");
+    assert.deepEqual(yield* service.previewDeletion({ projectId }), {
+      threadCount: 2,
+      hasForks: false,
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps project snapshots available when optional metadata enrichment fails", () =>
   Effect.gen(function* () {
     const layerFailingMetadata = Layer.merge(

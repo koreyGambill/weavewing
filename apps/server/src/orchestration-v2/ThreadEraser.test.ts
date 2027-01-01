@@ -15,6 +15,7 @@ import * as ServerConfig from "../config.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { readForksThatStay } from "./deletionPreview.ts";
 import { THREAD_ERASURE } from "./threadErasure.ts";
 import * as ThreadEraser from "./ThreadEraser.ts";
 
@@ -478,5 +479,26 @@ it.effect("stops deleting as soon as the mark is gone", () =>
     assert.lengthOf(left.get("orchestration_v2_projection_turn_items")!, 2);
     assert.lengthOf(left.get("message_bookmarks")!, 2);
     assert.include(left.get("orchestration_v2_projection_threads")![0]![1], "quokka title");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("knows whether a fork stays when threads are deleted", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const source = yield* thread("source", "quokka");
+    const other = yield* thread("other", "numbat");
+    const fork = yield* thread("fork", "numbat", { forkOf: source });
+    yield* thread("side-chat", "numbat", { forkOf: other, lineage: { sideChat: true } });
+    const staysFor = readForksThatStay(sql);
+    assert.isTrue(yield* staysFor([source]));
+    assert.isTrue(yield* staysFor([other, source]));
+    // It goes along.
+    assert.isFalse(yield* staysFor([source, fork]));
+    assert.isFalse(yield* staysFor([other]));
+    assert.isFalse(yield* staysFor([]));
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${AT}
+      WHERE thread_id = ${fork}`;
+    assert.isFalse(yield* staysFor([source]));
   }).pipe(Effect.provide(layerTest)),
 );
