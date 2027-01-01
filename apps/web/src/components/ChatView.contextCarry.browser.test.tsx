@@ -8,6 +8,7 @@ import {
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
@@ -141,8 +142,8 @@ it("shows progress and blocks repeat sends until the handoff preview settles", a
     providerSwitchConsent: true,
     providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
   });
-  const preview = Promise.withResolvers<{ type: "not_saved" }>();
-  const request = vi.fn(() => Effect.promise(() => preview.promise));
+  const preview = Deferred.makeUnsafe<{ type: "not_saved" }>();
+  const request = vi.fn(() => Deferred.await(preview));
   using _preview = answerRpc(ORCHESTRATION_V2_WS_METHODS.previewProviderSwitch, request);
   const { app, router } = await renderThread(thread.id);
   await using _app = app;
@@ -158,7 +159,7 @@ it("shows progress and blocks repeat sends until the handoff preview settles", a
   await expect.element(status).not.toBeInTheDocument();
   await router.navigate({ href: `/${ENVIRONMENT_ID}/${thread.id}` });
   await expect.element(status).toBeVisible();
-  preview.resolve({ type: "not_saved" });
+  Deferred.doneUnsafe(preview, Effect.succeed({ type: "not_saved" as const }));
   await expect.element(status).not.toBeInTheDocument();
   expect(request).toHaveBeenCalledTimes(1);
   await expect
