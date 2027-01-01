@@ -583,6 +583,8 @@ export class OrchestratorWorkspaceSelectionRejectedError extends Schema.TaggedEr
       "workspace-changed",
       "work-in-progress",
     ]),
+    /** The thread that was to move, when one that goes along with it is in the way. */
+    alongWith: Schema.optional(ThreadId),
   },
 ) {
   override get message(): string {
@@ -5579,6 +5581,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     cascadeDelegateSettlement = true,
+    /** Set for a side chat or helper that goes along. It did nothing itself, so its time stays. */
+    alongWith?: ThreadId,
   ) {
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
@@ -5658,6 +5662,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: command.commandId,
           threadId: command.threadId,
           reason,
+          ...(alongWith === undefined ? {} : { alongWith }),
         });
       if (thread.deletedAt !== null) return yield* rejectSelection("deleted");
       if (
@@ -6634,7 +6639,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         ? thread.developmentEnvironment.selectedAt
                         : now,
                   },
-            updatedAt: now,
+            updatedAt: alongWith === undefined ? now : thread.updatedAt,
           };
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
@@ -7303,6 +7308,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request: { type: "terminal.close-idle", worktreePath: thread.worktreePath },
         } satisfies PendingOrchestrationEffectV2,
       ]);
+    }
+  });
+
+  /**
+   * Gives the side chats and helpers of a thread its new project, in the same commit. One of them
+   * that works refuses the whole move: the tools and the access of its session come from the old
+   * project, so the session has to end.
+   */
+  const moveAlong = Effect.fn("orchestrationV2.dispatch.moveAlong")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { type: "thread.workspace.select" }> & {
+      readonly projectId: ProjectId;
+    },
+    lockedIds: ReadonlyArray<ThreadId>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const { workspaceChange: _handoff, continuation: _message, ...move } = command;
+    const along = yield* projectionStore
+      .getMoveScope(command.threadId, command.projectId)
+      .pipe(mapDispatchError(command));
+    for (const { id, ownFolder } of along) {
+      // Started by a helper after the locks were chosen, so its starter was just at work.
+      if (!lockedIds.includes(id))
+        return yield* new OrchestratorWorkspaceSelectionRejectedError({
+          commandId: command.commandId,
+          threadId: id,
+          reason: "work-in-progress",
+          alongWith: command.threadId,
+        });
+      const thread = yield* projectionStore.getThread(id).pipe(mapDispatchError(command));
+      yield* dispatchThreadMutation(
+        {
+          ...move,
+          commandId: CommandId.make(`${command.commandId}:along:${id}`),
+          threadId: id,
+          expected: {
+            worktreePath: thread.worktreePath,
+            xwingEnvironmentId: thread.developmentEnvironment?.xwingEnvironmentId ?? null,
+          },
+          ...(ownFolder === null
+            ? {}
+            : {
+                worktreePath: ownFolder,
+                branch: thread.branch,
+                developmentEnvironment: thread.developmentEnvironment ?? null,
+              }),
+        },
+        events,
+        effects,
+        undefined,
+        command.threadId,
+      );
     }
   });
 
@@ -19547,7 +19604,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: OrchestrationV2ServerCommand,
-    sideChatIds: ReadonlyArray<ThreadId>,
+    relatedIds: ReadonlyArray<ThreadId>,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -19708,7 +19765,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // The dispatch wrapper holds each side chat's lock, so none can commit after this plan.
         const plans = [
           yield* planDeletion(command),
-          ...(yield* Effect.forEach(sideChatIds, (threadId) =>
+          ...(yield* Effect.forEach(relatedIds, (threadId) =>
             planDeletion({
               ...command,
               commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
@@ -19762,6 +19819,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const continuation = workspaceChangeContinuation(command);
         if (continuation !== undefined) yield* refuseNativeSubagentMessage(command);
         yield* dispatchThreadMutation(command, events, effects);
+        if (command.type === "thread.workspace.select" && command.projectId !== undefined)
+          yield* moveAlong(
+            { ...command, projectId: command.projectId },
+            relatedIds,
+            events,
+            effects,
+          );
         if (continuation !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
@@ -20207,10 +20271,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
-  /** `sideChatIds` are the live side chats a `thread.delete` cascades to, read under their locks. */
+  /** `relatedIds` are the threads a deletion or a move takes along, read under their locks. */
   const dispatchWithReceiptEffect = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: OrchestrationV2ServerCommand,
-    sideChatIds: ReadonlyArray<ThreadId> = [],
+    relatedIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     replans = 0,
     approvedSwitch?: ApprovedProviderSwitch,
@@ -20296,7 +20360,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    let plan = yield* dispatchOnce(command, sideChatIds).pipe(
+    let plan = yield* dispatchOnce(command, relatedIds).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.tap((planned) =>
         limit === undefined
@@ -20723,7 +20787,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (committed === null) {
       return yield* dispatchWithReceiptEffect(
         command,
-        sideChatIds,
+        relatedIds,
         cancelledTask,
         replans + 1,
         approvedSwitch,
@@ -20900,8 +20964,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
     // Project deletion reads its threads before committing, so ownership changes share its lock.
-    if (command.type === "thread.workspace.select" && command.projectId !== undefined)
-      return yield* threadDispatch.withDeletionLock(dispatch);
+    if (command.type === "thread.workspace.select" && command.projectId !== undefined) {
+      const { threadId, projectId } = command;
+      return yield* threadDispatch.withDeletionLock(
+        threadDispatch.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const alongIds = (yield* projectionStore
+              .getMoveScope(threadId, projectId)
+              .pipe(
+                Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+              )).map(({ id }) => id);
+            return yield* alongIds.reduceRight(
+              (locked, id) => threadDispatch.withLock(id, locked),
+              dispatchWithReceiptEffect(command, alongIds),
+            );
+          }),
+        ),
+      );
+    }
     if (command.type === "thread.delete")
       return yield* threadDispatch.withDeletionLock(
         threadDispatch.withLock(

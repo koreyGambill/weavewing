@@ -3391,6 +3391,8 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.threadsChangeFolder]: (input) => developmentEnvironments.changeFolder(input),
+        [WS_METHODS.threadsPreviewFolderChange]: (input) =>
+          developmentEnvironments.previewFolderChange(input),
         [WS_METHODS.threadsHandoffToWorktree]: ({ threadId, ...handoff }) =>
           worktreeHandoff.handoffThread(threadId, handoff),
         [WS_METHODS.projectCloneCancel]: (input) =>

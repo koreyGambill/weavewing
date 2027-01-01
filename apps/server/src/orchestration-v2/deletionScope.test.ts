@@ -68,7 +68,7 @@ const world = Effect.gen(function* () {
 it.effect("leaves the side chats and helpers of a thread that was moved away", () =>
   Effect.gen(function* () {
     const { thread, parts } = yield* world;
-    // The move takes the thread alone, and what belongs to it stays in the old project.
+    // Moves of earlier versions took the thread alone and left these in the old project.
     yield* thread("moved", shed);
     yield* thread("its-chat", garden, { sideChatOf: "moved" });
     yield* thread("its-helper", garden, { helperOf: "moved" });
