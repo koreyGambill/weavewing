@@ -72,8 +72,8 @@ export const confirmingSignInAtom = Atom.make(false).pipe(
   Atom.withLabel("web-confirming-sign-in"),
 );
 
-/** True once the sign-in behind the list has taken so long that only this computer waits for it. */
-export const slowSignInAtom = Atom.make(false).pipe(
+/** The computer whose sign-in behind the list is slow, by its name, once only it waits for that. */
+export const slowSignInAtom = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("web-slow-sign-in"),
 );
@@ -83,7 +83,7 @@ export const waitsForSignInAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
     (get) =>
       get(confirmingSignInAtom) &&
-      (!get(slowSignInAtom) || knownEarlyMachine()?.environmentId === environmentId),
+      (get(slowSignInAtom) === null || knownEarlyMachine()?.environmentId === environmentId),
   ).pipe(Atom.withLabel(`web-waits-for-sign-in:${environmentId}`)),
 );
 
@@ -109,8 +109,9 @@ export const isOwnConnectionOpen = (): boolean => current().ownIsOpen;
 
 /** Lets the other computers go ahead. Each of them still has to accept its own sign-in. */
 export function stopHoldingOthers(): void {
-  current().openOthers();
-  appAtomRegistry.set(slowSignInAtom, true);
+  const { openOthers, found } = current();
+  openOthers();
+  appAtomRegistry.set(slowSignInAtom, found?.label ?? "This computer");
 }
 
 /** For a sign-in that is confirmed, also one after an earlier refusal. */
@@ -134,11 +135,11 @@ export function endEarlyStart(outcome: "confirmed" | "refused" | "unanswered"): 
     ending.open();
   }
   appAtomRegistry.set(confirmingSignInAtom, false);
-  appAtomRegistry.set(slowSignInAtom, false);
+  appAtomRegistry.set(slowSignInAtom, null);
 }
 
 export function __resetEarlyStartForTests(): void {
   start = null;
   appAtomRegistry.set(confirmingSignInAtom, false);
-  appAtomRegistry.set(slowSignInAtom, false);
+  appAtomRegistry.set(slowSignInAtom, null);
 }

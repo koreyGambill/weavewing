@@ -28,7 +28,12 @@ import * as Shell from "./shell";
 import { isRefusedAtom, localSignInsAtom } from "./localSignIns";
 import { environmentPresentations } from "./presentation";
 import { environmentSession } from "./session";
-import { resolveAuthGate, startConfirmedSignInNotes, startSignInGate } from "./signInGate";
+import {
+  resolveAuthGate,
+  showSignInError,
+  startConfirmedSignInNotes,
+  startSignInGate,
+} from "./signInGate";
 import { environmentThreadShells, olderSettledThreads } from "./threads";
 
 /** Another one for each test, as the app remembers what it knows of a machine. */
@@ -289,7 +294,7 @@ it("holds only this computer back once the sign-in is slow, until it is confirme
   expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
   expect(opened.size).toBe(4);
   expect(sendWaits()).toEqual({ own: false, other: false });
-  expect(appAtomRegistry.get(slowSignInAtom)).toBe(false);
+  expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
 });
 
 it("takes only this computer's list at a refusal that comes late, and never opens it", async () => {
@@ -305,6 +310,27 @@ it("takes only this computer's list at a refusal that comes late, and never open
   expect([home, OTHER].map(hasConfirmedSignIn)).toEqual([false, true]);
   expect(opened).toEqual(new Set(["other", "a new one"]));
 });
+
+it.each([
+  ["the server failed", true, "HTTP 500"],
+  ["nothing has answered at all", false, "The server isn't answering."],
+])(
+  "shows the error of a start without a list when the user asks and %s",
+  async (_, failed, text) => {
+    vi.useFakeTimers();
+    const { fail, signIn, connected, askedAgain } = setUp({});
+    await resolveAuthGate(start);
+    signIn.mockReturnValue(new Promise(() => {}));
+    if (failed) fail(new Error("HTTP 500"));
+    await vi.advanceTimersByTimeAsync(500);
+    showSignInError();
+    await askedAgain;
+    await expect(resolveAuthGate(start)).rejects.toThrow(text);
+    expect(hasConfirmedSignIn(home)).toBe(true);
+    // The error page waits for a connection to come back.
+    expect(connected).toHaveBeenCalledOnce();
+  },
+);
 
 it("tries at once when the desktop app reports its server", async () => {
   vi.useFakeTimers();

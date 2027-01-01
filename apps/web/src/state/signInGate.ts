@@ -69,6 +69,10 @@ const outcomeOf = (signIn: SignIn) =>
   signIn.status === "authenticated" ? "confirmed" : signIn.refused ? "refused" : "unanswered";
 const outcomeOfError = (error: unknown) => (isRefusal(error) ? "refused" : "unanswered");
 
+let giveUp = () => {};
+/** Gives the early list up for the error page of a start without one. */
+export const showSignInError = () => giveUp();
+
 const RETRY_AFTER_MS = [1_000, 2_000, 4_000];
 const RETRY_EVERY_MS = 5_000;
 /** Longer than most starts take. From here on the other computers no longer wait for the sign-in. */
@@ -76,24 +80,34 @@ const SLOW_AFTER_MS = 15_000;
 
 /**
  * A sign-in behind a list that already shows. Only an answer takes the list away, so it goes on for
- * as long as there is none, and asks at once when the desktop app reports its server.
+ * as long as there is none, and asks at once when the desktop app reports its server. The user can
+ * end it to see the error.
  */
 async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
   let endPause = () => {};
+  let failure: unknown = new Error("The server isn't answering.");
+  const gaveUp = new Promise<never>((_, reject) => (giveUp = () => reject(failure)));
   const slow = setTimeout(stopHoldingOthers, SLOW_AFTER_MS);
   const stopListening = window.desktopBridge?.onLocalEnvironmentReady?.(() => endPause());
   try {
     let attempt = first;
     for (let tries = 0; ; tries += 1) {
-      const outcome = await attempt.then(outcomeOf, outcomeOfError);
+      const outcome = await Promise.race([
+        attempt.then(outcomeOf, (error: unknown) => {
+          failure = error;
+          return outcomeOfError(error);
+        }),
+        gaveUp,
+      ]);
       if (outcome !== "unanswered") return await attempt;
-      await new Promise<void>((resolve) => {
+      const pause = new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, RETRY_AFTER_MS[tries] ?? RETRY_EVERY_MS);
         endPause = () => {
           clearTimeout(timer);
           resolve();
         };
       });
+      await Promise.race([pause, gaveUp]);
       attempt = resolveInitialServerAuthGateState(location);
     }
   } finally {

@@ -54,6 +54,11 @@ async function holdsOnlyThisComputerBack() {
 
   // What happens after 15 seconds without an answer; signInGate.test.ts has the time.
   stopHoldingOthers();
+  await expect.element(page.getByText("Windows isn't answering yet. Still trying.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Show error" })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Windows isn't answering yet" }))
+    .toBeDisabled();
   // WSL no longer waits, and this computer does.
   await expect
     .poll(() => requests.some((path) => path.startsWith("http://wsl.test")), { timeout: 5_000 })
@@ -74,6 +79,7 @@ async function holdsOnlyThisComputerBack() {
   serverUp("token");
   answer("confirmed");
   await expect.poll(() => connect.mock.calls.length, { timeout: 5_000 }).toBeGreaterThan(0);
+  await expect.element(page.getByRole("button", { name: "Show error" })).not.toBeInTheDocument();
   await expect.element(saved).toBeVisible();
 }
 
