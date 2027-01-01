@@ -241,14 +241,16 @@ it("hands over to the folder search for another folder", async () => {
   await userEvent.click(app.list.getByRole("button", { name: "Start new thread" }));
   await userEvent.click(question().getByRole("button", { name: "Choose another folder" }));
   await expect.element(question()).not.toBeInTheDocument();
-  await expect.element(page.getByRole("combobox").last()).toHaveValue("~/");
+  await expect.element(page.getByRole("combobox").last()).toHaveValue("/workspace/");
+  await expect.element(page.getByText("Folders", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Use this folder/ })).toBeVisible();
 
   // The chosen folder is only the place for new threads, as with "Start here".
   await userEvent.keyboard("Pictures{Enter}");
   await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   expect(app.mutate.mock.calls[0]![0]).toMatchObject({
     title: "No project",
-    workspaceRoot: "~/Pictures",
+    workspaceRoot: "/workspace/Pictures",
   });
   expect(app.saved).toHaveLength(1);
   await expect
