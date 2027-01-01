@@ -217,7 +217,7 @@ function useThreadActionExecutor(
           Dialog.alert(
             `${computer} didn't answer`,
             action === "delete"
-              ? "Check in the list whether the thread is gone."
+              ? "Once it is connected again, the list shows whether the thread is gone."
               : "It's unclear whether this worked.",
           );
         return false;

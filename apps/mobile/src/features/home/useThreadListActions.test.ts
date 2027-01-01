@@ -417,7 +417,10 @@ describe("thread list operation permissions", () => {
     await vi.waitFor(() => expect(state.alerts).toHaveLength(2));
     expect(state.alerts.map(({ title, message }) => [title, message])).toEqual([
       ["Studio didn't answer", "It's unclear whether this worked."],
-      ["Studio didn't answer", "Check in the list whether the thread is gone."],
+      [
+        "Studio didn't answer",
+        "Once it is connected again, the list shows whether the thread is gone.",
+      ],
     ]);
   });
 
