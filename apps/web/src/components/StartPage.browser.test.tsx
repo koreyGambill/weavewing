@@ -14,6 +14,7 @@ const env = EnvironmentId.make("reader");
 
 const testState = vi.hoisted(() => ({
   start: vi.fn(async () => true),
+  environments: [] as Array<{ environmentId: string; entry: { enabled: boolean } }>,
   sessions: null as unknown as (
     environmentId: EnvironmentId,
   ) => Atom.Writable<AsyncResult.AsyncResult<AuthSessionState, unknown>>,
@@ -48,9 +49,10 @@ vi.mock(import("~/state/entities"), async (original) => ({
 }));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironments: (() => ({ environments: [], isReady: true })) as never,
+  useEnvironments: (() => ({ environments: testState.environments, isReady: true })) as never,
 }));
 
+import { slowSignInAtom } from "~/environments/primary/earlyStart";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { StartPage } from "./StartPage";
 
@@ -93,5 +95,22 @@ describe("StartPage", () => {
     await using screen = await renderStartPage();
     await vi.waitFor(() => expect(testState.start).toHaveBeenCalledWith({ unasked: true }));
     expect(screen.container.textContent).not.toContain("Choose a thread to read");
+  });
+
+  it.each([
+    ["only says that it still tries", [], "Still trying."],
+    [
+      "also names the other computers",
+      [{ environmentId: "laptop", entry: { enabled: true } }],
+      "Still trying. Threads on your other computers show in the sidebar once those answer.",
+    ],
+  ])("%s while this computer's sign-in is slow", async (_, environments, text) => {
+    setup([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
+    testState.environments = environments;
+    appAtomRegistry.set(slowSignInAtom, "Windows");
+    using _slow = { [Symbol.dispose]: () => appAtomRegistry.set(slowSignInAtom, null) };
+    await using screen = await renderStartPage();
+    await expect.element(screen.getByText("Windows isn't answering yet")).toBeVisible();
+    await expect.element(screen.getByText(text, { exact: true })).toBeVisible();
   });
 });
