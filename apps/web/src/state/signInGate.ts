@@ -56,7 +56,12 @@ const SAVED_LIST_TIMEOUT_MS = 30_000;
 async function savedListReady(): Promise<void> {
   const machine = await earlyMachine();
   if (machine === null) return new Promise(() => {});
-  await ensureClientSettingsHydrated();
+  // Settings that can't be read have a page of their own, which the list must not come before.
+  const areRead = await ensureClientSettingsHydrated().then(
+    () => true,
+    () => false,
+  );
+  if (!areRead) return new Promise(() => {});
   // Someone who has not finished the setup belongs there, not in an old list.
   if (getClientSettings().onboardingCompletedAt === null) return new Promise(() => {});
   const ready = await waitForAtomValue({

@@ -26,6 +26,7 @@ import { environmentShell } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { Button } from "../ui/button";
 import { APP_BASE_NAME } from "~/branding";
+import { isElectron } from "~/env";
 
 /** Pending blocks all rendering, including EventRouter welcome navigation. */
 
@@ -197,7 +198,9 @@ function FirstRunRecovery({
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {settingsReadFailed
-            ? "Your saved settings could not be loaded."
+            ? isElectron
+              ? `The file client-settings.json in the data folder of ${APP_BASE_NAME} can't be read, and was left as it is. Repair it, or move it away to start with the defaults. It only holds this app's own settings, such as its theme, and no threads.`
+              : "This browser's saved settings could not be loaded."
             : `${APP_BASE_NAME} could not confirm this workspace.`}
         </p>
         <Button
