@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { type BackgroundPolicySnapshot, ThreadId } from "@weave/contracts";
@@ -17,14 +20,17 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { readForksThatStay } from "./deletionPreview.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import { THREAD_ERASURE } from "./threadErasure.ts";
 import * as ThreadEraser from "./ThreadEraser.ts";
 
 const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "thread-eraser-" });
-const layerTest = Sqlite.layerConfig.pipe(
-  Layer.provideMerge(layerConfig),
-  Layer.provideMerge(NodeServices.layer),
-);
+const layerTest = Layer.mergeAll(
+  Sqlite.layerConfig,
+  Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    getRemovableAttachmentIds: (_threadId, attachmentIds) => Effect.succeed(attachmentIds),
+  }),
+).pipe(Layer.provideMerge(layerConfig), Layer.provideMerge(NodeServices.layer));
 
 const AT = "2026-06-10T12:00:00.000Z";
 type Row = Readonly<Record<string, unknown>>;
@@ -422,6 +428,7 @@ it.effect("starts only after an app is connected, and looks again after a deleti
   Effect.gen(function* () {
     const done: Array<string> = [];
     let connected = false;
+    let forgets = true;
     let busy: ReadonlyArray<ThreadId> = [];
     const deletions = yield* PubSub.unbounded<{ readonly type: string }>();
     const report = Effect.sync(() => {
@@ -433,7 +440,11 @@ it.effect("starts only after an app is connected, and looks again after a deleti
         look: report,
         tryAgain: report,
         failures: Stream.empty,
-        forgetInSearch: (owedBy) => Effect.sync(() => void done.push(`search ${owedBy}`)),
+        forgetInSearch: (owedBy) =>
+          Effect.sync(() => {
+            done.push(`search ${owedBy}`);
+            return forgets;
+          }),
       }),
     ).pipe(
       Effect.provide(
@@ -470,8 +481,15 @@ it.effect("starts only after an app is connected, and looks again after a deleti
     yield* PubSub.publish(deletions, { type: "thread.deleted" });
     yield* TestClock.adjust("5 seconds");
     assert.deepEqual(done.slice(3), ["look"]);
+    forgets = false;
     yield* TestClock.adjust("10 minutes");
     assert.deepEqual(done.slice(3), ["look", "search person"]);
+    // Somebody was reading the database, so the words may still be in its log.
+    yield* TestClock.adjust("10 minutes");
+    assert.deepEqual(done.slice(5), ["search person"]);
+    forgets = true;
+    yield* TestClock.adjust("1 day");
+    assert.deepEqual(done.slice(6), ["search person"]);
   }),
 );
 
@@ -490,6 +508,112 @@ it.effect("forgets a helper's words in the search at the start, not after each h
     assert.isTrue(yield* isInTheFile("uok"));
     yield* eraser.forgetInSearch("anyone");
     assert.isFalse(yield* isInTheFile("uok"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "leaves a channel's waiting posts alone when a thread's id reads like the channel's",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { thread } = yield* makeThreads;
+      for (const [task, schedule] of [
+        ["listener", { type: "event", event: "channel_post", channelId: "news" }],
+        ["watcher", { type: "event", event: "turn_completed" }],
+      ] as const) {
+        yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+          task_id: task,
+          project_id: "project-1",
+          title: task,
+          prompt: task,
+          schedule_json: JSON.stringify(schedule),
+          enabled: 1,
+          model_selection_json: "{}",
+          workspace_strategy_json: "{}",
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_by: "user",
+          creation_source: "web",
+          created_at: AT,
+          updated_at: AT,
+          last_run_status: "never",
+          run_count: 0,
+        })}`;
+        for (const subject of ["channel:news", "held:channel:news"])
+          yield* sql`INSERT INTO scheduled_task_event_subjects (task_id, subject, event_json)
+          VALUES (${task}, ${subject}, '{}')`;
+      }
+      // A thread that the listener started.
+      yield* sql`INSERT INTO scheduled_task_event_subjects (task_id, subject, owned)
+      VALUES ('listener', 'started', 1)`;
+      for (const name of ["channel:news", "held:channel:news", "started"])
+        yield* thread(name, "quokka", { deleted: true, marked: true });
+      const eraser = yield* ThreadEraser.make(Effect.void);
+      assert.lengthOf((yield* eraser.look).erased, 3);
+      assert.deepEqual(
+        yield* sql`SELECT task_id, subject FROM scheduled_task_event_subjects ORDER BY subject`,
+        [
+          { task_id: "listener", subject: "channel:news" },
+          { task_id: "listener", subject: "held:channel:news" },
+        ],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("counts a thread as erased only once its files are gone", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const withPicture = yield* thread("a", "quokka", { deleted: true, marked: true });
+    const picture = path.join(config.attachmentsDir, "picture.png");
+    // A folder can't be removed like a file.
+    yield* fs.makeDirectory(path.join(`${picture}.txt`, "held"), { recursive: true });
+    yield* fs.writeFileString(picture, "quokka");
+    yield* sql`UPDATE orchestration_v2_effect_outbox
+      SET effect_type = 'attachment.cleanup',
+        payload_json = '{"type":"attachment.cleanup","attachmentIds":["picture"]}'
+      WHERE rowid = (SELECT MIN(rowid) FROM orchestration_v2_effect_outbox)`;
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    for (let attempt = 1; attempt < 3; attempt++)
+      assert.deepEqual(yield* eraser.look, { ...nothing, busy: [withPicture] });
+    assert.deepEqual(yield* eraser.look, { ...nothing, failed: [withPicture] });
+    yield* fs.remove(`${picture}.txt`, { recursive: true });
+    assert.deepEqual(yield* eraser.tryAgain, { ...nothing, erased: [withPicture] });
+    assert.isFalse(yield* fs.exists(picture));
+
+    const withLog = yield* thread("b", "quokka", { deleted: true, marked: true });
+    const logs = path.dirname(config.providerEventLogPath);
+    yield* fs.remove(logs, { recursive: true, force: true });
+    yield* fs.writeFileString(logs, "can't be listed");
+    assert.deepEqual(yield* eraser.look, { ...nothing, busy: [withLog] });
+    yield* fs.remove(logs);
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [withLog] });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("owes the clean-up until the database's log is really empty", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const { dbPath } = yield* ServerConfig.ServerConfig;
+    const { thread } = yield* makeThreads;
+    yield* thread("gone", "quokka", { deleted: true, marked: true });
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    const isInLog = fs
+      .readFile(`${dbPath}-wal`)
+      .pipe(Effect.map((bytes) => Buffer.from(bytes).includes("quokka")));
+    const reader = new NodeSqlite.DatabaseSync(dbPath);
+    reader.exec("BEGIN");
+    reader.prepare("SELECT COUNT(*) FROM orchestration_events").get();
+    yield* eraser.look;
+    assert.isFalse(yield* eraser.forgetInSearch("person"));
+    assert.isTrue(yield* isInLog);
+    reader.exec("COMMIT");
+    reader.close();
+    assert.isTrue(yield* eraser.forgetInSearch("person"));
+    assert.isFalse(yield* isInLog);
   }).pipe(Effect.provide(layerTest)),
 );
 

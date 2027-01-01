@@ -18,10 +18,11 @@ import type * as Statement from "effect/sql/Statement";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import { isProviderLogOfThread } from "../provider/EventNdjsonLogger.ts";
-import { heldSubject } from "../scheduledTasks/EventTriggers.ts";
 import { forkParked } from "../serverActivation.ts";
 import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import { removeAttachmentFiles } from "./ResourceCleanupService.ts";
 import { lastRunsShown } from "./shownByLiveForks.ts";
 import { THREAD_ERASURE } from "./threadErasure.ts";
 
@@ -76,6 +77,9 @@ const decodeStored = Schema.decodeUnknownSync(
 const encodeStored = Schema.encodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
+const decodeCleanup = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ attachmentIds: Schema.Array(Schema.String) })),
+);
 const checkThread = Schema.decodeUnknownEffect(OrchestrationV2AppThreadJson);
 
 export interface EraserReport {
@@ -102,9 +106,9 @@ export class ThreadEraser extends Context.Service<
     readonly failures: Stream.Stream<number>;
     /**
      * Rewrites the search index without the erased words, if it still holds any. `anyone` does so
-     * for the words of Weavewing's own helpers alone, too.
+     * for the words of Weavewing's own helpers alone, too. False if some may still be in the files.
      */
-    readonly forgetInSearch: (owedBy: "person" | "anyone") => Effect.Effect<void>;
+    readonly forgetInSearch: (owedBy: "person" | "anyone") => Effect.Effect<boolean>;
   }
 >()("weave/orchestration-v2/ThreadEraser") {}
 
@@ -113,6 +117,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const shownByLiveForks = lastRunsShown(sql, "unerased");
   /** How often erasing a thread has failed. After the last attempt it is left alone. */
   const failed = new Map<ThreadId, number>();
@@ -242,7 +247,14 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   const rowsOf = (table: string, columns: ReadonlyArray<string>, threadId: ThreadId) => {
     switch (table) {
       case "scheduled_task_event_subjects":
-        return sql`subject IN (${threadId}, ${heldSubject(threadId)})`;
+        // The automation says what its subjects are. A thread's id may read like a channel's.
+        return sql`subject = ${threadId} AND (owned = 1 OR NOT EXISTS (
+          SELECT 1 FROM scheduled_tasks AS task
+          WHERE task.task_id = ${sql(table)}.task_id
+            AND json_extract(task.schedule_json, '$.event') = 'channel_post'
+            AND subject IN ('channel:' || json_extract(task.schedule_json, '$.channelId'),
+              'held:channel:' || json_extract(task.schedule_json, '$.channelId'))
+        ))`;
       case "orchestration_v2_projection_provider_sessions":
         return sql`thread_id = ${threadId} AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS other
@@ -306,9 +318,33 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
       },
     );
     const logs = path.dirname(config.providerEventLogPath);
-    for (const name of yield* fs.readDirectory(logs).pipe(Effect.orElseSucceed(() => [])))
+    for (const name of yield* fs.readDirectory(logs).pipe(
+      Effect.catchIf(
+        ({ reason }) => reason._tag === "NotFound",
+        () => Effect.succeed([]),
+      ),
+    ))
       if (isProviderLogOfThread(config.providerEventLogPath, name, threadId))
         yield* fs.remove(path.join(logs, name), { force: true });
+  });
+
+  // The deletion's own clean-up gives up after a few attempts, and its files would stay for good.
+  const finishAttachments = Effect.fn("ThreadEraser.finishAttachments")(function* (
+    threadId: ThreadId,
+  ) {
+    const left = yield* sql<{ readonly effect_id: string; readonly payload_json: string }>`
+      SELECT effect_id, payload_json FROM orchestration_v2_effect_outbox
+      WHERE thread_id = ${threadId} AND effect_type = 'attachment.cleanup' AND status = 'failed'`;
+    for (const { effect_id, payload_json } of left) {
+      const { attachmentIds } = yield* decodeCleanup(payload_json);
+      yield* removeAttachmentFiles(
+        fs,
+        config.attachmentsDir,
+        yield* projections.getRemovableAttachmentIds(threadId, attachmentIds),
+      );
+      yield* sql`UPDATE orchestration_v2_effect_outbox
+        SET status = 'succeeded', last_error = NULL WHERE effect_id = ${effect_id}`;
+    }
   });
 
   // Weavewing's own helpers come and go all day, too often to rewrite the index for each. Their
@@ -331,6 +367,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   const erase = Effect.fn("ThreadEraser.erase")(function* (threadId: ThreadId) {
     if (yield* isBusy(threadId)) return "busy" as const;
     if (yield* isAwaitedByCopy(threadId)) return "shownByForks" as const;
+    yield* finishAttachments(threadId);
     yield* deleteEvents(threadId);
     const { with_fork: lastShown } = yield* shownByLiveForks(threadId, threadId);
     if (lastShown !== null) {
@@ -397,13 +434,25 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     Effect.withSpan("ThreadEraser.look"),
   );
 
+  // Until this worked, the log beside the database still holds what was erased. It doesn't wait for
+  // a reader, because every write would wait along.
+  const emptyLog = Effect.gen(function* () {
+    const connection = yield* sql.reserve;
+    const run = (statement: string) => connection.execute(statement, [], undefined);
+    yield* run("PRAGMA busy_timeout = 0");
+    const [outcome] = yield* run("PRAGMA wal_checkpoint(TRUNCATE)").pipe(
+      Effect.ensuring(Effect.ignore(run("PRAGMA busy_timeout = 5000"))),
+    );
+    return (outcome as { readonly busy: number } | undefined)?.busy === 0;
+  }).pipe(Effect.scoped);
+
   // The index only marks a deleted message, and its words stay in the file until it is merged.
   const forgetInSearch = Effect.fn("ThreadEraser.forgetInSearch")(
     function* (owedBy: "person" | "anyone") {
       const owed = yield* sql`SELECT 1 FROM orchestration_v2_projection_metadata
       WHERE projection_name = ${SEARCH_OWED}
         AND last_sequence >= ${owedBy === "person" ? 1 : 0}`;
-      if (owed.length === 0) return;
+      if (owed.length === 0) return true;
       const index = yield* sql`SELECT 1 FROM sqlite_master
       WHERE name = 'orchestration_v2_message_search'`;
       const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`.pipe(
@@ -422,11 +471,14 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
         if (changed < 2) break;
         yield* rest;
       }
+      if (!(yield* emptyLog)) return false;
       yield* sql`DELETE FROM orchestration_v2_projection_metadata
       WHERE projection_name = ${SEARCH_OWED}`;
-      yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+      return true;
     },
-    Effect.catch((cause) => Effect.logWarning("could not clean the search index", { cause })),
+    Effect.catch((cause) =>
+      Effect.logWarning("could not clean the search index", { cause }).pipe(Effect.as(false)),
+    ),
     oneAtATime.withPermit,
   );
 
@@ -473,9 +525,10 @@ export const start = Effect.fn("ThreadEraser.start")(function* (eraser: ThreadEr
       for (let owedBy: "person" | "anyone" = "anyone"; ; owedBy = "person") {
         yield* lookUntilDone;
         // Rewriting the index is the large part, so several deletions in a row share one.
-        while (Option.isSome(yield* Queue.take(wakes).pipe(Effect.timeoutOption("10 minutes"))))
-          yield* lookUntilDone;
-        yield* eraser.forgetInSearch(owedBy);
+        do {
+          while (Option.isSome(yield* Queue.take(wakes).pipe(Effect.timeoutOption("10 minutes"))))
+            yield* lookUntilDone;
+        } while (!(yield* eraser.forgetInSearch(owedBy)));
         yield* Queue.take(wakes);
       }
     }),

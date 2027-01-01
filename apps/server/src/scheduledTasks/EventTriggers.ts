@@ -523,7 +523,7 @@ const pruneSubjects = Effect.fnUntraced(function* (task: CandidateTask, nowIso: 
 
 const HELD_PREFIX = "held:";
 /** Where a paused listener's messages wait until a person writes in the feed or lets it go on. */
-export const heldSubject = (subject: string) => `${HELD_PREFIX}${subject}`;
+const heldSubject = (subject: string) => `${HELD_PREFIX}${subject}`;
 
 /**
  * The messages that may wait for a listening thread. Over the limit the oldest from outside go
