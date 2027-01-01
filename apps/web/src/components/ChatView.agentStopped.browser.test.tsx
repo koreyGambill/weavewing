@@ -1,5 +1,12 @@
+import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { ProviderInstanceId, TurnItemId, type OrchestrationV2TurnItem } from "@weave/contracts";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  ProviderInstanceId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -18,6 +25,7 @@ import {
   setFakeProviders,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
@@ -39,16 +47,21 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 const TITLE = "Claude stopped without saying why";
 const ADVICE = 'Send "continue" to go on. If it stops again, check Claude in Settings.';
 
-it("names the title on top, then the sign-in its check finds, and opens the agent's settings", async () => {
-  const thread = threadWithHistory("thread-stopped", 1, {
+/** A thread whose last turn failed without a reason; `after` follows the failure's row. */
+function stoppedThread(
+  name: string,
+  turns: number,
+  after: (error: OrchestrationV2TurnItem) => ReadonlyArray<OrchestrationV2TurnItem> = () => [],
+) {
+  const thread = threadWithHistory(name, turns, {
     instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER.instanceId),
     model: "claude-opus-4-6",
   });
-  const run = thread.runs[0]!;
-  const question = thread.items[0]!;
+  const run = thread.runs.at(-1)!;
+  const question = thread.items.at(-2)!;
   const failedAt = question.updatedAt;
   const error: OrchestrationV2TurnItem = {
-    id: TurnItemId.make("thread-stopped-error"),
+    id: TurnItemId.make(`${name}-error`),
     threadId: thread.id,
     runId: run.id,
     nodeId: question.nodeId,
@@ -75,27 +88,21 @@ it("names the title on top, then the sign-in its check finds, and opens the agen
       },
     },
   };
-  const claude = {
-    ...CLAUDE_PROVIDER,
-    displayName: "Claude",
-    checkedAt: new Date(failedAt.epochMilliseconds - 1_000).toISOString(),
+  const failed: FakeThread = {
+    ...thread,
+    runs: [...thread.runs.slice(0, -1), { ...run, status: "failed" }],
+    items: [...thread.items.slice(0, -1), error, ...after(error)],
+    shell: {
+      status: "failed",
+      lastError: TITLE,
+      lastErrorClass: "provider_error",
+      lastErrorCode: null,
+    },
   };
-  using _environment = installFakeEnvironment(
-    [
-      {
-        ...thread,
-        runs: [{ ...run, status: "failed" as const }],
-        items: [question, error],
-        shell: {
-          status: "failed" as const,
-          lastError: TITLE,
-          lastErrorClass: "provider_error" as const,
-          lastErrorCode: null,
-        },
-      },
-    ],
-    { providers: [claude] },
-  );
+  return { thread: failed, failedAt };
+}
+
+async function openThread(thread: FakeThread) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -104,15 +111,28 @@ it("names the title on top, then the sign-in its check finds, and opens the agen
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  return { router, app: await render(<AppRoot router={router} />, { router: false }) };
+}
+
+/** The notice on top; the row with the same words is no alert. */
+const notice = () => page.getByRole("alert").getByText(TITLE);
+
+it("gives the advice in the row alone, then the sign-in its check finds, and opens the agent's settings", async () => {
+  const { thread, failedAt } = stoppedThread("thread-stopped", 1);
+  const claude = {
+    ...CLAUDE_PROVIDER,
+    displayName: "Claude",
+    checkedAt: new Date(failedAt.epochMilliseconds - 1_000).toISOString(),
+  };
+  using _environment = installFakeEnvironment([thread], { providers: [claude] });
+  const { router, app } = await openThread(thread);
+  await using _app = app;
 
   await expect.element(page.getByText(ADVICE), { timeout: 3000 }).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Check Claude" }), { timeout: 2000 })
     .toBeVisible();
-  // The row and the notice on top share the title; only the row gives the advice.
-  await expect.element(page.getByRole("alert").getByText(TITLE), { timeout: 2000 }).toBeVisible();
-  expect(page.getByText(ADVICE).elements()).toHaveLength(1);
+  expect(notice().elements()).toHaveLength(0);
 
   const signOut = (checkedAfter: number) =>
     setFakeProviders([
@@ -139,4 +159,66 @@ it("names the title on top, then the sign-in its check finds, and opens the agen
     .click();
   await expect.poll(() => router.state.location.pathname).toBe("/settings/providers");
   expect(router.state.location.search).toMatchObject({ instanceId: CLAUDE_PROVIDER.instanceId });
+});
+
+it("shows the notice only while the reader is away from the failure at the end", async () => {
+  const { thread } = stoppedThread("thread-long", 12, (error) => [
+    {
+      ...error,
+      id: TurnItemId.make("thread-long-checkpoint"),
+      ordinal: error.ordinal + 1,
+      status: "completed",
+      title: null,
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("thread-long-checkpoint"),
+      scopeId: CheckpointScopeId.make("thread-long-scope"),
+      files: [],
+    } as OrchestrationV2TurnItem,
+  ]);
+  let appeared = 0;
+  const watch = new MutationObserver((changes) => {
+    for (const { addedNodes } of changes)
+      for (const node of addedNodes)
+        if (node instanceof Element && node.closest(".chat-banner-lane") && node.textContent)
+          appeared += 1;
+  });
+  watch.observe(document.body, { childList: true, subtree: true });
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = (await openThread(thread)).app;
+  await expect.element(page.getByText(ADVICE)).toBeInViewport();
+  const scroller = document.querySelector(".messages-timeline-scroll")!;
+  const scroll = (deltaY: number) => {
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true }));
+    scroller.scrollTop += deltaY;
+  };
+  const toEnd = page.getByRole("button", { name: /^Scroll to end/ });
+  expect(appeared).toBe(0);
+
+  scroll(-400);
+  await expect.element(toEnd).toBeEnabled();
+  await expect.element(notice()).toBeVisible();
+  expect(appeared).toBe(1);
+  scroll(1_000);
+  await expect.element(notice()).not.toBeInTheDocument();
+  await expect.element(toEnd).toBeDisabled();
+  watch.disconnect();
+});
+
+it("keeps the notice when another row follows the failure", async () => {
+  const { thread } = stoppedThread("thread-followed", 1, (error) => [
+    {
+      ...error,
+      id: TurnItemId.make("thread-followed-note"),
+      ordinal: error.ordinal + 1,
+      status: "completed",
+      title: null,
+      type: "reasoning",
+      text: "A helper was still reading.",
+      streaming: false,
+    } as OrchestrationV2TurnItem,
+  ]);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = (await openThread(thread)).app;
+  await expect.element(page.getByText(ADVICE)).toBeVisible();
+  await expect.element(notice()).toBeVisible();
 });

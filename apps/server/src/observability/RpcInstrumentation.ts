@@ -207,6 +207,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.groupsGoalLanes]: "orchestration",
   [WS_METHODS.groupsGoalReviews]: "orchestration",
   [WS_METHODS.threadsChangeFolder]: "orchestration",
+  [WS_METHODS.threadsPreviewFolderChange]: "orchestration",
   [WS_METHODS.threadsHandoffToWorktree]: "orchestration",
   [WS_METHODS.shellOpenInEditor]: "workspace",
   [WS_METHODS.filesystemBrowse]: "workspace",

@@ -44,7 +44,7 @@ export type TimelineScrollDirection = "up" | "down";
  */
 export type TimelineNavigation =
   | { readonly source: "wheel"; readonly direction: TimelineScrollDirection }
-  | { readonly source: "touch" }
+  | { readonly source: "touch"; readonly direction?: TimelineScrollDirection | undefined }
   | {
       readonly source: "pointer";
       readonly onScrollbar: boolean;
@@ -58,7 +58,7 @@ export type TimelineNavigation =
       /** The browser's own page step ignores the composer over the last rows; a listener can take it. */
       readonly pageStep?: { readonly key: PageScrollKey; readonly take: () => void };
     }
-  | { readonly source: "scroll" }
+  | { readonly source: "scroll"; readonly direction?: TimelineScrollDirection | undefined }
   | { readonly source: "command"; readonly releasesFollow: boolean };
 
 export interface TimelineViewport {
@@ -127,6 +127,7 @@ export function attachTimelineViewport(
   let scrollbarPointer: number | undefined;
   // Unlike the intent above, no reset ends it: the reader still holds the scrollbar.
   let heldScrollbarPointer: number | undefined;
+  let lastTop = scrollNode.scrollTop;
   let touchY: number | undefined;
   const scrollPosition = () => ({ top: scrollNode.scrollTop, height: scrollNode.scrollHeight });
   const scrolledUp = createUpwardScrollDetector(scrollPosition());
@@ -268,12 +269,11 @@ export function attachTimelineViewport(
     const previous = touchY;
     touchY = singleTouchY(event);
     if (beganBeforeFirstView(event)) return;
-    emit({ source: "touch" });
-    if (previous === undefined || touchY === undefined) return;
-    const delta = previous - touchY;
-    if (isTimelineScrollTarget(event.target, scrollNode, delta)) {
-      trackDirection(delta < 0 ? "up" : "down");
-    }
+    const delta = previous === undefined || touchY === undefined ? 0 : previous - touchY;
+    const scrolls = delta !== 0 && isTimelineScrollTarget(event.target, scrollNode, delta);
+    const direction = scrolls ? (delta < 0 ? "up" : "down") : undefined;
+    emit({ source: "touch", ...(direction && { direction }) });
+    if (direction) trackDirection(direction);
   };
   // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
   // also targets it, so only a press at its trailing edge counts.
@@ -351,6 +351,10 @@ export function attachTimelineViewport(
     scrollNode.toggleAttribute("data-timeline-scrolling", true);
     scheduleScrollIdle();
     const position = scrollPosition();
+    const moved = position.top - lastTop;
+    lastTop = position.top;
+    if (moved !== 0 && heldScrollbarPointer !== undefined && programmaticHolds === 0)
+      emit({ source: "scroll", direction: moved < 0 ? "up" : "down" });
     if (
       scrolledUp({ ...position, programmatic: programmaticHolds > 0 }) &&
       // LegendList updates its scroll state on the next animation frame.
@@ -454,7 +458,12 @@ export function attachTimelineViewport(
  */
 export function navigationReleasesFollow(
   navigation: TimelineNavigation,
-  viewport: { readonly contentScrollsUp: () => boolean; readonly awayFromEnd: () => boolean },
+  viewport: {
+    readonly contentScrollsUp: () => boolean;
+    readonly awayFromEnd: () => boolean;
+    /** Away by any distance, so not only beyond what still counts as the end. */
+    readonly behindEnd: () => boolean;
+  },
 ): boolean {
   switch (navigation.source) {
     case "wheel":
@@ -463,13 +472,11 @@ export function navigationReleasesFollow(
       return navigation.direction === "up" ? viewport.contentScrollsUp() : viewport.awayFromEnd();
     case "pointer":
       if (navigation.onScrollbar) return viewport.contentScrollsUp();
-      return !navigation.onControl && viewport.awayFromEnd();
+      return !navigation.onControl && viewport.behindEnd();
     case "touch":
-      // Touch direction is not observable; an upward flick leaves the end
-      // band within its first few events.
-      return viewport.awayFromEnd();
+      return navigation.direction === "up" ? viewport.contentScrollsUp() : viewport.awayFromEnd();
     case "scroll":
-      return true;
+      return navigation.direction !== "down";
     case "command":
       return navigation.releasesFollow;
   }
@@ -478,9 +485,11 @@ export function navigationReleasesFollow(
 /**
  * Whether the timeline keeps the live end in view; a new turn can be anchored meanwhile. `fold` is
  * the row the list holds since the reader pressed it. If it resumes, the chat followed until then.
+ * `atEnd` lasts until the reader heads down to the end. Only then does reaching it follow again.
  */
 export type TimelineFollow =
-  | { readonly mode: "following" }
+  /** `arrived`: the reader came down to just above the end, where the list does not follow yet. */
+  | { readonly mode: "following"; readonly arrived?: true }
   | {
       readonly mode: "released";
       readonly atEnd: boolean;
@@ -507,7 +516,7 @@ export type TimelineFollowEvent =
 export const FOLLOWING: TimelineFollow = { mode: "following" };
 
 export function initialTimelineFollow(followEnd: boolean): TimelineFollow {
-  return followEnd ? FOLLOWING : { mode: "released", atEnd: false };
+  return followEnd ? FOLLOWING : { mode: "released", atEnd: true };
 }
 
 export function transitionTimelineFollow(
@@ -531,16 +540,16 @@ export function transitionTimelineFollow(
       };
     }
     case "navigated":
-      return state.mode === "released" && !state.fold ? state : { mode: "released", atEnd: true };
+      return state.mode === "released" && !state.fold && state.atEnd
+        ? state
+        : { mode: "released", atEnd: true };
     case "followEnd":
       return FOLLOWING;
     case "reachedEnd":
-      // Navigating away while still at the end stays released until the list
-      // reports leaving and returning, so a scroll key at the end cannot re-arm.
-      return state.mode === "released" && !state.atEnd ? FOLLOWING : state;
+      return state.mode === "released" && !state.atEnd
+        ? { mode: "following", arrived: true }
+        : state;
     case "leftEnd":
-      // While following, the list leaves the end band for a frame on every
-      // streamed chunk before the follow scroll catches up.
       return state.mode === "released" && state.atEnd ? { ...state, atEnd: false } : state;
   }
 }

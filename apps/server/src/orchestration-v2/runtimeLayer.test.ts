@@ -5305,6 +5305,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           developmentEnvironment: checkoutA,
         });
         let busyTerminalCheckout: string | null | undefined;
+        let busyTerminalThread: string | undefined;
+        let madeScratchProject = false;
         const holds: Array<{ readonly id: string; readonly owner: string; readonly key: string }> =
           [];
         const managedWorktree = "/native/repo/worktree";
@@ -5375,8 +5377,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(TerminalManager.TerminalManager)({
-                hasForegroundWork: ({ worktreePath }) =>
-                  Effect.sync(() => busyTerminalCheckout === worktreePath),
+                hasForegroundWork: ({ threadId, worktreePath }) =>
+                  Effect.sync(
+                    () => busyTerminalCheckout === worktreePath || busyTerminalThread === threadId,
+                  ),
               }),
               Layer.mock(ServerEnvironmentIdentity)({
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("server-environment")),
@@ -5396,7 +5400,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
                 isScratchProject: (id) => Effect.succeed(id === scratchProjectId),
                 namedProjectsRoot: "/projects",
-                ensureScratchProject: Effect.succeed({ projectId: scratchProjectId }),
+                ensureScratchProject: Effect.sync(() => {
+                  madeScratchProject = true;
+                  return { projectId: scratchProjectId };
+                }),
+                findScratchProject: Effect.sync(() =>
+                  madeScratchProject ? Option.some(scratchProjectId) : Option.none(),
+                ),
               }),
               Layer.mock(DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts)({
                 list: () =>
@@ -5583,7 +5593,72 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           expected: { ...inA, projectId },
           folder: "/native/worktree",
         };
+        const chatId = ThreadId.make("runtime-layer-xwing-side-chat");
+        const { thread: moving } = yield* orchestrator.getThreadProjection(threadId);
+        yield* eventSink.write({
+          commandId: CommandId.make("runtime-layer-xwing-side-chat"),
+          events: [
+            {
+              id: EventId.make("runtime-layer-xwing-side-chat"),
+              type: "thread.created",
+              threadId: chatId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...moving,
+                id: chatId,
+                title: "Side chat",
+                lineage: {
+                  parentThreadId: threadId,
+                  relationshipToParent: "fork",
+                  rootThreadId: threadId,
+                  sideChat: true,
+                },
+              },
+            },
+          ],
+        });
+        const preview = (folder: string) =>
+          Effect.flatMap(DevelopmentEnvironments.DevelopmentEnvironments, (environments) =>
+            environments.previewFolderChange({ threadId, folder }),
+          ).pipe(Effect.provide(layerEnvironments));
+        assert.deepEqual(yield* preview(move.folder), {
+          sideChats: 1,
+          subagents: 0,
+          working: null,
+        });
+        // The same repository, so the project stays and nothing goes along.
+        assert.deepEqual(yield* preview(checkoutB.checkoutPath), {
+          sideChats: 0,
+          subagents: 0,
+          working: null,
+        });
+        // A folder without a project counts as another project, which only the move itself makes.
+        assert.equal((yield* preview("/unregistered")).sideChats, 1);
+        assert.isFalse(madeScratchProject);
+        busyTerminalThread = chatId;
+        const busyChat = yield* changeFolder({
+          ...move,
+          commandId: CommandId.make("runtime-layer-xwing-busy-side-chat"),
+        }).pipe(Effect.flip);
+        assert.instanceOf(
+          busyChat,
+          DevelopmentEnvironments.DevelopmentEnvironmentSelectionRejectedError,
+        );
+        assert.deepEqual([busyChat.threadId, busyChat.alongWith], [chatId, threadId]);
+        busyTerminalThread = undefined;
         const movedFolder = yield* changeFolder(move);
+        assert.equal(movedFolder.worktreePath, move.folder);
+        const { thread: movedChat } = yield* orchestrator.getThreadProjection(chatId);
+        assert.deepEqual(
+          [movedChat.projectId, movedChat.worktreePath],
+          [destinationProjectId, move.folder],
+        );
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("runtime-layer-xwing-side-chat-delete"),
+          threadId: chatId,
+        });
         assert.deepEqual(yield* changeFolder(move), movedFolder);
         const staleProject = yield* changeFolder({
           ...move,

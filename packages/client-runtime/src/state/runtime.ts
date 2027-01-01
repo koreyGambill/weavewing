@@ -61,6 +61,17 @@ const pendingOnceSessionReplaced =
       ),
     );
 
+/**
+ * The failure of an earlier connection attempt, for a query that cannot run. Holds it back when the
+ * environment is connected by now: the atom reruns once it sees that, and a caller that asks only
+ * once, as on a reconnect, would be left with a failure that is over.
+ */
+const pendingOnceConnected = (failure: ConnectionAttemptError) =>
+  EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+    Effect.flatMap((supervisor) => SubscriptionRef.get(supervisor.state)),
+    Effect.flatMap(({ phase }) => (phase === "connected" ? Effect.never : Effect.fail(failure))),
+  );
+
 interface EnvironmentAtomOptions<Input, A, E, R> {
   readonly label: string;
   readonly execute: (input: Input) => Effect.Effect<A, E, R>;
@@ -886,13 +897,19 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                     AsyncResult.value,
                   ),
                 )
-                ? Effect.fail(connectionState.lastFailure)
+                ? runInEnvironment(
+                    target.environmentId,
+                    pendingOnceConnected(connectionState.lastFailure),
+                  )
                 : Effect.never;
             case "available":
             case "offline":
             case "blocked":
               if (connectionState.lastFailure !== null) {
-                return Effect.fail(connectionState.lastFailure);
+                return runInEnvironment(
+                  target.environmentId,
+                  pendingOnceConnected(connectionState.lastFailure),
+                );
               }
               return Effect.fail(
                 new EnvironmentRpcUnavailableError({

@@ -1032,6 +1032,41 @@ describe("environment query lifecycle", () => {
       }),
   );
 
+  it.effect("answers a query asked on a reconnect before the atom sees the change", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"), {
+        initialState: queryConnectionState({
+          phase: "connecting",
+          stage: "opening",
+          lastFailure: OFFLINE_QUERY_FAILURE,
+        }),
+      });
+      const registry = AtomRegistry.make();
+      // Keeps the connection the query reads, as the rest of the app does.
+      const unmount = registry.mount(
+        environmentSessionGenerationAtom(harness.runtime, QUERY_ENVIRONMENT.environmentId),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unmount();
+          registry.dispose();
+        }),
+      );
+      yield* Effect.yieldNow;
+
+      // No yield in between: the query still sees the attempt that followed the failure.
+      yield* SubscriptionRef.set(harness.supervisorState, queryConnectionState({ generation: 2 }));
+      const asked = executeAtomQuery(registry, harness.atom, {
+        refresh: true,
+        reportFailure: false,
+      });
+      expect(yield* Effect.promise(() => asked)).toMatchObject({
+        _tag: "Success",
+        value: "connected",
+      });
+    }),
+  );
+
   it.effect("a refresh started on a new session generation answers from that session", () =>
     Effect.gen(function* () {
       const harness = yield* makeEnvironmentQueryHarness(Effect.succeed("connected"), {

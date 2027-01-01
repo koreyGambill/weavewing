@@ -38,7 +38,11 @@ import {
   WorktreeMcpFailure,
   WorktreeMcpHandoffResult,
 } from "./worktreeMcp.ts";
-import { ThreadChangeFolderInput, ThreadChangeFolderError } from "./developmentEnvironments.ts";
+import {
+  ThreadChangeFolderInput,
+  ThreadChangeFolderError,
+  ThreadFolderChangePreview,
+} from "./developmentEnvironments.ts";
 import {
   NotificationError,
   NotificationMarkAllReadResult,
@@ -736,6 +740,7 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   threadsChangeFolder: "threads.changeFolder",
+  threadsPreviewFolderChange: "threads.previewFolderChange",
   threadsHandoffToWorktree: "threads.handoffToWorktree",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -2007,6 +2012,12 @@ const WsProjectsCreateNewRpc = Rpc.make(WS_METHODS.projectsCreateNew, {
 const WsThreadsChangeFolderRpc = Rpc.make(WS_METHODS.threadsChangeFolder, {
   payload: ThreadChangeFolderInput,
   success: DevelopmentEnvironmentSelectCheckoutResult,
+  error: Schema.Union([ThreadChangeFolderError, EnvironmentAuthorizationError]),
+});
+
+const WsThreadsPreviewFolderChangeRpc = Rpc.make(WS_METHODS.threadsPreviewFolderChange, {
+  payload: Schema.Struct({ threadId: ThreadId, folder: TrimmedNonEmptyString }),
+  success: ThreadFolderChangePreview,
   error: Schema.Union([ThreadChangeFolderError, EnvironmentAuthorizationError]),
 });
 
@@ -3659,6 +3670,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsThreadsChangeFolderRpc,
+  WsThreadsPreviewFolderChangeRpc,
   WsThreadsHandoffToWorktreeRpc,
   WsProjectsWriteFileRpc,
   WsProjectsAllowOutsideEditsRpc,

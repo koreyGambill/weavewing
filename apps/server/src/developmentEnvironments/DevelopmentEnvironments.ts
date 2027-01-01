@@ -2,6 +2,7 @@ import {
   type CommandId,
   isProviderNativeSubagentThread,
   type ThreadChangeFolderInput,
+  type ThreadFolderChangePreview,
   type DevelopmentEnvironmentUnlinkInput,
   type ThreadChangeFolderError,
   ThreadFolderUnavailableError,
@@ -118,6 +119,11 @@ export class DevelopmentEnvironments extends Context.Service<
     readonly changeFolder: (
       input: ThreadChangeFolderInput,
     ) => Effect.Effect<DevelopmentEnvironmentSelectionResult, ThreadChangeFolderError>;
+    /** What would go along to the project of this folder; nothing if the project stays the same. */
+    readonly previewFolderChange: (input: {
+      readonly threadId: ThreadId;
+      readonly folder: string;
+    }) => Effect.Effect<ThreadFolderChangePreview, ThreadChangeFolderError>;
     readonly selectCheckout: (
       input: DevelopmentEnvironmentSelectionInput,
     ) => Effect.Effect<
@@ -300,7 +306,8 @@ const make = Effect.gen(function* () {
   const folderKey = (target: string) =>
     canonical(target).pipe(Effect.map(normalizeProjectPathForComparison));
 
-  const projectForFolder = Effect.fn("DevelopmentEnvironments.projectForFolder")(
+  /** The project that a folder belongs to, or null without one. Creates nothing. */
+  const findProjectForFolder = Effect.fn("DevelopmentEnvironments.findProjectForFolder")(
     function* (folder: string) {
       const destination = yield* folderKey(folder);
       const registered = yield* projects.listShells();
@@ -349,7 +356,7 @@ const make = Effect.gen(function* () {
       matching.sort((a, b) => b.root.length - a.root.length);
       const [deepest, next] = matching;
       if (deepest && deepest.root.length !== next?.root.length) return deepest.id;
-      return (yield* managedFolders.ensureScratchProject).projectId;
+      return null;
     },
     Effect.mapError(
       () => new DevelopmentEnvironmentPersistenceError({ operation: "select-workspace" }),
@@ -364,8 +371,9 @@ const make = Effect.gen(function* () {
         OrchestratorWorkspaceSelectionRejectedError: (cause) =>
           Effect.fail(
             new DevelopmentEnvironmentSelectionRejectedError({
-              threadId: command.threadId,
+              threadId: cause.threadId,
               reason: cause.reason,
+              ...(cause.alongWith === undefined ? {} : { alongWith: cause.alongWith }),
             }),
           ),
       }),
@@ -378,10 +386,13 @@ const make = Effect.gen(function* () {
 
   const selectionResult = (
     dispatched: Orchestrator.OrchestratorV2DispatchResult,
-    thread: Pick<OrchestrationV2AppThread, "worktreePath" | "branch" | "developmentEnvironment">,
+    thread: Pick<
+      OrchestrationV2AppThread,
+      "id" | "worktreePath" | "branch" | "developmentEnvironment"
+    >,
   ): DevelopmentEnvironmentSelectionResult => {
     const selected = dispatched.storedEvents.findLast(
-      (stored) => stored.event.type === "thread.metadata-updated",
+      ({ event }) => event.type === "thread.metadata-updated" && event.threadId === thread.id,
     );
     const after =
       selected?.event.type === "thread.metadata-updated" ? selected.event.payload : thread;
@@ -393,6 +404,25 @@ const make = Effect.gen(function* () {
       developmentEnvironment: after.developmentEnvironment ?? null,
     };
   };
+
+  const projectForFolder = Effect.fn("DevelopmentEnvironments.projectForFolder")(
+    function* (folder: string) {
+      const found = yield* findProjectForFolder(folder);
+      return found ?? (yield* managedFolders.ensureScratchProject).projectId;
+    },
+    Effect.mapError(
+      () => new DevelopmentEnvironmentPersistenceError({ operation: "select-workspace" }),
+    ),
+  );
+
+  const readMovesAlong = (threadId: ThreadId, destination: ProjectId | null) =>
+    projections
+      .getMoveScope(threadId, destination)
+      .pipe(
+        Effect.mapError(
+          () => new DevelopmentEnvironmentPersistenceError({ operation: "read-thread" }),
+        ),
+      );
 
   const selectWorkspace = Effect.fn("DevelopmentEnvironments.selectCheckout")(function* (
     input: DevelopmentEnvironmentSelectionInput,
@@ -474,6 +504,26 @@ const make = Effect.gen(function* () {
       associateProject && target.worktreePath !== null
         ? yield* projectForFolder(target.worktreePath)
         : undefined;
+    if (projectId !== undefined) {
+      // What works in the same folder leaves it too, so its commands must be finished as well.
+      for (const { id, ownFolder } of yield* readMovesAlong(input.threadId, projectId)) {
+        // Its terminals stay in their folder, and only WEAVE_PROJECT_ROOT names the old project.
+        if (ownFolder !== null) continue;
+        const { worktreePath } = yield* projections
+          .getThread(id)
+          .pipe(
+            Effect.mapError(
+              () => new DevelopmentEnvironmentPersistenceError({ operation: "read-thread" }),
+            ),
+          );
+        if (yield* terminals.hasForegroundWork({ threadId: id, worktreePath }))
+          return yield* new DevelopmentEnvironmentSelectionRejectedError({
+            threadId: id,
+            reason: "work-in-progress",
+            alongWith: input.threadId,
+          });
+      }
+    }
     const dispatch = dispatchSelection({
       type: "thread.workspace.select",
       commandId: input.commandId,
@@ -562,6 +612,28 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const previewFolderChange: DevelopmentEnvironments["Service"]["previewFolderChange"] = Effect.fn(
+    "DevelopmentEnvironments.previewFolderChange",
+  )(function* (input) {
+    const folder = yield* paths
+      .normalizeWorkspaceRoot(input.folder)
+      .pipe(
+        Effect.mapError(
+          (cause) => new ThreadFolderUnavailableError({ folder: input.folder, cause }),
+        ),
+      );
+    const destination =
+      (yield* findProjectForFolder(folder)) ??
+      Option.getOrNull(yield* managedFolders.findScratchProject);
+    const along = yield* readMovesAlong(input.threadId, destination);
+    const working = along.find(({ isWorking }) => isWorking);
+    return {
+      sideChats: along.filter(({ isSideChat }) => isSideChat).length,
+      subagents: along.filter(({ isSideChat }) => !isSideChat).length,
+      working: working === undefined ? null : { threadId: working.id, title: working.title },
+    };
+  });
+
   const listCheckouts: DevelopmentEnvironments["Service"]["listCheckouts"] = Effect.fn(
     "DevelopmentEnvironments.listCheckouts",
   )(function* (input) {
@@ -600,6 +672,7 @@ const make = Effect.gen(function* () {
     unlink,
     getWorktreeThreadIds,
     removeUnusedWorktree,
+    previewFolderChange,
     changeFolder,
     selectCheckout,
     resolveLaunchWorkspace,

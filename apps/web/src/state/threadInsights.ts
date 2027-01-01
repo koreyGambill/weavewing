@@ -69,7 +69,8 @@ export const threadDefaultContextItem = createEnvironmentRpcQueryAtomFamily(conn
   idleTtlMs: 0,
 });
 
-const timelineSignalAtom = Atom.family((key: string) => {
+/** Changes when a run starts or ends in a thread or below it. The key is both ids as JSON. */
+export const subtreeRunSignalAtom = Atom.family((key: string) => {
   const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, string];
   return Atom.make((get) =>
     subtreeRunSignal(threadId, get(environmentThreadShells.environmentThreadsAtom(environmentId))),
@@ -82,7 +83,7 @@ export const threadTimelineGet = createEnvironmentRpcQueryAtomFamily(connectionA
   staleTimeMs: 0,
   idleTtlMs: 0,
   refreshTrigger: ({ environmentId, input }) =>
-    timelineSignalAtom(JSON.stringify([environmentId, input.threadId])),
+    subtreeRunSignalAtom(JSON.stringify([environmentId, input.threadId])),
 });
 
 const userTurnSignalAtom = Atom.family((key: string) => {

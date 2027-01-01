@@ -40,20 +40,22 @@ describe("transitionTimelineFollow", () => {
   const releasedAtEnd: TimelineFollow = { mode: "released", atEnd: true };
   const releasedAway: TimelineFollow = { mode: "released", atEnd: false };
 
-  it("releases on navigation and stays released", () => {
+  it("releases on navigation, and a reader who turns back up stays released", () => {
     expect(transitionTimelineFollow(FOLLOWING, { type: "navigated" })).toEqual(releasedAtEnd);
-    expect(transitionTimelineFollow(releasedAway, { type: "navigated" })).toBe(releasedAway);
+    expect(transitionTimelineFollow(releasedAtEnd, { type: "navigated" })).toBe(releasedAtEnd);
+    expect(transitionTimelineFollow(releasedAway, { type: "navigated" })).toEqual(releasedAtEnd);
   });
 
   it("ignores the end band flicker while following", () => {
     expect(transitionTimelineFollow(FOLLOWING, { type: "leftEnd" })).toBe(FOLLOWING);
   });
 
-  it("re-arms only after the released view leaves the end and comes back", () => {
+  it("re-arms only after the reader has headed for the end", () => {
     expect(transitionTimelineFollow(releasedAtEnd, { type: "reachedEnd" })).toBe(releasedAtEnd);
     const away = transitionTimelineFollow(releasedAtEnd, { type: "leftEnd" });
     expect(away).toEqual(releasedAway);
-    expect(transitionTimelineFollow(away, { type: "reachedEnd" })).toBe(FOLLOWING);
+    const arrived = { mode: "following", arrived: true };
+    expect(transitionTimelineFollow(away, { type: "reachedEnd" })).toEqual(arrived);
   });
 
   it("follows the end on request from any state", () => {
@@ -62,7 +64,7 @@ describe("transitionTimelineFollow", () => {
 
   it("starts a thread visit from its remembered position", () => {
     expect(initialTimelineFollow(true)).toBe(FOLLOWING);
-    expect(initialTimelineFollow(false)).toEqual(releasedAway);
+    expect(initialTimelineFollow(false)).toEqual(releasedAtEnd);
   });
 
   it("waits while a fold is open, and only for a reader who stays there", () => {
@@ -85,9 +87,10 @@ describe("transitionTimelineFollow", () => {
 });
 
 describe("navigationReleasesFollow", () => {
-  const viewport = (contentScrollsUp: boolean, awayFromEnd: boolean) => ({
+  const viewport = (contentScrollsUp: boolean, awayFromEnd: boolean, behindEnd = awayFromEnd) => ({
     contentScrollsUp: () => contentScrollsUp,
     awayFromEnd: () => awayFromEnd,
+    behindEnd: () => behindEnd,
   });
 
   it("releases on upward input only when the content can scroll up", () => {
@@ -104,6 +107,8 @@ describe("navigationReleasesFollow", () => {
     expect(navigationReleasesFollow(down, viewport(true, false))).toBe(false);
     expect(navigationReleasesFollow(down, viewport(false, true))).toBe(true);
     expect(navigationReleasesFollow({ source: "touch" }, viewport(true, false))).toBe(false);
+    const upward = { source: "touch", direction: "up" } as const;
+    expect(navigationReleasesFollow(upward, viewport(true, false))).toBe(true);
     expect(
       navigationReleasesFollow({ source: "pointer", onScrollbar: false }, viewport(true, false)),
     ).toBe(false);
@@ -115,6 +120,7 @@ describe("navigationReleasesFollow", () => {
   it("releases on a press of text away from the end, and never on a press of a control", () => {
     const press = { source: "pointer", onScrollbar: false } as const;
     expect(navigationReleasesFollow(press, viewport(true, true))).toBe(true);
+    expect(navigationReleasesFollow(press, viewport(true, false, true))).toBe(true);
     expect(navigationReleasesFollow({ ...press, onControl: true }, viewport(true, true))).toBe(
       false,
     );
@@ -125,5 +131,7 @@ describe("navigationReleasesFollow", () => {
       navigationReleasesFollow({ source: "command", releasesFollow: false }, viewport(true, true)),
     ).toBe(false);
     expect(navigationReleasesFollow({ source: "scroll" }, viewport(false, false))).toBe(true);
+    const down = { source: "scroll", direction: "down" } as const;
+    expect(navigationReleasesFollow(down, viewport(true, true))).toBe(false);
   });
 });

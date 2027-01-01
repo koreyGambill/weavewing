@@ -1,8 +1,21 @@
 diff --git a/react-native.js b/react-native.js
-index 4af685d..a85d7f8 100644
+index 4af685dfb961eb0c8a4bf1ae9132c9304cf4fa4d..32a3eedc9131a33571dc9297742eceb4d6d7487b 100644
 --- a/react-native.js
 +++ b/react-native.js
-@@ -1795,7 +1795,35 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+@@ -1131,9 +1131,11 @@ function armAppScrollRearm(ctx) {
+     "appScrollRearm"
+   );
+ }
++// T3 patch: a reader who scrolled up stays there, also close to the end. Otherwise the next line of a
++// growing answer takes them back down. Following starts again once they scroll towards the end.
+ function rearmEndFollowIfSettled(ctx) {
+   const { state } = ctx;
+-  if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
++  if (state.endFollowInterrupted && !state.userScrolledUp && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
+     state.endFollowInterrupted = false;
+     if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+   }
+@@ -1795,10 +1797,48 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
    }
    return false;
  }
@@ -34,11 +47,49 @@ index 4af685d..a85d7f8 100644
 +    }
 +  };
 +}
++// T3 patch: the row at the top of the view stays, also when its own top is out of view. Otherwise a
++// row below a tall one is held, and the text being read moves when the tall one grows. An estimated
++// height can be wrong above that text, so the first measurement still holds the row below.
++function takeAnchorIds(state) {
++  const { idAtViewStart, idsInView, idsMeasuredFirst } = state;
++  state.idsMeasuredFirst = void 0;
++  if (idAtViewStart === void 0 || idsInView[0] === idAtViewStart || (idsMeasuredFirst == null ? void 0 : idsMeasuredFirst.has(idAtViewStart))) return idsInView;
++  return [idAtViewStart, ...idsInView];
++}
 +function prepareDefaultMVCP(ctx, dataChanged, adjustmentSource) {
    var _a3, _b, _c;
    const state = ctx.state;
-   const { idsInView, positions, props } = state;
-@@ -7274,6 +7302,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+-  const { idsInView, positions, props } = state;
++  const { positions, props } = state;
++  const idsInView = takeAnchorIds(state);
+   const {
+     maintainVisibleContentPosition: { data: mvcpData, size: mvcpScroll, shouldRestorePosition }
+   } = props;
+@@ -2228,6 +2268,7 @@ function getScrollRequestTracker(ctx) {
+       if (!isInternal) {
+         if (supersedesAnimation) cancelScroll(ctx, false, false);
+         state.scheduledWork.cancel("appScrollRearm");
++        state.userScrolledUp = false;
+         state.pendingEndMeasurements = void 0;
+         state.visibleContentAnchor = void 0;
+         state.userScrollAnchorReset = void 0;
+@@ -4662,6 +4703,7 @@ function getIdsInVisibleRange(state, range) {
+   var _a3, _b;
+   const idsInView = [];
+   const firstVisibleAnchorIndex = (_a3 = range.firstFullyOnScreenIndex) != null ? _a3 : range.startNoBuffer;
++  state.idAtViewStart = range.startNoBuffer === null ? void 0 : getId(state, range.startNoBuffer);
+   if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
+     for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
+       const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
+@@ -5553,6 +5595,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+   }
+   const size = Platform.OS === "web" ? Math.round(rawSize) : roundSize(rawSize);
+   if (prevSizeKnown !== size) state.positionsAreCurrent = false;
++  if (prevSizeKnown === void 0) (state.idsMeasuredFirst || (state.idsMeasuredFirst = /* @__PURE__ */ new Set())).add(itemKey);
+   sizesKnown.set(itemKey, size);
+   if (fixedItemSize === void 0 && size > 0) {
+     itemType != null ? itemType : itemType = getItemType ? (_d = getItemType(itemData, index)) != null ? _d : "" : "";
+@@ -7274,6 +7317,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -51,7 +102,7 @@ index 4af685d..a85d7f8 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -7303,7 +7337,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -7303,7 +7352,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -60,7 +111,7 @@ index 4af685d..a85d7f8 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -7324,7 +7358,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -7324,7 +7373,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -69,7 +120,7 @@ index 4af685d..a85d7f8 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -7334,7 +7368,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -7334,7 +7383,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
@@ -78,11 +129,41 @@ index 4af685d..a85d7f8 100644
          size
        });
      }
+@@ -7692,6 +7741,7 @@ function settleUserScroll(ctx) {
+   const contentSize = getContentSize(ctx);
+   const distance = Math.max(0, contentSize - state.scroll - state.scrollLength);
+   const credit = Math.max(0, contentSize - baseline);
++  state.userScrolledUp = state.scroll < state.dragStartScroll - EDGE_POSITION_EPSILON && distance - credit > EDGE_POSITION_EPSILON;
+   set$(
+     ctx,
+     "isWithinMaintainScrollAtEndThreshold",
+@@ -9055,6 +9105,8 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+         state.userScrollContentSize = void 0;
+         state.scheduledWork.cancel("endFollowRearm");
+         state.isDragging = true;
++        state.dragStartScroll = state.scroll;
++        state.userScrolledUp = false;
+         interruptUserScroll(ctx);
+         (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
+         prepareReachedEdgeForNextUserScroll(ctx);
 diff --git a/react-native.mjs b/react-native.mjs
-index 9ebfddc..c3125d5 100644
+index 9ebfddc183a9b202d35c990a387c9b628feeb185..78166fa72bafbecade43187787e27c31bc6128be 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
-@@ -1774,7 +1774,35 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+@@ -1110,9 +1110,11 @@ function armAppScrollRearm(ctx) {
+     "appScrollRearm"
+   );
+ }
++// T3 patch: a reader who scrolled up stays there, also close to the end. Otherwise the next line of a
++// growing answer takes them back down. Following starts again once they scroll towards the end.
+ function rearmEndFollowIfSettled(ctx) {
+   const { state } = ctx;
+-  if (state.endFollowInterrupted && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
++  if (state.endFollowInterrupted && !state.userScrolledUp && (!state.visibleContentAnchor || state.visibleContentAnchor.sizeOnly) && !state.isDragging && state.userScrollContentSize === void 0 && !state.scheduledWork.has("appScrollRearm") && !state.scrollingTo && !state.pendingScrollResolve && peek$(ctx, "isWithinMaintainScrollAtEndThreshold")) {
+     state.endFollowInterrupted = false;
+     if (state.props.maintainScrollAtEnd) set$(ctx, "isFollowingEnd", true);
+   }
+@@ -1774,10 +1776,48 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
    }
    return false;
  }
@@ -114,11 +195,49 @@ index 9ebfddc..c3125d5 100644
 +    }
 +  };
 +}
++// T3 patch: the row at the top of the view stays, also when its own top is out of view. Otherwise a
++// row below a tall one is held, and the text being read moves when the tall one grows. An estimated
++// height can be wrong above that text, so the first measurement still holds the row below.
++function takeAnchorIds(state) {
++  const { idAtViewStart, idsInView, idsMeasuredFirst } = state;
++  state.idsMeasuredFirst = void 0;
++  if (idAtViewStart === void 0 || idsInView[0] === idAtViewStart || (idsMeasuredFirst == null ? void 0 : idsMeasuredFirst.has(idAtViewStart))) return idsInView;
++  return [idAtViewStart, ...idsInView];
++}
 +function prepareDefaultMVCP(ctx, dataChanged, adjustmentSource) {
    var _a3, _b, _c;
    const state = ctx.state;
-   const { idsInView, positions, props } = state;
-@@ -7253,6 +7281,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+-  const { idsInView, positions, props } = state;
++  const { positions, props } = state;
++  const idsInView = takeAnchorIds(state);
+   const {
+     maintainVisibleContentPosition: { data: mvcpData, size: mvcpScroll, shouldRestorePosition }
+   } = props;
+@@ -2207,6 +2247,7 @@ function getScrollRequestTracker(ctx) {
+       if (!isInternal) {
+         if (supersedesAnimation) cancelScroll(ctx, false, false);
+         state.scheduledWork.cancel("appScrollRearm");
++        state.userScrolledUp = false;
+         state.pendingEndMeasurements = void 0;
+         state.visibleContentAnchor = void 0;
+         state.userScrollAnchorReset = void 0;
+@@ -4641,6 +4682,7 @@ function getIdsInVisibleRange(state, range) {
+   var _a3, _b;
+   const idsInView = [];
+   const firstVisibleAnchorIndex = (_a3 = range.firstFullyOnScreenIndex) != null ? _a3 : range.startNoBuffer;
++  state.idAtViewStart = range.startNoBuffer === null ? void 0 : getId(state, range.startNoBuffer);
+   if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
+     for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
+       const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
+@@ -5532,6 +5574,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+   }
+   const size = Platform.OS === "web" ? Math.round(rawSize) : roundSize(rawSize);
+   if (prevSizeKnown !== size) state.positionsAreCurrent = false;
++  if (prevSizeKnown === void 0) (state.idsMeasuredFirst || (state.idsMeasuredFirst = /* @__PURE__ */ new Set())).add(itemKey);
+   sizesKnown.set(itemKey, size);
+   if (fixedItemSize === void 0 && size > 0) {
+     itemType != null ? itemType : itemType = getItemType ? (_d = getItemType(itemData, index)) != null ? _d : "" : "";
+@@ -7253,6 +7296,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -131,7 +250,7 @@ index 9ebfddc..c3125d5 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -7282,7 +7316,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -7282,7 +7331,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -140,7 +259,7 @@ index 9ebfddc..c3125d5 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -7303,7 +7337,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -7303,7 +7352,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -149,7 +268,7 @@ index 9ebfddc..c3125d5 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -7313,7 +7347,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -7313,7 +7362,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
@@ -158,11 +277,50 @@ index 9ebfddc..c3125d5 100644
          size
        });
      }
+@@ -7671,6 +7720,7 @@ function settleUserScroll(ctx) {
+   const contentSize = getContentSize(ctx);
+   const distance = Math.max(0, contentSize - state.scroll - state.scrollLength);
+   const credit = Math.max(0, contentSize - baseline);
++  state.userScrolledUp = state.scroll < state.dragStartScroll - EDGE_POSITION_EPSILON && distance - credit > EDGE_POSITION_EPSILON;
+   set$(
+     ctx,
+     "isWithinMaintainScrollAtEndThreshold",
+@@ -9034,6 +9084,8 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+         state.userScrollContentSize = void 0;
+         state.scheduledWork.cancel("endFollowRearm");
+         state.isDragging = true;
++        state.dragStartScroll = state.scroll;
++        state.userScrolledUp = false;
+         interruptUserScroll(ctx);
+         (_b2 = (_a4 = state.props).onUserScroll) == null ? void 0 : _b2.call(_a4);
+         prepareReachedEdgeForNextUserScroll(ctx);
 diff --git a/react-native.web.js b/react-native.web.js
-index 5155454..fc515a8 100644
+index 515545471e08426fc90856256db9491db0ca4b92..f985ba8c3822a5da87b2cd36a8e1365501871d93 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
-@@ -2585,6 +2585,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
+@@ -1699,10 +1699,20 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// T3 patch: the row at the top of the view stays, also when its own top is out of view. Otherwise a
++// row below a tall one is held, and the text being read moves when the tall one grows. An estimated
++// height can be wrong above that text, so the first measurement still holds the row below.
++function takeAnchorIds(state) {
++  const { idAtViewStart, idsInView, idsMeasuredFirst } = state;
++  state.idsMeasuredFirst = void 0;
++  if (idAtViewStart === void 0 || idsInView[0] === idAtViewStart || (idsMeasuredFirst == null ? void 0 : idsMeasuredFirst.has(idAtViewStart))) return idsInView;
++  return [idAtViewStart, ...idsInView];
++}
+ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+-  const { idsInView, positions, props } = state;
++  const { positions, props } = state;
++  const idsInView = takeAnchorIds(state);
+   const {
+     maintainVisibleContentPosition: { data: mvcpData, size: mvcpScroll, shouldRestorePosition }
+   } = props;
+@@ -2585,6 +2595,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
    var _a3;
    const retries = ((_a3 = scrollingTo.landingRetries) != null ? _a3 : 0) + 1;
    const madeProgress = scrollingTo.landingRetryFrom === void 0 || Math.abs(currentOffset - scrollingTo.landingRetryFrom) > EDGE_POSITION_EPSILON;
@@ -173,7 +331,23 @@ index 5155454..fc515a8 100644
    const isLastRetry = retries >= SCROLL_LANDING_MAX_RETRIES || !madeProgress;
    const { averageSizeSnapshot: _averageSizeSnapshot, ...target } = scrollingTo;
    const index = target.index === void 0 ? void 0 : clampScrollIndex(target.index, ctx.state.props.data.length);
-@@ -8116,6 +8120,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -4736,6 +4750,7 @@ function getIdsInVisibleRange(state, range) {
+   var _a3, _b;
+   const idsInView = [];
+   const firstVisibleAnchorIndex = (_a3 = range.firstFullyOnScreenIndex) != null ? _a3 : range.startNoBuffer;
++  state.idAtViewStart = range.startNoBuffer === null ? void 0 : getId(state, range.startNoBuffer);
+   if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
+     for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
+       const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
+@@ -5610,6 +5625,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+   const prevSizeKnown = sizesKnown.get(itemKey);
+   const size = Math.round(rawSize) ;
+   if (prevSizeKnown !== size) state.positionsAreCurrent = false;
++  if (prevSizeKnown === void 0) (state.idsMeasuredFirst || (state.idsMeasuredFirst = /* @__PURE__ */ new Set())).add(itemKey);
+   sizesKnown.set(itemKey, size);
+   if (fixedItemSize === void 0 && size > 0) {
+     itemType != null ? itemType : itemType = getItemType ? (_d = getItemType(itemData, index)) != null ? _d : "" : "";
+@@ -8116,6 +8132,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -186,7 +360,7 @@ index 5155454..fc515a8 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -8145,7 +8155,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -8145,7 +8167,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -195,7 +369,7 @@ index 5155454..fc515a8 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -8166,7 +8176,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8166,7 +8188,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -204,7 +378,7 @@ index 5155454..fc515a8 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -8176,7 +8186,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8176,7 +8198,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
@@ -214,10 +388,32 @@ index 5155454..fc515a8 100644
        });
      }
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index ce08abe..c736958 100644
+index ce08abe7ee62e8940f9c6ff169829244bd6bb736..d0c85469cc4dd1210b0c14dbb897e39049c9b754 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
-@@ -2564,6 +2564,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
+@@ -1678,10 +1678,20 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// T3 patch: the row at the top of the view stays, also when its own top is out of view. Otherwise a
++// row below a tall one is held, and the text being read moves when the tall one grows. An estimated
++// height can be wrong above that text, so the first measurement still holds the row below.
++function takeAnchorIds(state) {
++  const { idAtViewStart, idsInView, idsMeasuredFirst } = state;
++  state.idsMeasuredFirst = void 0;
++  if (idAtViewStart === void 0 || idsInView[0] === idAtViewStart || (idsMeasuredFirst == null ? void 0 : idsMeasuredFirst.has(idAtViewStart))) return idsInView;
++  return [idAtViewStart, ...idsInView];
++}
+ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+-  const { idsInView, positions, props } = state;
++  const { positions, props } = state;
++  const idsInView = takeAnchorIds(state);
+   const {
+     maintainVisibleContentPosition: { data: mvcpData, size: mvcpScroll, shouldRestorePosition }
+   } = props;
+@@ -2564,6 +2574,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
    var _a3;
    const retries = ((_a3 = scrollingTo.landingRetries) != null ? _a3 : 0) + 1;
    const madeProgress = scrollingTo.landingRetryFrom === void 0 || Math.abs(currentOffset - scrollingTo.landingRetryFrom) > EDGE_POSITION_EPSILON;
@@ -228,7 +424,23 @@ index ce08abe..c736958 100644
    const isLastRetry = retries >= SCROLL_LANDING_MAX_RETRIES || !madeProgress;
    const { averageSizeSnapshot: _averageSizeSnapshot, ...target } = scrollingTo;
    const index = target.index === void 0 ? void 0 : clampScrollIndex(target.index, ctx.state.props.data.length);
-@@ -8095,6 +8099,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -4715,6 +4729,7 @@ function getIdsInVisibleRange(state, range) {
+   var _a3, _b;
+   const idsInView = [];
+   const firstVisibleAnchorIndex = (_a3 = range.firstFullyOnScreenIndex) != null ? _a3 : range.startNoBuffer;
++  state.idAtViewStart = range.startNoBuffer === null ? void 0 : getId(state, range.startNoBuffer);
+   if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
+     for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
+       const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
+@@ -5589,6 +5604,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+   const prevSizeKnown = sizesKnown.get(itemKey);
+   const size = Math.round(rawSize) ;
+   if (prevSizeKnown !== size) state.positionsAreCurrent = false;
++  if (prevSizeKnown === void 0) (state.idsMeasuredFirst || (state.idsMeasuredFirst = /* @__PURE__ */ new Set())).add(itemKey);
+   sizesKnown.set(itemKey, size);
+   if (fixedItemSize === void 0 && size > 0) {
+     itemType != null ? itemType : itemType = getItemType ? (_d = getItemType(itemData, index)) != null ? _d : "" : "";
+@@ -8095,6 +8111,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -241,7 +453,7 @@ index ce08abe..c736958 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -8124,7 +8134,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -8124,7 +8146,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -250,7 +462,7 @@ index ce08abe..c736958 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -8145,7 +8155,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8145,7 +8167,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -259,7 +471,7 @@ index ce08abe..c736958 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -8155,7 +8165,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8155,7 +8177,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
@@ -269,10 +481,32 @@ index ce08abe..c736958 100644
        });
      }
 diff --git a/react.js b/react.js
-index 5155454..fc515a8 100644
+index 515545471e08426fc90856256db9491db0ca4b92..f985ba8c3822a5da87b2cd36a8e1365501871d93 100644
 --- a/react.js
 +++ b/react.js
-@@ -2585,6 +2585,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
+@@ -1699,10 +1699,20 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// T3 patch: the row at the top of the view stays, also when its own top is out of view. Otherwise a
++// row below a tall one is held, and the text being read moves when the tall one grows. An estimated
++// height can be wrong above that text, so the first measurement still holds the row below.
++function takeAnchorIds(state) {
++  const { idAtViewStart, idsInView, idsMeasuredFirst } = state;
++  state.idsMeasuredFirst = void 0;
++  if (idAtViewStart === void 0 || idsInView[0] === idAtViewStart || (idsMeasuredFirst == null ? void 0 : idsMeasuredFirst.has(idAtViewStart))) return idsInView;
++  return [idAtViewStart, ...idsInView];
++}
+ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+-  const { idsInView, positions, props } = state;
++  const { positions, props } = state;
++  const idsInView = takeAnchorIds(state);
+   const {
+     maintainVisibleContentPosition: { data: mvcpData, size: mvcpScroll, shouldRestorePosition }
+   } = props;
+@@ -2585,6 +2595,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
    var _a3;
    const retries = ((_a3 = scrollingTo.landingRetries) != null ? _a3 : 0) + 1;
    const madeProgress = scrollingTo.landingRetryFrom === void 0 || Math.abs(currentOffset - scrollingTo.landingRetryFrom) > EDGE_POSITION_EPSILON;
@@ -283,7 +517,23 @@ index 5155454..fc515a8 100644
    const isLastRetry = retries >= SCROLL_LANDING_MAX_RETRIES || !madeProgress;
    const { averageSizeSnapshot: _averageSizeSnapshot, ...target } = scrollingTo;
    const index = target.index === void 0 ? void 0 : clampScrollIndex(target.index, ctx.state.props.data.length);
-@@ -8116,6 +8120,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -4736,6 +4750,7 @@ function getIdsInVisibleRange(state, range) {
+   var _a3, _b;
+   const idsInView = [];
+   const firstVisibleAnchorIndex = (_a3 = range.firstFullyOnScreenIndex) != null ? _a3 : range.startNoBuffer;
++  state.idAtViewStart = range.startNoBuffer === null ? void 0 : getId(state, range.startNoBuffer);
+   if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
+     for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
+       const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
+@@ -5610,6 +5625,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+   const prevSizeKnown = sizesKnown.get(itemKey);
+   const size = Math.round(rawSize) ;
+   if (prevSizeKnown !== size) state.positionsAreCurrent = false;
++  if (prevSizeKnown === void 0) (state.idsMeasuredFirst || (state.idsMeasuredFirst = /* @__PURE__ */ new Set())).add(itemKey);
+   sizesKnown.set(itemKey, size);
+   if (fixedItemSize === void 0 && size > 0) {
+     itemType != null ? itemType : itemType = getItemType ? (_d = getItemType(itemData, index)) != null ? _d : "" : "";
+@@ -8116,6 +8132,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -296,7 +546,7 @@ index 5155454..fc515a8 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -8145,7 +8155,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -8145,7 +8167,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -305,7 +555,7 @@ index 5155454..fc515a8 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -8166,7 +8176,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8166,7 +8188,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -314,7 +564,7 @@ index 5155454..fc515a8 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -8176,7 +8186,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8176,7 +8198,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,
@@ -324,10 +574,32 @@ index 5155454..fc515a8 100644
        });
      }
 diff --git a/react.mjs b/react.mjs
-index ce08abe..c736958 100644
+index ce08abe7ee62e8940f9c6ff169829244bd6bb736..d0c85469cc4dd1210b0c14dbb897e39049c9b754 100644
 --- a/react.mjs
 +++ b/react.mjs
-@@ -2564,6 +2564,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
+@@ -1678,10 +1678,20 @@ function resolvePendingNativeMVCPAdjust(ctx, newScroll) {
+   }
+   return false;
+ }
++// T3 patch: the row at the top of the view stays, also when its own top is out of view. Otherwise a
++// row below a tall one is held, and the text being read moves when the tall one grows. An estimated
++// height can be wrong above that text, so the first measurement still holds the row below.
++function takeAnchorIds(state) {
++  const { idAtViewStart, idsInView, idsMeasuredFirst } = state;
++  state.idsMeasuredFirst = void 0;
++  if (idAtViewStart === void 0 || idsInView[0] === idAtViewStart || (idsMeasuredFirst == null ? void 0 : idsMeasuredFirst.has(idAtViewStart))) return idsInView;
++  return [idAtViewStart, ...idsInView];
++}
+ function prepareMVCP(ctx, dataChanged, adjustmentSource) {
+   var _a3, _b, _c;
+   const state = ctx.state;
+-  const { idsInView, positions, props } = state;
++  const { positions, props } = state;
++  const idsInView = takeAnchorIds(state);
+   const {
+     maintainVisibleContentPosition: { data: mvcpData, size: mvcpScroll, shouldRestorePosition }
+   } = props;
+@@ -2564,6 +2574,10 @@ function retryLanding(ctx, scrollingTo, currentOffset, landingOffset) {
    var _a3;
    const retries = ((_a3 = scrollingTo.landingRetries) != null ? _a3 : 0) + 1;
    const madeProgress = scrollingTo.landingRetryFrom === void 0 || Math.abs(currentOffset - scrollingTo.landingRetryFrom) > EDGE_POSITION_EPSILON;
@@ -338,7 +610,23 @@ index ce08abe..c736958 100644
    const isLastRetry = retries >= SCROLL_LANDING_MAX_RETRIES || !madeProgress;
    const { averageSizeSnapshot: _averageSizeSnapshot, ...target } = scrollingTo;
    const index = target.index === void 0 ? void 0 : clampScrollIndex(target.index, ctx.state.props.data.length);
-@@ -8095,6 +8099,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -4715,6 +4729,7 @@ function getIdsInVisibleRange(state, range) {
+   var _a3, _b;
+   const idsInView = [];
+   const firstVisibleAnchorIndex = (_a3 = range.firstFullyOnScreenIndex) != null ? _a3 : range.startNoBuffer;
++  state.idAtViewStart = range.startNoBuffer === null ? void 0 : getId(state, range.startNoBuffer);
+   if (firstVisibleAnchorIndex !== null && firstVisibleAnchorIndex !== void 0 && range.endNoBuffer !== null) {
+     for (let i = firstVisibleAnchorIndex; i <= range.endNoBuffer; i++) {
+       const id = (_b = state.idCache[i]) != null ? _b : getId(state, i);
+@@ -5589,6 +5604,7 @@ function updateOneItemSize(ctx, itemKey, sizeObj, resolvedMeasurementItem, notif
+   const prevSizeKnown = sizesKnown.get(itemKey);
+   const size = Math.round(rawSize) ;
+   if (prevSizeKnown !== size) state.positionsAreCurrent = false;
++  if (prevSizeKnown === void 0) (state.idsMeasuredFirst || (state.idsMeasuredFirst = /* @__PURE__ */ new Set())).add(itemKey);
+   sizesKnown.set(itemKey, size);
+   if (fixedItemSize === void 0 && size > 0) {
+     itemType != null ? itemType : itemType = getItemType ? (_d = getItemType(itemData, index)) != null ? _d : "" : "";
+@@ -8095,6 +8111,12 @@ function handleLayout(ctx, layoutParam, setCanRender) {
  var MAX_CACHED_ITEM_SIZES = 1e3;
  var itemSizesByOwner = /* @__PURE__ */ new WeakMap();
  var itemSizesByContext = /* @__PURE__ */ new WeakMap();
@@ -351,7 +639,7 @@ index ce08abe..c736958 100644
  function getInputs(ctx) {
    const { props } = ctx.state;
    return [
-@@ -8124,7 +8134,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
+@@ -8124,7 +8146,7 @@ function restoreItemSizeEstimates(ctx, crossAxisSize, owner) {
    const inputs = getInputs(ctx);
    const { state } = ctx;
    for (const [key, entry] of cached) {
@@ -360,7 +648,7 @@ index ce08abe..c736958 100644
        state.sizes.set(key, entry.size);
      }
    }
-@@ -8145,7 +8155,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8145,7 +8167,7 @@ function saveItemSizeEstimates(ctx, owner) {
    itemSizesByOwner.set(state.props.data, cached);
    itemSizesByContext.set(ctx, cached);
    const crossAxisSize = (_b = state.lastLayout) == null ? void 0 : _b[state.props.horizontal ? "height" : "width"];
@@ -369,7 +657,7 @@ index ce08abe..c736958 100644
    for (const [key, size] of state.sizesKnown) {
      const index = state.indexByKey.get(key);
      if (index !== void 0 && !((_c = state.fixedItemSizeKeys) == null ? void 0 : _c.has(key))) {
-@@ -8155,7 +8165,7 @@ function saveItemSizeEstimates(ctx, owner) {
+@@ -8155,7 +8177,7 @@ function saveItemSizeEstimates(ctx, owner) {
          index,
          inputs,
          isLast: index === state.props.data.length - 1,

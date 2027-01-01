@@ -5,17 +5,27 @@ import {
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
-import { CommandId, type ScopedThreadRef, type XwingEnvironmentId } from "@weave/contracts";
+import {
+  CommandId,
+  DevelopmentEnvironmentSelectionRejectedError,
+  type ScopedThreadRef,
+  type ThreadId,
+  type XwingEnvironmentId,
+} from "@weave/contracts";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
+import * as Schema from "effect/Schema";
 import { FolderIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { randomUUID } from "../../lib/utils";
 import { useProject, useProjects, useThreadShell, useThreadShells } from "../../state/entities";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem";
+import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { changeThreadFolder } from "../../state/xwingEnvironments";
+import { changeThreadFolder, threadFolderChangePreview } from "../../state/xwingEnvironments";
+import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -29,6 +39,18 @@ import {
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
 import { useThreadEnvironmentUsage } from "../xwing/ThreadEnvironments";
+
+const isRejected = Schema.is(DevelopmentEnvironmentSelectionRejectedError);
+
+/** Names what goes along to another project, or nothing while the project stays the same. */
+function movesAlong(sideChats: number, subagents: number) {
+  const parts = [
+    ...(sideChats === 0 ? [] : [sideChats === 1 ? "1 side chat" : `${sideChats} side chats`]),
+    ...(subagents === 0 ? [] : [subagents === 1 ? "1 subagent" : `${subagents} subagents`]),
+  ];
+  if (parts.length === 0) return null;
+  return `${parts.join(" and ")} ${sideChats + subagents === 1 ? "moves" : "move"} along.`;
+}
 
 export function ChangeThreadFolderDialogHost() {
   const threadRef = useAtomValue(changeThreadFolderDialogAtom);
@@ -77,6 +99,30 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
         })
       : null,
   );
+  const destination = useDebouncedValue(folder.trim(), 200);
+  const preview = useEnvironmentQuery(
+    canChange && destination !== ""
+      ? threadFolderChangePreview({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, folder: destination },
+        })
+      : null,
+  );
+  // An older server can't answer, which must not stand in the way.
+  const isAsking = folder.trim() !== destination || (preview.isPending && preview.data === null);
+  const along = isAsking ? null : preview.data;
+  const alongText = along ? movesAlong(along.sideChats, along.subagents) : null;
+  const working = along?.working ?? null;
+  // Background work and terminals show only when the server refuses.
+  const [refusedFor, setRefusedFor] = useState<ThreadId | null>(null);
+  const blocking =
+    working ??
+    (refusedFor === null
+      ? null
+      : {
+          threadId: refusedFor,
+          title: threads.find(({ id }) => id === refusedFor)?.title ?? "A side chat or subagent",
+        });
   const currentFolder = thread?.worktreePath ?? project?.workspaceRoot;
   const recent = [
     ...new Set(
@@ -90,11 +136,13 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
   const busy = thread !== null && threadRuntimeIsActive(thread.runtime);
   const choose = (path: string, environment?: XwingEnvironmentId) => {
     setFolder(path);
+    setRefusedFor(null);
     setXwingEnvironmentId(environment);
   };
   const submit = async () => {
-    if (!thread || !canChange || pending || busy) return;
+    if (!thread || !canChange || pending || busy || isAsking || working !== null) return;
     setPending(true);
+    setRefusedFor(null);
     const result = await change({
       environmentId: threadRef.environmentId,
       input: {
@@ -113,7 +161,10 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
         description: result.value.worktreePath ?? folder,
       });
       close();
+      return;
     }
+    const error = squashAtomCommandFailure(result);
+    if (isRejected(error) && error.alongWith !== undefined) setRefusedFor(error.threadId);
   };
   return (
     <Dialog
@@ -203,6 +254,20 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
                 />
               ))}
             </div>
+            {alongText ? <p className="mt-2 text-sm text-muted-foreground">{alongText}</p> : null}
+            {blocking ? (
+              <p className="mt-2 text-sm text-muted-foreground">
+                <ThreadOpenLink
+                  thread={{ environmentId: threadRef.environmentId, threadId: blocking.threadId }}
+                  hint={{ title: blocking.title }}
+                  className="text-primary hover:underline"
+                  onClick={close}
+                >
+                  {blocking.title}
+                </ThreadOpenLink>{" "}
+                is still working. Stop it or let it finish before changing folder.
+              </p>
+            ) : null}
             {busy ? (
               <p className="mt-2 text-sm text-muted-foreground">
                 Stop the turn or let it finish before changing folder.
@@ -220,7 +285,15 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
             </Button>
             <Button
               type="submit"
-              disabled={!thread || !canChange || busy || pending || folder.trim() === ""}
+              disabled={
+                !thread ||
+                !canChange ||
+                busy ||
+                isAsking ||
+                working !== null ||
+                pending ||
+                folder.trim() === ""
+              }
             >
               {pending ? "Changing…" : "Change folder"}
             </Button>

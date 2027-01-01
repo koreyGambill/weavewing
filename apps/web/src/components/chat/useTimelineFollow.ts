@@ -45,6 +45,8 @@ const LOOKS_WHILE_FOLLOWING = 8;
 const END_WATCH_MS = 250;
 /** The list measures a changed row within a few frames. Past this, it measures something else. */
 const SETTLE_FRAMES = 30;
+/** How far a list at rest can stand from its end, on a zoomed page. */
+const REST_OFF_END_PX = 2;
 
 interface TimelineAnchor {
   readonly threadKey: string | null;
@@ -396,15 +398,17 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     const releases = navigationReleasesFollow(navigation, {
       contentScrollsUp: timelineRealContentOverflowsViewport,
       awayFromEnd,
+      behindEnd: () => (legendListRef.current?.getState().distanceFromEnd ?? 0) > REST_OFF_END_PX,
     });
     if (releases) releaseFollowForNavigation();
-    // Whoever goes down from above the end comes back to it, also in one movement and before the
-    // list reports that they were away. Not upward: a fold that just closed still has its old end.
+    // Only the reader leads back to the end, by going down. A press on the scrollbar or a command
+    // does not say where it goes, so what counts is that it starts away from the end.
+    const direction = "direction" in navigation ? navigation.direction : undefined;
     const canGoDown =
-      navigation.source === "pointer" ||
-      navigation.source === "touch" ||
-      ("direction" in navigation && navigation.direction === "down");
-    if (canGoDown && awayFromEnd()) followStore.dispatch(visit, { type: "leftEnd" });
+      navigation.source === "command" ||
+      (navigation.source === "pointer" && navigation.onScrollbar);
+    if (direction === "down" || (canGoDown && awayFromEnd()))
+      followStore.dispatch(visit, { type: "leftEnd" });
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
   /**
@@ -539,6 +543,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     const fromEnd = legendListRef.current?.getState().distanceFromEnd ?? 0;
     // What a fold opened by a few pixels stays put, so the usual leeway does not count here.
     if (isAtEnd && fromEnd > 1 && pressedFold(readFollow())) return hideScrollToBottom();
+    const follow = readFollow();
+    if (!isAtEnd && !pressedFold(follow)) {
+      const isStill = legendListRef.current?.getState().isFollowingEnd === false;
+      if (follow.mode === "following" && follow.arrived && isStill) followToEnd(false);
+      return watchEnd();
+    }
     const { before, after } = followStore.dispatch(visit, {
       type: isAtEnd ? "reachedEnd" : "leftEnd",
     });

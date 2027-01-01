@@ -89,11 +89,11 @@ it.each([
     banners: 0,
   },
   {
-    name: "any other error in the banner as well",
+    name: "any other error only in its row while the chat is at its end",
     message: "The agent refused the request.",
     code: "refused",
     retries: 0,
-    banners: 1,
+    banners: 0,
   },
 ])("shows $name", async ({ message, code, retries, banners }) => {
   const thread = failedThread("thread-failed", message, code);

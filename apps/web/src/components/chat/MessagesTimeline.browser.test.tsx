@@ -1306,6 +1306,9 @@ function historyWheelUp(viewport: HTMLElement, deltaY = -10) {
   viewport.dispatchEvent(new WheelEvent("wheel", { deltaY }));
 }
 
+/** A glide and its correction take 800 ms on a fast computer. */
+const GLIDE_WAIT = { timeout: 4_000 };
+
 describe("the way to a marked message", () => {
   it.each([
     { distance: "near", row: 18, animated: true },
@@ -1349,7 +1352,7 @@ describe("the way to a marked message", () => {
           .querySelector(`[data-message-id="${messageId}"]`)
           ?.getBoundingClientRect();
         expect((box?.top ?? Infinity) - viewport.getBoundingClientRect().top).toBeCloseTo(120, -1);
-      });
+      }, GLIDE_WAIT);
       expect(scroll.mock.calls[0]?.[0].animated).toBe(animated);
     } finally {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
@@ -2528,6 +2531,8 @@ describe("MessagesTimeline messages", () => {
       expect(headings()[0]!.checkVisibility({ opacityProperty: true })).toBe(true);
     });
 
+    // Until the reader does something, a check of the opening may take the chat back to its end.
+    viewport.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     await expectHeadingInView("First turn", "Turn 1:");
     expect(headingFor("Last turn")).toBeDefined();
     await expectHeadingInView("Last turn", "Turn 118:");
@@ -2836,9 +2841,11 @@ describe("MessagesTimeline messages", () => {
       if (kept) expect(place()).toMatchObject(kept);
       else expect(place()).toBeUndefined();
 
-      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 200, bubbles: true }));
-      viewport.scrollTop += 200;
-      const chosen = viewport.scrollTop;
+      // On a slow computer the chat is back at its end by now, where a step down moves nothing.
+      const chosen = 200;
+      const deltaY = chosen - viewport.scrollTop;
+      viewport.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true }));
+      viewport.scrollTop = chosen;
       await vi.waitFor(() => expect(place()).toMatchObject({ scrollOffset: chosen }));
     },
   );
