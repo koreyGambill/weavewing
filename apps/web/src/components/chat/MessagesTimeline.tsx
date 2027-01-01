@@ -1816,6 +1816,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
     releaseLiveLine();
   };
 
+  const positioning = restoringThreadPosition ? "place" : citationPositioning ? "message" : null;
+  const reportEndAfter = useStableCallback((positioned: "place" | "message", thread: string) => {
+    // The reader can have opened another thread meanwhile.
+    if (thread !== listIdentityKey) return;
+    const isAtEnd = resolveTimelineIsAtEnd(listRef.current?.getState());
+    // A reader brought back to a place further up must not start to follow there.
+    if (isAtEnd === false || (isAtEnd && positioned === "message")) onIsAtEndChange(isAtEnd);
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scroll reports are ignored while the list goes to a place, and none may follow once it is there
+  useEffect(() => {
+    if (positioning !== null) return () => reportEndAfter(positioning, listIdentityKey);
+  }, [listIdentityKey, positioning, reportEndAfter]);
+
   const pendingHistoryRequest = useRef<{ readonly threadKey: string } | null>(null);
   const historyCursor = historyControls?.historyCursor;
   const historyLoading = historyControls?.loading;
