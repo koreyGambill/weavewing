@@ -3504,24 +3504,25 @@ export default function ChatView(props: ChatViewProps) {
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
   const onComposerCompactContextStable = useStableCallback(onCompactContext);
-  const hasServerProjection = serverProjection !== null;
+  // A saved thread shows before the providers are known. The handoff found then is no new switch.
+  const canSwitchProvider = pendingHandoffSelectionUsable ? serverProjection !== null : false;
   const hasPendingHandoff = pendingHandoff !== null;
   const previousPendingHandoffRef = useRef<PendingHandoffRevealState>({
     threadKey: routeThreadKey,
-    ready: hasServerProjection,
+    ready: canSwitchProvider,
     pending: hasPendingHandoff,
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- brings the pending handoff row into view when a provider switch becomes pending
   useEffect(() => {
     const current: PendingHandoffRevealState = {
       threadKey: routeThreadKey,
-      ready: hasServerProjection,
+      ready: canSwitchProvider,
       pending: hasPendingHandoff,
     };
     const previous = previousPendingHandoffRef.current;
     previousPendingHandoffRef.current = current;
     if (shouldRevealPendingHandoff(previous, current)) scrollToEnd(true);
-  }, [routeThreadKey, hasServerProjection, hasPendingHandoff, scrollToEnd]);
+  }, [routeThreadKey, canSwitchProvider, hasPendingHandoff, scrollToEnd]);
   const onExpandTimelineImage = (preview: ExpandedImagePreview) => {
     openExpandedImagePreview(routeThreadKey, preview, true);
   };
