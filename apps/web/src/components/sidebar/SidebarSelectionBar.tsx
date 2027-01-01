@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { EllipsisIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type ReactElement } from "react";
 
@@ -14,7 +15,7 @@ export interface SidebarSelectionMenu {
   readonly choose: (choice: string) => Promise<void>;
 }
 
-type Listed = ReadonlyMap<string, unknown>;
+type Listed = ReadonlyMap<string, Pick<EnvironmentThreadShell, "settledOverride">>;
 
 const useSelectedCount = (listed: Listed) =>
   useThreadSelectionStore(
@@ -91,6 +92,12 @@ export function SidebarSelectionBar({
 }) {
   const count = useSelectedCount(listed);
   const clearSelection = useThreadSelectionStore((state) => state.clearSelection);
+  const canSettle = useThreadSelectionStore(({ selectedThreadKeys }) =>
+    [...selectedThreadKeys].some((key) => {
+      const thread = listed.get(key);
+      return thread !== undefined && thread.settledOverride !== "settled";
+    }),
+  );
   const isShown = count > 0;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens for Escape wherever the focus is while threads are selected
   useEffect(() => {
@@ -142,6 +149,7 @@ export function SidebarSelectionBar({
             size="icon-xs"
             variant="ghost-muted"
             aria-label="Settle"
+            disabled={!canSettle}
             onClick={() => void readMenu()?.choose("settle")}
           >
             <ThreadMenuIcon name="check" />

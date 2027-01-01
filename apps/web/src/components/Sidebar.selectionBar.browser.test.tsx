@@ -89,6 +89,24 @@ it("shows how many threads are selected, moves none of them, and goes with Escap
   await expect.element(bar()).not.toBeInTheDocument();
 });
 
+it("offers Settle only while one of the selected threads is not settled", async () => {
+  await using stack = new AsyncDisposableStack();
+  const at = DateTime.makeUnsafe("2026-03-18T00:00:00.000Z");
+  const names = ["settle-open", "settle-one"];
+  const threads = names.map((name) => threadWithHistory(name, 1));
+  await openThreads(stack, threads);
+  await select(threads[1]!);
+  await expect.element(action("Settle")).toBeEnabled();
+
+  const settle = (thread: FakeThread) =>
+    emitThreadShell({ ...thread, shell: { settledOverride: "settled", settledAt: at } });
+  await settle(threads[0]!);
+  await expect.element(action("Settle")).toBeEnabled();
+  await settle(threads[1]!);
+
+  await expect.element(action("Settle")).toBeDisabled();
+});
+
 it("gives a label of some selected threads to all, and then takes it from all", async () => {
   await using stack = new AsyncDisposableStack();
   const threads = [
