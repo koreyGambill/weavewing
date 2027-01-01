@@ -27,9 +27,9 @@ export function layerWithOptions({ mayConnect, ...options }: ConnectionLayerOpti
           ConnectionDriver.ConnectionDriver,
           Effect.map(ConnectionDriver.ConnectionDriver, (driver) => ({
             connect: (...args: Parameters<typeof driver.connect>) =>
-              Effect.andThen(mayConnect(args[0]), driver.connect(...args)),
+              Effect.andThen(mayConnect(args[0]), () => driver.connect(...args)),
             preflight: (...args: Parameters<typeof driver.preflight>) =>
-              Effect.andThen(mayConnect(args[0]), driver.preflight(...args)),
+              Effect.andThen(mayConnect(args[0]), () => driver.preflight(...args)),
             checkHost: driver.checkHost,
           })),
         ).pipe(Layer.provide(layerOpenDriver));

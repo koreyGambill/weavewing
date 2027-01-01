@@ -1,9 +1,9 @@
 import {
+  acceptWsl,
   desktop,
   HOST,
   NOTES_KEY,
   ownMachine,
-  refuseWsl,
   WSL,
   wslMachine,
 } from "../../test/earlyStartDesktop";
@@ -42,10 +42,7 @@ async function holdsOnlyThisComputerBack() {
   let serverUp = (_: string) => {};
   const token = new Promise<string>((resolve) => (serverUp = resolve));
   desktop.token = () => token;
-  const { answer, requests, connect } = await startBeforeSignIn(
-    stack,
-    refuseWsl("invalid_credential"),
-  );
+  const { answer, requests, connect } = await startBeforeSignIn(stack, acceptWsl(WSL));
   const list = page.getByRole("navigation", { name: "Threads" });
   const saved = list.getByRole("button", { name: /^Thread saved/ }).first();
   await saved.click();
@@ -66,19 +63,15 @@ async function holdsOnlyThisComputerBack() {
   await expect.element(saved).toBeVisible();
   // Also when the desktop app reports a server, as WSL's.
   desktop.reportReady();
-  await vi.waitFor(() =>
-    expect(
-      requests.filter((path) => path === "http://wsl.test/oauth/token").length,
-    ).toBeGreaterThan(0),
-  );
-  expect(connect).not.toHaveBeenCalled();
+  const contacted = () => new Set(connect.mock.calls.map(([entry]) => entry.target.environmentId));
+  await expect.poll(contacted, { timeout: 5_000 }).toEqual(new Set([WSL]));
   expect(requests.filter((path) => path.startsWith("/") && !path.startsWith("/api/auth/"))).toEqual(
     [],
   );
 
   serverUp("token");
   answer("confirmed");
-  await expect.poll(() => connect.mock.calls.length, { timeout: 5_000 }).toBeGreaterThan(0);
+  await expect.poll(contacted, { timeout: 5_000 }).toEqual(new Set([WSL, HOST]));
   await expect.element(page.getByRole("button", { name: "Show error" })).not.toBeInTheDocument();
   await expect.element(saved).toBeVisible();
 }

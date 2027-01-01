@@ -351,6 +351,23 @@ describe("resolveInitialServerAuthGateState", () => {
     await expect(resolveInitialServerAuthGateState()).resolves.toEqual({ status: "authenticated" });
   });
 
+  it("waits for the answer to a pairing code however long it takes, as the code works once", async () => {
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const testApi = await installAuthApi({
+      session: () => authenticatedSession(LOOPBACK_AUTH),
+      browserSession: () =>
+        Effect.promise(() => answered).pipe(Effect.as(browserSession(["orchestration:read"]))),
+    });
+    const { submitServerAuthCredential } = await import("./environments/primary");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const done = submitServerAuthCredential("pairing-code");
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    answer();
+    await expect(done).resolves.toBeUndefined();
+    expect(testApi.calls.browserSession).toEqual([{ credential: "pairing-code" }]);
+  });
+
   it("strips a pairing token from the location hash", async () => {
     const testWindow = installTestBrowser("http://localhost/#token=pairing-token");
     const { stripPairingTokenFromUrl } = await import("./environments/primary");

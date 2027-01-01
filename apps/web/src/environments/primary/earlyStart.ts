@@ -98,10 +98,13 @@ export const earlyMachine = (): Promise<EarlyMachine | null> => current().machin
 export const mayOpenConnection = (
   computer: { readonly environmentId: EnvironmentId | null; readonly isPrimary: boolean } | null,
 ): Promise<void> => {
-  const { mayConnect, mayConnectOwn, found } = current();
-  const isOwn =
-    computer !== null && (computer.isPrimary || computer.environmentId === found?.environmentId);
-  return isOwn ? mayConnectOwn : mayConnect;
+  const { machine, mayConnect, mayConnectOwn } = current();
+  if (computer === null) return mayConnect;
+  if (computer.isPrimary) return mayConnectOwn;
+  // A saved connection can start before it is known which computer this one is.
+  return machine.then((own) =>
+    computer.environmentId === own?.environmentId ? mayConnectOwn : mayConnect,
+  );
 };
 
 /** Whether this computer may be asked for anything but the sign-in. */
@@ -123,14 +126,26 @@ export const knownEarlyMachine = (): EarlyMachine | null => current().found;
 /** False once the sign-in has ended: a list is only ever early one time. */
 export const mayShowEarly = (): boolean => !current().over;
 
+/** Deletes the note of this computer, so that the next start shows no list before it has confirmed. */
+export function forgetRefusedSignIn(): void {
+  const refusing = current();
+  // Before anything is drawn again, so that closing the app now cannot bring the list back.
+  refusing.refused = true;
+  if (refusing.found !== null) forgetConfirmedSignIn(refusing.found.environmentId);
+  // Noted only after this page was loaded.
+  else
+    void window.desktopBridge
+      ?.getHostEnvironmentId?.()
+      .then((id) => id !== null && forgetConfirmedSignIn(EnvironmentId.make(id)))
+      .catch(() => {});
+}
+
 export function endEarlyStart(outcome: "confirmed" | "refused" | "unanswered"): void {
   const ending = current();
   // First, so that nothing that fails below can leave the list standing.
   ending.over = true;
   if (outcome === "refused") {
-    // Before anything is drawn again, so that closing the app now cannot bring the list back.
-    ending.refused = true;
-    if (ending.found !== null) forgetConfirmedSignIn(ending.found.environmentId);
+    forgetRefusedSignIn();
   } else {
     ending.open();
   }

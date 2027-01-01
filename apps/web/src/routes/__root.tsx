@@ -69,6 +69,7 @@ import { getDesktopSnapShotBridge } from "../lib/desktopSnapShot";
 import { isChunkLoadError } from "../lib/chunkReloadGuard";
 import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 import {
+  canSignInRecover,
   isTransientBootstrapError,
   PrimaryEnvironmentRequestError,
 } from "../environments/primary/auth";
@@ -277,10 +278,6 @@ function RootRouteBranch() {
     </>
   );
 }
-
-/** A refusal stays one until someone acts. Any other failure can pass, as when a server restarts. */
-const canSignInRecover = (error: unknown) =>
-  isPrimaryEnvironmentRequestError(error) && error.status !== 401 && error.status !== 403;
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();

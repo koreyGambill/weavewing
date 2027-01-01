@@ -1,4 +1,5 @@
 import {
+  AuthStandardClientScopes,
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
   EnvironmentId,
@@ -51,6 +52,24 @@ export const refuseWsl =
           },
           { status: 401 },
         );
+
+/** WSL's server is up, takes the sign-in of this app, and says that it is `environmentId`. */
+export const acceptWsl = (environmentId: EnvironmentId) => (url: URL) =>
+  url.pathname === "/oauth/token"
+    ? Response.json({
+        access_token: "wsl-token",
+        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+        token_type: "Bearer",
+        expires_in: 3600,
+        scope: AuthStandardClientScopes.join(" "),
+      })
+    : Response.json({
+        environmentId,
+        label: "WSL",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      });
 
 let nameHost = (_: string | null) => {};
 const host = new Promise<string | null>((resolve) => (nameHost = resolve));

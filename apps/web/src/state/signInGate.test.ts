@@ -19,7 +19,9 @@ import {
   __resetEarlyStartForTests,
   confirmingSignInAtom,
   mayOpenConnection,
+  openConnections,
   slowSignInAtom,
+  stopHoldingOthers,
   waitsForSignInAtom,
 } from "../environments/primary/earlyStart";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
@@ -27,6 +29,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as Shell from "./shell";
 import { isRefusedAtom, localSignInsAtom } from "./localSignIns";
 import { environmentPresentations } from "./presentation";
+import * as Primary from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import {
   resolveAuthGate,
@@ -331,6 +334,75 @@ it.each([
     expect(connected).toHaveBeenCalledOnce();
   },
 );
+
+it("recovers by itself and deletes the note at a refusal, also after the user saw the error", async () => {
+  const { askedAgain, signIn } = setUp({});
+  await resolveAuthGate(start);
+  showSignInError();
+  await askedAgain;
+  const shown = await resolveAuthGate(start).catch((error: unknown) => error);
+  // The page goes on asking for as long as this holds.
+  expect(Auth.canSignInRecover(shown)).toBe(true);
+  expect(hasConfirmedSignIn(home)).toBe(true);
+
+  const rejected = new Auth.PrimaryEnvironmentRequestError({
+    operation: "fetch-session-state",
+    status: 401,
+    cause: null,
+  });
+  expect(Auth.canSignInRecover(rejected)).toBe(false);
+  signIn.mockRejectedValue(rejected);
+  await expect(resolveAuthGate(start)).rejects.toThrow("HTTP 401");
+  expect(hasConfirmedSignIn(home)).toBe(false);
+});
+
+it("deletes a note that was written after the page was loaded, when the server refuses", async () => {
+  const { signIn } = setUp({});
+  forgetConfirmedSignIn(home);
+  __resetEarlyStartForTests();
+  signIn.mockResolvedValue({ status: "authenticated" });
+  await resolveAuthGate(start);
+  rememberConfirmedSignIn(home);
+  signIn.mockResolvedValue(refusal);
+  await resolveAuthGate(start);
+  await vi.waitFor(() => expect(hasConfirmedSignIn(home)).toBe(false));
+});
+
+it("wakes the blocked connection to this computer once a refused sign-in succeeds", async () => {
+  const { signIn } = setUp({ home: null });
+  vi.spyOn(Primary, "primaryEnvironmentIdAtom", "get").mockReturnValue(Atom.make(home));
+  const retryNow = vi.spyOn(environmentCatalog.retryNow, "run").mockResolvedValue(null as never);
+  signIn.mockResolvedValue({ status: "authenticated" });
+  await resolveAuthGate(start);
+  retryNow.mockClear();
+  await resolveAuthGate(start);
+  expect(retryNow).not.toHaveBeenCalled();
+  signIn.mockResolvedValue(refusal);
+  await resolveAuthGate(start);
+  signIn.mockResolvedValue({ status: "authenticated" });
+  await resolveAuthGate(start);
+  await resolveAuthGate(start);
+  expect(retryNow).toHaveBeenCalledOnce();
+  expect(retryNow.mock.calls[0]?.[1]).toBe(home);
+});
+
+it("knows a saved connection to this computer, also before the desktop app has named it", async () => {
+  vi.useFakeTimers();
+  let name = (_: string) => {};
+  setUp({});
+  window.desktopBridge!.getHostEnvironmentId = () => new Promise((resolve) => (name = resolve));
+  __resetEarlyStartForTests();
+  const opened = vi.fn();
+  void mayOpenConnection({ environmentId: home, isPrimary: false }).then(opened);
+  name(home);
+  await vi.advanceTimersByTimeAsync(0);
+  stopHoldingOthers();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(opened).not.toHaveBeenCalled();
+  openConnections();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(opened).toHaveBeenCalledOnce();
+});
 
 it("tries at once when the desktop app reports its server", async () => {
   vi.useFakeTimers();

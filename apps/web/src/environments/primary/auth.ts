@@ -96,6 +96,18 @@ export class PrimaryEnvironmentAuthSessionTimeoutError extends Schema.TaggedErro
   }
 }
 
+/** No answer so far, when the user asks for the error in the middle of a question. */
+export class SignInUnansweredError extends Schema.TaggedError<SignInUnansweredError>()(
+  "SignInUnansweredError",
+  {},
+) {
+  override get message(): string {
+    return "The server isn't answering.";
+  }
+}
+
+const isSignInUnanswered = Schema.is(SignInUnansweredError);
+
 const isAuthSessionTimeout = Schema.is(PrimaryEnvironmentAuthSessionTimeoutError);
 
 export class PrimaryEnvironmentPairingCredentialRequiredError extends Schema.TaggedError<PrimaryEnvironmentPairingCredentialRequiredError>()(
@@ -245,10 +257,13 @@ function readEnvironmentHttpErrorStatus(error: EnvironmentHttpCommonErrorType): 
   }
 }
 
-async function exchangeBootstrapCredential(credential: string): Promise<AuthBrowserSessionResult> {
+async function exchangeBootstrapCredential(
+  credential: string,
+  ask: typeof askWithinLimit = askWithinLimit,
+): Promise<AuthBrowserSessionResult> {
   return retryTransientBootstrap(async () => {
     try {
-      return await askWithinLimit(
+      return await ask(
         PrimaryEnvironmentHttpClient.pipe(
           Effect.flatMap((client) => client.auth.browserSession({ payload: { credential } })),
         ),
@@ -368,6 +383,10 @@ async function probeSessionBeforePairing(): Promise<
   }
 }
 
+/** A refusal stays one until someone acts. Any other failure can pass, as when a server restarts. */
+export const canSignInRecover = (error: unknown): boolean =>
+  isSignInUnanswered(error) || (isPrimaryEnvironmentRequestError(error) && !isRefusal(error));
+
 /** Whether the server said no. Anything else only failed, as while a server restarts. */
 export const isRefusal = (error: unknown): boolean =>
   isPairingCredentialRejected(error) ||
@@ -414,7 +433,8 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   }
 
   resolvedAuthenticatedGateState = null;
-  await exchangeBootstrapCredential(trimmedCredential);
+  // A code works once, so an answer that comes late must still count.
+  await exchangeBootstrapCredential(trimmedCredential, runPrimaryHttp);
   await waitForAuthenticatedSessionAfterBootstrap();
   resolvedAuthenticatedGateState = { status: "authenticated" };
   bootstrapPromise = null;

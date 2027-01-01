@@ -373,7 +373,7 @@ const layerCapabilities = Layer.effectContext(
       bearerToken: Effect.tryPromise({
         try: readDesktopPrimaryBearerToken,
         catch: (cause) =>
-          // Nothing asks again by itself after a refusal; Reconnect does.
+          // After a refusal only the user, a return to the app or a new network asks again.
           isDesktopCredentialRejected(cause)
             ? new ConnectionBlockedError({
                 reason: "authentication",

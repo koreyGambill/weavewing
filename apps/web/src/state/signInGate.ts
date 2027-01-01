@@ -3,7 +3,11 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { isRefusal, resolveInitialServerAuthGateState } from "../environments/primary/auth";
+import {
+  isRefusal,
+  resolveInitialServerAuthGateState,
+  SignInUnansweredError,
+} from "../environments/primary/auth";
 import {
   forgetConfirmedSignIn,
   rememberConfirmedSignIn,
@@ -13,13 +17,16 @@ import {
   confirmingSignInAtom,
   earlyMachine,
   endEarlyStart,
+  forgetRefusedSignIn,
   mayShowEarly,
   openConnections,
   stopHoldingOthers,
 } from "../environments/primary/earlyStart";
 import { ensureClientSettingsHydrated, getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentCatalog } from "../connection/catalog";
 import { localSignInsAtom, type SignInAnswers } from "./localSignIns";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { allEnvironmentShellsBootstrappedAtom, environmentShell } from "./shell";
 import { environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
@@ -85,7 +92,7 @@ const SLOW_AFTER_MS = 15_000;
  */
 async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
   let endPause = () => {};
-  let failure: unknown = new Error("The server isn't answering.");
+  let failure: unknown = new SignInUnansweredError();
   const gaveUp = new Promise<never>((_, reject) => (giveUp = () => reject(failure)));
   const slow = setTimeout(stopHoldingOthers, SLOW_AFTER_MS);
   const stopListening = window.desktopBridge?.onLocalEnvironmentReady?.(() => endPause());
@@ -121,15 +128,28 @@ export function startSignInGate(invalidate: () => void): void {
   askAgain = invalidate;
 }
 
+let wasRefused = false;
+/** Also deletes the note when the early start is over, as after "Show error". */
+function afterAnswer(isRefused: boolean, isConfirmed: boolean): void {
+  if (isRefused) forgetRefusedSignIn();
+  const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  // Its connection was blocked by the refusal, and waits for someone to act.
+  if (isConfirmed && wasRefused && environmentId !== null)
+    void environmentCatalog.retryNow.run(appAtomRegistry, environmentId);
+  if (isRefused || isConfirmed) wasRefused = isRefused;
+}
+
 export async function resolveAuthGate(location: URL): Promise<AuthGate> {
   let staysLocked = false;
   try {
     const gate = await resolveGate(location);
     staysLocked =
       gate.status === "confirming" || (gate.status === "requires-auth" && gate.refused === true);
+    afterAnswer(gate.status === "requires-auth" && staysLocked, gate.status === "authenticated");
     return gate;
   } catch (error) {
     staysLocked = isRefusal(error);
+    afterAnswer(staysLocked, false);
     throw error;
   } finally {
     // Every way out but a refusal opens them, also one that throws: its page waits for a connection.
