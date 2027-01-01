@@ -9,6 +9,7 @@ import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { WaitingEverywhereEntry } from "../threads/waiting/WaitingThreadsSheet";
 import { FilteredServerNotice } from "./FilteredServerNotice";
 import { MachineWarning } from "./MachineWarning";
+import { SettingsProblemEntry } from "./SettingsProblemEntry";
 import { useSidebarThreadGrouping } from "../threads/useSidebarThreadGrouping";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
@@ -685,6 +686,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           {props.environments.length > 0 ? listControlsWithoutFilters : null}
           {props.visible ? <MachineWarning /> : null}
+          {props.visible ? <SettingsProblemEntry /> : null}
           <View
             className={cn(
               "flex-1 items-center justify-center px-8",
@@ -747,6 +749,7 @@ export function HomeScreen(props: HomeScreenProps) {
     <>
       {listHeader}
       {props.visible ? <MachineWarning /> : null}
+      {props.visible ? <SettingsProblemEntry /> : null}
       {props.visible ? <WaitingEverywhereEntry /> : null}
       <ThreadListFilters
         filters={filters}
