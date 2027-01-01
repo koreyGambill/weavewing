@@ -1,0 +1,418 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { type BackgroundPolicySnapshot, ThreadId } from "@weave/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ServerConfig from "../config.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
+import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import { THREAD_ERASURE } from "./threadErasure.ts";
+import * as ThreadEraser from "./ThreadEraser.ts";
+
+const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "thread-eraser-" });
+const layerTest = Sqlite.layerConfig.pipe(
+  Layer.provideMerge(layerConfig),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+const AT = "2026-06-10T12:00:00.000Z";
+type Row = Readonly<Record<string, unknown>>;
+
+/** Made by the database itself, or written below with a content that fits. */
+const NOT_FILLED = new Set([
+  "orchestration_v2_projection_threads",
+  "orchestration_events",
+  "orchestration_v2_projection_metadata",
+  "effect_sql_migrations",
+  "sqlite_sequence",
+]);
+
+/** In tables that keep their rows, the columns that hold words; the others are ids and folders. */
+const WORDS = /title$|^last_error$/;
+
+interface Made {
+  readonly deleted?: boolean;
+  readonly marked?: boolean;
+  readonly forkOf?: ThreadId;
+  readonly lineage?: Row;
+}
+
+const makeThreads = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  let counter = 0;
+  // What a status may be doesn't matter here, only whose row it is.
+  yield* sql`PRAGMA ignore_check_constraints = ON`;
+  yield* sql`PRAGMA foreign_keys = OFF`;
+  const columns = yield* sql<{
+    readonly table: string;
+    readonly name: string;
+    readonly type: string;
+  }>`
+    SELECT tables.name AS "table", columns.name, columns.type
+    FROM sqlite_master AS tables, pragma_table_info(tables.name) AS columns
+    WHERE tables.type = 'table'`;
+  const tables = Map.groupBy(columns, ({ table }) => table);
+
+  const insert = (table: string, row: Row) => sql`INSERT INTO ${sql(table)} ${sql.insert(row)}`;
+
+  /** A row in every table that the list says a thread's words are in, each column with the word. */
+  const fill = Effect.fn("test.fill")(function* (id: ThreadId, word: string, run: number) {
+    for (const [table, fate] of Object.entries(THREAD_ERASURE)) {
+      if (NOT_FILLED.has(table) || "follows" in fate || "stays" in fate) continue;
+      const owner = "erased" in fate ? [fate.erased].flat()[0]! : fate.emptied;
+      const holdsIds = table === "orchestration_v2_projection_context_transfers";
+      const fixed: Row = {
+        ordinal: run,
+        run_id: `${id}:run:${run}`,
+        target_run_id: `${id}:run:${run}`,
+        node_id: `${id}:node:${run}`,
+        type: holdsIds ? "subagent_result" : `${word} type`,
+        role: "user",
+        streaming: 0,
+        is_streaming: 0,
+        status: "failed",
+        [owner]: id,
+      };
+      const row = Object.fromEntries(
+        tables.get(table)!.map(({ name, type }) => {
+          counter += 1;
+          if (name in fixed) return [name, fixed[name]];
+          if (name.endsWith("_at")) return [name, AT];
+          if (type === "INTEGER" || type === "REAL") return [name, counter];
+          if (name.endsWith("_json"))
+            return [name, JSON.stringify(holdsIds ? { error: word } : { text: word })];
+          if (/_(id|key)$/.test(name)) return [name, `${id}:${counter}`];
+          return [name, "erased" in fate || WORDS.test(name) ? `${word} ${name}` : name];
+        }),
+      );
+      // Some tables hold one row for a thread.
+      yield* sql`INSERT OR IGNORE INTO ${sql(table)} ${sql.insert(row)}`;
+    }
+  });
+
+  const thread = Effect.fn("test.thread")(function* (name: string, word: string, made: Made = {}) {
+    const id = ThreadId.make(name);
+    const payload = {
+      createdBy: "user",
+      creationSource: "web",
+      id,
+      projectId: "project-1",
+      title: `${word} title`,
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: "feature",
+      worktreePath: "/workspace/feature",
+      activeProviderThreadId: null,
+      sidebarGroup: `${word} group`,
+      lineage: {
+        parentThreadId: made.forkOf ?? null,
+        relationshipToParent: made.forkOf === undefined ? null : "fork",
+        rootThreadId: made.forkOf ?? id,
+        ...made.lineage,
+      },
+      forkedFrom:
+        made.forkOf === undefined
+          ? null
+          : { type: "run", threadId: made.forkOf, runId: `${made.forkOf}:run:1` },
+      createdAt: AT,
+      updatedAt: AT,
+      archivedAt: null,
+      deletedAt: made.deleted ? AT : null,
+      ...(made.marked ? { eraseRequestedAt: AT } : {}),
+    };
+    yield* insert("orchestration_v2_projection_threads", {
+      thread_id: id,
+      project_id: "project-1",
+      title: payload.title,
+      default_provider: "codex",
+      runtime_mode: payload.runtimeMode,
+      interaction_mode: payload.interactionMode,
+      created_at: AT,
+      updated_at: AT,
+      deleted_at: payload.deletedAt,
+      payload_json: JSON.stringify(payload),
+    });
+    const events = [
+      ["thread.created", payload],
+      ["message.updated", { text: `${word} was said` }],
+      ...(made.deleted ? [["thread.deleted", payload] as const] : []),
+      ["provider-session.updated", { text: `${word} last event` }],
+    ] as const;
+    for (const [version, [type, body]] of events.entries())
+      yield* insert("orchestration_events", {
+        event_id: `${id}:event:${version}`,
+        aggregate_kind: "thread",
+        stream_id: id,
+        stream_version: version,
+        event_type: type,
+        occurred_at: AT,
+        actor_kind: "server",
+        payload_json: JSON.stringify(body),
+        metadata_json: "{}",
+        application_event_version: 2,
+      });
+    if (made.forkOf !== undefined)
+      yield* insert("orchestration_v2_projection_context_transfers", {
+        context_transfer_id: `${id}:transfer`,
+        source_thread_id: made.forkOf,
+        target_thread_id: id,
+        type: "fork",
+        status: "consumed",
+        updated_at: AT,
+        payload_json: "{}",
+      });
+    yield* fill(id, word, 1);
+    yield* fill(id, `${word}later`, 2);
+    return id;
+  });
+  return { thread, insert };
+});
+
+/** Every row of every table that names the thread or holds the word. */
+const rowsOf = Effect.fn("test.rowsOf")(function* (id: ThreadId) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows: Array<readonly [string, string]> = [];
+  for (const table of Object.keys(THREAD_ERASURE)) {
+    if (table.startsWith("orchestration_v2_message_search_")) continue;
+    for (const row of yield* sql<Row>`SELECT * FROM ${sql(table)}`) {
+      const text = JSON.stringify(row);
+      if (text.includes(id)) rows.push([table, text]);
+    }
+  }
+  return rows;
+});
+
+const isInTheFile = Effect.fn("test.isInTheFile")(function* (word: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const fs = yield* FileSystem.FileSystem;
+  const { dbPath } = yield* ServerConfig.ServerConfig;
+  yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+  const files = [dbPath, `${dbPath}-wal`];
+  const found = yield* Effect.forEach(files, (file) =>
+    fs.readFile(file).pipe(
+      Effect.map((bytes) => Buffer.from(bytes).includes(word)),
+      Effect.orElseSucceed(() => false),
+    ),
+  );
+  return found.includes(true);
+});
+
+const nothing = { erased: [], shownByForks: [], busy: [], failed: [] };
+
+it.effect("leaves every row of threads that were deleted without the mark", () =>
+  Effect.gen(function* () {
+    const { thread } = yield* makeThreads;
+    const old = yield* Effect.forEach(
+      Array.from({ length: 24 }, (_, index) => index),
+      (index) => thread(`old-${index + 100}`, "quokka", { deleted: true }),
+    );
+    const before = yield* Effect.forEach(old, rowsOf);
+    assert.isAbove(before[0]!.length, 60);
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, nothing);
+
+    // A living fork of one of them goes for good.
+    const fork = yield* thread("fork-of-old", "numbat", {
+      deleted: true,
+      marked: true,
+      forkOf: old[0]!,
+    });
+    const withFork = yield* Effect.forEach(old, rowsOf);
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [fork] });
+    yield* eraser.forgetInSearch;
+    assert.deepEqual(yield* eraser.look, nothing);
+    const rest = (rows: ReadonlyArray<readonly [string, string]>) =>
+      rows.filter(([, text]) => !text.includes(fork));
+    assert.deepEqual((yield* Effect.forEach(old, rowsOf)).map(rest), withFork.map(rest));
+    assert.deepEqual((yield* Effect.forEach(old, rowsOf)).map(rest), before);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("erases a marked thread from the tables, the search and the files", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfig.ServerConfig;
+    const { thread } = yield* makeThreads;
+    const gone = yield* thread("gone", "quokka", { deleted: true, marked: true });
+    const alive = yield* thread("alive", "numbat");
+    const aliveRows = yield* rowsOf(alive);
+    const workspaces = path.join(config.stateDir, "thread-workspaces");
+    const logs = path.dirname(config.providerEventLogPath);
+    const files = [
+      path.join(workspaces, threadWorkspaceFile(gone)),
+      path.join(logs, "events.gone.log"),
+      path.join(logs, "events.gone.log.1"),
+      path.join(workspaces, threadWorkspaceFile(alive)),
+      path.join(logs, "events.alive.log"),
+      path.join(logs, "events.gone-too.log"),
+    ];
+    yield* fs.makeDirectory(workspaces, { recursive: true });
+    yield* fs.makeDirectory(logs, { recursive: true });
+    for (const file of files) yield* fs.writeFileString(file, "quokka");
+    assert.isTrue(yield* isInTheFile("quokka"));
+
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [gone] });
+    yield* eraser.forgetInSearch;
+
+    assert.isFalse(yield* isInTheFile("quokka"));
+    // The index holds a text in pieces of three letters.
+    assert.isFalse(yield* isInTheFile("uok"));
+    assert.isTrue(yield* isInTheFile("numbat"));
+    assert.deepEqual(yield* rowsOf(alive), aliveRows);
+    const left = Map.groupBy(yield* rowsOf(gone), ([table]) => table);
+    assert.deepEqual(Object.fromEntries([...left].map(([table, rows]) => [table, rows.length])), {
+      orchestration_events: 3,
+      orchestration_v2_effect_outbox: 2,
+      orchestration_v2_projection_context_transfers: 2,
+      orchestration_v2_projection_threads: 1,
+      orchestration_v2_thread_launch_workflows: 2,
+      storage_cleanup_removals: 2,
+    });
+    assert.deepEqual(yield* Effect.forEach(files, (file) => fs.exists(file)), [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]);
+    assert.deepEqual(yield* eraser.look, nothing);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps what a live fork shows, and finishes once the fork is gone", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const source = yield* thread("source", "quokka", { deleted: true, marked: true });
+    const fork = yield* thread("fork", "numbat", { forkOf: source });
+    const words = sql<{ readonly text: string }>`
+      SELECT payload_json AS text FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${source}`.pipe(Effect.map((rows) => rows.map(({ text }) => text)));
+    const eraser = yield* ThreadEraser.make(Effect.void);
+
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
+    assert.deepEqual(yield* words, [JSON.stringify({ text: "quokka" })]);
+    yield* eraser.forgetInSearch;
+    assert.isFalse(yield* isInTheFile("quokka was said"));
+
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${AT}
+      WHERE thread_id = ${fork}`;
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'pending'
+      WHERE thread_id = ${fork}`;
+    // The fork's clean-up still reads which files of the source nobody shows any more.
+    assert.deepEqual(yield* eraser.look, { ...nothing, busy: [source] });
+    assert.lengthOf(yield* words, 1);
+
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'
+      WHERE thread_id = ${fork}`;
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [source] });
+    assert.isFalse(yield* isInTheFile("quokka"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("waits for a copy that has not taken its context yet", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread, insert } = yield* makeThreads;
+    const source = yield* thread("source", "quokka", { deleted: true, marked: true });
+    const copy = yield* thread("copy", "numbat");
+    yield* insert("orchestration_v2_projection_context_transfers", {
+      context_transfer_id: "waiting",
+      source_thread_id: source,
+      target_thread_id: copy,
+      type: "fork",
+      status: "pending",
+      updated_at: AT,
+      payload_json: "{}",
+    });
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, { ...nothing, busy: [source] });
+    yield* sql`UPDATE orchestration_v2_projection_context_transfers SET status = 'consumed'
+      WHERE context_transfer_id = 'waiting'`;
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [source] });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("goes on after a thread that fails, and tries that one again only when asked", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const broken = yield* thread("a-broken", "quokka", { deleted: true, marked: true });
+    const fine = yield* thread("b-fine", "numbat", { deleted: true, marked: true });
+    yield* sql`CREATE TRIGGER refuse BEFORE DELETE ON orchestration_v2_projection_messages
+      WHEN old.thread_id = 'a-broken' BEGIN SELECT RAISE(ABORT, 'refused'); END`;
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [fine], failed: [broken] });
+    yield* sql`DROP TRIGGER refuse`;
+    assert.deepEqual(yield* eraser.look, { ...nothing, failed: [broken] });
+    assert.deepEqual(yield* eraser.tryAgain, { ...nothing, erased: [broken] });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("starts only after an app is connected, and looks again after a deletion", () =>
+  Effect.gen(function* () {
+    const done: Array<string> = [];
+    let connected = false;
+    let busy: ReadonlyArray<ThreadId> = [];
+    const deletions = yield* PubSub.unbounded<{ readonly type: string }>();
+    const report = Effect.sync(() => {
+      done.push("look");
+      return { ...nothing, busy };
+    });
+    yield* ThreadEraser.start(
+      ThreadEraser.ThreadEraser.of({
+        look: report,
+        tryAgain: report,
+        forgetInSearch: Effect.sync(() => void done.push("search")),
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(BackgroundPolicy.BackgroundPolicy, {
+            snapshot: Effect.sync(
+              () => ({ leases: connected ? [{}] : [] }) as unknown as BackgroundPolicySnapshot,
+            ),
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2, {
+            streamDomainEvents: Stream.fromPubSub(deletions) as never,
+          }),
+        ),
+      ),
+    );
+    yield* TestClock.adjust("1 hour");
+    assert.deepEqual(done, []);
+
+    connected = true;
+    busy = [ThreadId.make("busy")];
+    yield* TestClock.adjust("45 seconds");
+    assert.deepEqual(done, ["look"]);
+    busy = [];
+    yield* TestClock.adjust("65 seconds");
+    assert.deepEqual(done, ["look", "look"]);
+    yield* TestClock.adjust("10 minutes");
+    assert.deepEqual(done, ["look", "look", "search"]);
+    yield* TestClock.adjust("1 day");
+    assert.deepEqual(done, ["look", "look", "search"]);
+
+    yield* PubSub.publish(deletions, { type: "thread.updated" });
+    yield* TestClock.adjust("1 hour");
+    assert.lengthOf(done, 3);
+    yield* PubSub.publish(deletions, { type: "thread.deleted" });
+    yield* TestClock.adjust("5 seconds");
+    assert.deepEqual(done.slice(3), ["look"]);
+  }),
+);

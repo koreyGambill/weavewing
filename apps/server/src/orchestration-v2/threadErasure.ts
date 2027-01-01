@@ -21,7 +21,7 @@ const ITSELF = { stays: "is the database's own" };
 
 /**
  * Every table and whether it holds a thread's words. A new table fails the test beside this file
- * until somebody decides. Nothing reads this list yet.
+ * until somebody decides. `ThreadEraser` works through it.
  */
 export const THREAD_ERASURE: Readonly<Record<string, Fate>> = {
   // What was said and done in the thread.
@@ -38,10 +38,14 @@ export const THREAD_ERASURE: Readonly<Record<string, Fate>> = {
   orchestration_v2_projection_provider_sessions: byThread,
   orchestration_v2_projection_provider_session_bindings: byThread,
   orchestration_v2_projection_checkpoints: byThread,
-  orchestration_v2_projection_checkpoint_scopes: byThread,
+  orchestration_v2_projection_checkpoint_scopes: {
+    stays: "holds ids and a folder, by which the clean-up finds the checkpoints in Git",
+  },
   orchestration_v2_projection_context_handoffs: byThread,
-  // What another thread got from this one is that thread's history.
-  orchestration_v2_projection_context_transfers: { erased: "target_thread_id" },
+  orchestration_v2_projection_context_transfers: {
+    emptied: "target_thread_id",
+    but: "ids, by which forks find the history they show",
+  },
   orchestration_v2_projection_comments: byThread,
   orchestration_v2_projection_comment_entries: byThread,
   orchestration_v2_projection_comment_bases: byThread,
@@ -51,8 +55,14 @@ export const THREAD_ERASURE: Readonly<Record<string, Fate>> = {
     follows: "orchestration_v2_projection_turn_items",
   },
   orchestration_v2_projection_threads: { emptied: "thread_id", but: "ids, times and deleted_at" },
-  orchestration_v2_events: { emptied: "thread_id", but: "the newest, as the thread's last number" },
-  orchestration_v2_effect_outbox: byThread,
+  orchestration_events: {
+    emptied: "stream_id",
+    but: "that it was created and deleted, and the newest, as the thread's last number",
+  },
+  orchestration_v2_effect_outbox: {
+    emptied: "thread_id",
+    but: "that a job failed, which keeps the thread's worktree",
+  },
   orchestration_v2_thread_launch_workflows: {
     emptied: "thread_id",
     but: "the command, which must not start the thread again",
@@ -98,7 +108,7 @@ export const THREAD_ERASURE: Readonly<Record<string, Fate>> = {
   projection_thread_messages: byThread,
   projection_thread_sessions: byThread,
   projection_thread_pull_requests: byThread,
-  orchestration_events: { erased: "stream_id" },
+  orchestration_v2_events: byThread,
   orchestration_command_receipts: NO_WORDS,
   orchestration_v2_legacy_imports: {
     stays: "says that the thread was imported, or the next start would bring it back",

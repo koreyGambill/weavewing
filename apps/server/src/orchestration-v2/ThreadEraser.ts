@@ -1,0 +1,440 @@
+import { OrchestrationV2AppThreadJson, type ThreadId } from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
+
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ServerConfig from "../config.ts";
+import { isProviderLogOfThread } from "../provider/EventNdjsonLogger.ts";
+import { heldSubject } from "../scheduledTasks/EventTriggers.ts";
+import { forkParked } from "../serverActivation.ts";
+import { threadWorkspaceFile } from "../threadWorkspace/ThreadWorkspace.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import { lastRunsShown } from "./shownByLiveForks.ts";
+import { THREAD_ERASURE } from "./threadErasure.ts";
+
+const BATCH_SIZE = 200;
+const SEARCH_MERGE_PAGES = 64;
+/** Marks in the database that the search index still holds words of erased messages. */
+const SEARCH_OWED = "erased-words-in-search";
+const ERASED_TITLE = "Deleted thread";
+
+/** What an erased thread keeps, so that late messages find "deleted" and its folder is cleaned. */
+const KEPT_OF_A_THREAD = [
+  "createdBy",
+  "creationSource",
+  "id",
+  "projectId",
+  "providerInstanceId",
+  "modelSelection",
+  "runtimeMode",
+  "interactionMode",
+  "branch",
+  "worktreePath",
+  "historyOrigin",
+  "startedOutside",
+  "contextRewind",
+  "contextSplit",
+  "forkedFrom",
+  "createdAt",
+  "updatedAt",
+  "archivedAt",
+  "homeProfileId",
+  "deletedAt",
+  "eraseRequestedAt",
+] as const;
+
+/** Rows of one run, for a thread whose earlier runs a live fork still shows. */
+const ROWS_OF_A_RUN: Readonly<Record<string, string>> = {
+  orchestration_v2_projection_messages: "run_id",
+  orchestration_v2_projection_turn_items: "run_id",
+  orchestration_v2_projection_plans: "run_id",
+  orchestration_v2_projection_subagents: "run_id",
+  orchestration_v2_projection_context_handoffs: "target_run_id",
+};
+
+const decodeStored = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+const encodeStored = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+const checkThread = Schema.decodeUnknownEffect(OrchestrationV2AppThreadJson);
+
+export interface EraserReport {
+  readonly erased: ReadonlyArray<ThreadId>;
+  /** A live fork still shows a part, which goes once the fork does. */
+  readonly shownByForks: ReadonlyArray<ThreadId>;
+  /** Work for the thread is still under way, so a later look comes back to it. */
+  readonly busy: ReadonlyArray<ThreadId>;
+  readonly failed: ReadonlyArray<ThreadId>;
+}
+
+/**
+ * Erases the words of threads that a person deleted for good. A marked thread that is not erased yet
+ * is the list of what is left to do, so a stop at any point loses nothing. Every statement asks for
+ * the mark again, so a thread without one keeps everything.
+ */
+export class ThreadEraser extends Context.Service<
+  ThreadEraser,
+  {
+    /** Works through the list once. A thread that failed is left alone until `tryAgain`. */
+    readonly look: Effect.Effect<EraserReport>;
+    readonly tryAgain: Effect.Effect<EraserReport>;
+    /** Rewrites the search index without the erased words, if it still holds any. */
+    readonly forgetInSearch: Effect.Effect<void>;
+  }
+>()("weave/orchestration-v2/ThreadEraser") {}
+
+export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effect<void>) {
+  const sql = yield* SqlClient.SqlClient;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  const shownByLiveForks = lastRunsShown(sql);
+  const gaveUp = new Set<ThreadId>();
+
+  const marked = (threadId: ThreadId) => sql`EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_threads AS permitted
+    WHERE permitted.thread_id = ${threadId}
+      AND permitted.deleted_at IS NOT NULL
+      AND json_extract(permitted.payload_json, '$.eraseRequestedAt') IS NOT NULL
+  )`;
+
+  // Overwrites what it frees. Only here, because it makes every deletion slower.
+  const overwriting = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+    sql.withTransaction(
+      sql`PRAGMA secure_delete = ON`.pipe(
+        Effect.andThen(work),
+        Effect.ensuring(Effect.ignore(sql`PRAGMA secure_delete = OFF`)),
+      ),
+    );
+
+  const deleteRows = Effect.fn("ThreadEraser.deleteRows")(function* (
+    threadId: ThreadId,
+    table: string,
+    where: Statement.Fragment,
+  ) {
+    let deleted = 0;
+    for (;;) {
+      const rows = yield* overwriting(sql`
+        DELETE FROM ${sql(table)}
+        WHERE rowid IN (SELECT rowid FROM ${sql(table)} WHERE ${where} LIMIT ${BATCH_SIZE})
+          AND ${marked(threadId)}
+        RETURNING 1 AS gone
+      `);
+      deleted += rows.length;
+      if (rows.length > 0) yield* rest;
+      if (rows.length < BATCH_SIZE) return deleted;
+    }
+  });
+
+  const isBusy = (threadId: ThreadId) =>
+    sql<{ readonly busy: number }>`
+      WITH RECURSIVE family(thread_id) AS (
+        SELECT ${threadId}
+        UNION
+        SELECT transfer.target_thread_id
+        FROM family
+        JOIN orchestration_v2_projection_context_transfers AS transfer
+          ON transfer.source_thread_id = family.thread_id AND transfer.type = 'fork'
+      )
+      SELECT EXISTS (
+        -- A deleted fork's clean-up reads which files of its source nobody shows any more.
+        SELECT 1 FROM family
+        JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+        JOIN orchestration_v2_effect_outbox AS effect USING (thread_id)
+        WHERE thread.deleted_at IS NOT NULL AND effect.status IN ('pending', 'running')
+      ) OR EXISTS (
+        -- A copy that has not had its first turn still gets its context from here.
+        SELECT 1 FROM orchestration_v2_projection_context_transfers AS transfer
+        JOIN orchestration_v2_projection_threads AS target
+          ON target.thread_id = transfer.target_thread_id
+        WHERE transfer.source_thread_id = ${threadId}
+          AND transfer.status = 'pending'
+          AND target.deleted_at IS NULL
+      ) AS busy
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows[0]?.busy === 1),
+    );
+
+  const keptEvents = (threadId: ThreadId) =>
+    sql<{ readonly sequence: number; readonly event_type: string }>`
+      SELECT sequence, event_type FROM orchestration_events
+      WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
+        AND (
+          (application_event_version = 2 AND event_type IN ('thread.created', 'thread.deleted'))
+          OR sequence = (
+            SELECT MAX(newest.sequence) FROM orchestration_events AS newest
+            WHERE newest.aggregate_kind = 'thread' AND newest.stream_id = ${threadId}
+          )
+        )
+    `;
+
+  // Forks show rows, never events, so the events go even while a fork still shows a part.
+  const deleteEvents = Effect.fn("ThreadEraser.deleteEvents")(function* (threadId: ThreadId) {
+    const kept = (yield* keptEvents(threadId)).map(({ sequence }) => sequence);
+    if (kept.length === 0) return;
+    yield* deleteRows(
+      threadId,
+      "orchestration_events",
+      sql`aggregate_kind = 'thread' AND stream_id = ${threadId} AND sequence NOT IN ${sql.in(kept)}`,
+    );
+  });
+
+  const deleteLaterRuns = Effect.fn("ThreadEraser.deleteLaterRuns")(function* (
+    threadId: ThreadId,
+    lastShown: number,
+  ) {
+    const later = sql`(
+      SELECT run_id FROM orchestration_v2_projection_runs
+      WHERE thread_id = ${threadId} AND ordinal > ${lastShown}
+    )`;
+    for (const [table, column] of Object.entries(ROWS_OF_A_RUN))
+      yield* deleteRows(
+        threadId,
+        table,
+        sql`thread_id = ${threadId} AND ${sql(column)} IN ${later}`,
+      );
+    yield* deleteRows(
+      threadId,
+      "orchestration_v2_projection_runtime_requests",
+      sql`thread_id = ${threadId} AND node_id IN (
+        SELECT node_id FROM orchestration_v2_projection_nodes
+        WHERE thread_id = ${threadId} AND run_id IN ${later}
+      )`,
+    );
+  });
+
+  const rowsOf = (table: string, columns: ReadonlyArray<string>, threadId: ThreadId) => {
+    switch (table) {
+      case "scheduled_task_event_subjects":
+        return sql`subject IN (${threadId}, ${heldSubject(threadId)})`;
+      case "orchestration_v2_projection_provider_sessions":
+        return sql`thread_id = ${threadId} AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS other
+          WHERE other.provider_session_id = ${sql(table)}.provider_session_id
+            AND other.thread_id <> ${threadId}
+        )`;
+      default:
+        return sql.or(columns.map((column) => sql`${sql(column)} = ${threadId}`));
+    }
+  };
+
+  const emptyThread = Effect.fn("ThreadEraser.emptyThread")(function* (threadId: ThreadId) {
+    const [row] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${threadId} AND ${marked(threadId)}`;
+    if (row === undefined) return;
+    const stored = decodeStored(row.payload_json);
+    const { sideChatAnchor: _words, ...lineage } = stored.lineage as Record<string, unknown>;
+    const emptied: Record<string, unknown> = {
+      ...Object.fromEntries(
+        KEPT_OF_A_THREAD.flatMap((key) => (key in stored ? [[key, stored[key]]] : [])),
+      ),
+      title: ERASED_TITLE,
+      activeProviderThreadId: null,
+      lineage,
+      erasedAt: DateTime.formatIso(yield* DateTime.now),
+    };
+    yield* checkThread(emptied);
+    const { eraseRequestedAt: _asked, erasedAt: _erased, ...before } = emptied;
+    const created = encodeStored({ ...before, archivedAt: null, deletedAt: null });
+    const deleted = encodeStored(emptied);
+    for (const { sequence, event_type } of yield* keptEvents(threadId)) {
+      const type = event_type === "thread.created" ? event_type : "thread.deleted";
+      yield* sql`UPDATE orchestration_events
+        SET event_type = ${type},
+          payload_json = ${type === "thread.created" ? created : deleted},
+          metadata_json = '{}', application_event_version = 2
+        WHERE sequence = ${sequence}`;
+    }
+    yield* sql`UPDATE orchestration_v2_projection_context_transfers
+      SET payload_json = json_set(payload_json, '$.error', NULL)
+      WHERE target_thread_id = ${threadId}`;
+    yield* sql`DELETE FROM orchestration_v2_effect_outbox
+      WHERE thread_id = ${threadId} AND status <> 'failed'`;
+    yield* sql`UPDATE orchestration_v2_effect_outbox
+      SET payload_json = '{}', last_error = NULL WHERE thread_id = ${threadId}`;
+    yield* sql`UPDATE orchestration_v2_thread_launch_workflows
+      SET title = ${ERASED_TITLE}, last_error = NULL WHERE thread_id = ${threadId}`;
+    yield* sql`UPDATE storage_cleanup_removals
+      SET thread_title = ${ERASED_TITLE} WHERE thread_id = ${threadId}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET title = ${ERASED_TITLE}, active_provider_thread_id = NULL, payload_json = ${deleted}
+      WHERE thread_id = ${threadId}`;
+  }, overwriting);
+
+  const removeFiles = Effect.fn("ThreadEraser.removeFiles")(function* (threadId: ThreadId) {
+    yield* fs.remove(
+      path.join(config.stateDir, "thread-workspaces", threadWorkspaceFile(threadId)),
+      {
+        force: true,
+      },
+    );
+    const logs = path.dirname(config.providerEventLogPath);
+    for (const name of yield* fs.readDirectory(logs).pipe(Effect.orElseSucceed(() => [])))
+      if (isProviderLogOfThread(config.providerEventLogPath, name, threadId))
+        yield* fs.remove(path.join(logs, name), { force: true });
+  });
+
+  // Weavewing's own helpers come and go all day; their words wait for the next person's deletion.
+  const oweSearch = Effect.fn("ThreadEraser.oweSearch")(function* (threadId: ThreadId) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`INSERT INTO orchestration_v2_projection_metadata
+        (projection_name, schema_version, last_sequence, updated_at)
+      SELECT ${SEARCH_OWED}, 1, 0, ${now}
+      FROM orchestration_v2_projection_threads
+      WHERE thread_id = ${threadId}
+        AND json_extract(payload_json, '$.lineage.commentAnswerer') IS NULL
+        AND json_extract(payload_json, '$.lineage.goalLook') IS NULL
+      ON CONFLICT (projection_name) DO UPDATE SET updated_at = excluded.updated_at`;
+  });
+
+  const erase = Effect.fn("ThreadEraser.erase")(function* (threadId: ThreadId) {
+    if (yield* isBusy(threadId)) return "busy" as const;
+    yield* deleteEvents(threadId);
+    const { with_fork: lastShown } = yield* shownByLiveForks(threadId, threadId);
+    if (lastShown !== null) {
+      yield* oweSearch(threadId);
+      yield* deleteLaterRuns(threadId, lastShown);
+      return "shownByForks" as const;
+    }
+    for (const [table, fate] of Object.entries(THREAD_ERASURE)) {
+      if (!("erased" in fate)) continue;
+      if (table === "orchestration_v2_projection_messages") yield* oweSearch(threadId);
+      yield* deleteRows(threadId, table, rowsOf(table, [fate.erased].flat(), threadId));
+    }
+    yield* removeFiles(threadId);
+    yield* emptyThread(threadId);
+    return "erased" as const;
+  });
+
+  const oneAtATime = yield* Semaphore.make(1);
+
+  const look = Effect.gen(function* () {
+    const list = yield* sql<{ readonly thread_id: ThreadId }>`
+      SELECT thread_id FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NOT NULL
+        AND json_extract(payload_json, '$.eraseRequestedAt') IS NOT NULL
+        AND json_extract(payload_json, '$.erasedAt') IS NULL
+      ORDER BY deleted_at, thread_id
+    `.pipe(NodeSqliteClient.readOnly);
+    const report = {
+      erased: new Array<ThreadId>(),
+      shownByForks: new Array<ThreadId>(),
+      busy: new Array<ThreadId>(),
+      failed: new Array<ThreadId>(),
+    };
+    for (const { thread_id: threadId } of list) {
+      const outcome = gaveUp.has(threadId)
+        ? ("failed" as const)
+        : yield* erase(threadId).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("could not erase a deleted thread", { threadId, cause }).pipe(
+                Effect.andThen(Effect.sync(() => gaveUp.add(threadId))),
+                Effect.as("failed" as const),
+              ),
+            ),
+          );
+      report[outcome].push(threadId);
+      yield* rest;
+    }
+    return report satisfies EraserReport;
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("could not list the deleted threads to erase", { cause }).pipe(
+        Effect.as({ erased: [], shownByForks: [], busy: [], failed: [] } satisfies EraserReport),
+      ),
+    ),
+    oneAtATime.withPermit,
+    Effect.withSpan("ThreadEraser.look"),
+  );
+
+  // The index only marks a deleted message, and its words stay in the file until it is merged.
+  const forgetInSearch = Effect.gen(function* () {
+    const owed = yield* sql`SELECT 1 FROM orchestration_v2_projection_metadata
+      WHERE projection_name = ${SEARCH_OWED}`;
+    if (owed.length === 0) return;
+    const index = yield* sql`SELECT 1 FROM sqlite_master
+      WHERE name = 'orchestration_v2_message_search'`;
+    const changes = sql<{ readonly count: number }>`SELECT total_changes() AS count`.pipe(
+      Effect.map((rows) => rows[0]?.count ?? 0),
+    );
+    // A negative number starts a merge of everything, and the positive ones carry it on.
+    for (let pages = -SEARCH_MERGE_PAGES; index.length > 0; pages = SEARCH_MERGE_PAGES) {
+      const changed = yield* overwriting(
+        Effect.gen(function* () {
+          const before = yield* changes;
+          yield* sql`INSERT INTO orchestration_v2_message_search
+            (orchestration_v2_message_search, rank) VALUES ('merge', ${pages})`;
+          return (yield* changes) - before;
+        }),
+      );
+      if (changed < 2) break;
+      yield* rest;
+    }
+    yield* sql`DELETE FROM orchestration_v2_projection_metadata
+      WHERE projection_name = ${SEARCH_OWED}`;
+    yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+  }).pipe(
+    Effect.catch((cause) => Effect.logWarning("could not clean the search index", { cause })),
+    oneAtATime.withPermit,
+    Effect.withSpan("ThreadEraser.forgetInSearch"),
+  );
+
+  return ThreadEraser.of({
+    look,
+    tryAgain: Effect.sync(() => gaveUp.clear()).pipe(Effect.andThen(look)),
+    forgetInSearch,
+  });
+});
+
+/**
+ * Nothing happens until an app is connected and has had time to load. After that the worker looks
+ * once, and again after each deletion.
+ */
+export const start = Effect.fn("ThreadEraser.start")(function* (eraser: ThreadEraser["Service"]) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const policy = yield* BackgroundPolicy.BackgroundPolicy;
+  const wakes = yield* Queue.sliding<void>(1);
+  yield* forkParked(
+    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+      event.type === "thread.deleted" ? Queue.offer(wakes, undefined) : Effect.void,
+    ).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("the eraser no longer hears about deletions", { cause }),
+      ),
+    ),
+  );
+  yield* forkParked(
+    Effect.gen(function* () {
+      while ((yield* policy.snapshot).leases.length === 0) yield* Effect.sleep("10 seconds");
+      yield* Effect.sleep("30 seconds");
+      for (;;) {
+        // The deletion's own jobs, such as stopping an agent, go first.
+        for (;;) {
+          yield* Effect.sleep("5 seconds");
+          if ((yield* eraser.look).busy.length === 0) break;
+          yield* Queue.take(wakes).pipe(Effect.timeoutOption("1 minute"));
+        }
+        // Rewriting the index is the large part, so several deletions in a row share one.
+        const another = yield* Queue.take(wakes).pipe(Effect.timeoutOption("10 minutes"));
+        if (Option.isSome(another)) continue;
+        yield* eraser.forgetInSearch;
+        yield* Queue.take(wakes);
+      }
+    }),
+  );
+});

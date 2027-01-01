@@ -40,6 +40,7 @@ const NAMES_A_THREAD_AND_STAYS = [
   "orchestration_group_membership_projection",
   "orchestration_v2_command_receipts",
   "orchestration_v2_legacy_imports",
+  "orchestration_v2_projection_checkpoint_scopes",
   "scheduled_task_runs",
   "scheduled_tasks",
   "thread_reply_requests",

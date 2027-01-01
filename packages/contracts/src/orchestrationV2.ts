@@ -942,6 +942,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
    * thread deleted without it, as all were before, keeps them whatever happens later.
    */
   eraseRequestedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  /** Set once that is done. Until then a marked thread is still on the list. */
+  erasedAt: Schema.optionalKey(Schema.DateTimeUtc),
 });
 export type OrchestrationV2AppThread = typeof OrchestrationV2AppThread.Type;
 
@@ -3453,6 +3455,8 @@ export const OrchestrationV2AppThreadJson = OrchestrationV2AppThread.mapFields((
     ),
   ),
   deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  eraseRequestedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+  erasedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2AppThreadJson = typeof OrchestrationV2AppThreadJson.Type;
 
