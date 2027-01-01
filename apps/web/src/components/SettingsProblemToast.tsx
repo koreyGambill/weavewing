@@ -5,10 +5,11 @@ import {
   type ProfileList,
   type SettingsProblem,
 } from "@weave/contracts";
+import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { useOpenInPreferredEditor } from "../editorPreferences";
-import { readProfiles } from "../profiles/profiles";
+import { profilesAtom } from "../profiles/profiles";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerConfigAtom, serverEnvironment } from "../state/server";
@@ -84,24 +85,33 @@ function SettingsProblemActions(props: {
   );
 }
 
+/** With the profiles, whose names can arrive after the settings. */
+const settingsProblemsAtom = Atom.make((get) => {
+  const config = get(primaryServerConfigAtom);
+  const environmentId = get(primaryEnvironmentIdAtom);
+  if (config === null || environmentId === null) return null;
+  return { config, environmentId, profiles: get(profilesAtom) };
+});
+
 /** Keeps one notice open for each settings file that can't be read, until it can be. */
 export function startSettingsProblemToasts(): () => void {
-  const shown = new Map<string, { readonly id: string; readonly key: string }>();
+  const shown = new Map<string, { readonly id: string; readonly says: string }>();
   return appAtomRegistry.subscribe(
-    primaryServerConfigAtom,
-    (config) => {
-      const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
-      if (config === null || environmentId === null) return;
-      const problems = config.settingsProblems ?? [];
-      for (const [path, { id, key }] of shown) {
-        if (problems.some((problem) => problem.path === path && String(problem.isKept) === key))
-          continue;
+    settingsProblemsAtom,
+    (known) => {
+      if (known === null) return;
+      const { config, environmentId, profiles } = known;
+      const notices = (config.settingsProblems ?? []).map((problem) => {
+        const { title, description } = settingsProblemText(problem, profiles);
+        return { path: problem.path, title, description, says: `${title} ${description}` };
+      });
+      for (const [path, { id, says }] of shown) {
+        if (notices.some((notice) => notice.path === path && notice.says === says)) continue;
         toastManager.close(id);
         shown.delete(path);
       }
-      for (const problem of problems) {
-        if (shown.has(problem.path)) continue;
-        const { title, description } = settingsProblemText(problem, readProfiles().profiles);
+      for (const { path, title, description, says } of notices) {
+        if (shown.has(path)) continue;
         const id = toastManager.add(
           stackedThreadToast({
             type: "warning",
@@ -109,7 +119,7 @@ export function startSettingsProblemToasts(): () => void {
             timeout: 0,
             description: (
               <SettingsProblemActions
-                path={problem.path}
+                path={path}
                 description={description}
                 environmentId={environmentId}
                 availableEditors={config.availableEditors}
@@ -117,7 +127,7 @@ export function startSettingsProblemToasts(): () => void {
             ),
           }),
         );
-        shown.set(problem.path, { id, key: String(problem.isKept) });
+        shown.set(path, { id, says });
       }
     },
     { immediate: true },

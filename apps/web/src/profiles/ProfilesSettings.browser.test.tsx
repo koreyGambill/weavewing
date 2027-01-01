@@ -394,6 +394,11 @@ it("names a settings file that can't be read until it is repaired", async () => 
   await act(() => setFakeSettingsProblems([{ path, profileId: personal.id, isKept: false }]));
   await expect.element(title).toBeVisible();
   await expect.element(page.getByText(path)).toBeVisible();
+  // The list of profiles can arrive after the settings, or change.
+  await act(() => setFakeProfiles([work, { ...personal, name: "Garden" }]));
+  await expect.element(page.getByText("The settings of Garden can't be read")).toBeVisible();
+  await act(() => setFakeProfiles([work, personal]));
+  await expect.element(title).toBeVisible();
   // What applies meanwhile, and never that Work's settings do.
   await expect
     .element(page.getByText(/threads and automations of Personal wait.*accounts can't be used/))
@@ -403,6 +408,27 @@ it("names a settings file that can't be read until it is repaired", async () => 
   await expect.element(page.getByText("It still can't be read.")).toBeVisible();
   await again.click();
   await expect.poll(() => title.query()).toBeNull();
+});
+
+it("says with one profile that agents ask first, and mentions no profile or account", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mount(stack, []);
+  stack.defer(startSettingsProblemToasts());
+  const path = "/home/me/.weave/userdata/settings.json";
+  await act(() => setFakeSettingsProblems([{ path, isKept: false }]));
+  await expect.element(page.getByText("Weavewing's settings can't be read")).toBeVisible();
+  await expect
+    .element(page.getByText(/ask before they act.*Existing threads.*keep their permission/))
+    .toBeVisible();
+  await expect.element(page.getByText(path)).toBeVisible();
+  expect(page.getByText(/accounts? can't be used|No profile/).query()).toBeNull();
+
+  // Damaged while the server runs, nothing has changed yet.
+  await act(() => setFakeSettingsProblems([{ path, isKept: true }]));
+  await expect
+    .element(page.getByText(/the last settings apply and no change can be saved/))
+    .toBeVisible();
+  await act(() => setFakeSettingsProblems([]));
 });
 
 it("switches a sign-in off for the open profile alone", async () => {
