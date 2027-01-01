@@ -56,6 +56,8 @@ export const nextBatchSize = (size: number, rows: number, millis: number, most =
       ? size
       : Math.min(most, size * 2);
 
+const LOG_WAIT_MILLIS = 100;
+const LOG_TRIES = 5;
 const ERASED_TITLE = "Deleted thread";
 
 /** What an erased thread keeps, so that late messages find "deleted" and its folder is cleaned. */
@@ -522,17 +524,24 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
     Effect.withSpan("ThreadEraser.look"),
   );
 
-  // Until this worked, the log beside the database still holds what was erased. It doesn't wait for
-  // a reader, because every write would wait along.
-  const emptyLog = Effect.gen(function* () {
+  // Until this worked, the log beside the database still holds what was erased. Every write waits
+  // along, so each try is short. Mostly it is the log's own background copy that is in the way.
+  const tryToEmptyLog = Effect.gen(function* () {
     const connection = yield* sql.reserve;
     const run = (statement: string) => connection.execute(statement, [], undefined);
-    yield* run("PRAGMA busy_timeout = 0");
+    yield* run(`PRAGMA busy_timeout = ${LOG_WAIT_MILLIS}`);
     const [outcome] = yield* run("PRAGMA wal_checkpoint(TRUNCATE)").pipe(
       Effect.ensuring(Effect.ignore(run("PRAGMA busy_timeout = 5000"))),
     );
     return (outcome as { readonly busy: number } | undefined)?.busy === 0;
   }).pipe(Effect.scoped);
+  const emptyLog = Effect.gen(function* () {
+    for (let tries = 1; !(yield* tryToEmptyLog); tries += 1) {
+      if (tries === LOG_TRIES) return false;
+      yield* rest;
+    }
+    return true;
+  });
 
   // The index only marks a deleted message, and its words stay in the file until it is merged.
   const mergeSearch = Effect.gen(function* () {

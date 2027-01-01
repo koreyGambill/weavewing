@@ -941,6 +941,27 @@ it("makes batches smaller when they take long, because everybody who writes wait
   assert.equal(nextBatchSize(1, 1, 500), 1);
 });
 
+it.effect("tries again for a moment when somebody is just reading the log", () =>
+  Effect.gen(function* () {
+    const { dbPath } = yield* ServerConfig.ServerConfig;
+    const { thread } = yield* makeThreads;
+    yield* thread("gone", "quokka", { deleted: true, marked: true });
+    yield* (yield* ThreadEraser.make(Effect.void)).look;
+    const reader = new NodeSqlite.DatabaseSync(dbPath);
+    reader.exec("BEGIN");
+    reader.prepare("SELECT COUNT(*) FROM orchestration_events").get();
+    // The pause after the first try, in which the other one finishes.
+    let pauses = 0;
+    const eraser = yield* ThreadEraser.make(
+      Effect.sync(() => {
+        if ((pauses += 1) === 1) reader.close();
+      }),
+    );
+    assert.isTrue(yield* eraser.forget("person"));
+    assert.isAbove(pauses, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("erases a large thread in small batches, with a pause after each", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
