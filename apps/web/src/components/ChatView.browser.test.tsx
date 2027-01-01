@@ -937,6 +937,11 @@ it("without a signed-in agent, a new thread names the sign-in and leads to it", 
       hash: `agents:${ENVIRONMENT_ID}`,
     }),
   );
+
+  // Setup ends at the message that was waiting, not in another empty thread.
+  await userEvent.click(page.getByRole("button", { name: "Start without an agent" }));
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/draft/${draftId}`));
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Start here");
 });
 
 it("a new thread whose chosen agent is off keeps the reason in view", async () => {
