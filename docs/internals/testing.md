@@ -34,6 +34,7 @@ From the repository root, install it with
 On Linux, add `--with-deps` if system libraries are missing. For a local Sparkwing
 CI run that also covers server browser tests, omit `--no-shell` to install both variants.
 
+- Browser tests reuse a bundle of the installed libraries until those, the test configuration or the libraries our code imports change. An edit by hand inside `node_modules` goes unnoticed: delete `apps/web/node_modules/.vite/vitest` after one.
 - Web browser tests are `*.browser.test.tsx` or `*.browser.test.ts` and render with `await using screen = await render(...)` from `apps/web/test/render.tsx`. `weave/require-disposable-render` errors on the old patterns.
   - Acquire what the test drives after mounting (fake timers it advances, spies it sets up after mounting) after the render, so it disposes before the unmount. Anything the first render reads comes before it.
   - A helper that renders and then waits or clicks puts the screen in an `AsyncDisposableStack` and `move()`s it out only on success, so a failed wait still unmounts.

@@ -295,3 +295,53 @@ it("shortens the model name beside the provider icon only in the composer", asyn
   await screen.rerender(picker(true));
   await vi.waitFor(() => expect(label()?.textContent).toBe("6 Astra"));
 });
+
+it("starts an empty search when the picker opens again before it has closed", async () => {
+  const [entry] = deriveProviderInstanceEntries([
+    {
+      instanceId: ProviderInstanceId.make("claude"),
+      driver: ProviderDriverKind.make("claude"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: ["Opus", "Sonnet"].map((name) => ({
+        slug: name.toLowerCase(),
+        name,
+        isCustom: false,
+        capabilities: {},
+      })),
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  const picker = (open: boolean) => (
+    <ProviderModelPicker
+      open={open}
+      environmentId={null}
+      activeInstanceId={entry!.instanceId}
+      model="opus"
+      lockedProvider={null}
+      instanceEntries={[entry!]}
+      modelOptionsByInstance={new Map([[entry!.instanceId, entry!.models]])}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />
+  );
+  await using screen = await render(picker(true));
+  const search = page.getByPlaceholder("Search models...");
+  await search.fill("Opus");
+  await expect.element(page.getByRole("option", { name: /Sonnet/ })).not.toBeInTheDocument();
+  const popup = search.element().closest('[data-slot="popover-popup"]')!;
+
+  await screen.rerender(picker(false));
+  await screen.rerender(picker(true));
+
+  // Still the same popup, which had not gone yet.
+  expect(search.element().closest('[data-slot="popover-popup"]')).toBe(popup);
+  await expect.element(search).toHaveValue("");
+  await expect.element(search).toHaveFocus();
+  await expect.element(page.getByRole("option", { name: /Sonnet/ })).toBeVisible();
+});
