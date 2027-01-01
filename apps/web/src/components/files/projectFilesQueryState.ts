@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { squashLoadCause } from "@weave/client-runtime/errors";
 import {
   type EnvironmentId,
   type ProjectListEntriesResult,
@@ -6,7 +7,6 @@ import {
   type ProjectReadFileResult,
   WEAVE_PROJECT_FILE_NAME,
 } from "@weave/contracts";
-import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -175,7 +175,7 @@ export function clearProjectFileQueryData(
 }
 
 function failureCause<A>(result: AsyncResult.AsyncResult<A, unknown>): unknown {
-  return result._tag === "Failure" ? Cause.squash(result.cause) : null;
+  return result._tag === "Failure" ? squashLoadCause(result.cause) : null;
 }
 
 function errorMessage(cause: unknown): string | null {

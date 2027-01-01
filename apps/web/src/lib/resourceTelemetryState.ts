@@ -1,3 +1,4 @@
+import { squashCause } from "@weave/client-runtime/errors";
 import { AuthDiagnosticsReadScope } from "@weave/contracts";
 import { AuthEnvironmentMaintainScope } from "@weave/contracts";
 import type {
@@ -5,7 +6,6 @@ import type {
   ResourceTelemetryHistoryInput,
   ResourceTelemetrySnapshot,
 } from "@weave/contracts";
-import * as Cause from "effect/Cause";
 
 import { usePrimaryEnvironment } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
@@ -50,7 +50,7 @@ export function useResourceTelemetry(
     }
     const result = await retryCommand({ environmentId, input: {} });
     if (result._tag === "Failure") {
-      throw Cause.squash(result.cause);
+      throw squashCause(result.cause);
     }
     query.refresh();
     return result.value.snapshot;

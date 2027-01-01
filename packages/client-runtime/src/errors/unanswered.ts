@@ -26,3 +26,14 @@ export function squashCause(cause: Cause.Cause<unknown>): unknown {
       : "This was interrupted, so it's unclear whether it worked.",
   );
 }
+
+/**
+ * `squashCause` for loading, which changes nothing and so leaves nothing unclear. `next` says what
+ * the reader can do on this screen, such as "Try again.".
+ */
+export function squashLoadCause(cause: Cause.Cause<unknown>, next?: string): unknown {
+  if (!Cause.hasInterruptsOnly(cause)) return Cause.squash(cause);
+  const computer = unansweredBy(cause);
+  const sentence = computer ? `${computer} didn't answer.` : "Loading was interrupted.";
+  return new Error(next ? `${sentence} ${next}` : sentence);
+}

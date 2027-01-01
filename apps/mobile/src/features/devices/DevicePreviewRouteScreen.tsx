@@ -1,6 +1,7 @@
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { squashCause } from "@weave/client-runtime/errors";
 import {
   deviceToolVersionLabels,
   deviceToolUpdateOwnership,
@@ -8,7 +9,6 @@ import {
 } from "@weave/client-runtime/state/device";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId, ThreadId } from "@weave/contracts";
-import * as Cause from "effect/Cause";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
@@ -144,7 +144,11 @@ export function DevicePreviewScreen({
       },
     }).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      Dialog.alert("Could not shut down device", String(Cause.squash(result.cause)));
+      const error = squashCause(result.cause);
+      Dialog.alert(
+        "Could not shut down device",
+        error instanceof Error ? error.message : "An error occurred.",
+      );
     }
   };
 

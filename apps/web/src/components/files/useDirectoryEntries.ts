@@ -1,7 +1,7 @@
+import { squashLoadCause } from "@weave/client-runtime/errors";
 import type { EnvironmentId, ProjectEntry } from "@weave/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
-import * as Cause from "effect/Cause";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -98,7 +98,7 @@ export function useDirectoryEntries(
           });
         } else {
           loaded.current.delete(directoryPath);
-          const cause = Cause.squash(result.cause);
+          const cause = squashLoadCause(result.cause);
           setErrors((previous) =>
             new Map(previous).set(
               directoryPath,

@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { squashLoadCause } from "@weave/client-runtime/errors";
 import { queryUpdatedAt } from "@weave/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -20,7 +21,7 @@ export interface EnvironmentQueryView<A> {
 }
 
 function formatError(cause: Cause.Cause<unknown>): string {
-  const error = Cause.squash(cause);
+  const error = squashLoadCause(cause);
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : "The environment request failed.";

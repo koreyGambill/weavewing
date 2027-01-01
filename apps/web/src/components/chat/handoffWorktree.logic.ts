@@ -1,3 +1,4 @@
+import { squashCause } from "@weave/client-runtime/errors";
 import type { WorktreeMcpHandoffResult, WorktreeProvider } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 
@@ -32,7 +33,7 @@ export function handoffDestination(worktreeProvider: WorktreeProvider): string {
 
 /** The server's reason a handoff failed, to show beside the branch name. */
 export function handoffFailureMessage(cause: Cause.Cause<unknown>): string {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error && error.message !== ""
     ? error.message
     : "The handoff failed. Try again.";

@@ -1,3 +1,4 @@
+import { squashLoadCause } from "@weave/client-runtime/errors";
 import {
   editHeldPullRequestListEntries,
   pullRequestHostAnswer,
@@ -6,7 +7,6 @@ import {
 import { RegistryContext, useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { executeAtomQuery, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDiffStat, PullRequestListInput } from "@weave/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { use, useMemo, useState } from "react";
@@ -328,7 +328,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
     () =>
       sources.flatMap(({ target, result }) => {
         if (result._tag !== "Failure") return [];
-        const cause = Cause.squash(result.cause);
+        const cause = squashLoadCause(result.cause, "Pull down to try again.");
         return [
           {
             environmentId: target.environmentId,

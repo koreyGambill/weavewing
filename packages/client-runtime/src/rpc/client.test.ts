@@ -30,7 +30,7 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { squashCause } from "../errors/unanswered.ts";
+import { squashCause, squashLoadCause } from "../errors/unanswered.ts";
 import {
   requestInSession,
   runStream,
@@ -111,6 +111,9 @@ describe("environment RPC", () => {
       expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
       expect(squashCause(exit.cause)).toMatchObject({
         message: "Test environment didn't answer, so it's unclear whether this worked.",
+      });
+      expect(squashLoadCause(exit.cause, "Try again.")).toMatchObject({
+        message: "Test environment didn't answer. Try again.",
       });
     }),
   );

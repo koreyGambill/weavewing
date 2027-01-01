@@ -1,5 +1,6 @@
 import { useAtomMount } from "@effect/atom-react";
 
+import { squashCause, squashLoadCause } from "@weave/client-runtime/errors";
 import { EnvironmentProject, EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import {
@@ -34,7 +35,7 @@ import { useThreadSelection } from "./use-thread-selection";
 import { useSelectedThreadWorktree } from "./use-selected-thread-worktree";
 
 function refreshFailureMessage(cause: Cause.Cause<unknown>): string {
-  const error = Cause.squash(cause);
+  const error = squashLoadCause(cause);
   return error instanceof Error ? error.message : "Failed to refresh git status.";
 }
 
@@ -195,7 +196,7 @@ export function useSelectedThreadGitActions() {
         ? await run()
         : await vcsActionManager.track(appAtomRegistry, target, { operation, label }, run);
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       const message = error instanceof Error ? error.message : "Git action failed.";
       setPendingConnectionError(message);
       showGitActionResult({ type: "error", title: "Git action failed", description: message });
@@ -211,7 +212,7 @@ export function useSelectedThreadGitActions() {
       input: { cwd: branchTarget.cwd, limit: 100, refresh: true },
     });
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashLoadCause(result.cause, "Try again.");
       const message = error instanceof Error ? error.message : "Failed to refresh branches.";
       setPendingConnectionError(message);
       showGitActionResult({ type: "error", title: "Git action failed", description: message });

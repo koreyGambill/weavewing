@@ -1,3 +1,4 @@
+import { squashCause } from "@weave/client-runtime/errors";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import * as Dialog from "../components/ui/Dialog";
 import {
@@ -664,7 +665,7 @@ function reportCommandFailure(
   if (!AsyncResult.isFailure(commandResult)) {
     return null;
   }
-  const error = Cause.squash(commandResult.cause);
+  const error = squashCause(commandResult.cause);
   const action = logThreadOutboxDeliveryFailure({
     stage,
     error,
