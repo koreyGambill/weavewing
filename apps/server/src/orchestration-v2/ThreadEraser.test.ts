@@ -210,6 +210,19 @@ const isInTheFile = Effect.fn("test.isInTheFile")(function* (word: string) {
   return found.includes(true);
 });
 
+/** What a fork shows of its source. */
+const SHOWN = /_projection_(messages|turn_items|runs|plans)$/;
+
+/** As a person's deletion leaves a thread. */
+const deleteForGood = (id: ThreadId) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`UPDATE orchestration_v2_projection_threads
+      SET deleted_at = ${AT},
+        payload_json = json_set(payload_json, '$.deletedAt', ${AT}, '$.eraseRequestedAt', ${AT})
+      WHERE thread_id = ${id}`,
+  );
+
 const nothing = { erased: [], shownByForks: [], busy: [], failed: [] };
 
 it.effect("leaves every row of threads that were deleted without the mark", () =>
@@ -311,18 +324,44 @@ it.effect("keeps what a live fork shows, and finishes once the fork is gone", ()
     yield* eraser.forgetInSearch("person");
     assert.isFalse(yield* isInTheFile("quokka was said"));
 
-    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${AT}
-      WHERE thread_id = ${fork}`;
+    yield* deleteForGood(fork);
     yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'pending'
       WHERE thread_id = ${fork}`;
     // The fork's clean-up still reads which files of the source nobody shows any more.
-    assert.deepEqual(yield* eraser.look, { ...nothing, busy: [source] });
+    assert.deepEqual(yield* eraser.look, { ...nothing, busy: [fork, source] });
     assert.lengthOf(yield* words, 1);
 
     yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded'
       WHERE thread_id = ${fork}`;
-    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [source] });
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [fork, source] });
     assert.isFalse(yield* isInTheFile("quokka"));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps what an old deleted fork shows, and every row of that fork", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { thread } = yield* makeThreads;
+    const source = yield* thread("source", "quokka", { deleted: true, marked: true });
+    // Deleted with the promise that its words stay, and so was a fork of that one.
+    const old = yield* thread("old-fork", "numbat", { deleted: true, forkOf: source });
+    const further = yield* thread("further", "numbat", { deleted: true, forkOf: old });
+    const shown = Effect.map(rowsOf(source), (rows) =>
+      rows.filter(([table, text]) => SHOWN.test(table) && text.includes("source:run:1")),
+    );
+    const before = yield* Effect.all([rowsOf(old), rowsOf(further), shown]);
+    assert.lengthOf(before[2], 4);
+    const eraser = yield* ThreadEraser.make(Effect.void);
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
+    assert.deepEqual(yield* Effect.all([rowsOf(old), rowsOf(further), shown]), before);
+    assert.isTrue(yield* readForksThatStay(sql)([source]));
+
+    // Once both are deleted for good, nothing holds the source any more.
+    yield* deleteForGood(old);
+    yield* deleteForGood(further);
+    yield* eraser.look;
+    assert.deepEqual(yield* eraser.look, nothing);
+    assert.lengthOf(yield* shown, 0);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -361,8 +400,13 @@ it.effect("goes on after a thread that fails, and tries that one again only when
     const eraser = yield* ThreadEraser.make(Effect.void);
     const failures = Stream.runHead(eraser.failures).pipe(Effect.map(Option.getOrUndefined));
     assert.equal(yield* failures, 0);
-    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [fine], failed: [broken] });
+    // The first failures may pass, so the worker comes back soon and tells nobody.
+    assert.deepEqual(yield* eraser.look, { ...nothing, erased: [fine], busy: [broken] });
+    assert.deepEqual(yield* eraser.look, { ...nothing, busy: [broken] });
+    assert.equal(yield* failures, 0);
+    assert.deepEqual(yield* eraser.look, { ...nothing, failed: [broken] });
     assert.equal(yield* failures, 1);
+    assert.deepEqual(yield* eraser.tryAgain, { ...nothing, failed: [broken] });
     yield* sql`DROP TRIGGER refuse`;
     assert.deepEqual(yield* eraser.look, { ...nothing, failed: [broken] });
     assert.equal(yield* failures, 1);
@@ -504,8 +548,7 @@ it.effect("knows whether a fork stays when threads are deleted", () =>
     assert.isFalse(yield* staysFor([source, fork]));
     assert.isFalse(yield* staysFor([other]));
     assert.isFalse(yield* staysFor([]));
-    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${AT}
-      WHERE thread_id = ${fork}`;
+    yield* deleteForGood(fork);
     assert.isFalse(yield* staysFor([source]));
   }).pipe(Effect.provide(layerTest)),
 );

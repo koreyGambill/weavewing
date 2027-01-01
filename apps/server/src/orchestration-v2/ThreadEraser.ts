@@ -32,6 +32,8 @@ const SEARCH_MERGE_PAGES = 64;
  * `last_sequence` is 1 if a person's thread is among them.
  */
 const SEARCH_OWED = "erased-words-in-search";
+/** A locked file or a busy disk passes, so one failure is no reason to worry anybody. */
+const ATTEMPTS = 3;
 const ERASED_TITLE = "Deleted thread";
 
 /** What an erased thread keeps, so that late messages find "deleted" and its folder is cleaned. */
@@ -80,7 +82,7 @@ export interface EraserReport {
   readonly erased: ReadonlyArray<ThreadId>;
   /** A live fork still shows a part, or has yet to take it over. Each look comes back to them. */
   readonly shownByForks: ReadonlyArray<ThreadId>;
-  /** Work for the thread is still under way, so a later look comes back to it. */
+  /** Work for the thread is still under way, or an attempt failed. The next look comes soon. */
   readonly busy: ReadonlyArray<ThreadId>;
   readonly failed: ReadonlyArray<ThreadId>;
 }
@@ -111,8 +113,9 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
-  const shownByLiveForks = lastRunsShown(sql);
-  const gaveUp = new Set<ThreadId>();
+  const shownByLiveForks = lastRunsShown(sql, "unerased");
+  /** How often erasing a thread has failed. After the last attempt it is left alone. */
+  const failed = new Map<ThreadId, number>();
   const failures = yield* SubscriptionRef.make(0);
 
   const marked = (threadId: ThreadId) => sql`EXISTS (
@@ -362,16 +365,23 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
       failed: new Array<ThreadId>(),
     };
     for (const { thread_id: threadId } of list) {
-      const outcome = gaveUp.has(threadId)
-        ? ("failed" as const)
-        : yield* erase(threadId).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("could not erase a deleted thread", { threadId, cause }).pipe(
-                Effect.andThen(Effect.sync(() => gaveUp.add(threadId))),
-                Effect.as("failed" as const),
+      const before = failed.get(threadId) ?? 0;
+      const outcome =
+        before >= ATTEMPTS
+          ? ("failed" as const)
+          : yield* erase(threadId).pipe(
+              Effect.tap(() => Effect.sync(() => failed.delete(threadId))),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("could not erase a deleted thread", {
+                  threadId,
+                  attempt: before + 1,
+                  cause,
+                }).pipe(
+                  Effect.andThen(Effect.sync(() => failed.set(threadId, before + 1))),
+                  Effect.as(before + 1 < ATTEMPTS ? ("busy" as const) : ("failed" as const)),
+                ),
               ),
-            ),
-          );
+            );
       report[outcome].push(threadId);
       yield* rest;
     }
@@ -422,7 +432,10 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
 
   return ThreadEraser.of({
     look,
-    tryAgain: Effect.sync(() => gaveUp.clear()).pipe(Effect.andThen(look)),
+    // One attempt each, because somebody waits for the answer.
+    tryAgain: Effect.sync(() => {
+      for (const threadId of failed.keys()) failed.set(threadId, ATTEMPTS - 1);
+    }).pipe(Effect.andThen(look)),
     failures: SubscriptionRef.changes(failures).pipe(Stream.changes),
     forgetInSearch,
   });

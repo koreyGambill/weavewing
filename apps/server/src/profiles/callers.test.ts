@@ -324,7 +324,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
   "orchestration-v2/TurnItemPositionStore.ts": ["1 47967d04", "positions"],
   "orchestration-v2/currentUserMessage.ts": ["8 4c11176d", "a part of its callers' queries"],
   "orchestration-v2/deletionPreview.ts": [
-    "2 e55985f4",
+    "2 06e48c3b",
     "asked by ProjectService with threads the caller knows",
   ],
   "orchestration-v2/groups/GoalLookRunner.ts": [
@@ -356,7 +356,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "the index; ThreadSearch leaves out hidden threads",
   ],
   "orchestration-v2/presentedRunSql.ts": ["10 2458b2d4", "a part of its callers' queries"],
-  "orchestration-v2/shownByLiveForks.ts": ["5 7f49c09c", "a fork and its source, whoever asks"],
+  "orchestration-v2/shownByLiveForks.ts": ["5 90cc5d22", "a fork and its source, whoever asks"],
   "orchestration-v2/userStopTime.ts": ["3 a796b80f", "a part of its callers' queries"],
   "peer/ThreadHandoff.ts": ["2 c9708a06", "only the first profile reaches another computer"],
   "persistence/OrchestrationEventStore.ts": ["1 89e25875", "how far old events are gone"],

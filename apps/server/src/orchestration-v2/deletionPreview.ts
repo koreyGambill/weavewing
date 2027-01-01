@@ -3,7 +3,12 @@ import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-/** Whether a fork that stays shows a part of these threads, which are about to be deleted. */
+import { keepsWords } from "./shownByLiveForks.ts";
+
+/**
+ * Whether a fork that stays shows a part of these threads, which are about to be deleted. Also one
+ * that was deleted without being erased, because a copy stays in it.
+ */
 export const readForksThatStay = (sql: SqlClient.SqlClient) =>
   Effect.fn("deletionPreview.readForksThatStay")(function* (threadIds: ReadonlyArray<ThreadId>) {
     if (threadIds.length === 0) return false;
@@ -15,7 +20,7 @@ export const readForksThatStay = (sql: SqlClient.SqlClient) =>
         WHERE transfer.type = 'fork'
           AND transfer.source_thread_id IN ${sql.in(threadIds)}
           AND fork.thread_id NOT IN ${sql.in(threadIds)}
-          AND fork.deleted_at IS NULL
+          AND ${keepsWords(sql, "fork", "unerased")}
           -- A side chat goes with its thread.
           AND json_extract(fork.payload_json, '$.lineage.sideChat') IS NOT 1
       ) AS found
