@@ -1381,11 +1381,20 @@ function runningThreadWithApproval(): FakeThread {
 /** Holds the step that mounts the next conversation, so the cover stays up. */
 function holdCover() {
   const held: Array<() => unknown> = [];
+  let isHolding = true;
   const spy = vi.spyOn(scheduler, "postTask").mockImplementation((callback) => {
-    held.push(callback as () => unknown);
+    const run = callback as () => unknown;
+    if (!isHolding) return Promise.resolve(run()) as never;
+    held.push(run);
     return new Promise(() => {});
   });
-  return { held, [Symbol.dispose]: () => spy.mockRestore() };
+  /** Lets through what is held and what comes later, as a step follows its cover by a frame. */
+  const release = () => {
+    isHolding = false;
+    // The step of a thread that another one replaced does nothing.
+    for (const run of held) run();
+  };
+  return { held, release, [Symbol.dispose]: () => spy.mockRestore() };
 }
 
 function openThread(router: ReturnType<typeof getRouter>, threadId: ThreadId) {
@@ -1564,7 +1573,7 @@ it("keeps the sidebar working under the cover, and a shared chord away from the 
   expect(paste.defaultPrevented).toBe(false);
 
   // The conversation that arrives leaves the caret where the user went meanwhile.
-  await act(() => cover.held.at(-1)!());
+  await act(() => cover.release());
   await expect.element(page.getByText("Answer 0 for elsewhere.")).toBeVisible();
   await userEvent.keyboard("still here");
   expect(field.value).toBe("still here");
