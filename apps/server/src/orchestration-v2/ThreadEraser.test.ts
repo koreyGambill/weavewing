@@ -703,6 +703,15 @@ it.effect("rewrites the search index at most once a day, also after another star
   }).pipe(Effect.provide(layerTest)),
 );
 
+it("makes batches smaller when they take long, because everybody who writes waits", () => {
+  const { nextBatchSize } = ThreadEraser;
+  assert.equal(nextBatchSize(50, 50, 5), 100);
+  assert.equal(nextBatchSize(200, 200, 5), 200);
+  assert.equal(nextBatchSize(50, 20, 5), 50);
+  assert.equal(nextBatchSize(50, 50, 21), 25);
+  assert.equal(nextBatchSize(1, 1, 500), 1);
+});
+
 it.effect("erases a large thread in small batches, with a pause after each", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -723,7 +732,8 @@ it.effect("erases a large thread in small batches, with a pause after each", () 
       ),
     );
     yield* eraser.look;
-    assert.deepEqual([...seen], [500, 300, 100, 0]);
+    // It starts small and grows while the batches are quick.
+    assert.deepEqual([...seen], [500, 450, 350, 150, 0]);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1048,7 +1058,19 @@ it.effect("keeps what an automation's erased threads used, and its limits", () =
     assert.deepEqual(yield* eraser.look, { ...nothing, erased: [helper], shownByForks: [lead] });
     assert.deepEqual(yield* numbers, before);
     yield* deleteForGood(fork);
-    assert.lengthOf((yield* eraser.look).erased, 2);
+    // The app is closed after every single step, and each start goes on from there.
+    let starts = 0;
+    for (let left = 2; left > 0; starts += 1) {
+      const closed = yield* ThreadEraser.make(Effect.die("closed"));
+      yield* closed.look.pipe(Effect.exit);
+      const [row] = yield* sql<{ readonly left: number }>`
+        SELECT COUNT(*) AS left FROM orchestration_v2_projection_threads
+        WHERE json_extract(payload_json, '$.eraseRequestedAt') IS NOT NULL
+          AND json_extract(payload_json, '$.erasedAt') IS NULL`;
+      left = row!.left;
+      assert.isBelow(starts, 400);
+    }
+    assert.isAbove(starts, 20);
     yield* eraser.forget("person");
     assert.deepEqual(yield* numbers, before);
     assert.isFalse(yield* isInTheFile("quokka"));

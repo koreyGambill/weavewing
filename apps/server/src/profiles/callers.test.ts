@@ -321,7 +321,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
     "the server's own work, on threads that a person marked in their own profile",
   ],
   "orchestration-v2/keptSpend.ts": [
-    "18 bb3bbf34",
+    "20 fab9cb86",
     "behind ThreadEraser, for the thread that it erases",
   ],
   "orchestration-v2/ThreadFind.ts": ["5 67ad5028", "behind searchThread of the thread store"],

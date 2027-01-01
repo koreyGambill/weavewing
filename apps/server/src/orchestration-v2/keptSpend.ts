@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { ThreadId } from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -175,51 +176,34 @@ export const make = (
       WHERE thread_id = ${threadId} AND provider_thread_id = ${session}`;
   });
 
-  const emptyTurn = Effect.fn("KeptSpend.emptyTurn")(function* (
-    threadId: ThreadId,
-    row: {
-      readonly provider_turn_id: string;
-      readonly provider_thread_id: string;
-      readonly payload_json: string;
-    },
-  ) {
-    const id = unnamed("turn");
-    const emptied = (stored: Stored, more: Stored) =>
-      encode({
-        ...pick(stored, TURN),
-        ...KEPT,
-        id,
-        providerThreadId: row.provider_thread_id,
-        nodeId: "erased",
-        nativeTurnRef: null,
-        ...more,
-      });
-    const stored = yield* decode(row.payload_json);
-    yield* sql`UPDATE orchestration_v2_projection_provider_turns
-      SET provider_turn_id = ${id}, node_id = 'erased', payload_json = ${yield* emptied(stored, {})}
-      WHERE provider_turn_id = ${row.provider_turn_id}`;
-    if (stored.turnTokenUsage !== undefined) return;
-    const reports = yield* sql<{ readonly sequence: number; readonly payload_json: string }>`
-      SELECT sequence, payload_json FROM orchestration_events
-      WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
-        AND event_type = 'provider-turn.updated'
-        AND json_extract(payload_json, '$.id') = ${row.provider_turn_id}`;
-    for (const { sequence, payload_json } of reports) {
-      const report = yield* decode(payload_json);
-      const { tokenUsage, nativeTurnRef } = report as {
-        readonly tokenUsage?: Stored;
-        readonly nativeTurnRef?: { readonly driver: string } | null;
-      };
-      const payload = yield* emptied(report, {
-        ...(tokenUsage === undefined ? {} : { tokenUsage: pick(tokenUsage, REPORT) }),
-        nativeTurnRef: nativeTurnRef
-          ? { driver: nativeTurnRef.driver, nativeId: null, strength: "none" }
-          : null,
-      });
-      yield* sql`UPDATE orchestration_events
-        SET event_id = ${unnamed("event")}, payload_json = ${payload}, metadata_json = '{}'
-        WHERE sequence = ${sequence}`;
-    }
+  const emptiedTurn = (stored: Stored, ids: Stored, more: Stored = {}) =>
+    encode({
+      ...pick(stored, TURN),
+      ...KEPT,
+      ...ids,
+      nodeId: "erased",
+      nativeTurnRef: null,
+      ...more,
+    });
+
+  const emptyReport = Effect.fn("KeptSpend.emptyReport")(function* (sequence: number, ids: Stored) {
+    const [row] = yield* sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_events WHERE sequence = ${sequence}`;
+    if (row === undefined) return;
+    const report = yield* decode(row.payload_json);
+    const { tokenUsage, nativeTurnRef } = report as {
+      readonly tokenUsage?: Stored;
+      readonly nativeTurnRef?: { readonly driver: string } | null;
+    };
+    const payload = yield* emptiedTurn(report, ids, {
+      ...(tokenUsage === undefined ? {} : { tokenUsage: pick(tokenUsage, REPORT) }),
+      nativeTurnRef: nativeTurnRef
+        ? { driver: nativeTurnRef.driver, nativeId: null, strength: "none" }
+        : null,
+    });
+    yield* sql`UPDATE orchestration_events
+      SET event_id = ${unnamed("event")}, payload_json = ${payload}, metadata_json = '{}'
+      WHERE sequence = ${sequence}`;
   });
 
   /** The tokens, model and time of each turn, for any thread. */
@@ -232,6 +216,40 @@ export const make = (
         LIMIT ${BATCH_SIZE}`,
       ({ id }) => unnameSession(threadId, id),
     );
+    // Found for all turns at once, because each search reads every event of the thread.
+    const reports = yield* sql<{
+      readonly sequence: number;
+      readonly turn: string;
+      readonly id: string | null;
+      readonly session: string;
+    }>`
+      SELECT event.sequence, turn.provider_turn_id AS turn,
+        json_extract(turn.payload_json, '$.unnamed') AS id, turn.provider_thread_id AS session
+      FROM orchestration_events AS event
+      JOIN orchestration_v2_projection_provider_turns AS turn
+        ON turn.provider_turn_id = json_extract(event.payload_json, '$.id')
+      WHERE event.aggregate_kind = 'thread' AND event.stream_id = ${threadId}
+        AND event.event_type = 'provider-turn.updated'
+        AND turn.thread_id = ${threadId}
+        AND json_extract(turn.payload_json, '$.turnTokenUsage') IS NULL
+        AND json_extract(event.payload_json, '$.erased') IS NOT 1`.pipe(NodeSqliteClient.readOnly);
+    const takeFrom = <Item>(items: ReadonlyArray<Item>) => {
+      let next = 0;
+      return Effect.sync(() => items.slice(next, (next += BATCH_SIZE)));
+    };
+    // The reports go first. They take the turn's new id, which waits in its row, so a stop in
+    // between doesn't part them.
+    const ids = new Map(reports.map(({ turn, id }) => [turn, id ?? unnamed("turn")]));
+    yield* inBatches(
+      threadId,
+      takeFrom([...new Set(reports.flatMap(({ turn, id }) => (id === null ? [turn] : [])))]),
+      (turn) => sql`UPDATE orchestration_v2_projection_provider_turns
+        SET payload_json = json_set(payload_json, '$.unnamed', ${ids.get(turn)!})
+        WHERE provider_turn_id = ${turn}`,
+    );
+    yield* inBatches(threadId, takeFrom(reports), ({ sequence, turn, session }) =>
+      emptyReport(sequence, { id: ids.get(turn)!, providerThreadId: session }),
+    );
     yield* inBatches(
       threadId,
       sql<{
@@ -243,7 +261,17 @@ export const make = (
         FROM orchestration_v2_projection_provider_turns
         WHERE thread_id = ${threadId} AND NOT ${isKeptSpend(sql)}
         LIMIT ${BATCH_SIZE}`,
-      (row) => emptyTurn(threadId, row),
+      Effect.fnUntraced(function* (row) {
+        const stored = yield* decode(row.payload_json);
+        const id = typeof stored.unnamed === "string" ? stored.unnamed : unnamed("turn");
+        const payload = yield* emptiedTurn(stored, {
+          id,
+          providerThreadId: row.provider_thread_id,
+        });
+        yield* sql`UPDATE orchestration_v2_projection_provider_turns
+          SET provider_turn_id = ${id}, node_id = 'erased', payload_json = ${payload}
+          WHERE provider_turn_id = ${row.provider_turn_id}`;
+      }),
     );
   });
 

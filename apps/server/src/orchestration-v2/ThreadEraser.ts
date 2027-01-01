@@ -1,5 +1,6 @@
 import { OrchestrationV2AppThreadJson, type ThreadId } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,6 +30,8 @@ import { isAwaitedByCopy, lastRunsShown } from "./shownByLiveForks.ts";
 import { THREAD_ERASURE } from "./threadErasure.ts";
 
 const BATCH_SIZE = 200;
+/** Whoever else writes waits for a batch, so each is as large as fits into this. */
+const BATCH_MILLIS = 20;
 const SEARCH_MERGE_PAGES = 64;
 /**
  * What the database still owes after erasing. Its `last_sequence` is 1 if a person's thread is
@@ -40,6 +43,14 @@ const LOG_OWED = "erased-words-in-log";
 const SEARCH_CLEANED = "erased-words-cleaned";
 /** A locked file or a busy disk passes, so one failure is no reason to worry anybody. */
 const ATTEMPTS = 3;
+/** Halves a batch that took too long, and doubles one that was full and didn't. */
+export const nextBatchSize = (size: number, rows: number, millis: number) =>
+  millis > BATCH_MILLIS
+    ? Math.max(1, Math.floor(size / 2))
+    : rows < size
+      ? size
+      : Math.min(BATCH_SIZE, size * 2);
+
 const ERASED_TITLE = "Deleted thread";
 
 /** What an erased thread keeps, so that late messages find "deleted" and its folder is cleaned. */
@@ -148,6 +159,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
 
   const { keepTurns, keepRuns } = KeptSpend.make(sql, { marked, overwriting, rest });
 
+  let batchSize = BATCH_SIZE / 4;
   const deleteRows = Effect.fn("ThreadEraser.deleteRows")(function* (
     threadId: ThreadId,
     table: string,
@@ -155,15 +167,19 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   ) {
     let deleted = 0;
     for (;;) {
+      const size = batchSize;
+      const started = yield* Clock.currentTimeMillis;
       const rows = yield* overwriting(sql`
         DELETE FROM ${sql(table)}
-        WHERE rowid IN (SELECT rowid FROM ${sql(table)} WHERE ${where} LIMIT ${BATCH_SIZE})
+        WHERE rowid IN (SELECT rowid FROM ${sql(table)} WHERE ${where} LIMIT ${size})
           AND ${marked(threadId)}
         RETURNING 1 AS gone
       `);
+      const millis = (yield* Clock.currentTimeMillis) - started;
+      batchSize = nextBatchSize(size, rows.length, millis);
       deleted += rows.length;
       if (rows.length > 0) yield* rest;
-      if (rows.length < BATCH_SIZE) return deleted;
+      if (rows.length < size) return deleted;
     }
   });
 
