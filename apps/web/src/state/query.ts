@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import { createContext, useContext } from "react";
 
 import { queryUpdatedAt } from "@weave/client-runtime/state/runtime";
 
@@ -38,48 +38,18 @@ const DEFERRED_ASYNC_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(t
  */
 export const DeferEnvironmentQueries = createContext(false);
 
-type HeldReader = () => void;
-const heldReaders = new WeakMap<object, Set<HeldReader>>();
-
-function watchHeldQuery(atom: object, reader: HeldReader): () => void {
-  const readers = heldReaders.get(atom) ?? new Set();
-  heldReaders.set(atom, readers);
-  readers.add(reader);
-  return () => readers.delete(reader);
-}
-
-const unwatched = () => () => {};
-
 /** The atom to subscribe to, and while deferred, what another reader already holds for `atom`. */
 function useQuerySource<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) {
   const deferred = useContext(DeferEnvironmentQueries);
   const registry = useContext(RegistryContext);
-  const watched = deferred ? atom : null;
-  const held = useSyncExternalStore<AsyncResult.AsyncResult<A, E> | undefined>(
-    watched === null ? unwatched : (reader) => watchHeldQuery(watched, reader),
-    // Peeking a node never mounts it, so nothing fetches or revalidates.
-    () =>
-      watched === null
-        ? undefined
-        : Option.getOrUndefined(registry.getNodes().get(watched)?.valueOption() ?? Option.none()),
-  );
-  const subscribed =
-    atom === null ? EMPTY_ASYNC_RESULT_ATOM : deferred ? DEFERRED_ASYNC_RESULT_ATOM : atom;
-  useTellHeldReaders(deferred ? null : atom);
-  return { subscribed, held: Option.fromUndefinedOr(held) };
-}
-
-/** Tells deferred readers of the same query whenever there is something new to read. */
-function useTellHeldReaders(live: Atom.Atom<unknown> | null) {
-  const registry = useContext(RegistryContext);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a deferred reader must not subscribe to the query itself, or it would keep it loading
-  useEffect(() => {
-    if (live === null) return;
-    const tell = () => {
-      for (const reader of heldReaders.get(live) ?? []) reader();
-    };
-    return registry.subscribe(live, tell, { immediate: true });
-  }, [live, registry]);
+  if (atom === null) return { subscribed: EMPTY_ASYNC_RESULT_ATOM, held: Option.none() };
+  if (!deferred) return { subscribed: atom, held: Option.none() };
+  // Peeking a node never mounts it, so nothing fetches or revalidates.
+  const held = registry.getNodes().get(atom)?.valueOption() ?? Option.none();
+  return {
+    subscribed: DEFERRED_ASYNC_RESULT_ATOM,
+    held: held as Option.Option<AsyncResult.AsyncResult<A, E>>,
+  };
 }
 
 export function useEnvironmentQuery<A, E>(

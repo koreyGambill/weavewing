@@ -339,10 +339,12 @@ it("marks Library for a locked thread as soon as its open view has loaded the da
     return { open: () => open(), opened };
   };
   const [asked, arrives] = [gate(), gate()];
+  let requests = 0;
   using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
     Effect.gen(function* () {
       const workspace = { ...emptyWorkspace, threadId: input.threadId };
       if (input.threadId !== other.id) return workspace;
+      requests += 1;
       asked.open();
       yield* Effect.promise(() => arrives.opened);
       return {
@@ -383,6 +385,8 @@ it("marks Library for a locked thread as soon as its open view has loaded the da
   await expect.element(library.getByText("Needs review")).toBeInTheDocument();
   const marks = toolbar.getByRole("button", { name: "Marks", exact: true });
   await expect.element(marks.getByText("1")).toBeVisible();
+  // The counts read along; only the view loads.
+  expect(requests).toBe(1);
 });
 
 it.each(["panel", "rail", "shortcut"] as const)(

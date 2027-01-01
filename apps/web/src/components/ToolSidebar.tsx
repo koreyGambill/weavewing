@@ -81,6 +81,7 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelExpansionMotion } from "../panelAnimations";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { useThreadShell } from "../state/entities";
+import { ToolCounts } from "./ThreadToolsAttention";
 import { DeferEnvironmentQueries } from "../state/query";
 import { useEnvironmentThread } from "../state/threads";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -1300,9 +1301,9 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
           }
           const entry = viewDefinition(item.id);
           const hint = entry.CountHint ? (
-            <DeferEnvironmentQueries value>
+            <ToolCounts threadRef={thread}>
               <entry.CountHint />
-            </DeferEnvironmentQueries>
+            </ToolCounts>
           ) : null;
           const hintId = hint ? `side-area-strip-hint-${entry.id}` : undefined;
           return (
@@ -1395,9 +1396,9 @@ function SideAreaStrip({ appearance }: { appearance: ToolAppearance | null }) {
                         <entry.icon />
                         {entry.title}
                         {entry.PickerCount ? (
-                          <DeferEnvironmentQueries value>
+                          <ToolCounts threadRef={thread}>
                             <entry.PickerCount target={{ threadRef: thread, draft: null }} />
-                          </DeferEnvironmentQueries>
+                          </ToolCounts>
                         ) : null}
                       </MenuItem>
                     ))}
@@ -2115,9 +2116,9 @@ function StripViewMark({
   dot?: true;
 }) {
   return entry.PickerCount ? (
-    <DeferEnvironmentQueries value>
+    <ToolCounts threadRef={target.threadRef}>
       <entry.PickerCount target={target} mark={dot ? "dot" : "badge"} />
-    </DeferEnvironmentQueries>
+    </ToolCounts>
   ) : null;
 }
 
@@ -2197,9 +2198,9 @@ function ViewPicker({ definition }: { definition: (typeof PANEL_VIEW_DEFINITIONS
                           <entry.icon className="text-muted-foreground" />
                           {entry.title}
                           {open && entry.PickerCount ? (
-                            <DeferEnvironmentQueries value>
+                            <ToolCounts threadRef={countTarget.threadRef}>
                               <entry.PickerCount target={countTarget} />
-                            </DeferEnvironmentQueries>
+                            </ToolCounts>
                           ) : null}
                         </span>
                       </TooltipTrigger>

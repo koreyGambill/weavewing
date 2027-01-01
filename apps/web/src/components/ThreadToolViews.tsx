@@ -25,6 +25,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { threadTickets } from "../threadTickets";
 import { formatSideToolTime, useSideToolPreferences } from "./SideToolFrame";
+import { useShareThreadWorkspace } from "./ThreadToolsAttention";
 import {
   useProject,
   useQuietThreadProjection,
@@ -185,6 +186,7 @@ export function useThreadLinkRows(
   threadRef: ScopedThreadRef,
   copy: (value: string, key?: string) => void,
 ) {
+  useShareThreadWorkspace(threadRef);
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const shell = useThreadShell(threadRef);
   const workspace = useEnvironmentQuery(
