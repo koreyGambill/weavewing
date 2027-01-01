@@ -418,6 +418,64 @@ it("tries at once when the desktop app reports its server", async () => {
   expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
 });
 
+it("draws the page without a list once the sign-in is slow, with only this computer held back", async () => {
+  vi.useFakeTimers();
+  const { answer, signIn, askedAgain } = setUp({ threads: 0 });
+  const gate = resolveAuthGate(start);
+  const { opened, sendWaits } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(14_900);
+  expect(await isOpen(gate)).toBe(true);
+  expect([...opened]).toEqual([]);
+
+  await vi.advanceTimersByTimeAsync(100);
+  expect(await gate).toEqual({ status: "confirming" });
+  expect(opened).toEqual(new Set(["other", "a new one"]));
+  expect(sendWaits()).toEqual({ own: true, other: false });
+  expect(appAtomRegistry.get(slowSignInAtom)).toBe("This computer");
+  // Another page is opened at once, and asks nobody again.
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(signIn).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(opened).toEqual(new Set(["other", "a new one"]));
+
+  answer({ status: "authenticated" });
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+  expect(opened.size).toBe(4);
+});
+
+it("never opens this computer at a refusal that comes late to a page without a list", async () => {
+  vi.useFakeTimers();
+  const { answer, askedAgain } = setUp({ threads: 0 });
+  const gate = resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(40_000);
+  await gate;
+  answer(refusal);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual(refusal);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(opened).toEqual(new Set(["other", "a new one"]));
+  expect(hasConfirmedSignIn(home)).toBe(false);
+});
+
+it.each([
+  ["somebody has not finished the setup", { setUpDone: false }],
+  ["another sign-in has ended the wait", { answered: true }],
+])("lets no other computer go ahead by the clock when %s", async (_, options) => {
+  vi.useFakeTimers();
+  const { answer } = setUp({ threads: 0, ...options });
+  const gate = resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  if ("answered" in options) {
+    answer(refusal);
+    expect(await gate).toEqual(refusal);
+  }
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([...opened]).toEqual([]);
+  expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+});
+
 it("waits for a slow first sign-in as long as a start without a list", async () => {
   vi.useFakeTimers();
   const { answer, askedAgain } = setUp({});
