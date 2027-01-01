@@ -5,7 +5,7 @@ import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, type Project, ProjectId, ProviderInstanceId } from "@weave/contracts";
+import { CommandId, type Project, ProjectId, ProviderInstanceId, ThreadId } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -897,6 +897,11 @@ it.effect("counts what a deletion erases: archived threads too, side chats and h
     yield* add("elsewhere", "project:shed");
     assert.deepEqual(yield* service.previewDeletion({ projectId }), {
       threadCount: 2,
+      hasForks: false,
+    });
+    const threadIds = ["archived", "nowhere"].map((id) => ThreadId.make(id));
+    assert.deepEqual(yield* service.previewDeletion({ threadIds }), {
+      threadCount: 1,
       hasForks: false,
     });
   }).pipe(Effect.provide(layerTest)),

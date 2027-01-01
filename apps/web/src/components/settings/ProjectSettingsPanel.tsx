@@ -402,7 +402,7 @@ function ProjectDetail({
           input: {
             projectId: member.id,
             force: true,
-            erase: member.erases,
+            ...(member.erases ? { erase: true } : {}),
           },
         }),
         () => undefined,

@@ -777,9 +777,19 @@ export const make = Effect.gen(function* () {
               isListedThreadLineage(lineage),
             )
           : null;
-      const threadIds =
-        listed?.map(({ id }) => id) ?? ("threadIds" in input ? input.threadIds : []);
-      const hasForks = yield* threadProjections.haveForksThatStay(threadIds).pipe(
+      const answer = Effect.gen(function* () {
+        // Of the threads that are named, only those the caller may know.
+        const threadIds =
+          listed?.map(({ id }) => id) ??
+          ("threadIds" in input
+            ? (Object.keys(
+                yield* threadProjections.getThreadTitles(input.threadIds),
+              ) as Array<ThreadId>)
+            : []);
+        const hasForks = yield* threadProjections.haveForksThatStay(threadIds);
+        return { threadCount: threadIds.length, hasForks };
+      });
+      return yield* answer.pipe(
         Effect.mapError(
           (cause) =>
             new ProjectOperationError({
@@ -789,7 +799,6 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      return { threadCount: threadIds.length, hasForks };
     }),
     getById,
     getByWorkspaceRoot,
