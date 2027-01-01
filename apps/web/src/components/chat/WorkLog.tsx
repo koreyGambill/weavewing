@@ -149,6 +149,7 @@ export function WorkLogDetails({
   return (
     <div
       ref={scrollerRef}
+      data-opened-content=""
       data-work-log-text={kind === "text" ? "" : undefined}
       onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
