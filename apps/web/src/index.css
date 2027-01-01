@@ -3395,6 +3395,8 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
   -webkit-app-region: initial;
 }
 
+/* The Welcome page has nothing in its titlebar to set apart. */
+[data-tool-sidebar-layout]:has([data-welcome-page]) > [data-workspace-titlebar]::after,
 [data-tool-sidebar-layout]:has([data-thread-tiling]) > [data-workspace-titlebar]::after {
   content: none;
 }
