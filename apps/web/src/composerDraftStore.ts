@@ -288,10 +288,14 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
       ...Object.keys(baseline.draftsByThreadKey),
     ])) {
       const draft = local.draftsByThreadKey[key];
-      if (Equal.equals(draft, baseline.draftsByThreadKey[key])) continue;
+      const before = baseline.draftsByThreadKey[key];
+      if (Equal.equals(draft, before)) continue;
       composerDraftsBesideOwn.delete(key);
       if (persistedDraftHasContent(draft)) composerDraftsTypedHere.add(key);
-      else composerDraftsTypedHere.delete(key);
+      else {
+        composerDraftsTypedHere.delete(key);
+        composerDraftEmptied ||= persistedDraftHasContent(before);
+      }
     }
   }
   const known = composerDraftLastWrite?.known ?? composerDraftLoadedState?.draftsByThreadKey ?? {};
@@ -371,11 +375,25 @@ function stripDraftImageBytes(
   return changed ? { ...state, draftsByThreadKey: drafts } : state;
 }
 
+/** A draft lost its content since the last save. */
+let composerDraftEmptied = false;
+
+/**
+ * The desktop app can end before Chromium writes a change to disk, and the next start would bring
+ * deleted or sent text back. Only an emptied draft pays for the extra write, not every change.
+ */
+function keepEmptiedDraftsEmpty(): void {
+  if (!composerDraftEmptied) return;
+  composerDraftEmptied = false;
+  void globalThis.window?.desktopBridge?.flushStorage?.().catch(() => undefined);
+}
+
 function writeComposerDraft(name: string, text: string): void {
   const pending = composerDraftPendingWrite;
   composerDraftPendingWrite = null;
   if (tryWriteComposerDraft(name, text)) {
     composerDraftLastWrite = pending?.write ?? null;
+    keepEmptiedDraftsEmpty();
     reportComposerDraftStoragePressure(null);
     return;
   }

@@ -1104,6 +1104,26 @@ describe("composerDraftStore in several windows", () => {
     }
   }
 
+  it("has the desktop app write a draft to disk once it is emptied, not at every change", async () => {
+    await withWindows(1, async ({ modules, settle }) => {
+      const flushStorage = vi.fn(async () => {});
+      Object.assign(window, { desktopBridge: { flushStorage } });
+      const { setPrompt } = modules[0]!.useComposerDraftStore.getState();
+      for (const text of ["m", "melon", "melons", "mel"]) {
+        setPrompt(threadRef, text);
+        await settle();
+      }
+      expect(flushStorage).not.toHaveBeenCalled();
+      setPrompt(threadRef, "");
+      await settle();
+      expect(flushStorage).toHaveBeenCalledOnce();
+      expect(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).not.toContain("mel");
+      setPrompt(threadRef, "grape");
+      await settle();
+      expect(flushStorage).toHaveBeenCalledOnce();
+    });
+  });
+
   it("follows a change unless it typed itself, and empties everywhere when one of three sends", async () => {
     await withWindows(3, async ({ modules, prompts, settle }) => {
       const [first, second, third] = modules as [DraftModule, DraftModule, DraftModule];
