@@ -111,6 +111,7 @@ import {
   DraftId,
   selectComposerArtifactAnswers,
   selectComposerWaitingItems,
+  flushComposerDrafts,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { insertInlineContextReference } from "./lib/composerContextReferences";
@@ -1073,6 +1074,9 @@ describe("composerDraftStore in several windows", () => {
       readonly settle: () => Promise<void>;
     }) => Promise<void>,
   ) {
+    // This file's own store can still have a save pending, on a real timer from a test before. It would
+    // come in the middle of this one and use its window.
+    flushComposerDrafts();
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.stubGlobal("window", new EventTarget());
     vi.useFakeTimers();
