@@ -1,3 +1,4 @@
+import { resolveProjectDefaults } from "@weave/shared/projectSettings";
 import * as HttpObservability from "@weave/shared/httpObservability";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
@@ -128,6 +129,7 @@ import {
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
+  splitServerSettingsPatch,
   WS_METHODS,
   CreateDesignDocumentError,
   DESIGN_DOCUMENT_STARTER,
@@ -348,6 +350,7 @@ import {
 import { isTelemetryIdHash } from "@weave/shared/telemetryId";
 import { sameUsageLimitCommandCoverage, withUsageLimitsCommands } from "@weave/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
+import { OpenProfile } from "./profiles/openProfile.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as AgentSessionProgress from "./project/AgentSessionProgress.ts";
 import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
@@ -974,7 +977,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
 ) {
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
   const settings = yield* ServerSettings.ServerSettingsService.use(
-    (service) => service.getSettings,
+    (service) => service.settingsOfCaller,
   );
   return yield* Effect.forEach(
     projects,
@@ -983,7 +986,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
         Effect.map((enrichment) => ({
           project: {
             ...project,
-            ...ProjectService.resolveProjectDefaults(settings, project),
+            ...resolveProjectDefaults(settings, project),
             repositoryIdentity: enrichment.repositoryIdentity,
           },
           repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
@@ -1416,13 +1419,13 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           );
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
           const settings = yield* ServerSettings.ServerSettingsService.use(
-            (service) => service.getSettings,
+            (service) => service.settingsOfCaller,
           );
           const changedProjects = (yield* projects.listShells({
             workspaceRoots: [...identities.keys()],
           })).map((project) => ({
             ...project,
-            ...ProjectService.resolveProjectDefaults(settings, project),
+            ...resolveProjectDefaults(settings, project),
             repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
           }));
           return shellStreamItemFromEnrichmentRefresh({
@@ -1985,6 +1988,23 @@ export const layerWsRpc = (
           ),
         );
 
+      /** Every profile's settings, so that a switch in the app needs no request. */
+      const settingsForApp = Effect.map(
+        serverSettings.settingsOfEveryProfile,
+        ([first, ...further]) => ({
+          settings: ServerSettings.redactServerSettingsForClient(first!.settings),
+          ...(further.length === 0
+            ? {}
+            : {
+                profileSettings: Object.fromEntries(
+                  further.map(({ homeProfileId, settings }) => [
+                    homeProfileId!,
+                    ServerSettings.redactServerSettingsForClient(settings),
+                  ]),
+                ),
+              }),
+        }),
+      );
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2004,9 +2024,7 @@ export const layerWsRpc = (
               options.catalogDigests,
             )
           : commandProviders;
-        const settings = ServerSettings.redactServerSettingsForClient(
-          yield* serverSettings.getSettings,
-        );
+        const settings = yield* settingsForApp;
         const environment = yield* serverEnvironment.getDescriptor;
         const auth = yield* serverAuth.getDescriptor();
         const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
@@ -2015,6 +2033,10 @@ export const layerWsRpc = (
           : "";
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
         const sourceCommit = yield* ServerConfig.SourceCommit;
+        const awaitsFirstMessage = yield* threadSearch.hasMessages.pipe(
+          Effect.map((hasMessages) => !hasMessages),
+          Effect.orElseSucceed(() => false),
+        );
         const tailcatStatus = tailcatForSession(
           yield* tailcat.status,
           currentSession.scopes.includes(AuthAccessWriteScope),
@@ -2070,10 +2092,11 @@ export const layerWsRpc = (
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
           },
-          settings,
+          ...settings,
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
+          ...(awaitsFirstMessage ? { awaitsFirstMessage } : {}),
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
@@ -2454,8 +2477,21 @@ export const layerWsRpc = (
                 ),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input) =>
-          Effect.annotateCurrentSpan({
+        [ORCHESTRATION_V2_WS_METHODS.launchThread]: Effect.fnUntraced(function* (input) {
+          // An app that names neither starts it in the first profile, where its settings are from.
+          const homeProfileId = yield* serverSettings.homeOfCaller.pipe(
+            Effect.provideService(OpenProfile, input.homeProfileId ?? (yield* OpenProfile)),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2ThreadLaunchError({
+                  commandId: input.commandId,
+                  projectId: input.projectId,
+                  message: "Could not tell which profile this thread belongs to.",
+                  cause,
+                }),
+            ),
+          );
+          return yield* Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": input.commandId,
             "orchestration_v2.project_id": input.projectId,
           }).pipe(
@@ -2482,9 +2518,7 @@ export const layerWsRpc = (
                         ...(input.groupSource === undefined
                           ? {}
                           : { groupSource: input.groupSource }),
-                        ...(input.homeProfileId === undefined
-                          ? {}
-                          : { homeProfileId: input.homeProfileId }),
+                        homeProfileId,
                         ...(input.generateTitle === undefined
                           ? {}
                           : { generateTitle: input.generateTitle }),
@@ -2624,7 +2658,8 @@ export const layerWsRpc = (
                   }),
                 ),
             ),
-          ),
+          );
+        }),
         [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
           Stream.unwrap(subscribeOrchestrationV2Shell(input)),
         [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) => {
@@ -3105,18 +3140,35 @@ export const layerWsRpc = (
                 current,
                 providerInstanceMutation,
               );
+            const home = yield* serverSettings.homeOfCaller;
+            const { profile, computer } = splitServerSettingsPatch(nextPatch);
+            const added = ServerSettings.addedProviderInstances(
+              yield* serverSettings.getSettings,
+              nextPatch.providerInstances,
+              providerInstanceMutation,
+            );
+            if (added.length > 0) {
+              yield* authorize(yield* serverSettings.settingsOfCaller);
+              yield* serverSettings.offerOnlyToCaller(added);
+            }
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch, authorize)
+              ? home === undefined
+                ? serverSettings.updateSettings(nextPatch, authorize)
+                : serverSettings.updateProfileSettings(home, nextPatch, authorize)
               : serverSettings.updateProviderInstance(
                   providerInstanceMutation,
-                  nextPatch,
+                  home === undefined ? nextPatch : computer,
                   authorize,
                   (current, input) =>
                     readCompactionReplacementPreview(sql, current, input).pipe(
                       Effect.map(({ fingerprint }) => fingerprint),
                     ),
                 );
-            return ServerSettings.redactServerSettingsForClient(settings);
+            return ServerSettings.redactServerSettingsForClient(
+              home === undefined || providerInstanceMutation === undefined
+                ? settings
+                : yield* serverSettings.updateProfileSettings(home, profile, authorize),
+            );
           }),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
@@ -3972,13 +4024,13 @@ export const layerWsRpc = (
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
                 // The default folder follows its setting, so its resolved root travels with it.
-                Stream.mapEffect((settings) =>
-                  managedFolders.scratchRoot.pipe(
-                    Effect.map((root) => ({
+                Stream.mapEffect(() =>
+                  Effect.all([managedFolders.scratchRoot, settingsForApp]).pipe(
+                    Effect.map(([root, settings]) => ({
                       version: 1 as const,
                       type: "settingsUpdated" as const,
                       payload: {
-                        settings: ServerSettings.redactServerSettingsForClient(settings),
+                        ...settings,
                         scratchWorkspaceRoot: Option.getOrNull(root),
                       },
                     })),

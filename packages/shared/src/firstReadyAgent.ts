@@ -8,7 +8,7 @@ import {
   ProviderDriverKind,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
-  type ServerSettings,
+  type SignInSettings,
 } from "@weave/contracts";
 
 /** Asked first, in this order; any other agent follows in the server's order. */
@@ -87,7 +87,7 @@ export function agentSetupHint(providers: ReadonlyArray<ServerProvider>): string
 /** `firstReadyAgent` among those the project allows, with its default model. */
 export function firstReadyAgentSelection(
   providers: ReadonlyArray<ServerProvider>,
-  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  settings: SignInSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
   const agent = firstReadyAgent(

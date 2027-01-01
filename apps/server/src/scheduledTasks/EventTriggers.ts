@@ -1162,7 +1162,8 @@ export const recordChannelWake = Effect.fn("ScheduledTaskEventTriggers.recordCha
   function* (
     { id, wake }: { readonly id: number; readonly wake: ChannelWake | null },
     candidates: ReadonlyArray<CandidateTask>,
-    feedName: string,
+    /** The name the user goes by in feeds, which each profile sets for itself. */
+    feedNameOf: (homeProfileId: ProfileId | undefined) => string,
     now: DateTime.DateTime,
   ) {
     const sql = yield* SqlClient.SqlClient;
@@ -1172,11 +1173,15 @@ export const recordChannelWake = Effect.fn("ScheduledTaskEventTriggers.recordCha
         if (wake === null) return { moved: false, feedChanged: false };
         const { channelId } = wake.post;
         const listeners = yield* readFeedListeners(channelId);
-        const fact = factFromChannelPost(wake, feedName);
-        const moved = yield* recordEventFact(fact, candidates, now, listeners);
+        const factFor = (home: ProfileId | null | undefined) =>
+          factFromChannelPost(wake, feedNameOf(home ?? undefined));
+        const moved: ScheduledTaskId[] = [];
+        for (const [home, tasks] of Map.groupBy(candidates, (task) => task.homeProfileId ?? null))
+          moved.push(...(yield* recordEventFact(factFor(home), tasks, now, listeners)));
         let feedChanged = false;
         // Each listening thread counts for itself what it heard without a person.
         for (const listener of listeners) {
+          const fact = factFor(listener.homeProfileId);
           if (moved.includes(listener.taskId)) {
             if (listener.paused || fact.message?.byPerson === true) continue;
             yield* countListenerMessage(channelId, listener.threadId);

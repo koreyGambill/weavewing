@@ -108,14 +108,17 @@ const makeSweep = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
-    const preferences = yield* settings.getSettings;
+    const everyone = (yield* settings.settingsOfEveryProfile).map(({ settings }) => settings);
+    const settingsOf = yield* settings.settingsByThread;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
-      autoResume: preferences.autoResumeLimitedThreads,
-      snooze: preferences.snoozeLimitedThreads,
+      autoResume: everyone.some(({ autoResumeLimitedThreads }) => autoResumeLimitedThreads),
+      snooze: everyone.some(({ snoozeLimitedThreads }) => snoozeLimitedThreads),
     });
     let acted = false;
     for (const thread of candidates) {
+      const preferences = settingsOf(thread.id);
+      if (preferences === undefined) continue;
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,

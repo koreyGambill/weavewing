@@ -99,7 +99,7 @@ import {
   agentHome,
   groupsElsewhere,
   makeStoreReads,
-  storedHome,
+  askedHome,
   threadHome,
   threadsElsewhere,
 } from "../../profiles/homes.ts";
@@ -497,7 +497,12 @@ const make = Effect.gen(function* () {
   const plansSwitched = settings.subscribeChanges.pipe(
     Effect.map((changes) =>
       changes.pipe(
-        Stream.map(({ goalPlansEnabled }) => goalPlansEnabled),
+        Stream.mapEffect(() =>
+          settings.settingsOfEveryProfile.pipe(
+            Effect.map((all) => all.map((entry) => entry.settings.goalPlansEnabled).join()),
+            Effect.orElseSucceed(() => ""),
+          ),
+        ),
         Stream.changes,
       ),
     ),
@@ -1067,7 +1072,7 @@ const make = Effect.gen(function* () {
                   ? undefined
                   : input.type === "dispatch" && input.actor.kind === "thread"
                     ? yield* threadHome(sql, input.actor.threadId)
-                    : yield* storedHome(sql, command.homeProfileId),
+                    : yield* askedHome(sql, command.homeProfileId),
             });
             if (failure !== undefined) return yield* failure;
           }

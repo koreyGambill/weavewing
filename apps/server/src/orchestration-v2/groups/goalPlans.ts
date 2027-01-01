@@ -8,7 +8,7 @@ import { stillPlanned } from "./phaseTimeline.ts";
 
 /** Whether the Planned phases beta is on. Settings that cannot be read turn nothing on. */
 export const makePlansOn = Effect.map(ServerSettingsService, (settings) =>
-  settings.getSettings.pipe(
+  settings.settingsOfCaller.pipe(
     Effect.map(({ goalPlansEnabled }) => goalPlansEnabled),
     Effect.orElseSucceed(() => false),
   ),

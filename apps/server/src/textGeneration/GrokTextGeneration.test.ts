@@ -16,7 +16,7 @@ import { ProviderInstanceId } from "@weave/contracts";
 import { GrokSettings } from "@weave/provider-grok/settings";
 
 import * as ServerConfig from "../config.ts";
-import * as TextGeneration from "./TextGeneration.ts";
+import type { ProviderTextGeneration } from "@weave/provider-core/server/textGeneration";
 import { makeGrokTextGeneration } from "@weave/provider-grok/testing";
 import { execScriptSource, writeFakeCli } from "@weave/provider-testing/fakeCli";
 const decodeGrokSettings = Schema.decodeSync(GrokSettings);
@@ -42,7 +42,7 @@ function makeAcpGrokWrapper(dir: string, env: Record<string, string>): string {
 
 function withFakeAcpGrok<A, E, R>(
   env: Record<string, string>,
-  effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
+  effectFn: (textGeneration: ProviderTextGeneration) => Effect.Effect<A, E, R>,
 ) {
   return Effect.gen(function* () {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-grok-text-acp-"));

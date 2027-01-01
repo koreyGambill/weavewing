@@ -41,6 +41,8 @@ type BootResult = {
 
 function runBootScript(options: {
   storage?: Record<string, string>;
+  /** What only this window holds, such as its open profile. */
+  windowStorage?: Record<string, string>;
   storageThrows?: boolean;
   prefersDark: boolean;
   localStorage?: Pick<Storage, "length" | "key" | "getItem" | "setItem" | "removeItem">;
@@ -83,6 +85,7 @@ function runBootScript(options: {
         return options.storage?.[key] ?? null;
       },
     },
+    sessionStorage: { getItem: (key: string) => options.windowStorage?.[key] ?? null },
     matchMedia: () => ({ matches: options.prefersDark }),
   };
 
@@ -102,6 +105,32 @@ function runBootScript(options: {
     metaContent: meta.content,
   };
 }
+
+it("starts each window with the theme of its own profile", () => {
+  const open = (id: string) => ({
+    "weave:open-profile:v1": JSON.stringify({
+      open: id,
+      further: id === "work" ? null : id,
+      last: {},
+    }),
+  });
+  const storage = {
+    [THEME_STORAGE_KEY]: "dark",
+    [`${THEME_STORAGE_KEY}@personal`]: "light",
+    ...open("personal"),
+  };
+  const isDark = (windowStorage: Record<string, string>) =>
+    runBootScript({ storage, windowStorage, prefersDark: false }).isDark;
+  expect(isDark(open("work"))).toBe(true);
+  expect(isDark(open("personal"))).toBe(false);
+  // A new window takes the profile used last.
+  expect(isDark({})).toBe(false);
+  // Damaged, the window's own entry counts as none, in the app as well.
+  for (const broken of ["{", "null", '{"open":"work"}', '{"open":"x","further":7,"last":{}}'])
+    expect(isDark({ "weave:open-profile:v1": broken })).toBe(false);
+  // One without a theme of its own never takes the first one's.
+  expect(isDark(open("garden"))).toBe(false);
+});
 
 function runtimeResolvedAppearance(
   storage: Record<string, string>,

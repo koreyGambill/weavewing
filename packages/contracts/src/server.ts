@@ -13,6 +13,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
+  ProfileId,
   ProjectId,
   TailcatAddress,
   ThreadId,
@@ -235,6 +236,8 @@ export const ServerProvider = Schema.Struct({
   showInteractionModeToggle: Schema.optional(Schema.Boolean),
   reportsContextWindow: Schema.optional(Schema.Boolean),
   supportedRuntimeModes: Schema.optional(ForwardCompatibleArray(RuntimeMode)),
+  /** False when no permission mode makes the agent ask first: it cannot, or its own rules decide. */
+  asksForApproval: Schema.optionalKey(Schema.Boolean),
   supportsConversationRollback: Schema.optional(Schema.Boolean),
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   supportsTrackedAnswers: Schema.optionalKey(Schema.Boolean),
@@ -724,6 +727,9 @@ export type ServerEventLoopStall = typeof ServerEventLoopStall.Type;
 
 const ServerSourceCommit = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/));
 
+/** What applies in each further profile. `settings` beside it is the first one's. */
+const ProfileServerSettings = Schema.optionalKey(Schema.Record(ProfileId, ServerSettings));
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -742,8 +748,14 @@ export const ServerConfig = Schema.Struct({
   tailcat: Schema.optionalKey(ServerTailcatStatus),
   observability: ServerObservability,
   settings: ServerSettings,
+  profileSettings: ProfileServerSettings,
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+  /**
+   * True while this computer holds no message at all, archived and older threads included. Absent
+   * otherwise, from servers that predate it, and when the server could not tell.
+   */
+  awaitsFirstMessage: Schema.optionalKey(Schema.Boolean),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),
   /**
    * The shell can leave idle subagent children out of snapshots (`omitIdleSubagents`), and
@@ -873,6 +885,7 @@ export type ServerConfigProviderStatusDeltasPayload =
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettings,
+  profileSettings: ProfileServerSettings,
   /** The default folder after this change; null when it is unavailable, absent from older servers. */
   scratchWorkspaceRoot: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
 });

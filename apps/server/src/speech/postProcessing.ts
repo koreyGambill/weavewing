@@ -17,6 +17,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../textGeneration/TranscriptionPostProcessing.ts";
+import { OpenProfile } from "../profiles/openProfile.ts";
 import { applySpeechAliases } from "./customWords.ts";
 import { SpeechOperationError } from "./SpeechService.ts";
 
@@ -39,7 +40,6 @@ const make = Effect.gen(function* () {
     process: Effect.fn("SpeechPostProcessing.process")(
       function* (input) {
         if (input.transcript.trim().length === 0) return { text: input.transcript };
-        const environmentSettings = yield* settingsService.getSettings;
         // A supplied thread that cannot be read fails the cleanup: guessing a model could send the
         // text to a different provider.
         const thread =
@@ -55,6 +55,12 @@ const make = Effect.gen(function* () {
                     }),
                 ),
               );
+        const homeProfileId = yield* thread === null
+          ? settingsService.namedHomeOfCaller.pipe(
+              Effect.provideService(OpenProfile, input.homeProfileId),
+            )
+          : Effect.succeed(thread.homeProfileId);
+        const environmentSettings = yield* settingsService.settingsOfHome({ homeProfileId });
         const settings = settingsForThread(
           resolveProjectSettings(environmentSettings, thread?.projectId ?? input.projectId ?? null)
             .settings,
@@ -76,6 +82,7 @@ const make = Effect.gen(function* () {
             input.options.speechCorrectionWord,
           ),
           modelSelection: resolveSpeechPostProcessingModelSelection(settings, providers),
+          homeProfileId,
         });
         const text = generated.transcription.trim();
         return {

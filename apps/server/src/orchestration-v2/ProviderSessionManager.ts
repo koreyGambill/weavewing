@@ -67,6 +67,7 @@ import {
   SUGGESTED_PROMPT_SECTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { signInRefusalMessage } from "../profiles/ProfileSettings.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpServerSignIn from "../mcp/McpServerSignIn.ts";
@@ -510,25 +511,49 @@ export const layerWithOptions = (
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       // Labs flag, read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
-      const promptSuggestionsEnabled = Option.isNone(serverSettings)
-        ? Effect.succeed(false)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.promptSuggestionsEnabled),
-            Effect.orElseSucceed(() => false),
-          );
+      const promptSuggestionsEnabled = (threadId: ThreadId) =>
+        Option.isNone(serverSettings)
+          ? Effect.succeed(false)
+          : serverSettings.value.settingsOfThread(threadId).pipe(
+              Effect.map((settings) => settings.promptSuggestionsEnabled),
+              Effect.orElseSucceed(() => false),
+            );
       // Labs flag, read when a credential is issued, so a session's tools and instructions agree.
-      const waitingCardsEnabled = Option.isNone(serverSettings)
-        ? Effect.succeed(false)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.waitingCardsEnabled),
-            Effect.orElseSucceed(() => false),
-          );
-      const readPromptSections = Option.isNone(serverSettings)
-        ? Effect.succeed(SUGGESTED_PROMPT_SECTIONS)
-        : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => resolvePromptSections(settings.promptSectionEdits)),
-            Effect.orElseSucceed(() => SUGGESTED_PROMPT_SECTIONS),
-          );
+      const waitingCardsEnabled = (threadId: ThreadId) =>
+        Option.isNone(serverSettings)
+          ? Effect.succeed(false)
+          : serverSettings.value.settingsOfThread(threadId).pipe(
+              Effect.map((settings) => settings.waitingCardsEnabled),
+              Effect.orElseSucceed(() => false),
+            );
+      const readPromptSections = (threadId: ThreadId) =>
+        Option.isNone(serverSettings)
+          ? Effect.succeed(SUGGESTED_PROMPT_SECTIONS)
+          : serverSettings.value.settingsOfThread(threadId).pipe(
+              Effect.map((settings) => resolvePromptSections(settings.promptSectionEdits)),
+              Effect.orElseSucceed(() => SUGGESTED_PROMPT_SECTIONS),
+            );
+      /**
+       * Every turn passes `open`, so whatever chose the sign-in, its thread's profile has the last
+       * word. Settings that can't be read refuse, rather than using an account of another profile.
+       */
+      const requireOfferedSignIn = Effect.fn("ProviderSessionManagerV2.requireOfferedSignIn")(
+        function* (input: {
+          readonly threadId: ThreadId;
+          readonly providerSessionId: ProviderSessionId;
+          readonly modelSelection: ModelSelection;
+        }) {
+          if (Option.isNone(serverSettings)) return;
+          const { instanceId } = input.modelSelection;
+          const refusal = yield* serverSettings.value.signInRefusal(input, instanceId);
+          if (refusal !== null)
+            return yield* new ProviderSessionOpenError({
+              instanceId,
+              providerSessionId: input.providerSessionId,
+              cause: signInRefusalMessage(refusal),
+            });
+        },
+      );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
@@ -537,7 +562,7 @@ export const layerWithOptions = (
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
-          const settings = yield* serverSettings.value.getSettings;
+          const settings = yield* serverSettings.value.settingsOfThread(threadId);
           let projectId: ProjectId | null = null;
           const access = yield* Effect.gen(function* () {
             const thread = yield* projectionStore.getThread(threadId);
@@ -731,7 +756,10 @@ export const layerWithOptions = (
               ? undefined
               : { cwd: thread?.worktreePath ?? cwd, readablePaths: looksOnly.readablePaths },
           questions:
-            thread !== null && looksOnly === undefined && !subagent && (yield* waitingCardsEnabled),
+            thread !== null &&
+            looksOnly === undefined &&
+            !subagent &&
+            (yield* waitingCardsEnabled(threadId)),
         };
       });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
@@ -790,7 +818,8 @@ export const layerWithOptions = (
                 const existing = yield* mcpSessions.read(threadId);
                 // Codex sends this text every turn, so an open session keeps what it started with.
                 const promptSections =
-                  (opening ? undefined : existing?.promptSections) ?? (yield* readPromptSections);
+                  (opening ? undefined : existing?.promptSections) ??
+                  (yield* readPromptSections(threadId));
                 if (existing !== undefined) {
                   // Reserve before async validation so release cannot revoke between validation and reservation.
                   reserveMcpCredential(threadId, existing.providerSessionId);
@@ -3570,6 +3599,7 @@ export const layerWithOptions = (
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
+              yield* requireOfferedSignIn(input);
               const cwd = input.runtimePolicy.cwd;
               if (cwd !== null) {
                 const workspaceIsDirectory = yield* fileSystem.stat(cwd).pipe(
@@ -3675,7 +3705,7 @@ export const layerWithOptions = (
                     providerSessionId: input.providerSessionId,
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
-                    promptSuggestions: promptSuggestionsEnabled,
+                    promptSuggestions: promptSuggestionsEnabled(input.threadId),
                     ...(input.resumeFromSession === undefined
                       ? {}
                       : { resumeFromSession: input.resumeFromSession }),

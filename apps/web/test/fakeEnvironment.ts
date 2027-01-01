@@ -2,6 +2,7 @@
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
 import {
+  DEFAULT_SERVER_SETTINGS,
   type AssetCreateUrlResult,
   type GroupImportInput,
   type GroupDispatchInput,
@@ -826,6 +827,8 @@ export function installFakeEnvironment(
     readonly homeDirectory?: string;
     /** Advertise where new projects go, so New project and cloning are offered. */
     readonly newProjectsRoot?: string;
+    /** Nobody has written a message on this computer. */
+    readonly awaitsFirstMessage?: boolean;
     /** Advertise find in a thread. */
     readonly threadFind?: boolean;
     /** The session's grants; the standard client grants when omitted. */
@@ -845,6 +848,7 @@ export function installFakeEnvironment(
       : { legacyScratchWorkspaceRoot: options.legacyScratchWorkspaceRoot }),
     ...(options?.homeDirectory === undefined ? {} : { homeDirectory: options.homeDirectory }),
     ...(options?.newProjectsRoot === undefined ? {} : { newProjectsRoot: options.newProjectsRoot }),
+    ...(options?.awaitsFirstMessage ? { awaitsFirstMessage: true } : {}),
     ...(options?.threadFind ? { threadFind: true } : {}),
   };
   // The subscription outlives a test, and would keep the last test's profiles.
@@ -1146,6 +1150,8 @@ export async function emitVcsStatus(event: VcsStatusStreamEvent): Promise<void> 
 /** Updates the connected fake server's settings and emits its config snapshot. */
 export function setFakeServerSettings(
   settings: Partial<ServerConfig["settings"]>,
+  /** Those of further profiles, which start with the defaults. */
+  ofProfiles?: Readonly<Record<string, Partial<ServerConfig["settings"]>>>,
   /** The default folder that these settings lead to; undefined when it is refused. */
   folder: Pick<ServerConfig, "scratchWorkspaceRoot"> = baseServerConfig,
 ) {
@@ -1155,6 +1161,16 @@ export function setFakeServerSettings(
     ...config,
     ...(scratchWorkspaceRoot === undefined ? {} : { scratchWorkspaceRoot }),
     settings: { ...baseServerConfig.settings, ...settings },
+    ...(ofProfiles === undefined
+      ? {}
+      : {
+          profileSettings: Object.fromEntries(
+            Object.entries(ofProfiles).map(([id, own]) => [
+              id,
+              { ...DEFAULT_SERVER_SETTINGS, ...own },
+            ]),
+          ),
+        }),
   };
   for (const queue of serverConfigSubscribers) {
     Effect.runSync(Queue.offer(queue, serverConfigSnapshot()));

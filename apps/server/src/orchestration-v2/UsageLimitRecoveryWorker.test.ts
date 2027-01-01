@@ -1,3 +1,4 @@
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import { assert, describe, it } from "@effect/vitest";
 import { RunId, ThreadId, type OrchestrationV2DomainEvent } from "@weave/contracts";
 import * as Clock from "effect/Clock";
@@ -9,7 +10,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Scheduler from "../scheduling/Scheduler.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -43,7 +43,7 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.fromQueue(events),
           }),
-          Layer.mock(ServerSettings.ServerSettingsService)({
+          mockServerSettings({
             getSettings: Effect.succeed({
               autoResumeLimitedThreads: true,
               snoozeLimitedThreads: false,

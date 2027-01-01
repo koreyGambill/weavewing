@@ -1,3 +1,4 @@
+import { mockServerSettings } from "./profiles/mockServerSettings.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId } from "@weave/contracts";
@@ -32,7 +33,6 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
-import * as ServerSettings from "./serverSettings.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
@@ -147,7 +147,7 @@ it.effect("parks automatic pull until activation without delaying command readin
       Layer.mock(ServerLifecycleEvents.ServerLifecycleEvents)({
         publish: (event) => Effect.succeed({ ...event, sequence: 1 }),
       }),
-      Layer.mock(ServerSettings.ServerSettingsService)({
+      mockServerSettings({
         start: Effect.void,
         subscribeChanges: Effect.succeed(Stream.empty),
         getSettings: Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true }),

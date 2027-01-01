@@ -196,20 +196,29 @@ function projectServerConfigEvent(
     case "settingsUpdated":
       return Option.map(current, (projection) => {
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        const profileSettings =
+          event.payload.profileSettings &&
+          reuseUnchanged(projection.config.profileSettings, event.payload.profileSettings);
         const root = event.payload.scratchWorkspaceRoot;
         const scratchWorkspaceRoot =
           root === undefined ? projection.config.scratchWorkspaceRoot : (root ?? undefined);
         if (
           settings === projection.config.settings &&
+          profileSettings === projection.config.profileSettings &&
           scratchWorkspaceRoot === projection.config.scratchWorkspaceRoot
         ) {
           return { config: projection.config, latestEvent: event, source: "live" };
         }
-        const { scratchWorkspaceRoot: _previous, ...rest } = projection.config;
+        const {
+          scratchWorkspaceRoot: _previous,
+          profileSettings: _before,
+          ...rest
+        } = projection.config;
         return {
           config: {
             ...rest,
             settings,
+            ...(profileSettings === undefined ? {} : { profileSettings }),
             ...(scratchWorkspaceRoot === undefined ? {} : { scratchWorkspaceRoot }),
           },
           latestEvent: event,

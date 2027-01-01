@@ -1,6 +1,6 @@
 import type {
   GitCommandError,
-  ServerSettings,
+  SharedServerSettings,
   ServerSettingsError,
   ServerSettingsPatch,
   VcsError,
@@ -67,18 +67,20 @@ export class SourceControlHost extends Context.Service<
   {
     readonly settings: {
       /** Read fresh on each call to pick up credential changes. */
-      readonly get: Effect.Effect<ServerSettings, ServerSettingsError>;
+      readonly get: Effect.Effect<SharedServerSettings, ServerSettingsError>;
       /**
        * Like `get`, with each secret provider reference in one host kind's credentials replaced
        * by the secret it names. An unreadable reference stays in place; read the field with
        * `requireSettingsSecretLiteral` so it fails rather than passing for an unset credential.
        * Only a reader of that kind should call it: resolving can wait on a secret provider.
        */
-      readonly getWithSecrets: (kind: string) => Effect.Effect<ServerSettings, ServerSettingsError>;
+      readonly getWithSecrets: (
+        kind: string,
+      ) => Effect.Effect<SharedServerSettings, ServerSettingsError>;
       /** For credentials the host obtains itself, such as a sign-in it refreshes. */
       readonly update: (
         patch: ServerSettingsPatch,
-      ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+      ) => Effect.Effect<SharedServerSettings, ServerSettingsError>;
     };
     readonly process: {
       readonly run: (

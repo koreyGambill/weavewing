@@ -2026,7 +2026,7 @@ const make = Effect.gen(function* () {
   const projectDefaultModelSelection = Effect.fn(
     "OrchestratorMcpService.projectDefaultModelSelection",
   )(function* (project: Effect.Success<ReturnType<typeof requireProject>>) {
-    const settings = yield* serverSettings.getSettings.pipe(
+    const settings = yield* serverSettings.settingsOfCaller.pipe(
       Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
     );
     const selection =
@@ -2295,6 +2295,11 @@ const make = Effect.gen(function* () {
 
   const loadProviders = providerRegistry.getProviders;
 
+  /** What an agent starts runs in its own profile, so with the sign-ins that one offers. */
+  const homeOfCaller = serverSettings.homeOfCaller.pipe(
+    Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+  );
+
   const loadOrchestrationCapableInstanceIds = () =>
     providerAdapters.list().pipe(Effect.map((instanceIds) => new Set(instanceIds)));
 
@@ -2306,6 +2311,7 @@ const make = Effect.gen(function* () {
   ) =>
     threadManagement
       .assertProviderInstanceEnabled({
+        homeProfileId: parent.thread.homeProfileId,
         projectId: parent.thread.projectId,
         commandId,
         instanceId: target.modelSelection.instanceId,
@@ -2376,6 +2382,7 @@ const make = Effect.gen(function* () {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
           (yield* threadManagement.isProviderInstanceEnabledForProject({
+            homeProfileId: yield* homeOfCaller,
             projectId: input.parent.thread.projectId,
             instanceId: candidate.instanceId,
           }));
@@ -3225,7 +3232,11 @@ const make = Effect.gen(function* () {
       });
       const { instanceId } = resolved.modelSelection;
       if (
-        !(yield* threadManagement.isProviderInstanceEnabledForProject({ projectId, instanceId }))
+        !(yield* threadManagement.isProviderInstanceEnabledForProject({
+          homeProfileId: yield* homeOfCaller,
+          projectId,
+          instanceId,
+        }))
       ) {
         return yield* failure(
           "provider_unavailable",
@@ -4084,7 +4095,7 @@ const make = Effect.gen(function* () {
       const { parent, limits } = yield* loadCaller(scope, []);
       const providers = yield* loadProviders;
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
-      const settings = yield* serverSettings.getSettings.pipe(
+      const settings = yield* serverSettings.settingsOfCaller.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const inherited = parent?.thread.modelSelection;

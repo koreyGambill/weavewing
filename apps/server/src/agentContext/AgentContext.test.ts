@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -15,7 +16,6 @@ import { ProjectService } from "../project/ProjectService.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
-import { ServerSettingsService } from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { AgentContext, layer as agentContextLayer } from "./AgentContext.ts";
@@ -49,7 +49,7 @@ const serviceLayer = (home: string, repo: string, worktree: string, lookups: { c
         Layer.mock(ProviderInstanceRegistry)({
           getInstance: (id) => Effect.succeed({ driverKind: id } as never),
         }),
-        Layer.mock(ServerSettingsService)({
+        mockServerSettings({
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
             disabledSkills: ["notes"],

@@ -1,13 +1,21 @@
 import { defaultThemeToApply, themeSetsOwnMode } from "@weave/shared/environmentThemes";
 
+import { furtherProfileAtom } from "../profiles/openProfileOfWindow";
+import { profileKeyOf } from "../profiles/profileStorage";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { themeEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { themeServerSettingsAtom } from "../state/server";
-import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
+import {
+  APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX,
+  APPLIED_DEFAULT_THEME_STORAGE_PREFIX,
+  getThemeDefinition,
+  singleAppearanceOf,
+  subscribeToCustomThemes,
+} from "../themePalette";
 import { setAppearanceMode, setTheme } from "./useTheme";
 
-const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "weave:default-theme-applied:v2:";
-const APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX = "weave:default-appearance-applied:v1:";
+/** Each profile has a default theme of its own, and so its own record of the applied one. */
+const ofProfile = (key: string) => profileKeyOf(key, appAtomRegistry.get(furtherProfileAtom));
 
 function readAppliedGeneration(storageKey: string): string | null {
   if (typeof window === "undefined") return null;
@@ -31,7 +39,7 @@ function adoptDefaultTheme(): void {
   const settings = appAtomRegistry.get(themeServerSettingsAtom);
   const { defaultTheme, defaultThemeSetAt } = settings;
   const definition = getThemeDefinition(defaultTheme);
-  const storageKey = `${APPLIED_DEFAULT_THEME_STORAGE_PREFIX}${environmentId}`;
+  const storageKey = ofProfile(`${APPLIED_DEFAULT_THEME_STORAGE_PREFIX}${environmentId}`);
   const generation = defaultThemeToApply({
     environmentId,
     defaultTheme,
@@ -55,7 +63,7 @@ function adoptDefaultAppearance(): void {
   const environmentId = appAtomRegistry.get(themeEnvironmentIdAtom);
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
-  const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
+  const storageKey = ofProfile(`${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`);
   const generation = defaultThemeToApply({
     environmentId,
     defaultTheme: defaultAppearance,

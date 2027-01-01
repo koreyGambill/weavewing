@@ -13,7 +13,7 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import * as KeyedLock from "@weave/shared/KeyedLock";
-import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import { resolveProjectDefaults } from "@weave/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -202,7 +202,7 @@ export const make = Effect.gen(function* () {
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
   const readSettings = (projectId?: ProjectId) =>
-    serverSettings.getSettings.pipe(
+    serverSettings.settingsOfCaller.pipe(
       Effect.mapError(
         (cause) =>
           new ProjectOperationError({
@@ -770,21 +770,6 @@ export const make = Effect.gen(function* () {
     listShells,
   });
 });
-
-/** Report folded defaults using the same settings resolution as thread launches and handoffs. */
-export function resolveProjectDefaults(
-  settings: ServerSettingsValue,
-  project: Pick<OrchestrationProjectShell, "id" | "defaultModelSelection" | "defaultThreadEnvMode">,
-) {
-  if (!settings.projectSettingsFolded) return {};
-  const resolved = resolveProjectSettings(settings, project.id, project).settings;
-  return {
-    defaultModelSelection: resolved.defaultModelSelection,
-    defaultThreadEnvMode: resolved.defaultThreadEnvMode,
-    autoPull: resolved.defaultAutoPull,
-    scripts: resolved.defaultProjectScripts,
-  };
-}
 
 export const layer = Layer.effect(ProjectService, make).pipe(
   Layer.provide(ThreadCommandExecutor.layer),

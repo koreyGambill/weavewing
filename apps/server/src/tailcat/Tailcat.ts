@@ -1,5 +1,5 @@
 import {
-  type ServerSettings as SavedServerSettings,
+  type SharedServerSettings as SavedServerSettings,
   type ServerTailcatStatus,
   TAILCAT_SERVED_PORT,
   TAILCAT_ADDRESS_PATTERN,

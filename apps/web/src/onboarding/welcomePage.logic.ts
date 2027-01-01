@@ -7,12 +7,10 @@ import {
   type ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
-  type ServerSettings,
+  type SignInSettings,
 } from "@weave/contracts";
 
 import { getOnboardingProviderState } from "./providerReadiness.logic";
-
-type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
 
 // Ready agents first, then ones that need a sign-in or a look. Never ranked by vendor.
 const FOUND_ORDER = { ready: 0, signIn: 1, attention: 2 } as const;
@@ -29,7 +27,7 @@ const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
  */
 export function welcomeAgentState(
   provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
+  settings: SignInSettings | null | undefined,
 ) {
   if (!isProviderAvailable(provider)) return "attention";
   if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
@@ -48,7 +46,7 @@ export function welcomeAgentState(
  */
 export function groupWelcomeAgents(
   providers: ReadonlyArray<ServerProvider> | null | undefined,
-  settings: ComputerSettings | null | undefined,
+  settings: SignInSettings | null | undefined,
   nameOf: (provider: ServerProvider) => string,
   isAllowed: (provider: ServerProvider) => boolean,
 ) {
@@ -98,7 +96,7 @@ export function isBrokenVersion(provider: ServerProvider) {
  */
 export function cliTerminalStep(
   provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
+  settings: SignInSettings | null | undefined,
 ) {
   if (provider.setup?.canAuthenticate === true) return "wait";
   const state = welcomeAgentState(provider, settings);
@@ -120,7 +118,7 @@ export function cliTerminalStep(
  */
 export function codexNeedsSetup(
   provider: ServerProvider,
-  settings: ComputerSettings | null | undefined,
+  settings: SignInSettings | null | undefined,
 ) {
   if (
     provider.driver !== "codex" ||
@@ -158,7 +156,7 @@ export function codexCardProvider(input: {
   readonly providers: ReadonlyArray<ServerProvider> | null | undefined;
   readonly instanceId: ProviderInstanceId | null;
   readonly last: ServerProvider | null;
-  readonly settings: ComputerSettings | null | undefined;
+  readonly settings: SignInSettings | null | undefined;
 }) {
   if (input.instanceId === null) return null;
   const provider =

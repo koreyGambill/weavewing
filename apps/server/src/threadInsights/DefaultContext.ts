@@ -259,10 +259,13 @@ const make = Effect.gen(function* () {
       return yield* new ThreadInsightsError({
         message: "This draft's folder is not a known workspace.",
       });
+    // A draft is no thread yet, so it follows the window it is written in.
+    const ownSettings =
+      draft === undefined ? settings.settingsOfThread(input.threadId) : settings.settingsOfCaller;
     const projectDefault =
       draft === undefined || input.providerInstanceId !== undefined
         ? undefined
-        : (yield* settings.getSettings.pipe(Effect.option)).pipe(
+        : (yield* ownSettings.pipe(Effect.option)).pipe(
             Option.flatMap((value) =>
               Option.fromNullishOr(
                 resolveProjectSettings(value, projectId, Option.getOrUndefined(project)).settings
@@ -303,13 +306,13 @@ const make = Effect.gen(function* () {
     const session = draft === undefined ? yield* mcpSessions.read(input.threadId) : undefined;
     const promptSections =
       session?.promptSections ??
-      (yield* settings.getSettings.pipe(
+      (yield* ownSettings.pipe(
         Effect.map((value) => resolvePromptSections(value.promptSectionEdits)),
         Effect.orElseSucceed(() => SUGGESTED_PROMPT_SECTIONS),
       ));
     const waitingCardsEnabled =
       session === undefined
-        ? yield* settings.getSettings.pipe(
+        ? yield* ownSettings.pipe(
             Effect.map((value) => value.waitingCardsEnabled),
             Effect.orElseSucceed(() => false),
           )
@@ -381,7 +384,7 @@ const make = Effect.gen(function* () {
 
     const convention = FILE_CONVENTIONS[driver];
     const home = yield* HostProcess.HomeDirectory;
-    const configuration = yield* settings.getSettings.pipe(Effect.option);
+    const configuration = yield* ownSettings.pipe(Effect.option);
     const entry = configuration.pipe(
       Option.flatMap((value) => Option.fromNullishOr(value.providerInstances[instanceId])),
       Option.getOrUndefined,

@@ -1,3 +1,4 @@
+import { mockServerSettings } from "../profiles/mockServerSettings.testkit.ts";
 import { SourceControlProviderKind } from "@weave/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -20,7 +21,6 @@ import type {
 } from "@weave/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@weave/contracts/settings";
 import type { ServerSettings } from "@weave/contracts";
-import * as ServerSettingsService from "../serverSettings.ts";
 import { PullRequestOperationError } from "@weave/contracts";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -331,7 +331,7 @@ function makeService(input: {
   return Effect.flatMap(
     Layer.build(
       Layer.mergeAll(
-        Layer.mock(ServerSettingsService.ServerSettingsService)({
+        mockServerSettings({
           getSettings: Effect.succeed(input.settings ?? DEFAULT_SERVER_SETTINGS),
         }),
         Layer.succeed(

@@ -124,6 +124,7 @@ const stateFiles = [
   "secrets",
   "thread-workspaces",
   "thread-notes",
+  "profile-settings",
   "themes",
   "desktop-settings.json",
   "client-settings.json",

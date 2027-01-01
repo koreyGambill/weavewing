@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   AuthStandardClientScopes,
+  DEFAULT_SERVER_SETTINGS,
   type Channel,
   type ChannelDispatchInput,
   type Profile,
@@ -8,6 +9,7 @@ import {
   ProfilesError,
   type ProfilesUpdateInput,
   ProfilesRefusedError,
+  type ServerSettingsPatch,
   WS_METHODS,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
@@ -28,9 +30,13 @@ import "./ProfilesSettings";
 import {
   answerRpc,
   answerStream,
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
   type FakeDriver,
   installFakeEnvironment,
   setFakeProfiles,
+  setFakeProviders,
+  setFakeServerSettings,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -151,6 +157,7 @@ it("creates the second profile, names the first, and opens the new one", async (
         _tag: "create",
         first: { name: "Office", symbol: "briefcase", color: "indigo" },
         profile: { name: "Personal", symbol: "music", color: "violet" },
+        settings: "fresh",
       },
     ]);
   const ready = page.getByRole("dialog", { name: "Personal is ready" });
@@ -161,6 +168,96 @@ it("creates the second profile, names the first, and opens the new one", async (
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => readProfiles().open?.name).toBe("Personal");
   await expect.poll(() => router.state.location.pathname).not.toBe("/settings/profiles");
+});
+
+it("says what agents may do in a fresh profile, and copies settings only when asked", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { asked } = await mount(stack, [work, personal]);
+  await page.getByRole("button", { name: "New profile" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a profile" });
+  const fresh = dialog.getByRole("radio", { name: "Start fresh" });
+  await expect.element(fresh).toBeChecked();
+  const alike =
+    "Agents work without asking: they run commands and change files. They can't control devices.";
+  await expect.element(fresh).toHaveAccessibleDescription(alike);
+  await act(() => setFakeServerSettings({ defaultRuntimeMode: "approval-required" }));
+  await expect.element(fresh).toHaveAccessibleDescription(`${alike} That's more than in Work.`);
+  await act(() =>
+    setFakeServerSettings({ defaultRuntimeMode: "full-access", enableAgentBrowserAccess: false }),
+  );
+  await expect
+    .element(fresh)
+    .toHaveAccessibleDescription(`${alike} They can also use the browser, which is off in Work.`);
+  await dialog.getByRole("radio", { name: "Copy all settings from Work" }).click();
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Garden");
+  await dialog.getByRole("button", { name: "Create Garden" }).click();
+  await expect.poll(() => asked.at(-1)).toMatchObject({ _tag: "create", settings: "copy" });
+});
+
+it("offers the accounts ticked while creating, and never none of them", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { asked } = await mount(stack, [work, personal]);
+  await page.getByRole("button", { name: "New profile" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create a profile" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Garden");
+  const accounts = dialog.getByRole("group", { name: "Accounts its agents may use" });
+  // With a single account there is nothing to choose.
+  expect(accounts.query()).toBeNull();
+  await act(() => {
+    setFakeServerSettings({ withheldProviderInstances: ["claudeAgent", "gone"] as never });
+    setFakeProviders([
+      CODEX_PROVIDER,
+      CLAUDE_PROVIDER,
+      {
+        ...CODEX_PROVIDER,
+        instanceId: "codex_own",
+        displayName: "Club",
+        auth: { status: "authenticated", label: "Plus", email: "me@example.com" },
+      },
+      {
+        ...CODEX_PROVIDER,
+        instanceId: "codex_two",
+        displayName: "Club",
+        auth: { status: "authenticated", label: "Plus", email: "you@example.com" },
+      },
+      { ...CODEX_PROVIDER, instanceId: "codex_off", displayName: "Old Codex", enabled: false },
+    ]);
+  });
+  const boxes = () =>
+    accounts
+      .getByRole("checkbox")
+      .elements()
+      .map((box) => [box.closest("label")?.textContent, box.getAttribute("aria-checked")]);
+  await expect.poll(boxes).toEqual([
+    ["Codex", "true"],
+    ["Claude", "true"],
+    // The user gave both the same name, so only the id tells them apart. No address appears.
+    ["Club · codex_own", "true"],
+    ["Club · codex_two", "true"],
+  ]);
+  const claude = accounts.getByRole("checkbox", { name: "Claude" });
+  await dialog.getByRole("radio", { name: "Copy all settings from Work" }).click();
+  await expect.element(claude).not.toBeChecked();
+  const create = dialog.getByRole("button", { name: "Create Garden" });
+  await accounts.getByRole("checkbox", { name: "Club · codex_own" }).click();
+  await expect.element(create).toBeEnabled();
+  await accounts.getByRole("checkbox", { name: "Club · codex_two" }).click();
+  await accounts.getByRole("checkbox", { name: "Codex", exact: true }).click();
+  await expect.element(create).toBeDisabled();
+  await expect
+    .element(accounts)
+    .toHaveAccessibleDescription(
+      "Choose at least one account, or no agent can work in this profile.",
+    );
+  await claude.click();
+  await create.click();
+  // What Work leaves out and the list doesn't show stays left out.
+  await expect
+    .poll(() => asked.at(-1))
+    .toMatchObject({
+      settings: "copy",
+      withheldProviderInstances: ["gone", "codex_own", "codex_two", "codex"],
+    });
 });
 
 it("shares the channel Progress only when that is ticked", async () => {
@@ -276,4 +373,35 @@ it("only shows the profiles without the permission to change settings", async ()
   await expect
     .element(page.getByText("The settings permission is required to change profiles."))
     .toBeVisible();
+});
+
+it("switches a sign-in off for the open profile alone", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { router } = await mount(stack, [work, personal]);
+  let withheld: ReadonlyArray<string> = [];
+  const show = () =>
+    setFakeServerSettings({}, { [personal.id]: { withheldProviderInstances: withheld as never } });
+  const saved: unknown[] = [];
+  stack.use(
+    answerRpc(WS_METHODS.serverUpdateSettings, (input: { readonly patch: ServerSettingsPatch }) => {
+      saved.push(input.patch);
+      withheld = input.patch.withheldProviderInstances ?? withheld;
+      show();
+      return Effect.succeed(DEFAULT_SERVER_SETTINGS);
+    }),
+  );
+  await act(() => {
+    show();
+    openProfile(personal, null);
+  });
+  await act(() => router.navigate({ to: "/settings/providers" }));
+  await page.getByRole("button", { name: "Select Codex" }).click();
+  await page.getByRole("switch", { name: "Offer in Personal" }).click();
+  await expect.poll(() => saved).toEqual([{ withheldProviderInstances: ["codex"] }]);
+  await expect.element(page.getByRole("switch", { name: "Offer in Personal" })).not.toBeChecked();
+  const row = () => page.getByRole("button", { name: "Select Codex" }).element().parentElement;
+  await expect.poll(() => row()?.textContent).toContain("Not offered in Personal");
+  await act(() => openProfile(work, null));
+  await expect.element(page.getByRole("switch", { name: "Offer in Work" })).toBeChecked();
+  expect(row()?.textContent).not.toContain("Not offered in");
 });

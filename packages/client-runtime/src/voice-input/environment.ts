@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import {
   CloudSpeechError,
   SPEECH_STREAM_PATH,
+  type ProfileId,
   type ProjectId,
   type ThreadId,
 } from "@weave/contracts";
@@ -256,6 +257,8 @@ export const postProcessEnvironmentTranscript = (
   canSend: () => boolean,
   threadId?: ThreadId | null,
   projectId?: ProjectId | null,
+  /** Whose words they are, for a draft on a computer with several profiles. */
+  homeProfileId?: ProfileId | null,
 ) =>
   request({
     group: "voice",
@@ -273,6 +276,7 @@ export const postProcessEnvironmentTranscript = (
           options,
           ...(threadId ? { threadId } : {}),
           ...(projectId ? { projectId } : {}),
+          ...(homeProfileId ? { homeProfileId } : {}),
         },
       }),
   });
