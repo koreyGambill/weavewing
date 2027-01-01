@@ -370,6 +370,7 @@ export const dispatchApprovedProviderSwitch = Effect.fn("ProviderSwitchConsent.d
         threadId: command.threadId,
         runId: planned.runId,
         planned: planned.events,
+        approvedBudgetTokens: saved.proposal.historyBudgetTokens,
         approved: {
           planId: input.planId,
           carriedItemIds: saved.proposal.carriedItemIds,

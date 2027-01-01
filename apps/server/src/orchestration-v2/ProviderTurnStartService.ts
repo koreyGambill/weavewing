@@ -545,6 +545,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly planned: ReadonlyArray<OrchestrationV2DomainEvent>;
+    readonly approvedBudgetTokens: number;
     readonly approved: OrchestrationV2ApprovedSwitch;
   }) => Effect.Effect<PreparedApprovedSwitch, ProviderTurnStartError>;
   readonly measureSwitchPrompt: (
@@ -5399,7 +5400,10 @@ export const layer: Layer.Layer<
             handoffs: allHandoffs,
             deferInline: measured.deferred,
             providerThread: running,
-            budget: context.budgetFor(measured.text),
+            // A larger live window cannot expand the history the user reviewed.
+            budget: context
+              .budgetFor(measured.text)
+              .pipe(Effect.map((live) => Math.min(live, input.approvedBudgetTokens))),
             readSources: planning.readSources,
             ...(promptCharsLeft === undefined ? {} : { maxInlineChars: promptCharsLeft + 1 }),
             alreadyDeliveredItemIds: context.deliveredItemIds,

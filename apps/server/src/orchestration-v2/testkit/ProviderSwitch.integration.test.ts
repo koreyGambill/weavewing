@@ -558,6 +558,8 @@ describe("context carry on a provider switch", () => {
     readonly planFirstSwitch?: boolean;
     /** Whether the planner knows Codex's window without a live provider. */
     readonly planKnowsWindow?: boolean;
+    readonly previewWindow?: number;
+    readonly creationSource?: "web" | "mobile";
     /** The provider each later send picks, overriding `laterSendsTo`. */
     readonly laterSendsToEach?: ReadonlyArray<ModelSelection>;
     /** Plan the last send instead of the first. */
@@ -659,7 +661,12 @@ describe("context carry on a provider switch", () => {
         ...(input.codexFailsFirstStart === true ? { failStartOnce: yield* Ref.make(true) } : {}),
         ...(input.planKnowsWindow === false
           ? {}
-          : { cachedModelContextWindow: { tokens: input.codexWindow, provisional: false } }),
+          : {
+              cachedModelContextWindow: {
+                tokens: input.previewWindow ?? input.codexWindow,
+                provisional: input.previewWindow !== undefined,
+              },
+            }),
         readModelContextWindow: (selection, _cwd, threadCompaction) =>
           Effect.succeed(
             input.connectionCompactionLimit === undefined
@@ -696,7 +703,7 @@ describe("context carry on a provider switch", () => {
           modelSelection,
           origin: { kind: "user" },
           createdBy: "user",
-          creationSource: "web",
+          creationSource: input.creationSource ?? "web",
           dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
           ...(contextCarry === undefined ? {} : { contextCarry }),
         }) satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
@@ -1710,6 +1717,33 @@ describe("context carry on a provider switch", () => {
       assert.equal(followUp!.status, "completed");
       assert.include(result.codexTurns.at(-1)!.text, "Switch 3");
     }),
+  );
+
+  it.live(
+    "keeps the approved selection when the live native window is larger than the preview",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runCarry({
+          name: "consent-native-larger-window",
+          creationSource: "mobile",
+          codexWindow: 128_000,
+          previewWindow: 32_000,
+          sends: [{ mode: "whole" }],
+          codexInjects: true,
+          codexPrepares: true,
+          consent: "approve",
+        });
+        const { proposed, approval } = result.consent!;
+        if (proposed.type !== "awaiting_consent") return assert.fail("Expected a preview");
+        const first = proposed.plan.routes[0];
+        if (first?.outcome !== "ready") return assert.fail("Expected a ready route");
+        assert.isAbove(first.proposal.carry.omittedItems ?? 0, 0);
+        assert.isTrue(Exit.isSuccess(approval), JSON.stringify(approval));
+        const { record } = handoffOf(result.projection);
+        assert.equal(record.delivery?.status, "injected");
+        assert.deepEqual(deliveredItemIds(record), first.proposal.carriedItemIds);
+        assert.lengthOf(result.codexTurns, 1);
+      }),
   );
 
   it.live("prepares a native destination after approval and adopts it once", () =>
