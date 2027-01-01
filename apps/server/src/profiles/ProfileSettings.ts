@@ -7,6 +7,7 @@ import {
   type ServerSettings,
   ServerSettingsError,
   type ServerSettingsPatch,
+  type SettingsProblem,
   splitServerSettingsPatch,
   type ThreadId,
   withIdleCompaction,
@@ -29,6 +30,8 @@ import {
   decodeSettingsFile,
   encodeSettingsFile,
   normalizeServerSettings,
+  readProblem,
+  strictSettings,
 } from "../settingsFile.ts";
 import { isServerWork } from "./callerHome.ts";
 import { agentHome, askedHome } from "./homes.ts";
@@ -116,6 +119,17 @@ export interface ProfileSettings {
   ) => Effect.Effect<void, ServerSettingsError>;
   /** Sends open apps the settings of every profile, once a new one is stored. */
   readonly announceProfileSettings: Effect.Effect<void>;
+  /** The settings files nobody can read now, and what applies in their place. */
+  readonly settingsProblems: Effect.Effect<ReadonlyArray<SettingsProblem>>;
+  /** What the app shows for each further profile. Strict settings where its own can't be read. */
+  readonly settingsOfFurtherProfiles: Effect.Effect<
+    Readonly<Record<ProfileId, ServerSettings>>,
+    ServerSettingsError
+  >;
+  /** Whether strict settings apply because `settings.json` was damaged when the server started. */
+  readonly isStrict: Effect.Effect<boolean>;
+  /** Reads every settings file again, once the user has repaired one. */
+  readonly rereadSettings: Effect.Effect<void, ServerSettingsError>;
   /** Whether a file for this profile is there, also from a profile that is gone. */
   readonly hasProfileSettings: (id: ProfileId) => Effect.Effect<boolean, ServerSettingsError>;
 }
@@ -155,6 +169,10 @@ export const oneProfileSettings = (
   offerOnlyToCaller: () => Effect.void,
   createProfileSettings: () => Effect.die("These test settings have one profile."),
   announceProfileSettings: Effect.void,
+  settingsProblems: Effect.succeed([]),
+  settingsOfFurtherProfiles: Effect.succeed({}),
+  isStrict: Effect.succeed(false),
+  rereadSettings: Effect.void,
   hasProfileSettings: () => Effect.succeed(false),
 });
 
@@ -167,6 +185,9 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
   readonly updateSettings: ServerSettingsService["Service"]["updateSettings"];
   /** Tells who follows the settings that a profile\'s own have changed. */
   readonly changed: Effect.Effect<void>;
+  /** Set while `settings.json` can't be read. */
+  readonly problem: Effect.Effect<SettingsProblem | null, ServerSettingsError>;
+  readonly reread: Effect.Effect<void, ServerSettingsError>;
 }) {
   const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -381,15 +402,29 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
       : updateFurther(id, () => patch, authorize);
   });
 
+  /**
+   * What the file says now, or an error. Elsewhere the last settings that could be read go on, but a
+   * damaged list of accounts could have withheld one that they offer.
+   */
+  const asStored = Effect.fn("ProfileSettings.asStored")(function* (home: ProfileId | undefined) {
+    if (home !== undefined && !(yield* isFirst(home)))
+      return effective(
+        yield* computer.getSettings,
+        (yield* read(fileOf(home)).pipe(Effect.tapError(() => computer.changed))).own,
+      );
+    if ((yield* computer.problem) !== null)
+      return yield* new ServerSettingsError({ settingsPath, operation: "read-file" });
+    return yield* computer.getSettings;
+  });
+
   const signInRefusal: ProfileSettings["signInRefusal"] = Effect.fn(
     "ProfileSettings.signInRefusal",
   )(
     function* (work, instanceId) {
       // With one profile there is nothing to withhold, and nothing that could fail here.
       if ((yield* furtherProfiles).length === 0) return null;
-      const { withheldProviderInstances } = yield* "threadId" in work
-        ? forThread(work.threadId)
-        : forHome(work);
+      const home = "threadId" in work ? yield* homeOfThread(work.threadId) : work.homeProfileId;
+      const { withheldProviderInstances } = yield* asStored(home);
       return withheldProviderInstances.includes(instanceId) ? "not-offered" : null;
     },
     Effect.catch((cause) =>
@@ -399,7 +434,60 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
     ),
   );
 
-  const canReadEveryProfile = furtherProfiles.pipe(
+  /** Files that were damaged when somebody last looked. */
+  const damaged = new Set<ProfileId>();
+  const problemOf = (id: ProfileId) =>
+    read(fileOf(id)).pipe(
+      Effect.map(({ own }): ReadonlyArray<SettingsProblem> => {
+        // Its settings apply as soon as the notice goes.
+        if (damaged.delete(id)) known.set(id, own);
+        return [];
+      }),
+      Effect.catch((error) => {
+        damaged.add(id);
+        return Effect.succeed([
+          {
+            path: fileOf(id),
+            profileId: id,
+            isKept: known.has(id),
+            ...readProblem(error),
+          } satisfies SettingsProblem,
+        ]);
+      }),
+      oneAtATime.withPermit,
+    );
+  const settingsProblems = Effect.gen(function* () {
+    const ofComputer = yield* computer.problem;
+    const further = yield* Effect.forEach(yield* furtherProfiles, ({ id }) => problemOf(id));
+    return [...(ofComputer === null ? [] : [ofComputer]), ...further.flat()];
+  }).pipe(
+    // A database that can't answer has its own notice.
+    Effect.orElseSucceed((): ReadonlyArray<SettingsProblem> => []),
+    Effect.withSpan("ProfileSettings.settingsProblems"),
+  );
+  const settingsOfFurtherProfiles = Effect.gen(function* () {
+    const shared = yield* computer.getSettings;
+    const all: Record<ProfileId, ServerSettings> = {};
+    for (const { id } of yield* furtherProfiles)
+      all[id] = yield* get(id).pipe(
+        Effect.orElseSucceed(() => effective(shared, strictSettings(ownOf(managed.defaults)))),
+      );
+    return all;
+  }).pipe(Effect.withSpan("ProfileSettings.settingsOfFurtherProfiles"));
+
+  /** A file that still can't be read keeps the settings that applied before. */
+  const rereadSettings = Effect.suspend(() =>
+    Effect.forEach([...known.keys()], (id) =>
+      read(fileOf(id)).pipe(
+        Effect.map(({ own }) => void known.set(id, own)),
+        Effect.ignore,
+      ),
+    ),
+  ).pipe(oneAtATime.withPermit, Effect.andThen(computer.reread));
+
+  const canReadEveryProfile = computer.problem.pipe(
+    Effect.filterOrFail((problem) => problem === null),
+    Effect.andThen(furtherProfiles),
     Effect.flatMap(Effect.forEach(({ id }) => get(id), { discard: true })),
     Effect.as(true),
     Effect.orElseSucceed(() => false),
@@ -477,6 +565,13 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
     }),
     updateProfileSettings: update,
     offerOnlyToCaller,
+    settingsProblems,
+    settingsOfFurtherProfiles,
+    isStrict: computer.problem.pipe(
+      Effect.map((problem) => problem !== null && !problem.isKept),
+      Effect.orElseSucceed(() => true),
+    ),
+    rereadSettings,
     createProfileSettings: create,
     announceProfileSettings: computer.changed,
     hasProfileSettings: Effect.fn("ProfileSettings.has")((id) =>

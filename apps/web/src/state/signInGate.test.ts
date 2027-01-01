@@ -24,7 +24,7 @@ import {
   stopHoldingOthers,
   waitsForSignInAtom,
 } from "../environments/primary/earlyStart";
-import { __setClientSettingsForTests } from "../hooks/useSettings";
+import * as Settings from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as Shell from "./shell";
 import { isRefusedAtom, localSignInsAtom } from "./localSignIns";
@@ -32,6 +32,7 @@ import { environmentPresentations } from "./presentation";
 import * as Primary from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import {
+  __resetSignInGateForTests,
   resolveAuthGate,
   showSignInError,
   startConfirmedSignInNotes,
@@ -50,7 +51,7 @@ const failure = { status: "requires-auth", auth: null } as const;
 /** What this device saved, and what a sign-in will answer. */
 function setUp(options: {
   readonly desktop?: boolean;
-  readonly home?: EnvironmentId | null;
+  readonly home?: EnvironmentId | null | Promise<EnvironmentId | null>;
   readonly threads?: number;
   readonly setUpDone?: boolean;
 }) {
@@ -75,7 +76,8 @@ function setUp(options: {
   rememberConfirmedSignIn(home);
   if (options.desktop === false) vi.stubGlobal("window", { location: start });
   __resetEarlyStartForTests();
-  __setClientSettingsForTests({
+  __resetSignInGateForTests();
+  Settings.__setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: options.setUpDone === false ? null : "2026-01-01T00:00:00.000Z",
   });
@@ -418,6 +420,92 @@ it("tries at once when the desktop app reports its server", async () => {
   expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
 });
 
+it("draws the page without a list once the sign-in is slow, with only this computer held back", async () => {
+  vi.useFakeTimers();
+  const { answer, signIn, askedAgain } = setUp({ threads: 0 });
+  const gate = resolveAuthGate(start);
+  const { opened, sendWaits } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(14_900);
+  expect(await isOpen(gate)).toBe(true);
+  expect([...opened]).toEqual([]);
+
+  await vi.advanceTimersByTimeAsync(100);
+  expect(await gate).toEqual({ status: "confirming" });
+  expect(opened).toEqual(new Set(["other", "a new one"]));
+  expect(sendWaits()).toEqual({ own: true, other: false });
+  expect(appAtomRegistry.get(slowSignInAtom)).toBe("This computer");
+  // Another page is opened at once, and asks nobody again.
+  expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
+  expect(signIn).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(opened).toEqual(new Set(["other", "a new one"]));
+
+  answer({ status: "authenticated" });
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+  expect(opened.size).toBe(4);
+});
+
+it("never opens this computer at a refusal that comes late to a page without a list", async () => {
+  vi.useFakeTimers();
+  const { answer, askedAgain } = setUp({ threads: 0 });
+  const gate = resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(40_000);
+  await gate;
+  answer(refusal);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual(refusal);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(opened).toEqual(new Set(["other", "a new one"]));
+  expect(hasConfirmedSignIn(home)).toBe(false);
+});
+
+it("lets no other computer go ahead by the clock when somebody has not finished the setup", async () => {
+  vi.useFakeTimers();
+  setUp({ threads: 0, setUpDone: false });
+  void resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([...opened]).toEqual([]);
+  expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+});
+
+it("stops the clock at a refusal, and lets no other computer go ahead", async () => {
+  vi.useFakeTimers();
+  const { answer } = setUp({ threads: 0 });
+  const gate = resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(10_000);
+  const timers = vi.getTimerCount();
+  answer(refusal);
+  expect(await gate).toEqual(refusal);
+
+  // The one that stays is the limit for reading a saved list.
+  expect(vi.getTimerCount()).toBe(timers - 1);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([...opened]).toEqual([]);
+  expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+});
+
+it("lets none go ahead when the refusal comes before this computer has its name", async () => {
+  vi.useFakeTimers();
+  let nameHome = (_: EnvironmentId) => {};
+  const named = new Promise<EnvironmentId>((resolve) => (nameHome = resolve));
+  const { answer } = setUp({ threads: 0, home: named });
+  const gate = resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  // The clock has run out, and waits for the name.
+  await vi.advanceTimersByTimeAsync(20_000);
+  answer(refusal);
+  expect(await gate).toEqual(refusal);
+
+  nameHome(home);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect([...opened]).toEqual([]);
+  expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+});
+
 it("waits for a slow first sign-in as long as a start without a list", async () => {
   vi.useFakeTimers();
   const { answer, askedAgain } = setUp({});
@@ -651,3 +739,27 @@ it("keeps the threads when an access that was fine runs out, as after a long sle
   expect(hasConfirmedSignIn(wsl)).toBe(true);
   stop();
 });
+
+it.each([
+  { result: refusal, opens: 0 },
+  { result: { status: "authenticated" } as const, opens: 4 },
+])(
+  "opens no computer because this app's settings can't be read, until $result.status",
+  async ({ result, opens }) => {
+    vi.useFakeTimers();
+    const { answer } = setUp({});
+    vi.spyOn(Settings, "ensureClientSettingsHydrated").mockRejectedValue(new Error("damaged"));
+    const gate = resolveAuthGate(start);
+    const { opened } = watchLocks(OTHER);
+    // The clock runs out meanwhile.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([...opened]).toEqual([]);
+    expect(confirming()).toBe(false);
+
+    answer(result);
+    expect(await gate).toEqual(result);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(opened.size).toBe(opens);
+    expect(appAtomRegistry.get(slowSignInAtom)).toBeNull();
+  },
+);

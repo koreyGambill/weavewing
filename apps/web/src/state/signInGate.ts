@@ -52,13 +52,24 @@ const savedListAtom = Atom.family((environmentId: EnvironmentId) =>
 /** Longer than any sign-in runs; without a list by then, none is coming. */
 const SAVED_LIST_TIMEOUT_MS = 30_000;
 
+/** This computer, if the page may be drawn before its sign-in has ended. */
+async function machineToDrawFor() {
+  const machine = await earlyMachine();
+  if (machine === null) return null;
+  // Settings that can't be read have a page of their own, which no list must come before.
+  const areRead = await ensureClientSettingsHydrated().then(
+    () => true,
+    () => false,
+  );
+  if (!areRead) return null;
+  // Someone who has not finished the setup belongs there, not in an old list.
+  return getClientSettings().onboardingCompletedAt === null ? null : machine;
+}
+
 /** Ends once the saved list can be drawn. A start without one, or with an unreadable one, never does. */
 async function savedListReady(): Promise<void> {
-  const machine = await earlyMachine();
+  const machine = await machineToDrawFor();
   if (machine === null) return new Promise(() => {});
-  await ensureClientSettingsHydrated();
-  // Someone who has not finished the setup belongs there, not in an old list.
-  if (getClientSettings().onboardingCompletedAt === null) return new Promise(() => {});
   const ready = await waitForAtomValue({
     registry: appAtomRegistry,
     atom: savedListAtom(machine.environmentId),
@@ -86,15 +97,42 @@ const RETRY_EVERY_MS = 5_000;
 const SLOW_AFTER_MS = 15_000;
 
 /**
- * A sign-in behind a list that already shows. Only an answer takes the list away, so it goes on for
+ * Counts from the start of the sign-in, whether or not there is a list to show meanwhile. `isSlow`
+ * ends where the page has to be drawn without one, so that it can say what it waits for.
+ */
+function startSlowClock() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const isSlow = new Promise<void>((resolve) => {
+    timer = setTimeout(async () => {
+      // Waits until it is known which computer this one is, as no other can be told from it before.
+      if ((await machineToDrawFor()) === null || !mayShowEarly()) return;
+      stopHoldingOthers();
+      resolve();
+    }, SLOW_AFTER_MS);
+  });
+  return { isSlow, stop: () => clearTimeout(timer) };
+}
+let slowClock: ReturnType<typeof startSlowClock> | null = null;
+function stopSlowClock() {
+  slowClock?.stop();
+  slowClock = null;
+}
+
+/** What one start left running, so that the next test begins with its own. */
+export function __resetSignInGateForTests(): void {
+  stopSlowClock();
+  running = null;
+}
+
+/**
+ * A sign-in behind a page that already shows. Only an answer takes its list away, so it goes on for
  * as long as there is none, and asks at once when the desktop app reports its server. The user can
  * end it to see the error.
  */
-async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
+async function signInBehindThePage(first: Promise<SignIn>, location: URL): Promise<SignIn> {
   let endPause = () => {};
   let failure: unknown = new SignInUnansweredError();
   const gaveUp = new Promise<never>((_, reject) => (giveUp = () => reject(failure)));
-  const slow = setTimeout(stopHoldingOthers, SLOW_AFTER_MS);
   const stopListening = window.desktopBridge?.onLocalEnvironmentReady?.(() => endPause());
   try {
     let attempt = first;
@@ -118,7 +156,7 @@ async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promi
       attempt = resolveInitialServerAuthGateState(location);
     }
   } finally {
-    clearTimeout(slow);
+    stopSlowClock();
     stopListening?.();
   }
 }
@@ -166,6 +204,8 @@ async function lastAnswer(signIn: Promise<SignIn>): Promise<SignIn> {
   } catch (error) {
     if (mayShowEarly()) endEarlyStart(outcomeOfError(error));
     throw error;
+  } finally {
+    stopSlowClock();
   }
 }
 
@@ -178,16 +218,20 @@ async function resolveGate(location: URL): Promise<AuthGate> {
     running = null;
     return signIn;
   }
+  slowClock ??= startSlowClock();
   const first = await Promise.race([
     signIn.then(
       () => "signed-in" as const,
       () => "signed-in" as const,
     ),
-    savedListReady().then(() => "list" as const),
+    // Once drawn, the page stays: going elsewhere on it must not wait for a list again.
+    (before === null ? Promise.race([savedListReady(), slowClock.isSlow]) : Promise.resolve()).then(
+      () => "page" as const,
+    ),
   ]);
-  if (first === "list" && mayShowEarly()) {
+  if (first === "page" && mayShowEarly()) {
     if (before === null) {
-      running = signInBehindTheList(signIn, location);
+      running = signInBehindThePage(signIn, location);
       appAtomRegistry.set(confirmingSignInAtom, true);
       running
         .then(

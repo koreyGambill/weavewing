@@ -8,6 +8,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   deleteSelectedThreadEntries,
+  isListStillComing,
   filterSidebarAutomationThreads,
   filterSidebarRemoteSubagentThreads,
   getFallbackThreadIdAfterDelete,
@@ -1879,5 +1880,29 @@ describe("neighbourAfterThreadPark", () => {
     expect(after("c", "a", "b")).toBe("b");
     expect(after("b")).toBeNull();
     expect(after("elsewhere", "a")).toBeNull();
+  });
+});
+
+describe("isListStillComing", () => {
+  const settled = {
+    isConfirmingSignIn: false,
+    hasHeardFromAll: true,
+    isAnyConnected: true,
+    knowsComputers: true,
+  };
+
+  it.each([
+    ["a sign-in is being confirmed", { isConfirmingSignIn: true }],
+    ["a computer is still connecting", { hasHeardFromAll: false }],
+    ["no known computer answers", { isAnyConnected: false }],
+  ])("waits while %s", (_, state) => {
+    expect(isListStillComing({ ...settled, ...state })).toBe(true);
+  });
+
+  it.each([
+    ["one computer is connected, though another may be off", {}],
+    ["there is no computer yet", { isAnyConnected: false, knowsComputers: false }],
+  ])("lets the list say that it is empty once %s", (_, state) => {
+    expect(isListStillComing({ ...settled, ...state })).toBe(false);
   });
 });

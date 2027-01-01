@@ -202,8 +202,6 @@ const readSettingsObject = Effect.fn(function* (settingsPath: string) {
   const raw = yield* fs
     .readFileString(settingsPath)
     .pipe(Effect.mapError((cause) => new ThemeSettingsUnreadableError({ settingsPath, cause })));
-  if (raw.trim().length === 0) return { raw, settings: {} };
-
   const settings = yield* decodeSettingsJson(raw).pipe(
     Effect.mapError((cause) => new ThemeSettingsMalformedError({ settingsPath, cause })),
   );

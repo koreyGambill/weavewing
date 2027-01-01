@@ -938,6 +938,7 @@ export const WS_METHODS = {
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
   serverUpdateSettings: "server.updateSettings",
+  serverRereadSettings: "server.rereadSettings",
   serverPreviewCompactionReplacement: "server.previewCompactionReplacement",
   threadSetCompactionOverride: "thread.setCompactionOverride",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1363,6 +1364,12 @@ const WsServerPreviewCompactionReplacementRpc = Rpc.make(
     error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
   },
 );
+
+/** Reads the settings files again, for a user who has just repaired one. */
+const WsServerRereadSettingsRpc = Rpc.make(WS_METHODS.serverRereadSettings, {
+  payload: Schema.Struct({}),
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
 
 const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   payload: Schema.Struct({
@@ -3479,6 +3486,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerApproveWingToolLedgerRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsServerRereadSettingsRpc,
   WsServerPreviewCompactionReplacementRpc,
   WsThreadSetCompactionOverrideRpc,
   WsPeerLinksListRpc,
