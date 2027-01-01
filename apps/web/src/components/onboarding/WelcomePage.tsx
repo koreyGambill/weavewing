@@ -47,6 +47,7 @@ import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSe
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
+  getOnboardingProviderState,
   resolveOnboardingProviderInstallCommand,
   resolveOnboardingProviderLoginCommand,
 } from "../../onboarding/providerReadiness.logic";
@@ -601,6 +602,15 @@ function AgentsSection({
 
   const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const [turningOn, setTurningOn] = useState<ReadonlySet<ProviderInstanceId>>(new Set());
+  const stillOff = agents.filter(
+    (provider) =>
+      turningOn.has(provider.instanceId) &&
+      welcomeAgentState(provider, serverConfig?.settings) === "disabled",
+  );
+  // Ended by the new status itself, as the reply to a check arrives before it.
+  if (stillOff.length < turningOn.size) {
+    setTurningOn(new Set(stillOff.map((provider) => provider.instanceId)));
+  }
   const stateOf = (provider: ServerProvider) => {
     const state = welcomeAgentState(provider, serverConfig?.settings);
     // From the click on, so the button is gone before it would do the next thing.
@@ -707,8 +717,16 @@ function AgentsSection({
       return;
     }
     if (isImportSource(provider.driver)) onImportSourceEnabled();
-    await refreshProviders({ environmentId, input: { instanceId } });
-    settle();
+    const checked = await refreshProviders({ environmentId, input: { instanceId } });
+    // A sign-in this profile doesn't offer stays off here, even once the computer has it on.
+    const isOn =
+      checked._tag === "Success" &&
+      !serverConfig.settings.withheldProviderInstances.includes(instanceId) &&
+      checked.value.providers.some(
+        (reported) =>
+          reported.instanceId === instanceId && getOnboardingProviderState(reported) !== "disabled",
+      );
+    if (!isOn) settle();
   };
 
   // One action per agent, the same in the list and in the grid.

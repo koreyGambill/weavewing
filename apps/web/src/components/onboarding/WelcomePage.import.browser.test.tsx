@@ -14,8 +14,10 @@ import {
   type AuthSessionState,
   type DesktopBridge,
   type DesktopWslState,
+  type ServerConfig,
   type ServerProvider,
 } from "@weave/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -883,7 +885,11 @@ it("checks an agent again once its install command finishes in the setup termina
     cwd: "/Users/dev",
     environment: { platform: { os: "darwin" } },
     keybindings: [],
-    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: [],
+    },
   });
   appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [
     { ...readyClaude, installed: false, status: "error", auth: { status: "unknown" } },
@@ -962,7 +968,11 @@ it("shows that an agent is being turned on from the click until its check is bac
     cwd: "/Users/dev",
     environment: { platform: { os: "darwin" } },
     keybindings: [],
-    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: [],
+    },
   });
   const saved = deferred<unknown>();
   const checked = deferred<unknown>();
@@ -974,14 +984,71 @@ it("shows that an agent is being turned on from the click until its check is bac
   expect(setUp()).toBeNull();
   expect(pageText()).toContain("Checking…");
 
-  await act(async () => saved.resolve(AsyncResult.success(undefined)));
-  expect(setUp()).toBeNull();
   await act(async () => {
-    report({ ...pi, installed: false, status: "error", auth: { status: "unknown" } });
-    checked.resolve(AsyncResult.success(undefined));
+    appAtomRegistry.update(state.config as Atom.Writable<ServerConfig>, (config) => ({
+      ...config,
+      settings: {
+        ...config.settings,
+        providerInstances: { [pi.instanceId]: { driver: pi.driver, enabled: true } },
+      },
+    }));
+    saved.resolve(AsyncResult.success(undefined));
   });
+  expect(setUp()).toBeNull();
+  const notInstalled: ServerProvider = {
+    ...pi,
+    installed: false,
+    status: "error",
+    auth: { status: "unknown" },
+  };
+  // The reply is back before the list on the page has the new status.
+  await act(async () => checked.resolve(AsyncResult.success({ providers: [notInstalled] })));
+  expect(setUp()).toBeNull();
+  await act(async () => report(notInstalled));
   expect(setUp()).not.toBeNull();
   expect(state.mutateProviderInstance).toHaveBeenCalledOnce();
+
+  // Turned off again elsewhere, the row offers the button and doesn't claim to check.
+  await act(async () => report({ ...pi, enabled: false, status: "disabled" }));
+  expect(setUp()).not.toBeNull();
+});
+
+const pi: ServerProvider = {
+  ...readyClaude,
+  instanceId: ProviderInstanceId.make("pi"),
+  driver: ProviderDriverKind.make("pi"),
+};
+it.each([
+  ["is still off after its check", AsyncResult.success({ providers: [] }), []],
+  ["could not be checked", AsyncResult.failure(Cause.fail(new Error("offline"))), []],
+  ["isn't offered by this profile", AsyncResult.success({ providers: [pi] }), [pi.instanceId]],
+])("offers the button again when an agent %s", async (_case, reply, withheld) => {
+  using _now = setup();
+  const off: ServerProvider = { ...pi, enabled: false, status: "disabled" };
+  appAtomRegistry.set(state.providers as Atom.Writable<ReadonlyArray<ServerProvider>>, [off]);
+  appAtomRegistry.set(
+    sessionAtom(primaryId),
+    AsyncResult.success(session([AuthOrchestrationOperateScope, AuthProvidersManageScope])),
+  );
+  appAtomRegistry.set(state.config as Atom.Writable<unknown>, {
+    cwd: "/Users/dev",
+    environment: { platform: { os: "darwin" } },
+    keybindings: [],
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: withheld,
+    },
+  });
+  state.mutateProviderInstance.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  await using _screen = await mountWelcome();
+  const checked = deferred<unknown>();
+  state.refreshProviders.mockReturnValue(checked.promise);
+  const setUp = () => document.querySelector<HTMLElement>('[aria-label="Set up: Pi"]');
+  await act(async () => setUp()?.click());
+  expect(setUp()).toBeNull();
+  await act(async () => checked.resolve(reply));
+  expect(setUp()).not.toBeNull();
 });
 
 it.each([
@@ -993,7 +1060,11 @@ it.each([
     cwd: "/Users/dev",
     environment: { platform: { os: "darwin" } },
     keybindings: [],
-    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: [],
+    },
     managedPolicy: {
       organization: "Example Corp",
       lockedSettings: [],
@@ -1014,7 +1085,11 @@ it("keeps checking when a policy says nothing about agents", async () => {
     cwd: "/Users/dev",
     environment: { platform: { os: "darwin" } },
     keybindings: [],
-    settings: { providerInstances: {}, projectSettingsOverrides: {} },
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      withheldProviderInstances: [],
+    },
     managedPolicy: { organization: "Example Corp", lockedSettings: [] },
   });
   await using _screen = await mountWelcome();
