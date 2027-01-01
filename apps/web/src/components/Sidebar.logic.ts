@@ -1495,3 +1495,21 @@ export function sortScopedProjectsForSidebar<
       left.id.localeCompare(right.id),
   );
 }
+
+/**
+ * Whether an empty list may only be empty because a computer has not answered. With one connected,
+ * a thread can be started there, so another that stays silent is no reason to hide that.
+ */
+export function isListStillComing(input: {
+  readonly isConfirmingSignIn: boolean;
+  /** Each known computer has answered, or has given up for now. */
+  readonly hasHeardFromAll: boolean;
+  readonly isAnyConnected: boolean;
+  readonly knowsComputers: boolean;
+}) {
+  return (
+    input.isConfirmingSignIn ||
+    !input.hasHeardFromAll ||
+    (!input.isAnyConnected && input.knowsComputers)
+  );
+}
