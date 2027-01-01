@@ -483,6 +483,10 @@
       "types": "./src/fullAccessNotice.ts",
       "import": "./src/fullAccessNotice.ts"
     },
+    "./unexplainedFailure": {
+      "types": "./src/unexplainedFailure.ts",
+      "import": "./src/unexplainedFailure.ts"
+    },
     "./firstReadyAgent": {
       "types": "./src/firstReadyAgent.ts",
       "import": "./src/firstReadyAgent.ts"

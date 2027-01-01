@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@weave/contracts";
 import {
@@ -6,6 +7,7 @@ import {
   getProviderStatusDismissalKey,
   getProviderStatusMessage,
   isProviderStatusBannerDismissedForSession,
+  lastRowSaysSignedOut,
   shouldShowProviderStatusBanner,
 } from "./ProviderStatusBanner";
 
@@ -145,4 +147,37 @@ describe("banner dismissal", () => {
       ),
     ).toBe(false);
   });
+});
+
+it("gives way only to a last row that says itself that this agent is signed out", () => {
+  const signedOut: ServerProvider = {
+    ...provider,
+    status: "error",
+    auth: { status: "unauthenticated" },
+    checkedAt: "2026-09-22T00:00:05Z",
+  };
+  const row = {
+    type: "error",
+    status: "failed",
+    completedAt: DateTime.makeUnsafe("2026-09-22T00:00:00Z"),
+    failure: {
+      class: "transport_error",
+      message: "First text.",
+      code: null,
+      retryable: null,
+      unexplained: { saw: "ended", agentHasMessage: true, agentInstanceId: provider.instanceId },
+    },
+  };
+  type Row = Parameters<typeof lastRowSaysSignedOut>[1];
+  const gives = (status: ServerProvider, last: object | undefined, known = [status]) =>
+    lastRowSaysSignedOut(status, last as Row, known);
+  const named = { ...row, failure: { ...row.failure, unexplained: undefined } };
+  const other = { ...signedOut, instanceId: ProviderInstanceId.make("other") };
+  expect(gives(signedOut, row)).toBe(true);
+  expect(gives(signedOut, undefined)).toBe(false);
+  expect(gives(signedOut, { type: "user_message" })).toBe(false);
+  expect(gives(signedOut, named)).toBe(false);
+  expect(gives(other, row, [other, signedOut])).toBe(false);
+  expect(gives({ ...signedOut, checkedAt: "2026-09-21T23:59:00Z" }, row)).toBe(false);
+  expect(gives({ ...signedOut, auth: { status: "unknown" } }, row)).toBe(false);
 });

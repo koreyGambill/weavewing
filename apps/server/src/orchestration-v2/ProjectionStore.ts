@@ -48,6 +48,7 @@ import {
   latestExecutedRun,
   latestUnheldRun,
   threadErrorSummary,
+  threadFailure,
   usageLimitRunPresentedAsLatest,
 } from "@weave/shared/orchestrationV2ThreadError";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -11139,10 +11140,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             row.activity_run_status === "waiting"
               ? row.activity_run_status
               : null,
-          ...threadErrorSummary(
-            terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
-            row.last_error,
-          ),
+          ...threadErrorSummary(threadFailure(terminalFailureItem), row.last_error),
           pendingRuntimeRequest,
           discussingApproval: row.discussing_approval === 1,
           latestUserMessageAt:

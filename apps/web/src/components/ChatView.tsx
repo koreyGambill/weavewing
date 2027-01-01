@@ -408,6 +408,7 @@ import { NoActiveThreadState } from "./NoActiveThreadState";
 import { resolveEffectiveEnvMode, resolveLocalCheckoutBranchMismatch } from "./BranchToolbar.logic";
 import {
   getProviderStatusDismissalKey,
+  lastRowSaysSignedOut,
   shouldShowProviderStatusBanner,
   useProviderStatusBannerDismissed,
 } from "./chat/ProviderStatusBanner";
@@ -2091,12 +2092,19 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderStatus,
   );
   const providerStatusDismissed = useProviderStatusBannerDismissed(providerStatusDismissalKey);
-  const visibleProviderStatus = shouldShowProviderStatusBanner(
-    activeProviderStatus,
-    providerStatusDismissed,
-  )
-    ? activeProviderStatus
-    : null;
+  const visibleProviderStatus =
+    activeProviderStatus !== null &&
+    shouldShowProviderStatusBanner(activeProviderStatus, providerStatusDismissed) &&
+    !(
+      optimisticUserMessages.length === 0 &&
+      lastRowSaysSignedOut(
+        activeProviderStatus,
+        serverVisibleTurnItems.at(-1)?.item,
+        providersByEnvironment.get(environmentId) ?? EMPTY_PROVIDERS,
+      )
+    )
+      ? activeProviderStatus
+      : null;
   const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
@@ -4287,6 +4295,7 @@ export default function ChatView(props: ChatViewProps) {
                     onCancelWorktreeSetup={onCancelWorktreeSetupStable}
                     retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
                     onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
+                    onOpenProviderSetup={openProviderSetupStable}
                     {...(draftId
                       ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                       : {})}

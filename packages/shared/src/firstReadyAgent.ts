@@ -2,7 +2,6 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   isProviderAvailable,
-  PROVIDER_DISPLAY_NAMES,
   type ModelSelection,
   type ProjectId,
   ProviderDriverKind,
@@ -10,6 +9,7 @@ import {
   type ServerProvider,
   type SignInSettings,
 } from "@weave/contracts";
+import { agentDisplayName } from "./unexplainedFailure.ts";
 
 /** Asked first, in this order; any other agent follows in the server's order. */
 const PREFERRED_DRIVERS = [
@@ -75,10 +75,7 @@ export function agentSetupHint(providers: ReadonlyArray<ServerProvider>): string
           isProviderAvailable(provider),
       )
       .sort((left, right) => driverRank(left) - driverRank(right))
-      .map(
-        ({ displayName, driver }) =>
-          displayName?.trim() || (PROVIDER_DISPLAY_NAMES[driver] ?? driver),
-      ),
+      .map(agentDisplayName),
   );
   if (names.size === 0) return "Set up an agent";
   return names.size > 2 ? "Sign in to an agent" : `Sign in to ${[...names].join(" or ")}`;

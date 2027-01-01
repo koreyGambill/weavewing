@@ -1096,7 +1096,17 @@ export const layer: Layer.Layer<
           runOrdinal: input.run.ordinal,
           failureItemOrdinal,
           status: "failed",
-          failure,
+          failure: failure.unexplained
+            ? {
+                ...failure,
+                unexplained: {
+                  ...failure.unexplained,
+                  // The agent's first item moves the ordinal past the turn's start.
+                  agentHasMessage: failureItemOrdinal > input.providerTurnOrdinal * 100 + 1,
+                  agentInstanceId: input.run.providerInstanceId,
+                },
+              }
+            : failure,
           threadDisposition: "reusable",
         });
         const responseStreamingMode = yield* Effect.gen(function* () {
@@ -2341,7 +2351,11 @@ export const layer: Layer.Layer<
                           terminal: makeFailedTerminalEvent(
                             makeProviderFailure({
                               cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                              // A defect is Weavewing's own, so the agent gets no blame for it.
+                              class:
+                                Exit.isFailure(shouldStart) || Cause.hasDies(cause)
+                                  ? "unknown"
+                                  : "provider_error",
                             }),
                             latestItemOrdinal + 1,
                           ),

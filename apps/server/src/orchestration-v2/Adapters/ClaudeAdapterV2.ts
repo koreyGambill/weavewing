@@ -10491,7 +10491,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : {
                     failure: makeProviderFailure({
                       cause: cause === undefined ? undefined : Cause.squash(cause),
-                      ...(cause === undefined ? {} : claudeProcessExitFailure(cause)),
+                      ...(cause === undefined ? { ended: true } : claudeProcessExitFailure(cause)),
                       class: "transport_error",
                     }),
                   }),

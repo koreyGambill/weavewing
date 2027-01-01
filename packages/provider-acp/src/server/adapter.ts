@@ -2686,7 +2686,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* finalizeTurn(
                   context,
                   "failed",
-                  makeProviderFailure({ class: "transport_error" }),
+                  makeProviderFailure({ class: "transport_error", ended: true }),
                 );
               }
             }),
@@ -5373,7 +5373,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.promptFailure?.(
             new EffectAcpErrors.AcpRequestError({
               code: error?.code ?? -32603,
-              errorMessage: error?.message ?? "The agent failed.",
+              errorMessage: error?.message ?? "",
               ...(error?.data === undefined ? {} : { data: error.data }),
             }),
           ) ??

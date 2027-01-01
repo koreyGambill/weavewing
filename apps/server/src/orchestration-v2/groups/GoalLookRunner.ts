@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import { failureLine } from "@weave/shared/unexplainedFailure";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -253,7 +254,7 @@ const make = Effect.gen(function* () {
     if (status === "completed") return yield* new GoalLookStartError({ reason: status });
     if (status !== "failed") return;
     const detail = turnItems.flatMap((item) =>
-      item.type === "error" ? [plainLine(item.failure.message)] : [],
+      item.type === "error" ? [plainLine(failureLine(item))] : [],
     );
     return yield* new GoalLookStartError({
       reason: status,

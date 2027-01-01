@@ -450,7 +450,7 @@ describe("AcpRegistryAdapterV2", () => {
     assert.equal(acpRegistryPromptFailure("other-agent", limit).class, "provider_error");
     assert.equal(
       acpRegistryPromptFailure("mistral-vibe", new Error("private defect")).message,
-      "The agent failed.",
+      "Send your message again. If it stops again, check the agent in Settings.",
     );
     const rejected = acpRegistryPromptFailure(
       "any-agent",

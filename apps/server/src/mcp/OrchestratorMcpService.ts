@@ -125,6 +125,7 @@ import {
   isProviderNativeSubagentThread,
 } from "@weave/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@weave/shared/model";
+import { failureLine } from "@weave/shared/unexplainedFailure";
 import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { latestExecutedRun, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
@@ -1414,7 +1415,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "system_notice":
       return item.message;
     case "error":
-      return item.failure.message;
+      return failureLine(item);
     case "compaction":
       return item.summary ?? null;
     case "handoff":
