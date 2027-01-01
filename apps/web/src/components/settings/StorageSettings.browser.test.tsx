@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   run: vi.fn(),
   update: vi.fn(),
   report: null as StorageCleanupReport | null,
+  setFailedErasures: (_: number) => {},
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -20,11 +21,29 @@ vi.mock(import("../../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const report = Atom.make(() => ({ _tag: "Success", value: state.report, waiting: false }));
   const allowed = Atom.make(true);
+  const failedErasures = (failed: number) => ({
+    _tag: "Success",
+    value: { failed },
+    waiting: false,
+  });
+  const erasure = Atom.family((environmentId: string) =>
+    Atom.make((get) => {
+      if (environmentId === "env-b")
+        state.setFailedErasures = (failed) => get.setSelf(failedErasures(failed));
+      return failedErasures(0);
+    }),
+  );
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
       storageCleanupReport: (() => report) as never,
+      threadErasure: (({ environmentId }: { environmentId: string }) =>
+        erasure(environmentId)) as never,
+      retryThreadErasure: {
+        ...actual.serverEnvironment.retryThreadErasure,
+        permissionAtom: () => allowed,
+      },
       runStorageCleanup: {
         ...actual.serverEnvironment.runStorageCleanup,
         permissionAtom: () => allowed,
@@ -48,6 +67,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
           capabilities: {
             storageCleanup: true,
             storageCleanupRun: true,
+            threadErasure: true,
             settledWorktreeCleanup: true,
             mergedWorktreeCleanup: true,
           },
@@ -359,4 +379,22 @@ it("settles mixed retention statuses independently across selected machines", as
   await screen.rerender(panel());
   await advance(300);
   await expect.element(screen.getByTestId("logs-retention-status")).not.toBeInTheDocument();
+});
+
+it("says which deleted threads couldn't be erased, and tries again", async () => {
+  setup();
+  await using screen = await render(panel());
+  const again = screen.getByRole("button", { name: "Try again" });
+  await expect.element(again).not.toBeInTheDocument();
+
+  await act(() => state.setFailedErasures(2));
+  await expect.element(screen.getByText("2 deleted threads couldn't be erased")).toBeVisible();
+  expect(document.body.textContent).toContain("Their messages are still in the database on env-b.");
+  state.run.mockImplementation(async () => {
+    state.setFailedErasures(0);
+    return { _tag: "Success", value: { failed: 0 } };
+  });
+  await userEvent.click(again);
+  expect(state.run).toHaveBeenCalledWith({ environmentId: "env-b", input: {} });
+  await expect.element(again).not.toBeInTheDocument();
 });

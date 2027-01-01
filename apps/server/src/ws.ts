@@ -247,6 +247,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as WingTools from "./wingTools/WingTools.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as ThreadEraser from "./orchestration-v2/ThreadEraser.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
@@ -1712,6 +1713,7 @@ export const layerWsRpc = (
       const path = yield* Path.Path;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
+      const threadEraser = yield* ThreadEraser.ThreadEraser;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const wingTools = yield* WingTools.WingTools;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3094,6 +3096,10 @@ export const layerWsRpc = (
         [WS_METHODS.serverResetKeybindings]: () => keybindings.resetKeybindings,
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
+        [WS_METHODS.serverGetThreadErasure]: () =>
+          Stream.map(threadEraser.failures, (failed) => ({ failed })),
+        [WS_METHODS.serverRetryThreadErasure]: () =>
+          Effect.map(threadEraser.tryAgain, ({ failed }) => ({ failed: failed.length })),
         [WS_METHODS.serverGetStorageCleanupRemovals]: () => storageCleanup.removals,
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverGetWingTools]: () => wingTools.status,

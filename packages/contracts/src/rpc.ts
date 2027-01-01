@@ -932,6 +932,8 @@ export const WS_METHODS = {
   serverResetKeybindings: "server.resetKeybindings",
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
+  serverGetThreadErasure: "server.getThreadErasure",
+  serverRetryThreadErasure: "server.retryThreadErasure",
   serverGetStorageCleanupRemovals: "server.getStorageCleanupRemovals",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverGetWingTools: "server.getWingTools",
@@ -1277,6 +1279,19 @@ const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup
   payload: Schema.Struct({}),
   success: StorageCleanupReport,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+/** Deleted threads whose messages could not be erased. */
+const ThreadErasure = Schema.Struct({ failed: NonNegativeInt });
+const WsServerGetThreadErasureRpc = Rpc.make(WS_METHODS.serverGetThreadErasure, {
+  payload: Schema.Struct({}),
+  success: ThreadErasure,
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+const WsServerRetryThreadErasureRpc = Rpc.make(WS_METHODS.serverRetryThreadErasure, {
+  payload: Schema.Struct({}),
+  success: ThreadErasure,
+  error: EnvironmentAuthorizationError,
 });
 const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageCleanupReport, {
   payload: Schema.Struct({}),
@@ -3499,6 +3514,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerResetKeybindingsRpc,
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
+  WsServerGetThreadErasureRpc,
+  WsServerRetryThreadErasureRpc,
   WsServerGetStorageCleanupRemovalsRpc,
   WsServerGetDatabaseStorageRpc,
   WsServerGetWingToolsRpc,

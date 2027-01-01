@@ -74,6 +74,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverResetKeybindings]: "server",
   [WS_METHODS.serverRunStorageCleanup]: "server",
   [WS_METHODS.serverGetStorageCleanupReport]: "server",
+  [WS_METHODS.serverGetThreadErasure]: "server",
+  [WS_METHODS.serverRetryThreadErasure]: "server",
   [WS_METHODS.serverGetStorageCleanupRemovals]: "server",
   [WS_METHODS.serverGetDatabaseStorage]: "server",
   [WS_METHODS.serverGetWingTools]: "server",

@@ -196,6 +196,7 @@ import * as SourceControlRepositoryService from "./sourceControl/SourceControlRe
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import * as SourceControlFileLinks from "./sourceControl/SourceControlFileLinks.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as ThreadEraser from "./orchestration-v2/ThreadEraser.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as WingTools from "./wingTools/WingTools.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -1088,6 +1089,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(SourceControlSignIn.SourceControlSignIn)({}),
   Layer.mock(SourceControlFileLinks.SourceControlFileLinks)({}),
   Layer.mock(StorageCleanup.StorageCleanup)({}),
+  Layer.mock(ThreadEraser.ThreadEraser)({}),
   Layer.mock(DatabaseStorage.DatabaseStorage)({}),
   Layer.mock(WingTools.WingTools)({}),
   Layer.mock(TerminalManager.TerminalManager)({}),

@@ -11,6 +11,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
@@ -95,6 +96,8 @@ export class ThreadEraser extends Context.Service<
     /** Works through the list once. A thread that failed is left alone until `tryAgain`. */
     readonly look: Effect.Effect<EraserReport>;
     readonly tryAgain: Effect.Effect<EraserReport>;
+    /** How many threads could not be erased, as of the last look. */
+    readonly failures: Stream.Stream<number>;
     /**
      * Rewrites the search index without the erased words, if it still holds any. `anyone` does so
      * for the words of Weavewing's own helpers alone, too.
@@ -110,6 +113,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   const config = yield* ServerConfig.ServerConfig;
   const shownByLiveForks = lastRunsShown(sql);
   const gaveUp = new Set<ThreadId>();
+  const failures = yield* SubscriptionRef.make(0);
 
   const marked = (threadId: ThreadId) => sql`EXISTS (
     SELECT 1 FROM orchestration_v2_projection_threads AS permitted
@@ -371,6 +375,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
       report[outcome].push(threadId);
       yield* rest;
     }
+    yield* SubscriptionRef.set(failures, report.failed.length);
     return report satisfies EraserReport;
   }).pipe(
     Effect.catch((cause) =>
@@ -418,6 +423,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
   return ThreadEraser.of({
     look,
     tryAgain: Effect.sync(() => gaveUp.clear()).pipe(Effect.andThen(look)),
+    failures: SubscriptionRef.changes(failures).pipe(Stream.changes),
     forgetInSearch,
   });
 });

@@ -1610,13 +1610,29 @@ Closing a side chat you never sent a message in deletes it. To delete one you us
 choose **Delete** at the top of the side chat. Deleting a thread also deletes its
 side chats.
 
-Deleting erases a thread and its messages for good, and you can't bring it back. Weavewing always
-asks first. Some words stay in other places:
+### What deleting erases
 
-- A fork keeps the part of the thread that it shows. That part is erased once you delete the fork.
-- Channels, goals, decisions and other threads keep what they received.
-- Backups of the database and the agent's own files, such as Claude's or Codex's, keep their copies
-  until you delete those.
+Deleting erases a thread and its messages for good, and you can't bring them back. Weavewing always
+asks first, even if you turned off **Delete confirmation**. Deleting a project does the same with all
+its threads, archived ones too. The project's files stay as they are.
+
+Weavewing erases the messages within seconds once the thread's work has ended, and cleans its search
+index a few minutes later. Your other devices remove their copies when they next connect.
+
+Some words stay in other places:
+
+- **Forks** keep the part of the thread that they show. It is erased after you delete the last fork.
+- **Channels** keep posts, **goals** their history, and **automations** their past runs.
+- **Decisions** stay in force.
+- **Other threads** keep what they received, such as a helper's task or a message that an agent sent.
+- **Backups** of the database keep their copies until you delete them.
+- **Claude, Codex and other agents** keep their own files about the conversation.
+- **Your project** keeps its files, branches and commits.
+
+Weavewing also keeps the thread's dates, folder and branch name, so it can clean up after it.
+
+If erasing fails, **Settings → Storage** says so and offers **Try again**. Weavewing also tries again
+after its next start.
 
 On a computer with an older Weavewing, the messages stay in its database, and the question before
 deleting says so. Threads that you deleted with an older version aren't erased later either.

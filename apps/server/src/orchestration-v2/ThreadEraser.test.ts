@@ -4,6 +4,7 @@ import { type BackgroundPolicySnapshot, ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
@@ -358,10 +359,15 @@ it.effect("goes on after a thread that fails, and tries that one again only when
     yield* sql`CREATE TRIGGER refuse BEFORE DELETE ON orchestration_v2_projection_messages
       WHEN old.thread_id = 'a-broken' BEGIN SELECT RAISE(ABORT, 'refused'); END`;
     const eraser = yield* ThreadEraser.make(Effect.void);
+    const failures = Stream.runHead(eraser.failures).pipe(Effect.map(Option.getOrUndefined));
+    assert.equal(yield* failures, 0);
     assert.deepEqual(yield* eraser.look, { ...nothing, erased: [fine], failed: [broken] });
+    assert.equal(yield* failures, 1);
     yield* sql`DROP TRIGGER refuse`;
     assert.deepEqual(yield* eraser.look, { ...nothing, failed: [broken] });
+    assert.equal(yield* failures, 1);
     assert.deepEqual(yield* eraser.tryAgain, { ...nothing, erased: [broken] });
+    assert.equal(yield* failures, 0);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -379,6 +385,7 @@ it.effect("starts only after an app is connected, and looks again after a deleti
       ThreadEraser.ThreadEraser.of({
         look: report,
         tryAgain: report,
+        failures: Stream.empty,
         forgetInSearch: (owedBy) => Effect.sync(() => void done.push(`search ${owedBy}`)),
       }),
     ).pipe(
