@@ -59,7 +59,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import type * as Orchestrator from "./Orchestrator.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import { randomUuidV4 } from "@weave/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -282,6 +282,14 @@ export class ThreadLaunchService extends Context.Service<
 >()("weave/orchestration-v2/ThreadLaunchService") {}
 
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
+
+/** As the commit refuses it, for a launch that starts when the project is gone already. */
+const projectWasDeleted = ({ commandId, projectId }: ThreadLaunchInput) =>
+  new Orchestrator.OrchestratorCommandRejectedError({
+    commandId,
+    commandType: "thread.create",
+    detail: new EventSink.EventSinkProjectDeletedError({ projectId, isOver: true }).message,
+  });
 
 function failureDetail(error: unknown): string {
   if (isThreadLaunchError(error)) {
@@ -1304,12 +1312,15 @@ const make = Effect.gen(function* () {
         type: "thread.create",
         projectId: input.projectId,
       }).pipe(Effect.mapError(mapError(input, "resolve-project")));
-      const project = yield* projects.getById(input.projectId).pipe(
+      const project = yield* projects.getById(input.projectId, { includeDeleted: true }).pipe(
         Effect.mapError(mapError(input, "resolve-project")),
         Effect.flatMap(
           Option.match({
             onNone: () => Effect.fail(mapError(input, "resolve-project")("Project not found.")),
-            onSome: Effect.succeed,
+            onSome: (project) =>
+              project.deletedAt === null
+                ? Effect.succeed(project)
+                : Effect.fail(mapError(input, "resolve-project")(projectWasDeleted(input))),
           }),
         ),
       );

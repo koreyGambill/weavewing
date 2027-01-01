@@ -650,6 +650,24 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // Delete children durably before the project so a failed cascade can be retried.
+  const deleteEach = (input: ProjectDeleteInput, threads: DeletionScope["threads"]) =>
+    Effect.forEach(
+      threads,
+      (thread) =>
+        threadCommands.withLock(thread.id, deleteChildThread(input, thread.id)).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectOperationError({
+                operation: "delete-thread",
+                projectId: input.projectId,
+                cause,
+              }),
+          ),
+        ),
+      { concurrency: 1, discard: true },
+    );
+
   const deleteChildThreads = Effect.fn("ProjectService.deleteChildThreads")(function* (
     input: ProjectDeleteInput,
   ) {
@@ -660,20 +678,12 @@ export const make = Effect.gen(function* () {
     }
     if (input.erase !== undefined && input.erase.confirmed !== confirmed)
       return yield* new ProjectThreadsChangedError({ projectId });
-    // Delete children durably before the project so a failed cascade can be retried.
-    yield* Effect.forEach(
-      projectThreads,
-      (thread) =>
-        threadCommands
-          .withLock(thread.id, deleteChildThread(input, thread.id))
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
-            ),
-          ),
-      { concurrency: 1, discard: true },
-    );
+    yield* deleteEach(input, projectThreads);
+    const { threads: late } = yield* readDeletionScope(projectId);
+    // Helpers go along unasked, and a provider may have reported one meanwhile. Nothing else may.
+    if (late.some(({ part }) => part !== "helper") || (late.length > 0 && input.force !== true))
+      return yield* new ProjectThreadsChangedError({ projectId });
+    yield* deleteEach(input, late);
   });
 
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
@@ -700,10 +710,20 @@ export const make = Effect.gen(function* () {
 
       const isFirstDelete = existing.value.deletedAt === null;
       yield* threadCommands.withDeletionLock(
-        Effect.gen(function* () {
-          if (isFirstDelete) yield* deleteChildThreads(input);
-          yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
-        }),
+        eventSink
+          .whileDeletingProject(
+            projectId,
+            Effect.gen(function* () {
+              if (isFirstDelete) yield* deleteChildThreads(input);
+              yield* commit({ type: "project.delete", commandId: input.commandId, projectId });
+            }),
+          )
+          .pipe(
+            Effect.catchTags({
+              SqlError: (cause) =>
+                new ProjectOperationError({ operation: "delete-thread", projectId, cause }),
+            }),
+          ),
       );
       if (isFirstDelete) {
         yield* clearProjectSettingsOverrides(projectId);

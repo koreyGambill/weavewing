@@ -19,7 +19,7 @@ import {
   type ServerSettingsError,
   RuntimeRequestId,
   NodeId,
-  type ProjectId,
+  ProjectId,
   ThreadId,
   type TurnItemId,
 } from "@weave/contracts";
@@ -137,10 +137,21 @@ export class EventSinkThreadIdConflictError extends Schema.TaggedError<EventSink
   }
 }
 
+/** A thread was put into a project that is gone, or whose threads are being counted and deleted. */
+export class EventSinkProjectDeletedError extends Schema.TaggedError<EventSinkProjectDeletedError>()(
+  "EventSinkProjectDeletedError",
+  { projectId: ProjectId, isOver: Schema.Boolean },
+) {
+  override get message(): string {
+    return `This project ${this.isOver ? "was" : "is being"} deleted. Choose another project.`;
+  }
+}
+
 const isGroupError = Schema.is(GroupError);
 const isThreadsMovedError = Schema.is(ThreadsMovedError);
 const isEventSinkWriteError = Schema.is(EventSinkWriteError);
 const isEventSinkThreadIdConflictError = Schema.is(EventSinkThreadIdConflictError);
+const isEventSinkProjectDeletedError = Schema.is(EventSinkProjectDeletedError);
 const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
 const isEventSinkThreadChangedError = Schema.is(EventSinkThreadChangedError);
@@ -149,6 +160,7 @@ export const EventSinkV2Error = Schema.Union([
   EventSinkWriteError,
   EventSinkStreamError,
   EventSinkThreadIdConflictError,
+  EventSinkProjectDeletedError,
 ]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
@@ -364,6 +376,14 @@ export interface EventSinkV2Shape {
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
   >;
+  /**
+   * Keeps new threads out of the project meanwhile, so that what `deletion` reads stays all there
+   * is. Only helpers that a provider reports can still come.
+   */
+  readonly whileDeletingProject: <A, E, R>(
+    projectId: ProjectId,
+    deletion: Effect.Effect<A, E, R>,
+  ) => Effect.Effect<A, E | SqlError.SqlError, R>;
   /** Serialize group commands with thread creation and publish only after commit. */
   readonly commitGroupChange: <E>(
     transaction: Effect.Effect<GroupCommandResult & { readonly committed: boolean }, E>,
@@ -651,14 +671,40 @@ const layerBase: Layer.Layer<
       }
     });
 
+    const beingDeleted = new Set<ProjectId>();
+    const requireProjectOpen = Effect.fn("orchestrationV2.EventSink.requireProjectOpen")(function* (
+      event: OrchestrationV2DomainEvent,
+    ) {
+      if (event.type !== "thread.created" && event.type !== "thread.metadata-updated") return;
+      const { id, projectId, creationSource, lineage } = event.payload;
+      // The provider runs it already, and refusing the report would fail the turn that started it.
+      if (creationSource === "provider" && lineage.relationshipToParent === "subagent") return;
+      const [entry] = yield* sql<{ readonly is_deleted: number | null }>`
+        SELECT (
+          SELECT deleted_at IS NOT NULL FROM projection_projects WHERE project_id = ${projectId}
+        ) AS is_deleted
+        WHERE NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${id} AND project_id = ${projectId}
+        )
+      `;
+      if (entry === undefined) return;
+      const isOver = entry.is_deleted === 1;
+      if (isOver || beingDeleted.has(projectId))
+        return yield* new EventSinkProjectDeletedError({ projectId, isOver });
+    });
+
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (
         storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
         groupSource?: GroupCreationMembership,
+        /** Threads from before, which may belong to a project that is long gone. */
+        isLegacyImport = false,
       ) {
         let groupChanged = false;
         for (const { event } of storedEvents) {
+          if (!isLegacyImport) yield* requireProjectOpen(event);
           yield* projectionStore.apply(event);
           if (event.type === "context-transfer.created" && event.payload.type === "fork") {
             yield* threadRecord.snapshotFork(event.payload);
@@ -809,7 +855,11 @@ const layerBase: Layer.Layer<
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
             events: normalized,
           });
-          const projection = yield* applyStoredEvents(committed);
+          const projection = yield* applyStoredEvents(
+            committed,
+            undefined,
+            input.preserveLegacyThreadIds,
+          );
           yield* effectOutbox.enqueue(input.effects);
           return { committed, projection };
         }).pipe(Effect.withTracerEnabled(false)),
@@ -1577,10 +1627,18 @@ const layerBase: Layer.Layer<
     return EventSinkV2.of({
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
+      whileDeletingProject: (projectId, deletion) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => beingDeleted.add(projectId)),
+          // Reads have their own connection, so a thread that passed the check before the mark but
+          // is not committed yet would be missed. Writes take turns, and this one waits for it.
+          () => Effect.andThen(sql.withTransaction(Effect.void), deletion),
+          () => Effect.sync(() => beingDeleted.delete(projectId)),
+        ),
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(
           Effect.mapError((cause) =>
-            isEventSinkThreadIdConflictError(cause)
+            isEventSinkThreadIdConflictError(cause) || isEventSinkProjectDeletedError(cause)
               ? cause
               : new EventSinkWriteError({
                   eventCount: input.events.length,
@@ -1645,6 +1703,7 @@ const layerBase: Layer.Layer<
           Effect.mapError((cause) =>
             isEventSinkWriteError(cause) ||
             isEventSinkThreadIdConflictError(cause) ||
+            isEventSinkProjectDeletedError(cause) ||
             isEventSinkRunNotRunningError(cause) ||
             isEventSinkThreadChangedError(cause) ||
             isEventSinkProviderSwitchStaleError(cause) ||

@@ -20764,7 +20764,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             replans < 2 && !begun.brought ? Effect.succeed(null) : Effect.fail(cause),
         }),
         Effect.mapError((cause) =>
-          cause._tag === "EventSinkThreadIdConflictError"
+          cause._tag === "EventSinkThreadIdConflictError" ||
+          cause._tag === "EventSinkProjectDeletedError"
             ? new OrchestratorCommandRejectedError({
                 commandId: command.commandId,
                 commandType: command.type,

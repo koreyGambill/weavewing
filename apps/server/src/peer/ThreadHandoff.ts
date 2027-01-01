@@ -4435,7 +4435,10 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.mapError((cause) =>
-          cause._tag === "EventSinkThreadIdConflictError" ? refused(cause.message) : unavailable(),
+          cause._tag === "EventSinkThreadIdConflictError" ||
+          cause._tag === "EventSinkProjectDeletedError"
+            ? refused(cause.message)
+            : unavailable(),
         ),
       );
   });
