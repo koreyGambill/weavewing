@@ -227,7 +227,13 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
-import { CommandId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  CommandId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
@@ -725,6 +731,7 @@ export const WS_METHODS = {
   projectsWriteFile: "projects.writeFile",
   projectsAllowOutsideEdits: "projects.allowOutsideEdits",
   projectsRevokeOutsideEdits: "projects.revokeOutsideEdits",
+  projectsPreviewDeletion: "projects.previewDeletion",
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -1932,6 +1939,21 @@ const WsProjectsAllowOutsideEditsRpc = Rpc.make(WS_METHODS.projectsAllowOutsideE
 const WsProjectsRevokeOutsideEditsRpc = Rpc.make(WS_METHODS.projectsRevokeOutsideEdits, {
   payload: ProjectRevokeOutsideEditsInput,
   error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
+});
+
+/** What deleting a project or threads would erase, for the question before it. */
+const WsProjectsPreviewDeletionRpc = Rpc.make(WS_METHODS.projectsPreviewDeletion, {
+  payload: Schema.Union([
+    Schema.Struct({ projectId: ProjectId }),
+    Schema.Struct({ threadIds: Schema.Array(ThreadId) }),
+  ]),
+  success: Schema.Struct({
+    /** As thread lists count: archived ones too, but no side chats or helpers, which go along. */
+    threadCount: NonNegativeInt,
+    /** Whether a fork that stays shows a part of them. */
+    hasForks: Schema.Boolean,
+  }),
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
@@ -3608,6 +3630,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsWriteFileRpc,
   WsProjectsAllowOutsideEditsRpc,
   WsProjectsRevokeOutsideEditsRpc,
+  WsProjectsPreviewDeletionRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,

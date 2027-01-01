@@ -1,41 +1,95 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { planProjectRemoval } from "./projectRemoval.ts";
-import { threadDeletionText } from "./threadDeletionText.ts";
+import { threadDeletionQuestion } from "./threadDeletionText.ts";
 
-describe("what deleting threads says", () => {
-  it("promises erasing only for computers that do it", () => {
-    expect(threadDeletionText("thread", [true])).toMatch(
-      /^This erases the thread and its messages for good\. .*Backups of the database/,
+describe("the question before deleting threads", () => {
+  it("says what is erased, and more quietly where copies stay", () => {
+    expect(
+      threadDeletionQuestion({ what: "thread", title: "Roses", erases: [true], hasForks: false }),
+    ).toEqual({
+      title: 'Delete "Roses" for good?',
+      text: "The thread and its messages are erased. You can't bring them back.",
+      note: "Copies stay in backups of the database, and in Claude's or Codex's own files.",
+      confirmLabel: "Delete for good",
+    });
+    expect(threadDeletionQuestion({ what: "side chat", erases: [true] }).text).toMatch(
+      /^The side chat and its messages are erased/,
     );
-    expect(threadDeletionText("thread", [false])).toContain("Its messages stay in the database");
-    expect(threadDeletionText("threads", [true, true])).not.toContain("stay in the database");
-    expect(threadDeletionText("threads", [true, false, false])).toContain(
-      "except for 2 on a computer with an older Weavewing",
-    );
-    expect(threadDeletionText("threads", [false, false])).not.toContain("erases");
   });
 
-  it("says the same for the threads of a project", () => {
-    const message = (erases: ReadonlyArray<boolean>) =>
-      planProjectRemoval({
-        members: erases.map((erased, index) => ({
-          id: `project-${index}` as never,
-          environmentId: `computer-${index}` as never,
-          title: "Repo",
-          workspaceRoot: "/work/repo",
-          erases: erased,
-        })),
-        groupMemberCount: erases.length,
-        hasOtherMembers: false,
-        displayName: "Repo",
-        threads: [],
-        unloadedThreadCount: 3,
-      }).confirmationMessage;
-    expect(message([true])).toContain("delete its 3 threads?");
-    expect(message([true])).toContain("their messages are erased for good. Forks keep");
-    expect(message([true, false])).toContain("except on computers with an older Weavewing");
-    expect(message([false])).toContain("Their messages stay in the database");
-    expect(message([false])).not.toContain("erased");
+  it.each([true, undefined])("mentions forks unless there are none: %s", (hasForks) => {
+    const { note } = threadDeletionQuestion({
+      what: "thread",
+      erases: [true],
+      ...(hasForks === undefined ? {} : { hasForks }),
+    });
+    expect(note).toMatch(/^Copies stay in forks, in backups/);
+  });
+
+  it("promises erasing only for computers that do it", () => {
+    const some = threadDeletionQuestion({ what: "thread", erases: [true, false, false] });
+    expect(some.title).toBe("Delete 3 threads for good?");
+    expect(some.text).toContain("except for 2 on a computer with an older Weavewing");
+    const none = threadDeletionQuestion({ what: "thread", title: "Roses", erases: [false] });
+    expect(none).toMatchObject({ title: 'Delete thread "Roses"?', confirmLabel: "Delete" });
+    expect(none.text).toContain("Its messages stay in the database");
+    expect(none.note).toBeUndefined();
+  });
+});
+
+describe("the question before removing a project", () => {
+  const ask = (
+    erases: ReadonlyArray<boolean>,
+    preview?: { readonly threadCount: number; readonly hasForks: boolean } | null,
+    environmentLabel: string | null = null,
+  ) =>
+    planProjectRemoval({
+      members: erases.map((erased, index) => ({
+        id: `project-${index}` as never,
+        environmentId: `computer-${index}` as never,
+        title: "Shed",
+        workspaceRoot: "/home/me/code/shed",
+        environmentLabel,
+        erases: erased,
+      })),
+      groupMemberCount: erases.length,
+      hasOtherMembers: false,
+      displayName: "Shed",
+      threads: [],
+      unloadedThreadCount: 2,
+      ...(preview === undefined ? {} : { preview }),
+    });
+
+  it("gives the server's number, which counts archived threads, and keeps the files", () => {
+    expect(ask([true], { threadCount: 3, hasForks: false })).toMatchObject({
+      title: 'Remove "Shed" and erase its 3 threads?',
+      text: "The threads and their messages are erased, archived ones too. You can't bring them back.\nYour files in ~/code/shed stay as they are.",
+      note: expect.not.stringContaining("forks"),
+      confirmLabel: "Remove project",
+    });
+    expect(ask([true], { threadCount: 1, hasForks: true }, "WSL").title).toBe(
+      'Remove "Shed" on WSL and erase its 1 thread?',
+    );
+  });
+
+  it("names no number that it doesn't know", () => {
+    expect(ask([true], null).title).toBe('Remove "Shed" and erase all its threads?');
+  });
+
+  it("asks briefly without threads", () => {
+    const question = ask([true], { threadCount: 0, hasForks: false });
+    expect(question).toMatchObject({
+      title: 'Remove "Shed"?',
+      text: "Your files stay as they are.",
+    });
+    expect(question.note).toBeUndefined();
+  });
+
+  it("says that an older computer keeps the messages", () => {
+    const question = ask([false]);
+    expect(question.title).toBe('Remove "Shed" and delete its 2 threads?');
+    expect(question.text).toContain("Their messages stay in the database");
+    expect(question.note).toBeUndefined();
   });
 });

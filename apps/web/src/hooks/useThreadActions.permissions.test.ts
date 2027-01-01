@@ -354,7 +354,8 @@ describe("thread action permissions", () => {
       const confirmation = deferred<boolean>();
       state.confirm.mockReturnValue(confirmation.promise);
       const result = useThreadActions()[action](target);
-      expect(state.confirm).toHaveBeenCalledOnce();
+      // The computer is asked first what the deletion would erase.
+      await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
       state.scopes.get(secondary)!.clear();
       confirmation.resolve(true);
       await result;
@@ -369,17 +370,17 @@ describe("thread action permissions", () => {
     state.confirm.mockResolvedValue(false);
     await useThreadActions().confirmAndDeleteThread(target, "Archived release notes");
     expect(state.confirm).toHaveBeenCalledWith(
-      expect.stringContaining('Delete thread "Archived release notes"?'),
-      { variant: "destructive" },
+      expect.stringContaining('Delete "Archived release notes" for good?'),
+      expect.objectContaining({ variant: "destructive", confirmLabel: "Delete for good" }),
     );
     expect(state.requests).toEqual([]);
   });
 
   it.each([
-    { asks: true, erases: true, question: "erases the thread and its messages for good" },
+    { asks: true, erases: true, question: "The thread and its messages are erased." },
     { asks: true, erases: false, question: "Its messages stay in the database" },
     // Switched off, the question still comes where deleting can't be taken back.
-    { asks: false, erases: true, question: "erases the thread and its messages for good" },
+    { asks: false, erases: true, question: "The thread and its messages are erased." },
     { asks: false, erases: false, question: null },
   ])(
     "asks for erasing only what it said (setting $asks, computer erases $erases)",

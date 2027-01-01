@@ -1,4 +1,4 @@
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
+import { useDeletionQuestion } from "../../hooks/useDeletionQuestion";
 import { erasesThreads } from "../../state/threadErasure";
 import { ForkHistoryStatus } from "./ThreadHistoryControls";
 import { SummaryHandoffAction } from "./SummaryHandoffAction";
@@ -158,6 +158,7 @@ export default function SideChatPane(props: {
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
+  const describeDeletion = useDeletionQuestion();
   const [deleting, setDeleting] = useState(false);
   const bringBacks =
     projection && parentProjection ? deriveBringBacks(parentProjection, projection) : null;
@@ -186,13 +187,13 @@ export default function SideChatPane(props: {
     if (confirmThreadDelete || erase) {
       const api = readLocalApi();
       if (!api) return;
+      const question = await describeDeletion({
+        what: "side chat",
+        title: shell.title,
+        threads: [threadRef],
+      });
       const confirmed = await settlePromise(() =>
-        api.dialogs.confirm(
-          [`Delete side chat "${shell.title}"?`, threadDeletionText("side chat", [erase])].join(
-            "\n",
-          ),
-          { variant: "destructive" },
-        ),
+        api.dialogs.confirm(question.message, question.options),
       );
       if (confirmed._tag === "Failure" || !confirmed.value) return;
     }

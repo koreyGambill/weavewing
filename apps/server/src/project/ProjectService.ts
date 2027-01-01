@@ -1,4 +1,5 @@
 import {
+  isListedThreadLineage,
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   type OrchestrationProjectShell,
@@ -115,6 +116,7 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "list-projects",
       "list-threads",
       "delete-thread",
+      "preview-deletion",
       "dispatch-project-command",
     ]),
     projectId: Schema.optional(ProjectId),
@@ -150,6 +152,13 @@ export class ProjectService extends Context.Service<
     >;
     readonly update: (input: ProjectUpdateInput) => Effect.Effect<Project, ProjectServiceError>;
     readonly delete: (input: ProjectDeleteInput) => Effect.Effect<Project, ProjectServiceError>;
+    /** What a deletion would erase, from the same rows that it reads. */
+    readonly previewDeletion: (
+      input: { readonly projectId: ProjectId } | { readonly threadIds: ReadonlyArray<ThreadId> },
+    ) => Effect.Effect<
+      { readonly threadCount: number; readonly hasForks: boolean },
+      ProjectServiceError
+    >;
     readonly getById: (
       projectId: ProjectId,
       options?: { readonly includeDeleted?: boolean },
@@ -761,6 +770,27 @@ export const make = Effect.gen(function* () {
     bootstrap,
     update,
     delete: deleteProject,
+    previewDeletion: Effect.fn("ProjectService.previewDeletion")(function* (input) {
+      const listed =
+        "projectId" in input
+          ? (yield* readThreadsToChange(input.projectId)).filter(({ lineage }) =>
+              isListedThreadLineage(lineage),
+            )
+          : null;
+      const threadIds =
+        listed?.map(({ id }) => id) ?? ("threadIds" in input ? input.threadIds : []);
+      const hasForks = yield* threadProjections.haveForksThatStay(threadIds).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectOperationError({
+              operation: "preview-deletion",
+              ...("projectId" in input ? { projectId: input.projectId } : {}),
+              cause,
+            }),
+        ),
+      );
+      return { threadCount: threadIds.length, hasForks };
+    }),
     getById,
     getByWorkspaceRoot,
     workspaceScanDirectory,

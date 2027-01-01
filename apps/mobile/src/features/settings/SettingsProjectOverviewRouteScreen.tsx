@@ -236,9 +236,11 @@ function ProjectOverviewContent(props: {
       members: members.map((member) => ({
         ...member,
         erases: erasesThreads(member.environmentId),
-        environmentLabel: props.environments.find(
-          (entry) => entry.environmentId === member.environmentId,
-        )?.label,
+        environmentLabel:
+          props.environments.length > 1
+            ? props.environments.find((entry) => entry.environmentId === member.environmentId)
+                ?.label
+            : null,
       })),
       groupMemberCount: props.members.length,
       hasOtherMembers: props.hasOtherMembers,
@@ -247,9 +249,9 @@ function ProjectOverviewContent(props: {
       unloadedThreadCount: readUnloadedThreadCount(members, threads),
     });
     Dialog.confirm({
-      title: plan.targetKind === "checkout" ? "Remove checkout" : "Remove project",
-      message: plan.confirmationMessage,
-      confirmText: plan.targetKind === "checkout" ? "Remove checkout" : "Remove project",
+      title: plan.title,
+      message: plan.note === undefined ? plan.text : `${plan.text}\n\n${plan.note}`,
+      confirmText: plan.confirmLabel,
       destructive: true,
       onCancel: finishRemoval,
       onConfirm: () => {

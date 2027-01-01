@@ -1,4 +1,3 @@
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import {
   parseScopedThreadKey,
   scopeProjectRef,
@@ -27,6 +26,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useRouter } from "@tanstack/react-router";
 
+import { useDeletionQuestion } from "./useDeletionQuestion";
 import { erasesThreads } from "../state/threadErasure";
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -335,6 +335,7 @@ export function useThreadActions() {
   });
   const sidebarThreadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
+  const describeDeletion = useDeletionQuestion();
   const confirmThreadUnpin = useClientSettings((settings) => settings.confirmThreadUnpin);
   const clearComposerDraftForThread = useComposerDraftStore((store) => store.clearDraftThread);
   const clearProjectDraftThreadById = useComposerDraftStore(
@@ -1013,11 +1014,9 @@ export function useThreadActions() {
     const erase = localApi !== undefined && erasesThreads(target.environmentId);
     if ((confirmThreadDelete || erase) && localApi) {
       const title = resolved?.thread.title ?? knownTitle ?? "this thread";
+      const question = await describeDeletion({ what: "thread", title, threads: [target] });
       const confirmationResult = await settlePromise(() =>
-        localApi.dialogs.confirm(
-          [`Delete thread "${title}"?`, threadDeletionText("thread", [erase])].join("\n"),
-          { variant: "destructive" },
-        ),
+        localApi.dialogs.confirm(question.message, question.options),
       );
       if (confirmationResult._tag === "Failure") {
         return confirmationResult;

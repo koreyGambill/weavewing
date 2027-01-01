@@ -1,3 +1,5 @@
+import { useDeletionPreview } from "../../hooks/useDeletionQuestion";
+import { readEnvironments } from "../../state/environments";
 import { erasesThreads } from "../../state/threadErasure";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -275,6 +277,7 @@ function ProjectDetail({
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
     ) ?? group.memberProjects[0]!;
   const threads = useThreadShells();
+  const previewDeletion = useDeletionPreview();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
@@ -351,18 +354,31 @@ function ProjectDetail({
 
     const targets = members.map((member) => ({
       ...member,
+      environmentLabel: readEnvironments().length > 1 ? member.environmentLabel : null,
       erases: erasesThreads(member.environmentId),
     }));
-    const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval({
+    const asked = targets.filter(({ erases }) => erases);
+    const { projectThreads, isWholeGroup, title, text, note, confirmLabel } = planProjectRemoval({
       members: targets,
       groupMemberCount: group.memberProjects.length,
       hasOtherMembers,
       displayName: group.displayName,
       threads,
       unloadedThreadCount: readUnloadedThreadCount(members, threads),
+      ...(asked.length === targets.length
+        ? {
+            preview: await previewDeletion(
+              asked.map(({ environmentId, id }) => ({ environmentId, input: { projectId: id } })),
+            ),
+          }
+        : {}),
     });
     const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
+      api.dialogs.confirm(`${title}\n${text}`, {
+        variant: "destructive",
+        confirmLabel,
+        ...(note === undefined ? {} : { note }),
+      }),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return;
     if (checkProjectAccess(members, "Failed to remove project")) return;

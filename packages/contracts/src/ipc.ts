@@ -1452,6 +1452,8 @@ export interface ConfirmDialogOptions {
   readonly variant?: ConfirmDialogVariant;
   /** What the confirming button says. Defaults to Confirm. */
   readonly confirmLabel?: string;
+  /** Shown more quietly below the message. */
+  readonly note?: string;
   /** Which button takes focus on open. Defaults to Cancel. */
   readonly initialFocus?: "confirm" | "cancel";
   /** Keeps Confirm disabled this long after opening, so a click meant for an earlier dialog misses. */

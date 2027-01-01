@@ -75,6 +75,9 @@ vi.mock("../state/entities", () => ({
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
+vi.mock("./useDeletionQuestion", () => ({
+  useDeletionQuestion: () => async () => ({ message: "Delete?", options: {} }),
+}));
 vi.mock("../state/threadErasure", () => ({ erasesThreads: () => true }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));

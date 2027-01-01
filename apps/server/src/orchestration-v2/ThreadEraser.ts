@@ -77,7 +77,7 @@ const checkThread = Schema.decodeUnknownEffect(OrchestrationV2AppThreadJson);
 
 export interface EraserReport {
   readonly erased: ReadonlyArray<ThreadId>;
-  /** A live fork still shows a part, which goes once the fork does. */
+  /** A live fork still shows a part, or has yet to take it over. Each look comes back to them. */
   readonly shownByForks: ReadonlyArray<ThreadId>;
   /** Work for the thread is still under way, so a later look comes back to it. */
   readonly busy: ReadonlyArray<ThreadId>;
@@ -162,18 +162,26 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
         JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
         JOIN orchestration_v2_effect_outbox AS effect USING (thread_id)
         WHERE thread.deleted_at IS NOT NULL AND effect.status IN ('pending', 'running')
-      ) OR EXISTS (
-        -- A copy that has not had its first turn still gets its context from here.
+      ) AS busy
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows[0]?.busy === 1),
+    );
+
+  // A copy gets its context from here with its first turn, which may never come.
+  const isAwaitedByCopy = (threadId: ThreadId) =>
+    sql<{ readonly awaited: number }>`
+      SELECT EXISTS (
         SELECT 1 FROM orchestration_v2_projection_context_transfers AS transfer
         JOIN orchestration_v2_projection_threads AS target
           ON target.thread_id = transfer.target_thread_id
         WHERE transfer.source_thread_id = ${threadId}
           AND transfer.status = 'pending'
           AND target.deleted_at IS NULL
-      ) AS busy
+      ) AS awaited
     `.pipe(
       NodeSqliteClient.readOnly,
-      Effect.map((rows) => rows[0]?.busy === 1),
+      Effect.map((rows) => rows[0]?.awaited === 1),
     );
 
   const keptEvents = (threadId: ThreadId) =>
@@ -315,6 +323,7 @@ export const make = Effect.fn("ThreadEraser.make")(function* (rest: Effect.Effec
 
   const erase = Effect.fn("ThreadEraser.erase")(function* (threadId: ThreadId) {
     if (yield* isBusy(threadId)) return "busy" as const;
+    if (yield* isAwaitedByCopy(threadId)) return "shownByForks" as const;
     yield* deleteEvents(threadId);
     const { with_fork: lastShown } = yield* shownByLiveForks(threadId, threadId);
     if (lastShown !== null) {

@@ -1,4 +1,5 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { readForksThatStay } from "./deletionPreview.ts";
 import { lastRunsShown } from "./shownByLiveForks.ts";
 import { REVIEW_ANSWER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
@@ -664,6 +665,10 @@ export interface ProjectionStoreV2Shape {
    * owns them, and no message or answer still shown holds them. A file whose owner cannot be told
    * is left out.
    */
+  /** Whether a fork that stays shows a part of these threads, which are about to be deleted. */
+  readonly haveForksThatStay: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<boolean, ProjectionStoreReadError>;
   readonly getRemovableAttachmentIds: (
     threadId: ThreadId,
     attachmentIds: ReadonlyArray<string>,
@@ -8006,6 +8011,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return shown;
     });
 
+    const haveForksThatStay: ProjectionStoreV2Shape["haveForksThatStay"] = (threadIds) =>
+      readForksThatStay(sql)(threadIds).pipe(
+        Effect.mapError(
+          (cause) => new ProjectionStoreReadError({ threadId: threadIds[0]!, cause }),
+        ),
+      );
+
     const getRemovableAttachmentIds: ProjectionStoreV2Shape["getRemovableAttachmentIds"] =
       Effect.fn("ProjectionStore.getRemovableAttachmentIds")(
         function* (threadId, attachmentIds) {
@@ -12084,6 +12096,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       searchThread: ofThread(readOnReader(searchThread)),
       searchThreadStream: ofThread(searchThreadStream),
       getThreadAttachmentIds: ofThread(readOnReader(getThreadAttachmentIds)),
+      haveForksThatStay: ofNobody(haveForksThatStay),
       getRemovableAttachmentIds: ofThread(readOnReader(getRemovableAttachmentIds)),
     } satisfies DeclaredReads<ProjectionStoreV2Shape>;
   }),

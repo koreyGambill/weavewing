@@ -1,4 +1,4 @@
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
+import { useDeletionQuestion } from "./useDeletionQuestion";
 import { erasesThreads } from "../state/threadErasure";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "../components/chat/changeThreadFolderDialogState";
@@ -101,6 +101,7 @@ export function useThreadActionMenu(input: {
     deleteThread,
     markThreadUnread,
   } = useThreadActions();
+  const describeDeletion = useDeletionQuestion();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -371,13 +372,13 @@ export function useThreadActionMenu(input: {
         case "delete": {
           // Always asked here, whatever the setting says: the symbol is one careless click away.
           const erase = erasesThreads(threadRef.environmentId);
+          const question = await describeDeletion({
+            what: "thread",
+            title: thread.title,
+            threads: [threadRef],
+          });
           const confirmed = await settlePromise(() =>
-            api.dialogs.confirm(
-              [`Delete thread "${thread.title}"?`, threadDeletionText("thread", [erase])].join(
-                "\n",
-              ),
-              { variant: "destructive" },
-            ),
+            api.dialogs.confirm(question.message, question.options),
           );
           if (confirmed._tag === "Failure" || !confirmed.value) return;
           const deleted = await deleteThread(threadRef, { erase });

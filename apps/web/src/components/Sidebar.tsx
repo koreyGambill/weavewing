@@ -1,5 +1,5 @@
-import { threadDeletionText } from "@weave/client-runtime/state/thread-deletion-text";
 import { isListedThreadLineage, type Profile } from "@weave/contracts";
+import { useDeletionQuestion } from "../hooks/useDeletionQuestion";
 import { erasesThreads } from "../state/threadErasure";
 import {
   type HitCount,
@@ -1648,6 +1648,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { isMobile, setOpenMobile } = useSidebar();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
+  const describeDeletion = useDeletionQuestion();
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -4984,14 +4985,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (choice !== "delete") return;
       const erases = actionTargets.map((thread) => erasesThreads(thread.environmentId));
       if (confirmThreadDelete || erases.includes(true)) {
+        const question = await describeDeletion({
+          what: "thread",
+          threads: actionTargets.map((thread) => ({
+            environmentId: thread.environmentId,
+            threadId: thread.id,
+          })),
+          ...(actionTargets.length === 1 ? { title: actionTargets[0]!.title } : {}),
+        });
         const confirmed = await settlePromise(() =>
-          ensureLocalApi().dialogs.confirm(
-            [
-              `Delete ${count} thread${count === 1 ? "" : "s"}?`,
-              threadDeletionText(count === 1 ? "thread" : "threads", erases),
-            ].join("\n"),
-            { variant: "destructive" },
-          ),
+          ensureLocalApi().dialogs.confirm(question.message, question.options),
         );
         if (confirmed._tag === "Failure" || !confirmed.value) return;
       }
@@ -5477,13 +5480,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "delete": {
             // Always asked here, whatever the setting says: the symbol is one careless click away.
             const erase = erasesThreads(threadRef.environmentId);
+            const question = await describeDeletion({
+              what: "thread",
+              title: thread.title,
+              threads: [threadRef],
+            });
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(
-                [`Delete thread "${thread.title}"?`, threadDeletionText("thread", [erase])].join(
-                  "\n",
-                ),
-                { variant: "destructive" },
-              ),
+              api.dialogs.confirm(question.message, question.options),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
             const result = await deleteThread(threadRef, { erase });

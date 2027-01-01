@@ -340,7 +340,8 @@ it.effect("waits for a copy that has not taken its context yet", () =>
       payload_json: "{}",
     });
     const eraser = yield* ThreadEraser.make(Effect.void);
-    assert.deepEqual(yield* eraser.look, { ...nothing, busy: [source] });
+    // Not as busy, or the worker would look again every minute for as long as nobody writes.
+    assert.deepEqual(yield* eraser.look, { ...nothing, shownByForks: [source] });
     yield* sql`UPDATE orchestration_v2_projection_context_transfers SET status = 'consumed'
       WHERE context_transfer_id = 'waiting'`;
     assert.deepEqual(yield* eraser.look, { ...nothing, erased: [source] });

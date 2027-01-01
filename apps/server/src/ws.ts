@@ -3426,6 +3426,14 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectsRevokeOutsideEdits]: (input) =>
           workspaceFileSystem.revokeOutsideEdits(input),
+        [WS_METHODS.projectsPreviewDeletion]: (input) =>
+          projectService
+            .previewDeletion(input)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
+              ),
+            ),
         [WS_METHODS.projectsMutate]: (mutation) =>
           startup.enqueueCommand(mutateProject(mutation)).pipe(
             Effect.mapError(

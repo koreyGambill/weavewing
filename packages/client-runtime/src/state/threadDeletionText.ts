@@ -1,25 +1,49 @@
 import { PRODUCT_NAME } from "../productName.ts";
 
-/** What stays elsewhere after messages are erased, for threads and projects alike. */
-export const ERASING_LEAVES =
-  "Forks keep the part they show. Backups of the database and the agent's own files, such as Claude's or Codex's, keep their copies until you delete those.";
+/** A question before something that can't be undone: what happens first, what stays below it. */
+export interface DeletionQuestion {
+  readonly title: string;
+  readonly text: string;
+  /** Shown more quietly. */
+  readonly note?: string;
+  readonly confirmLabel: string;
+}
 
-/**
- * What deleting does, for the question before it. `erases` says for each thread whether its computer
- * erases messages; one with an older version only hides them.
- */
-export const threadDeletionText = (
-  what: "thread" | "threads" | "side chat",
-  erases: ReadonlyArray<boolean>,
-) => {
+/** Where words stay after erasing. Forks count unless the server said that there are none. */
+export const copiesStay = (hasForks: boolean | undefined) =>
+  `Copies stay in ${hasForks === false ? "" : "forks, in "}backups of the database, and in Claude's or Codex's own files.`;
+
+/** The question before deleting threads. */
+export function threadDeletionQuestion(deletion: {
+  readonly what: "thread" | "side chat";
+  /** The name of a single one. */
+  readonly title?: string;
+  /** For each thread whether its computer erases messages; an older one only hides them. */
+  readonly erases: ReadonlyArray<boolean>;
+  /** Undefined while the server hasn't said. */
+  readonly hasForks?: boolean;
+}): DeletionQuestion {
+  const { what, title, erases } = deletion;
+  const count = erases.length;
   const older = erases.filter((erased) => !erased).length;
-  if (older === 0)
-    return what === "threads"
-      ? `This erases the threads and their messages for good. You can't bring them back. ${ERASING_LEAVES}`
-      : `This erases the ${what} and its messages for good. You can't bring it back. ${ERASING_LEAVES}`;
-  if (older < erases.length)
-    return `This erases the threads and their messages for good, except for ${older} on a computer with an older ${PRODUCT_NAME}: there the messages stay in the database. You can't bring any of them back. ${ERASING_LEAVES}`;
-  return what === "threads"
-    ? `This removes the threads from ${PRODUCT_NAME}, and you can't bring them back. Their messages stay in the database on the computer they ran on.`
-    : `This removes the ${what} from ${PRODUCT_NAME}, and you can't bring it back. Its messages stay in the database on the computer it ran on.`;
-};
+  const isOne = count === 1;
+  const name = isOne ? `${what} "${title ?? "this thread"}"` : `${count} threads`;
+  if (older === count)
+    return {
+      title: `Delete ${name}?`,
+      text: isOne
+        ? `This removes the ${what} from ${PRODUCT_NAME}, and you can't bring it back. Its messages stay in the database on the computer it ran on.`
+        : `This removes the threads from ${PRODUCT_NAME}, and you can't bring them back. Their messages stay in the database on the computer they ran on.`,
+      confirmLabel: "Delete",
+    };
+  return {
+    title: isOne ? `Delete "${title ?? "this thread"}" for good?` : `Delete ${name} for good?`,
+    text: isOne
+      ? `The ${what} and its messages are erased. You can't bring them back.`
+      : older === 0
+        ? "The threads and their messages are erased. You can't bring them back."
+        : `The threads and their messages are erased, except for ${older} on a computer with an older ${PRODUCT_NAME}: there the messages stay in the database. You can't bring any of them back.`,
+    note: copiesStay(deletion.hasForks),
+    confirmLabel: "Delete for good",
+  };
+}

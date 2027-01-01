@@ -7,6 +7,7 @@ export type ConfirmDialogState =
       readonly message: string;
       readonly variant: ConfirmDialogVariant;
       readonly confirmLabel: string;
+      readonly note: string | undefined;
       readonly initialFocus: ConfirmDialogOptions["initialFocus"];
       readonly confirmDelayMs: number;
     }
@@ -15,6 +16,7 @@ export type ConfirmDialogState =
       readonly message: string;
       readonly variant: ConfirmDialogVariant;
       readonly confirmLabel: string;
+      readonly note: string | undefined;
       readonly initialFocus: ConfirmDialogOptions["initialFocus"];
       readonly confirmDelayMs: number;
     };
@@ -23,6 +25,7 @@ type PendingConfirmation = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly confirmLabel: string;
+  readonly note: string | undefined;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
   readonly confirmDelayMs: number;
   readonly resolve: (confirmed: boolean) => void;
@@ -79,6 +82,7 @@ export function requestConfirmDialog(
       message,
       variant: options?.variant ?? "default",
       confirmLabel: options?.confirmLabel ?? "Confirm",
+      note: options?.note,
       initialFocus: options?.initialFocus,
       confirmDelayMs: options?.confirmDelayMs ?? 0,
       resolve,
@@ -94,6 +98,7 @@ export function requestConfirmDialog(
       message,
       variant: pending.variant,
       confirmLabel: pending.confirmLabel,
+      note: pending.note,
       initialFocus: pending.initialFocus,
       confirmDelayMs: pending.confirmDelayMs,
     });
@@ -117,6 +122,7 @@ export function respondToConfirmDialog(confirmed: boolean): void {
     message: state.message,
     variant: state.variant,
     confirmLabel: state.confirmLabel,
+    note: state.note,
     initialFocus: state.initialFocus,
     confirmDelayMs: state.confirmDelayMs,
   });
@@ -137,6 +143,7 @@ export function completeConfirmDialogClose(): void {
     message: next.message,
     variant: next.variant,
     confirmLabel: next.confirmLabel,
+    note: next.note,
     initialFocus: next.initialFocus,
     confirmDelayMs: next.confirmDelayMs,
   });
