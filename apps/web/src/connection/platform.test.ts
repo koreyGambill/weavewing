@@ -35,6 +35,7 @@ import {
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
+import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth.ts";
 import * as Runtime from "../lib/runtime.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
@@ -549,7 +550,7 @@ async function fetchLocal(input: Request | URL | string) {
 
 /** The desktop app with this computer and WSL. `own` answers for this computer. */
 function setUpLocalComputers(options: {
-  readonly token?: () => Promise<string>;
+  readonly token?: () => Promise<string | null>;
   readonly own?: () => Promise<Response>;
   readonly wsl?: () => Promise<Response>;
 }) {
@@ -560,6 +561,7 @@ function setUpLocalComputers(options: {
     wsBaseUrl: `ws://127.0.0.1:${port}/`,
     bootstrapToken: "token",
   });
+  __resetDesktopPrimaryAuthForTests();
   let listener: (() => void) | null = null;
   vi.stubGlobal("window", {
     location: new URL("http://localhost/"),
@@ -611,7 +613,7 @@ it.live.each([
   ["could not be had", () => Promise.reject(new Error("The backend stopped."))],
 ])("finds this computer and WSL while the token of this computer %s", ([, token]) =>
   Effect.gen(function* () {
-    setUpLocalComputers({ token: token as () => Promise<string> });
+    setUpLocalComputers({ token: token as () => Promise<string | null> });
     const found = yield* (yield* localComputers).pipe(
       Stream.map(idsOf),
       Stream.filter((ids) => ids.length === 2),
@@ -660,6 +662,27 @@ it.live("asks this computer again when its server is ready, and leaves WSL alone
   }),
 );
 
+it.live("finds WSL while this computer takes the question who it is and never answers", () =>
+  Effect.gen(function* () {
+    let ownAsked = 0;
+    let wslAsked = 0;
+    const { reportReady } = setUpLocalComputers({
+      own: async () => (ownAsked++ === 0 ? describes("3201") : new Promise(() => {})),
+      wsl: async () => (wslAsked++ === 0 ? new Response(null, { status: 503 }) : describes("3202")),
+    });
+    const lists = yield* Queue.unbounded<ReadonlyArray<PlatformConnectionRegistration>>();
+    yield* (yield* localComputers).pipe(
+      Stream.runForEach((all) => Queue.offer(lists, all)),
+      Effect.forkScoped,
+    );
+    expect(idsOf(yield* Queue.take(lists))).toEqual(["environment-3201"]);
+    yield* Effect.promise(reportReady);
+    expect(idsOf(yield* Queue.take(lists))).toEqual(["environment-3201", "environment-3202"]);
+    // The question that nobody answers has begun, and WSL is there already.
+    yield* Effect.promise(() => vi.waitFor(() => expect(ownAsked).toBe(2)));
+  }),
+);
+
 it.live("finds WSL as soon as it is ready, also after its description has failed", () =>
   Effect.gen(function* () {
     let asked = 0;
@@ -677,5 +700,29 @@ it.live("finds WSL as soon as it is ready, also after its description has failed
     const next = yield* Queue.take(lists);
     expect(idsOf(next)).toEqual(["environment-3201", "environment-3202"]);
     expect(next[0]).toBe(first[0]);
+  }),
+);
+
+it.live.each([
+  ["was rejected", async () => null, "ConnectionBlockedError"],
+  [
+    "could not be had",
+    () => Promise.reject(new Error("The backend stopped.")),
+    "ConnectionTransientError",
+  ],
+])("reports a token of this computer that %s", ([, token, tag]) =>
+  Effect.gen(function* () {
+    setUpLocalComputers({ token: token as () => Promise<string | null> });
+    const auth = yield* ClientCapabilities.PrimaryEnvironmentAuth.pipe(
+      Effect.provide(layer.pipe(Layer.provide(Runtime.layer))),
+    );
+    // A blocked connection waits for the user or for new credentials; the other is tried again.
+    const failure = yield* Effect.flip(auth.bearerToken);
+    expect(failure._tag).toBe(tag);
+    // Pairing cannot help here, only the desktop app itself.
+    if (tag === "ConnectionBlockedError") expect(failure.hop).toBe("device");
+    // The desktop app may have a good one the next time.
+    window.desktopBridge!.getLocalEnvironmentBearerToken = async () => "token";
+    expect(Option.getOrNull(yield* auth.bearerToken)).toBe("token");
   }),
 );
