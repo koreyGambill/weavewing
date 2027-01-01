@@ -1361,7 +1361,7 @@ function ThreadDetailBody(
       <ThreadSideChatsRow
         compact={usesPhoneComposer}
         environmentId={props.environmentId}
-        sideChats={sideChatPlacement.unplaced}
+        sideChats={usesPhoneComposer ? sideChats : sideChatPlacement.unplaced}
       />
     </>
   );

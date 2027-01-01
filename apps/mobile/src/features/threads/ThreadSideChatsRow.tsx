@@ -58,8 +58,8 @@ export function ThreadContextArchivesRow(props: {
 }
 
 /**
- * Fallback strip for side chats whose source message isn't loaded in the current history page
- * or has no matching anchor or run. Each opens as a standalone thread so no side chat disappears.
+ * The phone shortcut lists every side chat. The tablet strip only needs chats
+ * that have no visible source message.
  */
 export function ThreadSideChatsRow(props: {
   readonly compact?: boolean;
