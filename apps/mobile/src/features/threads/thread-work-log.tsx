@@ -10,6 +10,7 @@ import {
   WorkLogPressable,
 } from "./work-log-layout";
 import { QuestionAnswerHistory } from "./QuestionAnswerHistory";
+import { useLargeText } from "../../components/ui/useLargeText";
 import { ApprovalStatusChip } from "./PendingApprovalCard";
 import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command-output";
 import {
@@ -868,6 +869,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   },
 ) {
   const { row, expanded } = props;
+  const largeText = useLargeText();
   const openLinkedThread = useOpenLinkedThread();
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
@@ -971,7 +973,24 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     row.projectedItem.item.failure.class === "usage_limit" &&
     row.projectedItem.item.status !== "completed";
   const isWarning = isUsageLimit || (isSystemNotice && row.icon === "warning");
-  const firstLineHeight = isWarning ? props.rowSizing.estimatedRowHeight : undefined;
+  // An inherited approval was answered in its source thread, which this feed does not load.
+  const approvalStatus =
+    failureItem.type === "approval_request" && row.projectedItem.visibility === "local" ? (
+      <ApprovalRowStatus
+        environmentId={props.environmentId}
+        threadId={failureItem.threadId}
+        requestId={failureItem.requestId}
+        offers={failureItem}
+      />
+    ) : null;
+  // Beside large text the status leaves no room for what was asked.
+  const statusBelow = largeText && approvalStatus !== null;
+  const wrap = isWarning
+    ? props.rowSizing.wrap
+    : statusBelow
+      ? { ...props.rowSizing.wrap, lines: 2 }
+      : undefined;
+  const firstLineHeight = wrap ? props.rowSizing.estimatedRowHeight : undefined;
   const iconIsDestructive =
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
   const failed = row.status === "failure";
@@ -989,7 +1008,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
     >
       <WorkLogPressable
-        wraps={isWarning}
+        wraps={wrap !== undefined}
         accessibilityRole={
           notifiedSubagentThreadId !== undefined ? "link" : canExpand ? "button" : undefined
         }
@@ -1066,7 +1085,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : (
               <WorkLogLabel
                 tone={isWarning ? "warning" : iconIsDestructive ? "danger" : "default"}
-                wrap={isWarning ? props.rowSizing.wrap : undefined}
+                wrap={wrap}
               >
                 {displayText}
                 {answerPreview ? (
@@ -1089,15 +1108,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           className="shrink-0 flex-row items-center gap-px"
           style={firstLineHeight === undefined ? undefined : { height: firstLineHeight }}
         >
-          {/* An inherited approval was answered in its source thread, which this feed does not load. */}
-          {failureItem.type === "approval_request" && row.projectedItem.visibility === "local" ? (
-            <ApprovalRowStatus
-              environmentId={props.environmentId}
-              threadId={failureItem.threadId}
-              requestId={failureItem.requestId}
-              offers={failureItem}
-            />
-          ) : null}
+          {statusBelow ? null : approvalStatus}
           {props.copied ? (
             <Text className="pr-1 font-weave-medium text-3xs text-adaptive-emerald-600-400">
               Copied
@@ -1129,6 +1140,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           </View>
         </View>
       </WorkLogPressable>
+      {statusBelow ? <View className="mb-1 ml-8 flex-row">{approvalStatus}</View> : null}
 
       {expanded &&
       (reasoning ||

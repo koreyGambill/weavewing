@@ -18,6 +18,7 @@ import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
+import { useLargeText } from "./ui/useLargeText";
 
 const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
@@ -44,6 +45,8 @@ export function ComposerInlineControl(props: {
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
   const reducedMotion = useReducedMotion();
+  // Large text has no room for both, so there the label comes first and the suffix gets the rest.
+  const largeText = useLargeText();
   // Keep the picker anchored to its parent while the editor changes height.
   const animatesLabel = props.iconOnly !== undefined;
   const iconSize = props.size === "large" ? 20 : smallIconSize;
@@ -62,7 +65,7 @@ export function ComposerInlineControl(props: {
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
         className={cn(
-          "h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle",
+          "min-h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle",
           props.iconOnly && props.showChevron === false && "min-w-[44px] justify-center",
         )}
         disabled={props.disabled || props.static}
@@ -105,7 +108,9 @@ export function ComposerInlineControl(props: {
           </Animated.View>
         )}
         {!props.iconOnly && props.suffix ? (
-          <View className="min-w-0 max-w-[45%] shrink-0">{props.suffix}</View>
+          <View className={largeText ? "min-w-14 shrink-[1000]" : "min-w-0 max-w-[45%] shrink-0"}>
+            {props.suffix}
+          </View>
         ) : null}
         {props.showChevron === false ? null : (
           <SymbolView

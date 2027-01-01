@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, View } from "react-native";
+import { Keyboard, useWindowDimensions, View } from "react-native";
 
 import { ComposerInlineControl } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -30,9 +30,16 @@ interface ComposerLocationProps {
     | undefined;
 }
 
+/** Above this the project fills the line; the sheet behind it still names the computer and branch. */
+const PROJECT_ONLY_FONT_SCALE = 3;
+
 export function ComposerLocationControl(props: ComposerLocationProps) {
   const [open, setOpen] = useState(false);
-  const summary = [props.machine, props.branch].filter(Boolean).join(" · ");
+  const { fontScale } = useWindowDimensions();
+  const summary =
+    fontScale > PROJECT_ONLY_FONT_SCALE
+      ? ""
+      : [props.machine, props.branch].filter(Boolean).join(" · ");
   return (
     <>
       <ComposerInlineControl
