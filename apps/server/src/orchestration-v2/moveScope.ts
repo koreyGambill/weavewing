@@ -21,8 +21,8 @@ export interface MovesAlong {
 export const readMoveScope = (sql: SqlClient.SqlClient) =>
   Effect.fn("moveScope.readMoveScope")(function* (
     threadId: ThreadId,
-    /** Where the thread goes. Nothing goes along when it is there already. */
-    destination: ProjectId,
+    /** Where the thread goes, null for a project to come. Nothing goes along if it is there already. */
+    destination: ProjectId | null,
   ) {
     const rows = yield* sql<{
       readonly id: ThreadId;
@@ -57,7 +57,7 @@ export const readMoveScope = (sql: SqlClient.SqlClient) =>
             OR json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
           )))
       ), along(id, depth) AS (
-        SELECT id, 0 FROM thread WHERE id = ${threadId} AND project_id <> ${destination}
+        SELECT id, 0 FROM thread WHERE id = ${threadId} AND project_id IS NOT ${destination}
         UNION
         SELECT child.id, along.depth + 1
         FROM along

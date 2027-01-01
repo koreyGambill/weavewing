@@ -5,8 +5,16 @@ import {
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
-import { CommandId, type ScopedThreadRef, type XwingEnvironmentId } from "@weave/contracts";
+import {
+  CommandId,
+  DevelopmentEnvironmentSelectionRejectedError,
+  type ScopedThreadRef,
+  type ThreadId,
+  type XwingEnvironmentId,
+} from "@weave/contracts";
+import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
+import * as Schema from "effect/Schema";
 import { FolderIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -31,6 +39,8 @@ import {
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
 import { useThreadEnvironmentUsage } from "../xwing/ThreadEnvironments";
+
+const isRejected = Schema.is(DevelopmentEnvironmentSelectionRejectedError);
 
 /** Names what goes along to another project, or nothing while the project stays the same. */
 function movesAlong(sideChats: number, subagents: number) {
@@ -90,16 +100,29 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
       : null,
   );
   const destination = useDebouncedValue(folder.trim(), 200);
-  const along = useEnvironmentQuery(
+  const preview = useEnvironmentQuery(
     canChange && destination !== ""
       ? threadFolderChangePreview({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId, folder: destination },
         })
       : null,
-  ).data;
+  );
+  // An older server can't answer, which must not stand in the way.
+  const isAsking = folder.trim() !== destination || (preview.isPending && preview.data === null);
+  const along = isAsking ? null : preview.data;
   const alongText = along ? movesAlong(along.sideChats, along.subagents) : null;
   const working = along?.working ?? null;
+  // Background work and terminals show only when the server refuses.
+  const [refusedFor, setRefusedFor] = useState<ThreadId | null>(null);
+  const blocking =
+    working ??
+    (refusedFor === null
+      ? null
+      : {
+          threadId: refusedFor,
+          title: threads.find(({ id }) => id === refusedFor)?.title ?? "A side chat or subagent",
+        });
   const currentFolder = thread?.worktreePath ?? project?.workspaceRoot;
   const recent = [
     ...new Set(
@@ -113,11 +136,13 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
   const busy = thread !== null && threadRuntimeIsActive(thread.runtime);
   const choose = (path: string, environment?: XwingEnvironmentId) => {
     setFolder(path);
+    setRefusedFor(null);
     setXwingEnvironmentId(environment);
   };
   const submit = async () => {
-    if (!thread || !canChange || pending || busy || working !== null) return;
+    if (!thread || !canChange || pending || busy || isAsking || working !== null) return;
     setPending(true);
+    setRefusedFor(null);
     const result = await change({
       environmentId: threadRef.environmentId,
       input: {
@@ -136,7 +161,10 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
         description: result.value.worktreePath ?? folder,
       });
       close();
+      return;
     }
+    const error = squashAtomCommandFailure(result);
+    if (isRejected(error) && error.alongWith !== undefined) setRefusedFor(error.threadId);
   };
   return (
     <Dialog
@@ -227,15 +255,15 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
               ))}
             </div>
             {alongText ? <p className="mt-2 text-sm text-muted-foreground">{alongText}</p> : null}
-            {working ? (
+            {blocking ? (
               <p className="mt-2 text-sm text-muted-foreground">
                 <ThreadOpenLink
-                  thread={{ environmentId: threadRef.environmentId, threadId: working.threadId }}
-                  hint={{ title: working.title }}
+                  thread={{ environmentId: threadRef.environmentId, threadId: blocking.threadId }}
+                  hint={{ title: blocking.title }}
                   className="text-primary hover:underline"
                   onClick={close}
                 >
-                  {working.title}
+                  {blocking.title}
                 </ThreadOpenLink>{" "}
                 is still working. Stop it or let it finish before changing folder.
               </p>
@@ -258,7 +286,13 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
             <Button
               type="submit"
               disabled={
-                !thread || !canChange || busy || working !== null || pending || folder.trim() === ""
+                !thread ||
+                !canChange ||
+                busy ||
+                isAsking ||
+                working !== null ||
+                pending ||
+                folder.trim() === ""
               }
             >
               {pending ? "Changing…" : "Change folder"}

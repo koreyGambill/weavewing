@@ -5306,6 +5306,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         let busyTerminalCheckout: string | null | undefined;
         let busyTerminalThread: string | undefined;
+        let madeScratchProject = false;
         const holds: Array<{ readonly id: string; readonly owner: string; readonly key: string }> =
           [];
         const managedWorktree = "/native/repo/worktree";
@@ -5399,7 +5400,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
                 isScratchProject: (id) => Effect.succeed(id === scratchProjectId),
                 namedProjectsRoot: "/projects",
-                ensureScratchProject: Effect.succeed({ projectId: scratchProjectId }),
+                ensureScratchProject: Effect.sync(() => {
+                  madeScratchProject = true;
+                  return { projectId: scratchProjectId };
+                }),
+                findScratchProject: Effect.sync(() =>
+                  madeScratchProject ? Option.some(scratchProjectId) : Option.none(),
+                ),
               }),
               Layer.mock(DevelopmentEnvironmentCheckouts.DevelopmentEnvironmentCheckouts)({
                 list: () =>
@@ -5626,6 +5633,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           subagents: 0,
           working: null,
         });
+        // A folder without a project counts as another project, which only the move itself makes.
+        assert.equal((yield* preview("/unregistered")).sideChats, 1);
+        assert.isFalse(madeScratchProject);
         busyTerminalThread = chatId;
         const busyChat = yield* changeFolder({
           ...move,

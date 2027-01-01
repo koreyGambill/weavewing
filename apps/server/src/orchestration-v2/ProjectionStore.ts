@@ -671,10 +671,10 @@ export interface ProjectionStoreV2Shape {
   readonly getDeletionScope: (
     target: { readonly threadId: ThreadId } | { readonly projectId: ProjectId },
   ) => Effect.Effect<DeletionScope, ProjectionStoreReadError>;
-  /** The side chats and helpers that go along when the thread gets this project, parents first. */
+  /** What goes along when the thread gets this project, or a new one if null; parents first. */
   readonly getMoveScope: (
     threadId: ThreadId,
-    destination: ProjectId,
+    destination: ProjectId | null,
   ) => Effect.Effect<ReadonlyArray<MovesAlong>, ProjectionStoreV2Error>;
   /** Whether a part of these threads, which are about to be deleted, stays in a fork. */
   readonly staysInForks: (

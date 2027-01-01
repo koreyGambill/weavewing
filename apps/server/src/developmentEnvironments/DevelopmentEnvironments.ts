@@ -306,7 +306,8 @@ const make = Effect.gen(function* () {
   const folderKey = (target: string) =>
     canonical(target).pipe(Effect.map(normalizeProjectPathForComparison));
 
-  const projectForFolder = Effect.fn("DevelopmentEnvironments.projectForFolder")(
+  /** The project that a folder belongs to, or null without one. Creates nothing. */
+  const findProjectForFolder = Effect.fn("DevelopmentEnvironments.findProjectForFolder")(
     function* (folder: string) {
       const destination = yield* folderKey(folder);
       const registered = yield* projects.listShells();
@@ -355,7 +356,7 @@ const make = Effect.gen(function* () {
       matching.sort((a, b) => b.root.length - a.root.length);
       const [deepest, next] = matching;
       if (deepest && deepest.root.length !== next?.root.length) return deepest.id;
-      return (yield* managedFolders.ensureScratchProject).projectId;
+      return null;
     },
     Effect.mapError(
       () => new DevelopmentEnvironmentPersistenceError({ operation: "select-workspace" }),
@@ -404,7 +405,17 @@ const make = Effect.gen(function* () {
     };
   };
 
-  const readMovesAlong = (threadId: ThreadId, destination: ProjectId) =>
+  const projectForFolder = Effect.fn("DevelopmentEnvironments.projectForFolder")(
+    function* (folder: string) {
+      const found = yield* findProjectForFolder(folder);
+      return found ?? (yield* managedFolders.ensureScratchProject).projectId;
+    },
+    Effect.mapError(
+      () => new DevelopmentEnvironmentPersistenceError({ operation: "select-workspace" }),
+    ),
+  );
+
+  const readMovesAlong = (threadId: ThreadId, destination: ProjectId | null) =>
     projections
       .getMoveScope(threadId, destination)
       .pipe(
@@ -496,6 +507,7 @@ const make = Effect.gen(function* () {
     if (projectId !== undefined) {
       // What works in the same folder leaves it too, so its commands must be finished as well.
       for (const { id, ownFolder } of yield* readMovesAlong(input.threadId, projectId)) {
+        // Its terminals stay in their folder, and only WEAVE_PROJECT_ROOT names the old project.
         if (ownFolder !== null) continue;
         const { worktreePath } = yield* projections
           .getThread(id)
@@ -610,7 +622,10 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadFolderUnavailableError({ folder: input.folder, cause }),
         ),
       );
-    const along = yield* readMovesAlong(input.threadId, yield* projectForFolder(folder));
+    const destination =
+      (yield* findProjectForFolder(folder)) ??
+      Option.getOrNull(yield* managedFolders.findScratchProject);
+    const along = yield* readMovesAlong(input.threadId, destination);
     const working = along.find(({ isWorking }) => isWorking);
     return {
       sideChats: along.filter(({ isSideChat }) => isSideChat).length,

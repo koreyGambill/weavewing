@@ -1,8 +1,15 @@
+import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { RunId, type ThreadId, WS_METHODS } from "@weave/contracts";
+import {
+  DevelopmentEnvironmentSelectionRejectedError,
+  RunId,
+  type ThreadId,
+  WS_METHODS,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -52,18 +59,30 @@ it("names what moves along and waits for a helper that works", async () => {
     Effect.succeed({ parentPath: "/workspace", entries: [] }),
   );
   let isWorking = true;
+  const shed = Deferred.makeUnsafe<void>();
   using _preview = answerRpc(
     WS_METHODS.threadsPreviewFolderChange,
     ({ folder }: { readonly threadId: ThreadId; readonly folder: string }) =>
-      Effect.sync(() =>
-        folder === "/workspace/garden"
+      Effect.gen(function* () {
+        if (folder === "/workspace/shed") yield* Deferred.await(shed);
+        if (folder === "/workspace/older-server") return yield* Effect.die("No such request");
+        return folder === "/workspace/garden"
           ? {
               sideChats: 2,
               subagents: 1,
               working: isWorking ? { threadId: helper.id, title: helper.title } : null,
             }
-          : { sideChats: 0, subagents: 0, working: null },
-      ),
+          : { sideChats: 0, subagents: 0, working: null };
+      }),
+  );
+  using _change = answerRpc(WS_METHODS.threadsChangeFolder, () =>
+    Effect.fail(
+      new DevelopmentEnvironmentSelectionRejectedError({
+        threadId: helper.id,
+        reason: "work-in-progress",
+        alongWith: thread.id,
+      }),
+    ),
   );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -97,4 +116,21 @@ it("names what moves along and waits for a helper that works", async () => {
   await expect.element(confirm).toBeEnabled();
   await expect.element(dialog.getByRole("link")).not.toBeInTheDocument();
   await expect.element(dialog.getByText("2 side chats and 1 subagent move along.")).toBeVisible();
+
+  // Only the server knows of a command in a terminal, and its refusal names the helper, too.
+  await confirm.click();
+  await expect.element(dialog.getByRole("link", { name: "Count the frogs" })).toBeVisible();
+  await expect.element(confirm).toBeEnabled();
+
+  // No answer for this folder yet, so nobody can say what would move.
+  await dialog.getByRole("textbox").fill("/workspace/shed");
+  await expect.element(confirm).toBeDisabled();
+  await expect.element(dialog.getByText(/along\./)).not.toBeInTheDocument();
+  await expect.element(dialog.getByRole("link")).not.toBeInTheDocument();
+  Deferred.doneUnsafe(shed, Effect.void);
+  await expect.element(confirm).toBeEnabled();
+
+  await dialog.getByRole("textbox").fill("/workspace/older-server");
+  await expect.element(confirm).toBeEnabled();
+  await expect.element(dialog.getByText(/along\./)).not.toBeInTheDocument();
 });

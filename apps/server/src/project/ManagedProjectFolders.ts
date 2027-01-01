@@ -121,6 +121,8 @@ export class ManagedProjectFolders extends Context.Service<
   {
     readonly scratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
+    /** The project for folders without one, if it exists. Creates nothing. */
+    readonly findScratchProject: Effect.Effect<Option.Option<ProjectId>>;
     readonly isScratchProject: (
       projectId: ProjectId,
       cwd?: string | null,
@@ -349,6 +351,19 @@ const make = Effect.gen(function* () {
         : Effect.succeedNone,
     ),
   );
+
+  const findScratchProject: ManagedProjectFolders["Service"]["findScratchProject"] =
+    scratchRoot.pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: (root) => projects.getByWorkspaceRoot(root),
+        }),
+      ),
+      Effect.map(Option.map(({ id }) => id)),
+      // Its folder is missing.
+      Effect.orElseSucceed(() => Option.none<ProjectId>()),
+    );
 
   const makeScratchFolder = (folder: string) =>
     fileSystem
@@ -587,6 +602,7 @@ const make = Effect.gen(function* () {
   return ManagedProjectFolders.of({
     scratchRoot,
     ensureScratchProject,
+    findScratchProject,
     isScratchProject,
     folderForThread,
     namedProjectsRoot,

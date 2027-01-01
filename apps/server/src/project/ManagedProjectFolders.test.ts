@@ -258,8 +258,15 @@ it.effect("recreates the Scratch folder after it is deleted", () =>
     Effect.gen(function* () {
       const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
       const fileSystem = yield* FileSystem.FileSystem;
-      const { projectId } = yield* scratch.ensureScratchProject;
+      const projects = yield* ProjectService.ProjectService;
       const root = yield* requireRoot;
+      // Looking for it makes neither the project nor its folder.
+      assert.isTrue(Option.isNone(yield* scratch.findScratchProject));
+      assert.isFalse(yield* fileSystem.exists(root));
+      assert.lengthOf((yield* projects.snapshot).projects, 0);
+
+      const { projectId } = yield* scratch.ensureScratchProject;
+      assert.deepEqual(yield* scratch.findScratchProject, Option.some(projectId));
       yield* fileSystem.remove(root, { recursive: true });
 
       assert.equal((yield* scratch.ensureScratchProject).projectId, projectId);
