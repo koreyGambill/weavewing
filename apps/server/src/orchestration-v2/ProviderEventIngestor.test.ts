@@ -307,33 +307,40 @@ it.effect("says what an agent did that stopped without a reason, and checks it o
         assert(event?.type === "turn-item.updated" && event.payload.type === "error");
         return [event.payload.title, event.payload.failure.message];
       });
-      yield* ingestor.ingestNormalized({
-        ...base,
-        runId: RunId.make("run:worked"),
-        event: {
-          type: "turn_item.updated",
-          driver,
-          turnItem: {
-            id: TurnItemId.make("item:worked"),
-            threadId,
-            runId: RunId.make("run:worked"),
-            nodeId: null,
-            providerThreadId,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "completed",
-            title: null,
-            startedAt: now,
-            completedAt: now,
-            updatedAt: now,
-            type: "reasoning",
-            text: "Reading the diary.",
-            streaming: false,
+      const item = (run: string, turn: string | null) =>
+        ingestor.ingestNormalized({
+          ...base,
+          runId: RunId.make(`run:${run}`),
+          event: {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: TurnItemId.make(`item:${run}`),
+              threadId,
+              runId: RunId.make(`run:${run}`),
+              nodeId: null,
+              providerThreadId,
+              providerTurnId:
+                turn === null
+                  ? null
+                  : idAllocator.derive.providerTurn({ driver, nativeTurnId: turn }),
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "reasoning",
+              text: "Reading the diary.",
+              streaming: false,
+            },
           },
-        },
-      });
+        });
+      yield* item("worked", "worked");
+      // Weavewing's own row, such as the one for preparing the workspace.
+      yield* item("never-read", null);
 
       assert.deepEqual(yield* fail("worked", { class: "transport_error", ended: true }), [
         "Claude closed before it finished",
