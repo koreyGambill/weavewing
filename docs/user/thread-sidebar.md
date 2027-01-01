@@ -1237,6 +1237,12 @@ then drag one of them. The first Ctrl-click also selects the open thread, unless
 otherwise listed apart; Ctrl-click it to take it out. Selected threads are filled, and all but the open one
 have a dotted outline. In folders, the selected active threads land together where you drop.
 
+While threads are selected, a bar at the end of the list says how many. Its symbols set **Labels**, **Settle**
+and **Snooze** them, open the rest of the menu that a right-click on one of them opens, and clear the selection, as
+Escape does. A label marked **Some** is on part of them: choose it once to give it to all, and again to take it
+off. **Snooze (3 of 4)** leaves out a thread that cannot be snoozed, such as one waiting for your approval.
+Until you clear the selection, Ctrl-click also selects on a row's symbols, which otherwise filter the list.
+
 When the list is grouped by project and its order is **Fixed**, project
 folders stay where you put them instead of following recent activity. Drag a folder header to
 move it, or select several headers with Ctrl-click (Cmd-click on Mac) or Shift-click and drag

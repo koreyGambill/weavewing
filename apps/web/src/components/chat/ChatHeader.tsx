@@ -425,7 +425,10 @@ export const ChatHeader = memo(function ChatHeader({
       </div>
       {/* Beside the header, whose right-click menu would open from inside the dialog too. */}
       {editingLabels && isServerThread ? (
-        <ThreadLabelsDialog threadRef={activeThreadRef} onClose={() => setEditingLabels(false)} />
+        <ThreadLabelsDialog
+          threadRefs={[activeThreadRef]}
+          onClose={() => setEditingLabels(false)}
+        />
       ) : null}
     </>
   );

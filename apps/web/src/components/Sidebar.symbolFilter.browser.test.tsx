@@ -317,6 +317,23 @@ it("names how many threads Delete takes, with the open one only while it is sele
   expect(shown()).toHaveLength(14);
 });
 
+it("selects with Ctrl on a symbol once a thread is selected, and filters by it before", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  const all = shown();
+  await ctrlClick(all[0]!);
+  await userEvent.click(symbolOf(all[4]!), { modifiers: ["ControlOrMeta"] });
+  expect(selected(all)).toEqual([all[0], all[1], all[4]]);
+  expect(shown()).toEqual(all);
+
+  await userEvent.keyboard("{Escape}");
+  expect(selected(all)).toEqual([]);
+  await userEvent.click(symbolOf(of("claudeAgent")[0]!), { modifiers: ["ControlOrMeta"] });
+  await expect.poll(shown).toEqual(of("codex"));
+});
+
 it("leaves the open thread out where it could not be dragged with the other", async () => {
   await using stack = new AsyncDisposableStack();
   stack.defer(() => useThreadSelectionStore.getState().clearSelection());
