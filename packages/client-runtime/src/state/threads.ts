@@ -63,8 +63,8 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
-/** A start can show a saved chat, and be asked for its history, well before it has connected. */
-const HISTORY_CONNECTION_WAIT = "15 seconds";
+/** A slow start shows a saved chat, and is asked for its history, long before it has connected. */
+const HISTORY_CONNECTION_WAIT = "60 seconds";
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ClientThreadProjection>,

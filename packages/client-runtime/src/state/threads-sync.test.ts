@@ -2095,7 +2095,7 @@ describe("EnvironmentThreads", () => {
         const connection = yield* SubscriptionRef.get(jump.prepared);
         yield* SubscriptionRef.set(jump.prepared, Option.none());
         const loading = yield* jump.loadEarlier("message:4").pipe(Effect.forkScoped);
-        yield* TestClock.adjust("5 seconds");
+        yield* TestClock.adjust("25 seconds");
         expect(jump.asked).toEqual([]);
         expect(yield* jump.history).toMatchObject({ loading: true, error: null });
         yield* SubscriptionRef.set(jump.prepared, connection);
@@ -2109,7 +2109,7 @@ describe("EnvironmentThreads", () => {
         const jump = yield* makeJump();
         yield* SubscriptionRef.set(jump.prepared, Option.none());
         const given = yield* jump.loadEarlier("message:4").pipe(Effect.forkScoped);
-        yield* TestClock.adjust("1 minute");
+        yield* TestClock.adjust("2 minutes");
         expect(yield* Fiber.join(given)).toMatchObject({ _tag: "error" });
         const stopped = yield* jump.loadEarlier("message:4").pipe(Effect.forkScoped);
         yield* TestClock.adjust("1 second");
