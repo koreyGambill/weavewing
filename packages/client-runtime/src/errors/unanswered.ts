@@ -3,7 +3,7 @@ import * as Context from "effect/Context";
 
 /** The computer that had a request and dropped out before it answered. */
 class UnansweredBy extends Context.Service<UnansweredBy, string>()(
-  "@weave/client-runtime/errors/UnansweredBy",
+  "@weave/client-runtime/errors/unanswered/UnansweredBy",
 ) {}
 
 /**
