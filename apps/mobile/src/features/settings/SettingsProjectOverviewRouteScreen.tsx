@@ -7,7 +7,10 @@ import { ProjectFavicon } from "../../components/ProjectFavicon";
 import * as Dialog from "../../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@weave/contracts";
 import { planProjectRemoval } from "@weave/client-runtime/state/projects";
-import { needsAnotherQuestion } from "@weave/client-runtime/state/thread-deletion-text";
+import {
+  type ProjectAsksAgain,
+  projectAsksAgain,
+} from "@weave/client-runtime/state/thread-deletion-text";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -232,7 +235,10 @@ function ProjectOverviewContent(props: {
     return false;
   };
 
-  const removeMembers = async (members: readonly EnvironmentProject[], asksAgain = false) => {
+  const removeMembers = async (
+    members: readonly EnvironmentProject[],
+    asksAgain: ProjectAsksAgain | null = null,
+  ) => {
     if (!checkRemovalAccess(members) || !startRemoval()) return;
     const projectKey = props.projectKey;
     const erasing = members.filter((member) => erasesThreads(member.environmentId));
@@ -272,11 +278,11 @@ function ProjectOverviewContent(props: {
       destructive: true,
       onCancel: finishRemoval,
       onConfirm: () => {
-        void (async (): Promise<readonly EnvironmentProject[]> => {
+        void (async (): Promise<Parameters<typeof removeMembers> | undefined> => {
           setIsRemoving(true);
-          if (!checkRemovalAccess(members)) return [];
+          if (!checkRemovalAccess(members)) return;
           for (const [index, member] of members.entries()) {
-            if (!checkRemovalAccess([member])) return [];
+            if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
               input: {
@@ -290,13 +296,14 @@ function ProjectOverviewContent(props: {
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {
                 const error = squashAtomCommandFailure(result);
-                if (needsAnotherQuestion(error)) return members.slice(index);
+                const asksNext = projectAsksAgain(error);
+                if (asksNext !== null) return [members.slice(index), asksNext];
                 Dialog.alert(
                   `Failed to remove "${member.title}"`,
                   error instanceof Error ? error.message : "An error occurred.",
                 );
               }
-              return [];
+              return;
             }
             await waitForComposerDraftsLoaded()
               .then(() => {
@@ -316,10 +323,9 @@ function ProjectOverviewContent(props: {
           }
           // Nothing is left to show once the whole project is gone.
           if (plan.targetKind === "project") props.onProjectRemoved(projectKey);
-          return [];
         })()
           .finally(finishRemoval)
-          .then((changed) => (changed.length > 0 ? removeMembers(changed, true) : undefined));
+          .then((next) => (next === undefined ? undefined : removeMembers(...next)));
       },
     });
   };

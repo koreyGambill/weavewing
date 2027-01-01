@@ -12,7 +12,10 @@ import {
 } from "@weave/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
 import { planProjectRemoval } from "@weave/client-runtime/state/projects";
-import { needsAnotherQuestion } from "@weave/client-runtime/state/thread-deletion-text";
+import {
+  type ProjectAsksAgain,
+  projectAsksAgain,
+} from "@weave/client-runtime/state/thread-deletion-text";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@weave/contracts";
 import {
   checkProjectAccess,
@@ -354,7 +357,7 @@ function ProjectDetail({
 
   const removeMembers = async (
     members: ReadonlyArray<SidebarProjectGroupMember>,
-    asksAgain = false,
+    asksAgain: ProjectAsksAgain | null = null,
   ) => {
     if (checkProjectAccess(members, "Failed to remove project")) return;
     const api = readLocalApi();
@@ -418,8 +421,8 @@ function ProjectDetail({
         () => undefined,
       );
       if (result._tag === "Failure") {
-        if (needsAnotherQuestion(squashAtomCommandFailure(result)))
-          return removeMembers(members.slice(index), true);
+        const asksNext = projectAsksAgain(squashAtomCommandFailure(result));
+        if (asksNext !== null) return removeMembers(members.slice(index), asksNext);
         reportProjectFailure(`Failed to remove "${member.title}"`, result);
         return;
       }

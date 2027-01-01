@@ -7,10 +7,17 @@ import {
   type DeletionQuestion,
   erasedLeftovers,
   erasedParts,
+  type ProjectAsksAgain,
 } from "./threadDeletionText.ts";
 
 /** A path as people write it, with `~` for the home folder. */
 const readablePath = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/u, "~");
+
+const ASKED_AGAIN: Readonly<Record<ProjectAsksAgain, string>> = {
+  "threads-changed": "The threads have changed since you were asked.",
+  "confirmed-are-deleted":
+    "Another thread was added meanwhile, so the project stays. The threads you confirmed are deleted.",
+};
 
 export function planProjectRemoval<
   Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">,
@@ -36,8 +43,8 @@ export function planProjectRemoval<
     readonly hasSideChats: boolean;
     readonly hasSubagents: boolean;
   };
-  /** The threads changed while the person was asked, so this is the next question. */
-  readonly asksAgain?: boolean;
+  /** The server kept the project after the last question, so this is the next one. */
+  readonly asksAgain?: ProjectAsksAgain | null;
 }): DeletionQuestion & {
   readonly projectThreads: ReadonlyArray<Thread>;
   readonly isWholeGroup: boolean;
@@ -86,7 +93,7 @@ export function planProjectRemoval<
   return {
     title: `Remove ${name}${which}?`,
     text: [
-      options.asksAgain ? "The threads have changed since you were asked." : null,
+      options.asksAgain ? ASKED_AGAIN[options.asksAgain] : null,
       fate,
       `${files}${isWhole ? "" : " Other checkouts of this project stay, too."}`,
     ]

@@ -29,6 +29,7 @@ import {
   approvalDiscussionMessageId,
   TurnItemId,
   type ModelSelection,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
@@ -48,6 +49,7 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -58,9 +60,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 
 import { createAttachmentId, toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -485,49 +489,347 @@ const layerResourceCleanupTest = ResourceCleanupService.layer.pipe(
   ),
 );
 
-const layerProjectDeletionTest = Layer.mergeAll(
-  layerRuntime.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
-  RuntimeLayer.layerProjectService,
-  RuntimeLayer.layerEventSink,
-  ProjectionStore.layer,
-  ThreadCommandExecutor.layer,
-).pipe(
-  Layer.provide(
-    Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
-      peek: () =>
-        Effect.succeed({
-          repositoryIdentity: null,
-          faviconPath: null,
-          repositoryIdentityResolved: false,
-        }),
-      getAvailable: () =>
-        Effect.succeed({
-          repositoryIdentity: null,
-          faviconPath: null,
-          repositoryIdentityResolved: false,
-        }),
-      invalidate: () => Effect.void,
-    }),
-  ),
-  Layer.provide(
-    Layer.mock(WorkspacePaths.WorkspacePaths)({
-      normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
-    }),
-  ),
-  Layer.provideMerge(layerResourceCleanupTest),
-  Layer.provide(McpSessionRegistryTestkit.layer),
-  Layer.provide(McpProviderSessions.layer),
-  Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provide(layerCheckpointStoreTest),
-  // Exposed so tests can reach the attachments directory that resource cleanup removes from.
-  Layer.provideMerge(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
-  Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerGitWorkflowTest),
-  Layer.provideMerge(layerPlatformTest),
-);
+const layerProjectDeletionWith = (
+  database:
+    | ReturnType<typeof SqlitePersistence.layerFromPath>
+    | typeof SqlitePersistence.layerMemory,
+) =>
+  Layer.mergeAll(
+    layerRuntime.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
+    RuntimeLayer.layerProjectService,
+    RuntimeLayer.layerEventSink,
+    ProjectionStore.layer,
+    ThreadCommandExecutor.layer,
+  ).pipe(
+    Layer.provide(
+      Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
+        peek: () =>
+          Effect.succeed({
+            repositoryIdentity: null,
+            faviconPath: null,
+            repositoryIdentityResolved: false,
+          }),
+        getAvailable: () =>
+          Effect.succeed({
+            repositoryIdentity: null,
+            faviconPath: null,
+            repositoryIdentityResolved: false,
+          }),
+        invalidate: () => Effect.void,
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(WorkspacePaths.WorkspacePaths)({
+        normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
+      }),
+    ),
+    Layer.provideMerge(layerResourceCleanupTest),
+    Layer.provide(McpSessionRegistryTestkit.layer),
+    Layer.provide(McpProviderSessions.layer),
+    Layer.provideMerge(database),
+    Layer.provide(layerCheckpointStoreTest),
+    // Exposed so tests can reach the attachments directory that resource cleanup removes from.
+    Layer.provideMerge(layerServerConfig),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(layerTestProviderInstanceRegistry),
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provideMerge(layerPlatformTest),
+  );
+
+const layerProjectDeletionTest = layerProjectDeletionWith(SqlitePersistence.layerMemory);
+
+/** A project with one thread, whose deletion can be joined at each reading of what goes. */
+const openProjectDeletion = Effect.fn("test.openProjectDeletion")(function* (key: string) {
+  const projects = yield* ProjectService.ProjectService;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const projectId = ProjectId.make(`${key}-project`);
+  yield* projects.create({
+    commandId: CommandId.make(`${key}:project`),
+    projectId,
+    title: key,
+    workspaceRoot: `/work/${key}`,
+  });
+  const reasonOf = (error: { readonly _tag: string; readonly message: string }) => error.message;
+  const create = (name: string) =>
+    orchestrator
+      .dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${key}:create:${name}`),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: ThreadId.make(`${key}:${name}`),
+        projectId,
+        title: name,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      })
+      .pipe(Effect.match({ onSuccess: () => "created", onFailure: reasonOf }));
+  assert.equal(yield* create("old"), "created");
+  const { confirmed } = yield* projects.previewDeletion({ projectId });
+  const readScope = projections.getDeletionScope;
+  return {
+    projectId,
+    create,
+    thread: (name: string) => projections.getThread(ThreadId.make(`${key}:${name}`)),
+    /** Deletes what was confirmed, and runs `meanwhile` after the reading of that number. */
+    remove: (
+      meanwhile: Effect.Effect<
+        unknown,
+        SqlError.SqlError | EventSink.EventSinkV2Error | ProjectionStore.ProjectionStoreV2Error
+      >,
+      reading = 1,
+      erase = confirmed[projectId]!,
+    ) =>
+      Effect.suspend(() => {
+        let readings = 0;
+        const spy = vi.spyOn(projections, "getDeletionScope").mockImplementation((target) =>
+          readScope(target).pipe(
+            Effect.tap(() => {
+              readings += 1;
+              return readings === reading ? Effect.orDie(meanwhile) : Effect.void;
+            }),
+          ),
+        );
+        return projects
+          .delete({
+            commandId: CommandId.make(`${key}:delete:${reading}:${erase.slice(0, 6)}`),
+            projectId,
+            force: true,
+            erase: { confirmed: erase },
+          })
+          .pipe(
+            Effect.match({ onSuccess: () => "deleted", onFailure: reasonOf }),
+            Effect.ensuring(Effect.sync(() => spy.mockRestore())),
+          );
+      }),
+    /** The threads that are not deleted, and those whose content goes for good. */
+    threads: sql<{ readonly id: string; readonly erased: number; readonly gone: number }>`
+      SELECT thread_id AS id, deleted_at IS NOT NULL AS gone,
+        json_extract(payload_json, '$.eraseRequestedAt') IS NOT NULL AS erased
+      FROM orchestration_v2_projection_threads WHERE project_id = ${projectId} ORDER BY thread_id
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => ({
+        living: rows.flatMap(({ id, gone }) => (gone ? [] : [id.slice(key.length + 1)])),
+        erased: rows.flatMap(({ id, erased }) => (erased ? [id.slice(key.length + 1)] : [])),
+      })),
+    ),
+  };
+});
+const BEING_DELETED = "This project is being deleted. Choose another project.";
+const NOTHING_DELETED =
+  "The project's threads have changed since you were asked. Nothing was deleted.";
+const CONFIRMED_ARE_DELETED =
+  "Another thread was added meanwhile, so the project stays. The threads you confirmed are deleted.";
+const WAS_DELETED = "This project was deleted. Choose another project.";
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
+  it.effect("takes no new thread from the moment a project's threads are read", () =>
+    Effect.gen(function* () {
+      const race = yield* openProjectDeletion("late-create");
+      const during = yield* Ref.make("");
+      assert.equal(
+        yield* race.remove(
+          race.create("during").pipe(Effect.flatMap((was) => Ref.set(during, was))),
+        ),
+        "deleted",
+      );
+      assert.equal(yield* Ref.get(during), BEING_DELETED);
+      assert.equal(yield* race.create("after"), WAS_DELETED);
+      assert.deepEqual(yield* race.threads, { living: [], erased: ["old"] });
+    }),
+  );
+
+  it.effect("tells an agent why its helper cannot start in a project that is being deleted", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const race = yield* openProjectDeletion("late-helper");
+      const parentThreadId = ThreadId.make("late-helper:old");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "user" as const },
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("late-helper:first"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("late-helper:first"),
+        text: "Delegate the research.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      const reason = yield* Ref.make("");
+      const start = orchestrator
+        .dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("late-helper:delegate"),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: "Research the sources.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "settled_only",
+        })
+        .pipe(
+          Effect.match({ onSuccess: () => "started", onFailure: ({ message }) => message }),
+          Effect.flatMap((was) => Ref.set(reason, was)),
+        );
+      assert.equal(yield* race.remove(start), "deleted");
+      assert.equal(yield* Ref.get(reason), BEING_DELETED);
+      assert.deepEqual(yield* race.threads, { living: [], erased: ["old"] });
+    }),
+  );
+
+  it.effect("goes on taking threads after a deletion that was refused or failed", () =>
+    Effect.gen(function* () {
+      const race = yield* openProjectDeletion("open-again");
+      assert.equal(
+        yield* race.remove(Effect.void, 1, "what another question counted"),
+        NOTHING_DELETED,
+      );
+      assert.equal(yield* race.create("refused-before"), "created");
+      assert.deepEqual(yield* race.threads, { living: ["old", "refused-before"], erased: [] });
+
+      const broken = yield* openProjectDeletion("open-after-error");
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const attachments = vi
+        .spyOn(projections, "getThreadAttachmentIds")
+        .mockImplementation(() => Effect.die("The disk is gone."));
+      const during = yield* Ref.make("");
+      const failed = yield* broken
+        .remove(broken.create("during").pipe(Effect.flatMap((was) => Ref.set(during, was))))
+        .pipe(Effect.exit, Effect.ensuring(Effect.sync(() => attachments.mockRestore())));
+      assert.isTrue(Exit.isFailure(failed));
+      // The very command that was refused meanwhile goes through now.
+      assert.equal(yield* Ref.get(during), BEING_DELETED);
+      assert.equal(yield* broken.create("during"), "created");
+      assert.deepEqual(yield* broken.threads, { living: ["during", "old"], erased: [] });
+    }),
+  );
+
+  it.effect("takes a helper along that a provider reports late, but never a thread", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const report = Effect.fn("test.reportThread")(function* (
+        race: Effect.Success<ReturnType<typeof openProjectDeletion>>,
+        name: string,
+        lineage: Partial<OrchestrationV2AppThread["lineage"]>,
+      ) {
+        const parent = yield* race.thread("old");
+        const id = ThreadId.make(parent.id.replace(/old$/, name));
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${id}:reported`),
+              type: "thread.created",
+              threadId: id,
+              occurredAt: now,
+              payload: {
+                ...parent,
+                id,
+                title: name,
+                creationSource: "provider",
+                deletedAt: null,
+                lineage: { ...parent.lineage, parentThreadId: parent.id, ...lineage },
+              },
+            },
+          ],
+        });
+      });
+      const race = yield* openProjectDeletion("late-report");
+      const helper = { relationshipToParent: "subagent" } as const;
+      assert.equal(yield* race.remove(report(race, "helper", helper)), "deleted");
+      assert.deepEqual(yield* race.threads, { living: [], erased: ["helper", "old"] });
+
+      // Nothing should get this far, so it goes past the check, straight into the table.
+      const sql = yield* SqlClient.SqlClient;
+      const late = yield* openProjectDeletion("late-thread");
+      const slipIn = sql`
+        CREATE TEMP TABLE slipped AS SELECT * FROM orchestration_v2_projection_threads
+        WHERE thread_id = 'late-thread:old'`.pipe(
+        Effect.andThen(sql`UPDATE slipped SET thread_id = 'late-thread:slipped'`),
+        Effect.andThen(sql`INSERT INTO orchestration_v2_projection_threads SELECT * FROM slipped`),
+      );
+      assert.equal(yield* late.remove(slipIn), CONFIRMED_ARE_DELETED);
+      assert.deepEqual(yield* late.threads, { living: ["slipped"], erased: ["old"] });
+      assert.equal(yield* late.create("next"), "created");
+    }),
+  );
+
+  it.effect("answers a deletion that arrives twice at once as it did the first time", () =>
+    Effect.gen(function* () {
+      const race = yield* openProjectDeletion("sent-twice");
+      const first = yield* Deferred.make<void>();
+      const goOn = yield* Deferred.make<void>();
+      const removal = yield* race
+        .remove(Deferred.succeed(first, undefined).pipe(Effect.andThen(Deferred.await(goOn))))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(first);
+      const again = yield* race
+        .remove(Effect.void)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      // The second one has looked at the project by now, and waits for the first.
+      yield* Effect.repeat(race.threads, { times: 20 });
+      yield* Deferred.succeed(goOn, undefined);
+      assert.equal(yield* Fiber.join(removal), "deleted");
+      assert.equal(yield* Fiber.join(again), "deleted");
+      assert.deepEqual(yield* race.threads, { living: [], erased: ["old"] });
+    }),
+  );
+
+  it.effect("lets only the import of old threads put one into a deleted project", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const race = yield* openProjectDeletion("old-import");
+      const elsewhere = yield* openProjectDeletion("old-import-elsewhere");
+      const thread = yield* race.thread("old");
+      const moving = yield* elsewhere.thread("old");
+      yield* race.remove(Effect.void);
+      const write = (
+        type: "thread.created" | "thread.metadata-updated",
+        payload: OrchestrationV2AppThread,
+        preserveLegacyThreadIds = false,
+      ) =>
+        eventSink
+          .write({
+            preserveLegacyThreadIds,
+            events: [
+              {
+                id: EventId.make(`${payload.id}:${type}:${preserveLegacyThreadIds}`),
+                type,
+                threadId: payload.id,
+                occurredAt: now,
+                payload,
+              },
+            ],
+          })
+          .pipe(Effect.match({ onSuccess: () => "written", onFailure: ({ message }) => message }));
+      const imported = { ...thread, id: ThreadId.make("old-import:imported"), deletedAt: null };
+      assert.equal(yield* write("thread.created", imported), WAS_DELETED);
+      assert.equal(
+        yield* write("thread.metadata-updated", { ...moving, projectId: race.projectId }),
+        WAS_DELETED,
+      );
+      assert.equal(yield* write("thread.created", imported, true), "written");
+      // A change to a thread that is there already is none of this check's business.
+      assert.equal(
+        yield* write("thread.metadata-updated", { ...imported, title: "Renamed" }),
+        "written",
+      );
+    }),
+  );
+
   it.effect.each(["thread", "project"] as const)(
     "deleting a %s removes its thread-bound automations through the effect worker",
     (deletion) =>
@@ -1636,6 +1938,54 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         { afterLastForks: yield* pagesOnDisk, forkOfDeleted },
         { afterLastForks: [false, false, false], forkOfDeleted: `Thread ${first} was deleted.` },
       );
+    }),
+  );
+});
+
+const layerProjectDeletionOnDisk = layerProjectDeletionWith(
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const folder = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      return SqlitePersistence.layerFromPath((yield* Path.Path).join(folder, "state.sqlite"));
+    }),
+  ).pipe(Layer.provide(NodeServices.layer)),
+);
+
+// On disk, reads have their own connection, which cannot see a write that is not committed.
+it.layer(layerProjectDeletionOnDisk)("project deletion with a database on disk", (it) => {
+  it.effect("counts a thread whose creation was under way when the deletion began", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const race = yield* openProjectDeletion("unfinished");
+      const checked = yield* Deferred.make<void>();
+      const goOn = yield* Deferred.make<void>();
+      const { apply } = projections;
+      // Held inside its transaction, after the check.
+      const spy = vi
+        .spyOn(projections, "apply")
+        .mockImplementation((event) =>
+          event.type === "thread.created"
+            ? Deferred.succeed(checked, undefined).pipe(
+                Effect.andThen(Deferred.await(goOn)),
+                Effect.andThen(apply(event)),
+              )
+            : apply(event),
+        );
+      const creation = yield* race
+        .create("unfinished")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(checked);
+      const hasRead = yield* Deferred.make<void>();
+      const removal = yield* race
+        .remove(Deferred.succeed(hasRead, undefined))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      // A deletion that does not wait has read within a few other reads. One that waits never does.
+      yield* Effect.raceFirst(Deferred.await(hasRead), Effect.repeat(race.threads, { times: 50 }));
+      yield* Deferred.succeed(goOn, undefined);
+      assert.equal(yield* Fiber.join(creation), "created");
+      assert.equal(yield* Fiber.join(removal), NOTHING_DELETED);
+      spy.mockRestore();
+      assert.deepEqual(yield* race.threads, { living: ["old", "unfinished"], erased: [] });
     }),
   );
 });

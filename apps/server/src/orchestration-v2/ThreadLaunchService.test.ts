@@ -80,6 +80,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import { readGroupProjection, recordGroupChange } from "./groups/GroupStore.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { isOrchestratorCommandRejectedError } from "./Orchestrator.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -118,6 +119,11 @@ const otherProject = {
   title: "Other",
   workspaceRoot: "/other-repo",
 } as const;
+const deletedProject = {
+  ...project,
+  id: ProjectId.make("project:launch:deleted"),
+  deletedAt: "2026-06-20T00:00:00.000Z",
+};
 
 const adapter = {
   instanceId: modelSelection.instanceId,
@@ -231,13 +237,15 @@ function makeHarness(options: HarnessOptions = {}) {
       delete: () => Effect.die("unused"),
       previewDeletion: () => Effect.die("unused"),
       listPage: () => Effect.die("unused"),
-      getById: (id) =>
+      getById: (id, lookup) =>
         Effect.succeed(
           id === projectId
             ? Option.some(project)
             : id === otherProjectId
               ? Option.some(otherProject)
-              : Option.none(),
+              : id === deletedProject.id && lookup?.includeDeleted === true
+                ? Option.some(deletedProject)
+                : Option.none(),
         ),
       getByWorkspaceRoot: () => Effect.succeedSome(project),
       workspaceScanDirectory: () => Effect.die("unused"),
@@ -1096,6 +1104,23 @@ it.effect("a rejected initial message leaves no title change and no new thread",
       }
       assert.equal(rejected.operation, "create-thread");
       assert.isNull(yield* threads.getThreadShell(newThreadId));
+
+      const tooLate = yield* launches
+        .launch({
+          ...launchInput({
+            command: "command:launch:deleted-project",
+            thread: newThreadId,
+            message: "Start here",
+          }),
+          projectId: deletedProject.id,
+        })
+        .pipe(Effect.flip);
+      assert.equal(
+        tooLate._tag === "ThreadLaunchError" && isOrchestratorCommandRejectedError(tooLate.cause)
+          ? tooLate.cause.detail
+          : tooLate._tag,
+        "This project was deleted. Choose another project.",
+      );
     }).pipe(Effect.provide(harness.layer));
   }),
 );

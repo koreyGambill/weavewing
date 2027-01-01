@@ -3515,7 +3515,10 @@ export const layerWsRpc = (
                       ? cause.message
                       : "Failed to mutate project.",
                   ...(cause._tag === "ProjectThreadsChangedError"
-                    ? { reason: "threads-changed" as const }
+                    ? {
+                        reason: "threads-changed" as const,
+                        confirmedAreDeleted: cause.confirmedAreDeleted,
+                      }
                     : {}),
                   cause,
                 }),

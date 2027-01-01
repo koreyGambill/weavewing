@@ -310,7 +310,7 @@ const OWN_QUERIES: Readonly<Record<string, readonly [string, string]>> = {
   "orchestration-v2/CompactionReplacement.ts": ["1 a0dbf547", "only the user's app"],
   "orchestration-v2/EffectOutbox.ts": ["1 45d71f83", "stored work, each run for its own thread"],
   "orchestration-v2/EventSink.ts": [
-    "16 45a662c7",
+    "17 0fd66cfb",
     "the writer; it checks homes in its transaction",
   ],
   "orchestration-v2/MessageSummaryService.ts": ["2 905bb7b7", "counts attempts"],

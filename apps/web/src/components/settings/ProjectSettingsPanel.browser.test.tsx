@@ -525,6 +525,36 @@ describe("project settings permissions", () => {
     expect(state.toast).not.toHaveBeenCalled();
   });
 
+  it("says that the confirmed threads are gone when a new one kept the project", async () => {
+    setup();
+    state.erases = true;
+    state.preview
+      .mockResolvedValueOnce({ threadCount: 4, confirmed: "four" })
+      .mockResolvedValueOnce({ threadCount: 1, confirmed: "new" });
+    state.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    state.delete.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new ProjectMutationError({
+            commandId: CommandId.make("remove-partly"),
+            message: "The project stays.",
+            reason: "threads-changed",
+            confirmedAreDeleted: true,
+          }),
+        ),
+      ),
+    );
+    await using screen = await mountPanel();
+    await userEvent.click(removeCheckout(screen, "/work/remote"));
+    await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(2));
+    const next = state.confirm.mock.calls[1]![0];
+    expect(next).toContain(
+      "Another thread was added meanwhile, so the project stays. The threads you confirmed are deleted.",
+    );
+    expect(next).toContain("erase its 1 thread?");
+    expect(state.delete).toHaveBeenCalledOnce();
+  });
+
   it("deletes nothing while a computer can't say what would be erased", async () => {
     setup();
     state.erases = true;
