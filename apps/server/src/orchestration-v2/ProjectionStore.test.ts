@@ -328,7 +328,7 @@ it.effect("pages a switch across tied ordinals and counts history beyond the wor
         type: "turn-item.updated",
         threadId,
         runId: runs[0]!.id,
-        nodeId: runs[0]!.rootNodeId,
+        nodeId: base.nodeId!,
         driver,
         occurredAt: thread.createdAt,
         payload: { ...base, id: TurnItemId.make("item:switch:" + id), ordinal: 2, output },
