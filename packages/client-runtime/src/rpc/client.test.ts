@@ -30,7 +30,14 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { runStream, subscribe, subscribeDynamicWithSession, refreshVcsBranch } from "./client.ts";
+import { squashCause } from "../errors/unanswered.ts";
+import {
+  requestInSession,
+  runStream,
+  subscribe,
+  subscribeDynamicWithSession,
+  refreshVcsBranch,
+} from "./client.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -90,6 +97,24 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* (optio
 });
 
 describe("environment RPC", () => {
+  it.effect("names the computer when the connection ends a request, which stays interrupted", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const client = {
+        [WS_METHODS.serverGetConfig]: () => Effect.interrupt,
+      } as unknown as WsRpcProtocolClient;
+      const exit = yield* requestInSession(session(client), WS_METHODS.serverGetConfig, {}).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, harness.supervisor),
+        Effect.exit,
+      );
+      if (exit._tag === "Success") throw new Error("The request was answered.");
+      expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+      expect(squashCause(exit.cause)).toMatchObject({
+        message: "Test environment didn't answer, so it's unclear whether this worked.",
+      });
+    }),
+  );
+
   it.effect("binds finite streaming commands to one active session", () =>
     Effect.gen(function* () {
       const firstEvents = yield* Queue.unbounded<ServerSelfUpdateProgressEvent>();

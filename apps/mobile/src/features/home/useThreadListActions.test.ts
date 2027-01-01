@@ -12,6 +12,7 @@ import {
   ThreadId,
   type ThreadTitleRegenerationOutcome,
 } from "@weave/contracts";
+import { noteUnanswered } from "@weave/client-runtime/errors";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -47,8 +48,12 @@ const state = vi.hoisted(() => ({
     eraseOf: () => { confirmed: string };
   } | null,
   askedTooEarly: 0,
+  questions: 0,
+  previewHeld: undefined as Promise<void> | undefined,
+  unanswered: false,
   alerts: [] as {
     title: string;
+    message?: string;
     buttons?: { text: string; onPress?: () => void }[];
   }[],
   afterRequest: undefined as (() => void) | undefined,
@@ -70,8 +75,8 @@ vi.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: { Light: "light" },
 }));
 vi.mock("../../components/ui/Dialog", () => ({
-  alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
-    state.alerts.push({ title, buttons }),
+  alert: (title: string, message: string, buttons?: { text: string; onPress?: () => void }[]) =>
+    state.alerts.push({ title, message, buttons }),
   confirm: (dialog: { title: string; message: string; onConfirm: () => void }) =>
     state.dialogs.push(dialog),
 }));
@@ -82,8 +87,13 @@ vi.mock("../archive/useArchivedThreadSnapshots", () => ({
   },
 }));
 vi.mock("../../state/use-deletion-preview", () => ({
-  useDeletionPreview: () => async () => state.deletionPreview,
+  useDeletionPreview: () => async () => {
+    state.questions += 1;
+    await state.previewHeld;
+    return state.deletionPreview;
+  },
 }));
+vi.mock("../../state/environment-labels", () => ({ environmentLabelsAtom: "labels" }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     state.scopes.get(environmentId)?.has(scope) === true,
@@ -101,33 +111,35 @@ vi.mock("../../state/atom-registry", async () => {
       state.dropBusy = value;
     },
     get: (atom: string) =>
-      atom === "connected-environments"
-        ? state.connectedEnvironmentIds
-        : atom === "thread-drop-busy"
-          ? state.dropBusy
-          : atom === "steady-shells-holding"
-            ? state.holdingRows
-            : atom === "thread-shells"
-              ? state.shells
-              : atom === "queued-thread-keys"
-                ? new Set<string>()
-                : new Map(
-                    [...state.scopes.keys()].map((environmentId) => [
-                      environmentId,
-                      {
-                        environment: {
-                          capabilities: {
-                            threadSettlement: true,
-                            threadSnooze: true,
-                            threadPinning: true,
-                            threadPinReorder: true,
-                            threadTitleRegeneration: true,
-                            threadErasure: state.erases,
+      atom === "labels"
+        ? { get: () => "Studio" }
+        : atom === "connected-environments"
+          ? state.connectedEnvironmentIds
+          : atom === "thread-drop-busy"
+            ? state.dropBusy
+            : atom === "steady-shells-holding"
+              ? state.holdingRows
+              : atom === "thread-shells"
+                ? state.shells
+                : atom === "queued-thread-keys"
+                  ? new Set<string>()
+                  : new Map(
+                      [...state.scopes.keys()].map((environmentId) => [
+                        environmentId,
+                        {
+                          environment: {
+                            capabilities: {
+                              threadSettlement: true,
+                              threadSnooze: true,
+                              threadPinning: true,
+                              threadPinReorder: true,
+                              threadTitleRegeneration: true,
+                              threadErasure: state.erases,
+                            },
                           },
                         },
-                      },
-                    ]),
-                  ),
+                      ]),
+                    ),
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
@@ -203,6 +215,8 @@ vi.mock("../../state/threads", () => ({
           );
         }
         await state.heldActions.get(action);
+        if (state.unanswered)
+          return AsyncResult.failure(noteUnanswered(Cause.interrupt(), "Studio"));
         if (!state.scopes.get(request.environmentId)?.has(AuthOrchestrationOperateScope)) {
           return AsyncResult.failure(Cause.fail(new Error("Thread operation denied")));
         }
@@ -268,6 +282,9 @@ beforeEach(() => {
   state.erases = false;
   state.deletionPreview = null;
   state.askedTooEarly = 0;
+  state.questions = 0;
+  state.previewHeld = undefined;
+  state.unanswered = false;
   state.alerts = [];
   state.afterRequest = undefined;
   state.heldActions = new Map();
@@ -363,6 +380,19 @@ describe("thread list operation permissions", () => {
     await vi.waitFor(() => expect(state.alerts).toHaveLength(1));
     expect(state.dialogs).toEqual([]);
     expect(state.requests).toEqual([]);
+  });
+
+  it("says only what is known when the computer drops out of a request", async () => {
+    state.unanswered = true;
+    const actions = useThreadListActions();
+    await actions.archiveThread(makeThread());
+    actions.confirmDeleteThread(makeThread());
+    state.dialogs[0]!.onConfirm();
+    await vi.waitFor(() => expect(state.alerts).toHaveLength(2));
+    expect(state.alerts.map(({ title, message }) => [title, message])).toEqual([
+      ["Studio didn't answer", "It's unclear whether this worked."],
+      ["Studio didn't answer", "Check in the list whether the thread is gone."],
+    ]);
   });
 
   it("rechecks permission after a retained delete confirmation, then clears the draft", async () => {

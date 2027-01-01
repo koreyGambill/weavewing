@@ -1,3 +1,4 @@
+import { squashCause, unansweredBy } from "@weave/client-runtime/errors";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import {
   needsAnotherQuestion,
@@ -10,7 +11,7 @@ import { showThreadUndoNotice, snoozedNoticeMessage } from "./thread-undo-notice
 import { forgetThreadDrafts } from "../../state/queued-run-edit";
 import { canSnooze } from "@weave/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@weave/contracts";
-import * as Cause from "effect/Cause";
+import type * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { useRef } from "react";
 
@@ -78,7 +79,7 @@ const ACTION_VERBS: Record<ThreadListAction, string> = {
 };
 
 function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unknown>): string {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message;
   }
@@ -207,7 +208,16 @@ function useThreadActionExecutor(
         return false;
       }
       if (result._tag === "Failure") {
-        Dialog.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
+        const computer = unansweredBy(result.cause);
+        if (computer === undefined)
+          Dialog.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
+        else
+          Dialog.alert(
+            `${computer} didn't answer`,
+            action === "delete"
+              ? "Check in the list whether the thread is gone."
+              : "It's unclear whether this worked.",
+          );
         return false;
       }
       if (action === "archive" || action === "delete") {
@@ -342,7 +352,7 @@ export function useThreadListActions(): {
                     environmentId: thread.environmentId,
                     input: { threadId: thread.id, orderKey: step.orderKey },
                   });
-                  if (result._tag === "Failure") throw Cause.squash(result.cause);
+                  if (result._tag === "Failure") throw squashCause(result.cause);
                   return true;
                 }
                 case "snooze": {
@@ -354,7 +364,7 @@ export function useThreadListActions(): {
                     input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
                   });
                   if (result._tag === "Failure") {
-                    const error = Cause.squash(result.cause);
+                    const error = squashCause(result.cause);
                     Dialog.alert(
                       "Could not restore snooze",
                       error instanceof Error ? error.message : "The thread could not be snoozed.",
@@ -432,7 +442,7 @@ export function useThreadListActions(): {
       );
       if (result._tag === "Failure") {
         claim.finish();
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         Dialog.alert(
           "Could not snooze thread",
           error instanceof Error && error.message.trim().length > 0
@@ -481,7 +491,7 @@ export function useThreadListActions(): {
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         Dialog.alert(
           "Could not wake thread",
           error instanceof Error && error.message.trim().length > 0
@@ -530,7 +540,7 @@ export function useThreadListActions(): {
       (result) => result._tag === "Success",
     );
     if (result._tag === "Failure") {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         "Could not pin thread",
         error instanceof Error && error.message.trim().length > 0
@@ -564,7 +574,7 @@ export function useThreadListActions(): {
     );
     if (result._tag === "Failure") {
       claim.finish();
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         "Could not unpin thread",
         error instanceof Error && error.message.trim().length > 0
@@ -590,7 +600,7 @@ export function useThreadListActions(): {
       input: { threadId: thread.id, enabled },
     });
     if (result._tag === "Failure") {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         "Could not update auto-settle",
         error instanceof Error && error.message.trim().length > 0
@@ -623,7 +633,7 @@ export function useThreadListActions(): {
         input: { threadId: thread.id },
       });
       if (result._tag === "Failure") {
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         Dialog.alert(
           "Could not regenerate title",
           error instanceof Error && error.message.trim().length > 0
@@ -658,7 +668,7 @@ export function useThreadListActions(): {
         input: { threadId: thread.id, title: resolution.title },
       }).then((result) => {
         if (result._tag === "Success") return;
-        const error = Cause.squash(result.cause);
+        const error = squashCause(result.cause);
         Dialog.alert(
           "Could not rename thread",
           error instanceof Error && error.message.trim().length > 0
@@ -771,7 +781,7 @@ export function useThreadListActions(): {
             input: { threadId: thread.id, ...(orderKey === undefined ? {} : { orderKey }) },
           });
           if (result._tag === "Failure") {
-            Dialog.alert("Could not pin thread", String(Cause.squash(result.cause)));
+            Dialog.alert("Could not pin thread", String(squashCause(result.cause)));
             return false;
           }
         } else {
@@ -798,7 +808,7 @@ export function useThreadListActions(): {
           input: { threadId: target.id, orderKey: assignment.orderKey },
         });
         if (result._tag === "Failure") {
-          const error = Cause.squash(result.cause);
+          const error = squashCause(result.cause);
           Dialog.alert(
             "Could not move thread",
             error instanceof Error && error.message.trim().length > 0

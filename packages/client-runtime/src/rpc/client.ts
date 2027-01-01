@@ -22,6 +22,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { noteUnanswered } from "../errors/unanswered.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 
@@ -234,7 +235,12 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request")(function* <
     environmentLabel: supervisor.target.label,
     method: tag,
   });
-  return yield* method(input).pipe(Effect.ensuring(completeObservation));
+  return yield* method(input).pipe(
+    Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
+      Effect.failCause(noteUnanswered(cause, supervisor.target.label)),
+    ),
+    Effect.ensuring(completeObservation),
+  );
 });
 
 // The session-bound request owns the existing EnvironmentRpc.request span.

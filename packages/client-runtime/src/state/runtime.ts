@@ -34,6 +34,7 @@ import {
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { squashCause } from "../errors/unanswered.ts";
 import { AskedIn, openProfileAtom } from "../rpc/askedIn.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
@@ -378,7 +379,7 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
 export function squashAtomCommandFailure(result: {
   readonly cause: Cause.Cause<unknown>;
 }): unknown {
-  return Cause.squash(result.cause);
+  return squashCause(result.cause);
 }
 
 export async function settleAsyncResult<A, E>(
