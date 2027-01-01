@@ -11,6 +11,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import "~/index.css";
 import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
+import type { SidebarList } from "@weave/contracts/settings";
 import { __setClientSettingsForTests, getClientSettings } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useThreadSelectionStore } from "~/threadSelectionStore";
@@ -66,7 +67,7 @@ const heldSecond = () => fakeTimers();
 async function openList(
   stack: AsyncDisposableStack,
   isClaude = (index: number) => index % 2 === 0,
-  order: "fixed" | "recency" = "fixed",
+  list: Partial<SidebarList> = {},
 ) {
   const settings = getClientSettings();
   stack.defer(() => __setClientSettingsForTests(settings));
@@ -77,8 +78,9 @@ async function openList(
     sidebarList: {
       ...DEFAULT_SIDEBAR_LIST,
       group: "none",
-      order,
+      order: "fixed",
       changes: { compact: { provider: true }, detailed: {} },
+      ...list,
     },
   });
   const threads = Array.from({ length: 14 }, (_, index) => {
@@ -204,7 +206,7 @@ it("closes up a second after the press, though the pointer stays in the list", a
 
 it("lists the threads in their own order at once when a filter goes", async () => {
   await using stack = new AsyncDisposableStack();
-  const { mount, of, shown } = await openList(stack, undefined, "recency");
+  const { mount, of, shown } = await openList(stack, undefined, { order: "recency" });
   await using _app = await mount();
   using _clock = heldSecond();
   const inPlace = () => shown().toSorted((a, b) => topOf(a) - topOf(b));
@@ -217,6 +219,38 @@ it("lists the threads in their own order at once when a filter goes", async () =
   await press(pressed);
   await expect.poll(shown).toHaveLength(all.length);
   expect(inPlace()).toEqual(all);
+});
+
+it.each([
+  ["at the usual width", "", false],
+  ["in the narrowest list", "152px", false],
+  ["beside a title of several lines", "152px", true],
+])("draws a thread's symbol beside the first two lines %s", async (_, width, wrap) => {
+  await using stack = new AsyncDisposableStack();
+  const { mount, of } = await openList(stack, undefined, {
+    density: "detailed",
+    changes: { compact: {}, detailed: { wrap } },
+  });
+  await using app = await mount();
+  if (width)
+    document
+      .querySelector<HTMLElement>('[style*="--sidebar-width"]')!
+      .style.setProperty("--sidebar-width", width);
+  const thread = of("claudeAgent")[2]!;
+  const row = rowOf(thread)!.querySelector<HTMLElement>("[data-sidebar-row]")!;
+  const title = row.querySelector("span[dir]")!;
+  const symbol = row.querySelector("[role=img]")!;
+  await expect.poll(() => title.getBoundingClientRect().height > 20).toBe(wrap);
+  const [rowBox, titleBox, box] = [row, title, symbol].map((each) => each.getBoundingClientRect());
+
+  expect(box!.height).toBe(32);
+  expect(box!.right).toBeLessThanOrEqual(titleBox!.left);
+  expect(box!.top).toBeGreaterThanOrEqual(rowBox!.top);
+  expect(box!.bottom).toBeLessThanOrEqual(rowBox!.top + 48);
+  // The two lines and the padding around them, as without the symbol.
+  if (!wrap) expect(rowBox!.height).toBe(48);
+  await userEvent.click(symbol);
+  await expect.poll(() => app.router.state.location.pathname).toContain(thread.id);
 });
 
 /** Selects or takes out a thread, away from its symbols. */
@@ -281,6 +315,23 @@ it("names how many threads Delete takes, with the open one only while it is sele
   await expect.element(page.getByText("Delete 2 threads?")).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Cancel" }));
   expect(shown()).toHaveLength(14);
+});
+
+it("selects with Ctrl on a symbol once a thread is selected, and filters by it before", async () => {
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => useThreadSelectionStore.getState().clearSelection());
+  const { mount, of, shown } = await openList(stack);
+  await using _app = await mount();
+  const all = shown();
+  await ctrlClick(all[0]!);
+  await userEvent.click(symbolOf(all[4]!), { modifiers: ["ControlOrMeta"] });
+  expect(selected(all)).toEqual([all[0], all[1], all[4]]);
+  expect(shown()).toEqual(all);
+
+  await userEvent.keyboard("{Escape}");
+  expect(selected(all)).toEqual([]);
+  await userEvent.click(symbolOf(of("claudeAgent")[0]!), { modifiers: ["ControlOrMeta"] });
+  await expect.poll(shown).toEqual(of("codex"));
 });
 
 it("leaves the open thread out where it could not be dragged with the other", async () => {
