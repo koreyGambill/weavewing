@@ -35,7 +35,7 @@ function useWorkspaceToolSignals(threadRef: ScopedThreadRef | null) {
 
 /** How many open views load this thread's workspace. */
 const workspaceReadersAtom = Atom.family((threadKey: string | null) =>
-  Atom.make(0).pipe(Atom.keepAlive, Atom.withLabel(`web-workspace-readers:${threadKey}`)),
+  Atom.make(0).pipe(Atom.withLabel(`web-workspace-readers:${threadKey}`)),
 );
 
 /** For a view that loads a thread's workspace, so that `ToolCounts` may read it along. */
@@ -46,8 +46,13 @@ export function useShareThreadWorkspace(threadRef: ScopedThreadRef) {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- counts this view among the open ones for the side panel's strip, which is not its parent
   useEffect(() => {
     if (waits) return;
+    // The strip can mount later than this view, and must still find it counted.
+    const release = registry.mount(readers);
     registry.update(readers, (count) => count + 1);
-    return () => registry.update(readers, (count) => count - 1);
+    return () => {
+      registry.update(readers, (count) => count - 1);
+      release();
+    };
   }, [readers, registry, waits]);
 }
 
