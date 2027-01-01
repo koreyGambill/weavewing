@@ -96,7 +96,7 @@ button and the eye button close them either way.
   A dot marks a field you changed, and **Reset** puts them all back. **Titles** sets their size:
   **Normal**, **Small** or **Extra small**, which also draws the rows closer together.
 
-In Detailed, a thread's own symbol is as tall as its title and the line under it. That line starts with the computer, then names the project and the branch. Its
+In Detailed, a thread's own symbol stands beside its title and the line under it. That line starts with the computer, then names the project and the branch. Its
 symbols and the time are at the right end; point at a symbol to read what it means. An arc's name stands
 on the line below, behind the ring that closes as its goals get done, with the labels beside it.
 
