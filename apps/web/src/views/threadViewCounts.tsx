@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useOpenFollowUpCount } from "../components/reviews/FollowUps";
 import { useThreadToolSignals } from "../components/ThreadToolsAttention";
 import { useSideAreaThreadRef } from "../components/threadToolsHost";
+import { DeferEnvironmentQueries } from "../state/query";
 import { ViewCount, type ViewCountProps } from "./ViewCount";
 import {
   useSnoozedThreadsSplit,
@@ -11,7 +12,25 @@ import { flaggedLabel, waitingBadge } from "../components/questions/waitingTool.
 
 export function ChecklistCount({ target, mark }: ViewCountProps) {
   const { listCount } = useThreadToolSignals(target.threadRef);
-  const count = listCount + useOpenFollowUpCount(target.threadRef);
+  // A deferred read isn't told when the bookmarks arrive, so the count would wait for an unrelated
+  // redraw. An open chat loads the same list, so reading it here adds no request.
+  return (
+    <DeferEnvironmentQueries value={false}>
+      <OpenMarksCount listCount={listCount} threadRef={target.threadRef} mark={mark} />
+    </DeferEnvironmentQueries>
+  );
+}
+
+function OpenMarksCount({
+  listCount,
+  threadRef,
+  mark,
+}: {
+  listCount: number;
+  threadRef: ViewCountProps["target"]["threadRef"];
+  mark: ViewCountProps["mark"];
+}) {
+  const count = listCount + useOpenFollowUpCount(threadRef);
   return count === 0 ? null : <ViewCount mark={mark}>{count}</ViewCount>;
 }
 
