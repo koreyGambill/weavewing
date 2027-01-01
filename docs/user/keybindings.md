@@ -389,7 +389,7 @@ keyboard repeat; if repeat is disabled, use two presses or the application menu.
 Change **Settings → General → Confirmations → Quit shortcut** to **Direct** for a
 single press or **Double press** for two presses only. Choosing **Quit** from the
 application menu always quits immediately. A focused terminal keeps `Ctrl+Q` on
-Windows and Linux.
+Windows and Linux. A web page in a browser area does not, even if it uses that key itself.
 
 `mod+alt+i` (`threadContext.toggle`) opens the side panel on the last thread view
 you used, or closes it when a thread view is showing.
