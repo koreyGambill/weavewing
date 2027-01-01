@@ -331,14 +331,20 @@ it("counts Marks and flags Links on the strip from held data only", async () => 
 
 it("marks Library for a locked thread as soon as its open view has loaded the data", async () => {
   const [held, other] = [threadWithHistory("mark-held", 1), threadWithHistory("mark-other", 1)];
-  const asked = Promise.withResolvers<void>();
-  const arrives = Promise.withResolvers<void>();
+  const gate = () => {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { open: () => open(), opened };
+  };
+  const [asked, arrives] = [gate(), gate()];
   using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
     Effect.gen(function* () {
       const workspace = { ...emptyWorkspace, threadId: input.threadId };
       if (input.threadId !== other.id) return workspace;
-      asked.resolve();
-      yield* Effect.promise(() => arrives.promise);
+      asked.open();
+      yield* Effect.promise(() => arrives.opened);
       return {
         ...workspace,
         items: [
@@ -367,12 +373,12 @@ it("marks Library for a locked thread as soon as its open view has loaded the da
     dispatch({ type: "show", view: "links" });
     dispatch({ type: "lock", thread: scopeThreadRef(ENVIRONMENT_ID, other.id) });
   });
-  await act(() => asked.promise);
+  await act(() => asked.opened);
   const toolbar = screen.getByRole("toolbar", { name: "Side panel views" });
   const library = toolbar.getByRole("button", { name: "Library", exact: true });
   await expect.element(library.getByText("Needs review")).not.toBeInTheDocument();
 
-  await act(() => arrives.resolve());
+  await act(() => arrives.open());
 
   await expect.element(library.getByText("Needs review")).toBeInTheDocument();
   const marks = toolbar.getByRole("button", { name: "Marks", exact: true });
