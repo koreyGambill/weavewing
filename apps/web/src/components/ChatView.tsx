@@ -471,7 +471,7 @@ import { useComposerHandleContext } from "../composerHandleContext";
 import { clampFileAttachmentUploadBytes } from "@weave/client-runtime/state/attachments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
-import { confirmingSignInAtom } from "../environments/primary/earlyStart";
+import { waitsForSignInAtom } from "../environments/primary/earlyStart";
 import { canSendOrQueueAtom } from "../state/offlineOutbox";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -1433,7 +1433,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeEnvironment =
     activeThread == null ? null : (environmentById.get(activeThread.environmentId) ?? null);
   const missingEnvironmentLabel = useMissingEnvironmentLabel(environmentId);
-  const confirmingSignIn = useAtomValue(confirmingSignInAtom);
+  const confirmingSignIn = useAtomValue(waitsForSignInAtom(environmentId));
   const activeEnvironmentUnavailable =
     activeEnvironment === null
       ? missingEnvironmentLabel !== null

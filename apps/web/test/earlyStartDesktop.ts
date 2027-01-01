@@ -55,12 +55,16 @@ export const refuseWsl =
 let nameHost = (_: string | null) => {};
 const host = new Promise<string | null>((resolve) => (nameHost = resolve));
 
+const readyListeners = new Set<() => void>();
+
 /** What the desktop app says, and every request to a server that left the page since it loaded. */
 export const desktop = {
   machines: [ownMachine] as ReadonlyArray<DesktopEnvironmentBootstrap>,
   requests: [] as Array<string>,
   /** What the desktop app says when the page asks for its token; null when the server rejected it. */
   token: (): Promise<string | null> => Promise.resolve("token"),
+  /** The desktop app says that one of its servers is ready. */
+  reportReady: () => readyListeners.forEach((listener) => listener()),
   /** Answers which server lies in this app's home. The start waits for it. */
   nameHost: (environmentId: string | null) => nameHost(environmentId),
 };
@@ -79,6 +83,10 @@ const bridge: Partial<DesktopBridge> = {
   isConnectionCatalogUnreadable: async () => false,
   setConnectionCatalog: async () => true,
   getLocalEnvironmentBearerToken: () => desktop.token(),
+  onLocalEnvironmentReady: (listener) => {
+    readyListeners.add(listener);
+    return () => void readyListeners.delete(listener);
+  },
   getLocalEnvironmentBootstraps: () => desktop.machines,
 };
 // The rest of the desktop app stays silent: no events and no answers, and none of its parts.

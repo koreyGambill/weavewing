@@ -15,13 +15,23 @@ export interface EarlyMachine {
 }
 
 function makeEarlyStart() {
-  let open = () => {};
-  const mayConnect = new Promise<void>((resolve) => (open = resolve));
+  let openOthers = () => {};
+  let openOwn = () => {};
+  const mayConnect = new Promise<void>((resolve) => (openOthers = resolve));
+  const mayConnectOwn = new Promise<void>((resolve) => (openOwn = resolve));
+  const open = () => {
+    state.ownIsOpen = true;
+    openOthers();
+    openOwn();
+  };
   const machine = findMachine();
   const state = {
     machine,
     mayConnect,
-    open: () => open(),
+    mayConnectOwn,
+    ownIsOpen: false,
+    open,
+    openOthers,
     over: false,
     refused: false,
     found: null as EarlyMachine | null,
@@ -62,14 +72,46 @@ export const confirmingSignInAtom = Atom.make(false).pipe(
   Atom.withLabel("web-confirming-sign-in"),
 );
 
+/** True once the sign-in behind the list has taken so long that only this computer waits for it. */
+export const slowSignInAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web-slow-sign-in"),
+);
+
+/** Whether a computer waits for the sign-in: at first each one, then only the one it belongs to. */
+export const waitsForSignInAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      get(confirmingSignInAtom) &&
+      (!get(slowSignInAtom) || knownEarlyMachine()?.environmentId === environmentId),
+  ).pipe(Atom.withLabel(`web-waits-for-sign-in:${environmentId}`)),
+);
+
 /** The computer whose saved list may show before its server has answered, or null. */
 export const earlyMachine = (): Promise<EarlyMachine | null> => current().machine;
 
 /**
- * Settles when the page may open connections, to any computer. At once in an ordinary start; with an
- * early list only after the sign-in, so that nothing but the sign-in leaves the page before.
+ * Settles when the page may contact a computer, or add one (null). At once in an ordinary start; with
+ * an early list after the sign-in, so that nothing but the sign-in leaves the page before. If that
+ * is slow, only the computer it belongs to goes on waiting, whatever address leads there.
  */
-export const mayOpenConnections = (): Promise<void> => current().mayConnect;
+export const mayOpenConnection = (
+  computer: { readonly environmentId: EnvironmentId | null; readonly isPrimary: boolean } | null,
+): Promise<void> => {
+  const { mayConnect, mayConnectOwn, found } = current();
+  const isOwn =
+    computer !== null && (computer.isPrimary || computer.environmentId === found?.environmentId);
+  return isOwn ? mayConnectOwn : mayConnect;
+};
+
+/** Whether this computer may be asked for anything but the sign-in. */
+export const isOwnConnectionOpen = (): boolean => current().ownIsOpen;
+
+/** Lets the other computers go ahead. Each of them still has to accept its own sign-in. */
+export function stopHoldingOthers(): void {
+  current().openOthers();
+  appAtomRegistry.set(slowSignInAtom, true);
+}
 
 /** For a sign-in that is confirmed, also one after an earlier refusal. */
 export const openConnections = (): void => current().open();
@@ -92,9 +134,11 @@ export function endEarlyStart(outcome: "confirmed" | "refused" | "unanswered"): 
     ending.open();
   }
   appAtomRegistry.set(confirmingSignInAtom, false);
+  appAtomRegistry.set(slowSignInAtom, false);
 }
 
 export function __resetEarlyStartForTests(): void {
   start = null;
   appAtomRegistry.set(confirmingSignInAtom, false);
+  appAtomRegistry.set(slowSignInAtom, false);
 }

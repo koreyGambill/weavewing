@@ -55,7 +55,8 @@ import {
 import {
   earlyMachine,
   knownEarlyMachine,
-  mayOpenConnections,
+  isOwnConnectionOpen,
+  mayOpenConnection,
   type EarlyMachine,
 } from "../environments/primary/earlyStart";
 import {
@@ -701,7 +702,18 @@ export function secondaryRegistrationsToRetainAfterTopologyRead(
   );
 }
 
-const mayConnect = Effect.promise(mayOpenConnections);
+const mayConnect = Effect.promise(() => mayOpenConnection(null));
+/** Ends when this computer may be asked after the others already could, and never in another start. */
+const ownFollowsLater = Stream.fromEffect(mayConnect).pipe(
+  Stream.flatMap(() =>
+    isOwnConnectionOpen()
+      ? Stream.empty
+      : Stream.fromEffect(
+          Effect.promise(() => mayOpenConnection({ environmentId: null, isPrimary: true })),
+        ),
+  ),
+  Stream.map(() => "poll" as const),
+);
 
 const layerPlatformConnectionSource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
@@ -745,12 +757,15 @@ const layerPlatformConnectionSource = Layer.effect(
           next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
           registrations.push(cached.registration);
         } else {
-          const built = yield* loadPrimaryConnectionRegistration(primaryTarget).pipe(
-            Effect.tapError((error) =>
-              Effect.logWarning("Could not discover the primary environment.", { error }),
-            ),
-            Effect.option,
-          );
+          // Before its sign-in it is asked nothing, and one that hangs holds nobody up.
+          const built = !isOwnConnectionOpen()
+            ? Option.none()
+            : yield* loadPrimaryConnectionRegistration(primaryTarget).pipe(
+                Effect.tapError((error) =>
+                  Effect.logWarning("Could not discover the primary environment.", { error }),
+                ),
+                Effect.option,
+              );
           if (Option.isSome(built)) {
             const cacheEntry = { signature, registration: built.value };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
@@ -931,6 +946,7 @@ const layerPlatformConnectionSource = Layer.effect(
     return PlatformConnectionSource.PlatformConnectionSource.of({
       // Polls reuse registrations until bearer renewal; failed refreshes retain them until expiry.
       registrations: desktopLocalRefreshes(() => window.desktopBridge).pipe(
+        Stream.merge(ownFollowsLater),
         Stream.flatMap((reason) =>
           announcements.pipe(
             // The desktop app can learn of another machine while the sign-in still runs.

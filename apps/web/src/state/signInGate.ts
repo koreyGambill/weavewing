@@ -15,6 +15,7 @@ import {
   endEarlyStart,
   mayShowEarly,
   openConnections,
+  stopHoldingOthers,
 } from "../environments/primary/earlyStart";
 import { ensureClientSettingsHydrated, getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -70,6 +71,8 @@ const outcomeOfError = (error: unknown) => (isRefusal(error) ? "refused" : "unan
 
 const RETRY_AFTER_MS = [1_000, 2_000, 4_000];
 const RETRY_EVERY_MS = 5_000;
+/** Longer than most starts take. From here on the other computers no longer wait for the sign-in. */
+const SLOW_AFTER_MS = 15_000;
 
 /**
  * A sign-in behind a list that already shows. Only an answer takes the list away, so it goes on for
@@ -77,6 +80,7 @@ const RETRY_EVERY_MS = 5_000;
  */
 async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promise<SignIn> {
   let endPause = () => {};
+  const slow = setTimeout(stopHoldingOthers, SLOW_AFTER_MS);
   const stopListening = window.desktopBridge?.onLocalEnvironmentReady?.(() => endPause());
   try {
     let attempt = first;
@@ -93,6 +97,7 @@ async function signInBehindTheList(first: Promise<SignIn>, location: URL): Promi
       attempt = resolveInitialServerAuthGateState(location);
     }
   } finally {
+    clearTimeout(slow);
     stopListening?.();
   }
 }

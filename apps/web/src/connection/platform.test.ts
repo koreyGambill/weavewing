@@ -662,6 +662,27 @@ it.live("asks this computer again when its server is ready, and leaves WSL alone
   }),
 );
 
+it.live("finds WSL while this computer takes the question who it is and never answers", () =>
+  Effect.gen(function* () {
+    let ownAsked = 0;
+    let wslAsked = 0;
+    const { reportReady } = setUpLocalComputers({
+      own: async () => (ownAsked++ === 0 ? describes("3201") : new Promise(() => {})),
+      wsl: async () => (wslAsked++ === 0 ? new Response(null, { status: 503 }) : describes("3202")),
+    });
+    const lists = yield* Queue.unbounded<ReadonlyArray<PlatformConnectionRegistration>>();
+    yield* (yield* localComputers).pipe(
+      Stream.runForEach((all) => Queue.offer(lists, all)),
+      Effect.forkScoped,
+    );
+    expect(idsOf(yield* Queue.take(lists))).toEqual(["environment-3201"]);
+    yield* Effect.promise(reportReady);
+    expect(idsOf(yield* Queue.take(lists))).toEqual(["environment-3201", "environment-3202"]);
+    // The question that nobody answers has begun, and WSL is there already.
+    yield* Effect.promise(() => vi.waitFor(() => expect(ownAsked).toBe(2)));
+  }),
+);
+
 it.live("finds WSL as soon as it is ready, also after its description has failed", () =>
   Effect.gen(function* () {
     let asked = 0;

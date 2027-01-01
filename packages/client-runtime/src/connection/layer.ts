@@ -9,10 +9,11 @@ import * as ConnectionOnboarding from "./onboarding.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
+import type { ConnectionCatalogEntry } from "./catalog.ts";
 
 export interface ConnectionLayerOptions extends RpcSession.RpcSessionOptions {
-  /** No connection opens, no route is tried and no computer is added before this ends. */
-  readonly mayConnect?: Effect.Effect<void>;
+  /** No connection opens and no route is tried to a computer, and none (null) is added, before this ends. */
+  readonly mayConnect?: (entry: ConnectionCatalogEntry | null) => Effect.Effect<void>;
 }
 
 export function layerWithOptions({ mayConnect, ...options }: ConnectionLayerOptions) {
@@ -26,9 +27,9 @@ export function layerWithOptions({ mayConnect, ...options }: ConnectionLayerOpti
           ConnectionDriver.ConnectionDriver,
           Effect.map(ConnectionDriver.ConnectionDriver, (driver) => ({
             connect: (...args: Parameters<typeof driver.connect>) =>
-              Effect.andThen(mayConnect, driver.connect(...args)),
+              Effect.andThen(mayConnect(args[0]), driver.connect(...args)),
             preflight: (...args: Parameters<typeof driver.preflight>) =>
-              Effect.andThen(mayConnect, driver.preflight(...args)),
+              Effect.andThen(mayConnect(args[0]), driver.preflight(...args)),
             checkHost: driver.checkHost,
           })),
         ).pipe(Layer.provide(layerOpenDriver));
@@ -41,11 +42,11 @@ export function layerWithOptions({ mayConnect, ...options }: ConnectionLayerOpti
           ConnectionOnboarding.ConnectionOnboarding,
           Effect.map(ConnectionOnboarding.ConnectionOnboarding, (onboarding) => ({
             registerPairing: (input: ConnectionOnboarding.PairingConnectionInput) =>
-              Effect.andThen(mayConnect, onboarding.registerPairing(input)),
+              Effect.andThen(mayConnect(null), onboarding.registerPairing(input)),
             registerSsh: (input: ConnectionOnboarding.SshConnectionInput) =>
-              Effect.andThen(mayConnect, onboarding.registerSsh(input)),
+              Effect.andThen(mayConnect(null), onboarding.registerSsh(input)),
             updateBearer: (input: ConnectionOnboarding.BearerConnectionUpdateInput) =>
-              Effect.andThen(mayConnect, onboarding.updateBearer(input)),
+              Effect.andThen(mayConnect(null), onboarding.updateBearer(input)),
           })),
         ).pipe(Layer.provide(layerOpenOnboarding));
   const layerConnectionServices = Layer.mergeAll(

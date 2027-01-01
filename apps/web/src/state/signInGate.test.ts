@@ -18,7 +18,9 @@ import {
 import {
   __resetEarlyStartForTests,
   confirmingSignInAtom,
-  mayOpenConnections,
+  mayOpenConnection,
+  slowSignInAtom,
+  waitsForSignInAtom,
 } from "../environments/primary/earlyStart";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -89,7 +91,7 @@ function setUp(options: {
     }),
   );
   const connected = vi.fn();
-  void mayOpenConnections().then(connected);
+  void mayOpenConnection(null).then(connected);
   const askedAgain = new Promise<void>((resolve) => startSignInGate(resolve));
   return { answer, fail, signIn, connected, askedAgain, storage, serverReady: () => serverReady() };
 }
@@ -196,7 +198,7 @@ it("opens the connections when a second sign-in succeeds after a refusal", async
   expect(await resolveAuthGate(new URL("http://localhost/pair"))).toEqual({
     status: "authenticated",
   });
-  await mayOpenConnections();
+  await mayOpenConnection(null);
   expect(connected).toHaveBeenCalledOnce();
 });
 
@@ -251,6 +253,59 @@ it("keeps the list and the note for as long as no server answers", async () => {
   expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
 });
 
+/** Which of these computers may be contacted, and which still waits with Send. */
+function watchLocks(other: EnvironmentId) {
+  const opened = new Set<string>();
+  const computers = {
+    other: { environmentId: other, isPrimary: false },
+    own: { environmentId: home, isPrimary: true },
+    "own by another address": { environmentId: home, isPrimary: false },
+    "a new one": null,
+  };
+  for (const [name, computer] of Object.entries(computers))
+    void mayOpenConnection(computer).then(() => opened.add(name));
+  const waits = (id: EnvironmentId) => appAtomRegistry.get(waitsForSignInAtom(id));
+  return { opened, sendWaits: () => ({ own: waits(home), other: waits(other) }) };
+}
+const OTHER = EnvironmentId.make("environment-other-computer");
+
+it("holds only this computer back once the sign-in is slow, until it is confirmed", async () => {
+  vi.useFakeTimers();
+  const { answer, askedAgain } = setUp({});
+  await resolveAuthGate(start);
+  const { opened, sendWaits } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(14_900);
+  expect([...opened]).toEqual([]);
+  expect(sendWaits()).toEqual({ own: true, other: true });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(opened).toEqual(new Set(["other", "a new one"]));
+  expect(sendWaits()).toEqual({ own: true, other: false });
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
+  expect(opened.has("own")).toBe(false);
+  expect(opened.has("own by another address")).toBe(false);
+
+  answer({ status: "authenticated" });
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
+  expect(opened.size).toBe(4);
+  expect(sendWaits()).toEqual({ own: false, other: false });
+  expect(appAtomRegistry.get(slowSignInAtom)).toBe(false);
+});
+
+it("takes only this computer's list at a refusal that comes late, and never opens it", async () => {
+  vi.useFakeTimers();
+  const { answer, askedAgain } = setUp({});
+  rememberConfirmedSignIn(OTHER);
+  await resolveAuthGate(start);
+  const { opened } = watchLocks(OTHER);
+  await vi.advanceTimersByTimeAsync(40_000);
+  answer(refusal);
+  await askedAgain;
+  expect(await resolveAuthGate(start)).toBe(refusal);
+  expect([home, OTHER].map(hasConfirmedSignIn)).toEqual([false, true]);
+  expect(opened).toEqual(new Set(["other", "a new one"]));
+});
+
 it("tries at once when the desktop app reports its server", async () => {
   vi.useFakeTimers();
   const { fail, signIn, serverReady, askedAgain } = setUp({});
@@ -267,11 +322,10 @@ it("tries at once when the desktop app reports its server", async () => {
 
 it("waits for a slow first sign-in as long as a start without a list", async () => {
   vi.useFakeTimers();
-  const { answer, connected, askedAgain } = setUp({});
+  const { answer, askedAgain } = setUp({});
   await resolveAuthGate(start);
   await vi.advanceTimersByTimeAsync(40_000);
   expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
-  expect(connected).not.toHaveBeenCalled();
   answer({ status: "authenticated" });
   await askedAgain;
   expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
@@ -279,14 +333,13 @@ it("waits for a slow first sign-in as long as a start without a list", async () 
 
 it("still asks again when a server that took long to start breaks off", async () => {
   vi.useFakeTimers();
-  const { fail, signIn, connected, askedAgain } = setUp({});
+  const { fail, signIn, askedAgain } = setUp({});
   await resolveAuthGate(start);
   await vi.advanceTimersByTimeAsync(25_000);
   signIn.mockResolvedValue({ status: "authenticated" });
   fail(new Error("HTTP 500"));
   await vi.advanceTimersByTimeAsync(0);
   expect(await resolveAuthGate(start)).toEqual({ status: "confirming" });
-  expect(connected).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1_000);
   await askedAgain;
   expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
@@ -307,13 +360,13 @@ it("takes a refusal that the sign-in throws for one, at the first answer", async
   expect(signIn).toHaveBeenCalledOnce();
   expect(hasConfirmedSignIn(home)).toBe(false);
   // Neither this computer nor WSL is contacted behind the error page.
-  expect(await isOpen(mayOpenConnections())).toBe(true);
+  expect(await isOpen(mayOpenConnection(null))).toBe(true);
   expect(connected).not.toHaveBeenCalled();
 
   // "Try again" on that page.
   signIn.mockResolvedValue({ status: "authenticated" });
   expect(await resolveAuthGate(start)).toEqual({ status: "authenticated" });
-  await mayOpenConnections();
+  await mayOpenConnection(null);
   expect(connected).toHaveBeenCalledOnce();
 });
 
@@ -329,7 +382,7 @@ it.each([
     expect(page.connected).not.toHaveBeenCalled();
     end(page);
     await gate;
-    await mayOpenConnections();
+    await mayOpenConnection(null);
     expect(page.connected).toHaveBeenCalledOnce();
     expect(hasConfirmedSignIn(home)).toBe(true);
     page.signIn.mockReturnValue(new Promise(() => {}));
@@ -342,7 +395,7 @@ it("keeps the connections shut when the pairing page is refused", async () => {
   const { answer, connected } = setUp({});
   answer(refusal);
   await resolveAuthGate(new URL("http://localhost/pair"));
-  expect(await isOpen(mayOpenConnections())).toBe(true);
+  expect(await isOpen(mayOpenConnection(null))).toBe(true);
   expect(connected).not.toHaveBeenCalled();
   expect(hasConfirmedSignIn(home)).toBe(false);
 });
