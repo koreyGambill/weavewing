@@ -60,6 +60,20 @@ it("names a state only from a check made after the failure", () => {
   });
 });
 
+it("names the computer to set the agent up on, for a phone", () => {
+  const onStudio = (agent: ServerProvider, hasMessage = true) =>
+    unexplainedFailureHelp(item(hasMessage), [agent], "Studio")?.message;
+  expect(onStudio(claude(signedOut))).toBe(
+    'Claude is signed out now. Sign in on Studio, then send "continue".',
+  );
+  expect(onStudio(claude({ installed: false }))).toBe(
+    'Claude is not installed now. Install it on Studio, then send "continue".',
+  );
+  expect(onStudio(claude({}), false)).toBe(
+    "Send your message again. If it stops again, check Claude on Studio.",
+  );
+});
+
 it("offers no help for another agent, a break inside Weavewing or a failure with a reason", () => {
   expect(unexplainedFailureHelp(item(), [])).toBeNull();
   expect(unexplainedFailureHelp(item(true, "internal"), [claude(signedOut)])).toBeNull();

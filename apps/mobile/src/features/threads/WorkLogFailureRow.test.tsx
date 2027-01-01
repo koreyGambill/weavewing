@@ -39,24 +39,27 @@ vi.mock("../../state/threads", () => ({
   environmentThreadDetails: { threadAtom: () => ({}) },
   threadEnvironment: {},
 }));
+vi.mock("../../state/environment-labels", () => ({ environmentLabelsAtom: "labels" }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: { providersValueAtom: () => "providers" },
 }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: unknown, select: (value: unknown) => unknown) =>
-    atom === "providers"
-      ? select(harness.providers)
-      : select({
-          projection: {
-            runs: [
-              {
-                id: "run-1",
-                status: harness.runStatus,
-                workspacePreparation: { type: "worktree" },
-              },
-            ],
-          },
-        }),
+    atom === "labels"
+      ? new Map([["env-1", "Studio"]])
+      : atom === "providers"
+        ? select(harness.providers)
+        : select({
+            projection: {
+              runs: [
+                {
+                  id: "run-1",
+                  status: harness.runStatus,
+                  workspacePreparation: { type: "worktree" },
+                },
+              ],
+            },
+          }),
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => (input: unknown) => {
@@ -168,7 +171,7 @@ it("says that the agent is signed out once its check has found that", async () =
     },
   ];
   const after = await show(silent);
-  const text = 'Claude is signed out now. Sign in, then send "continue".';
+  const text = 'Claude is signed out now. Sign in on Studio, then send "continue".';
   expect(after.host.textContent).toContain(text);
   expect(after.host.querySelector("section")!.getAttribute("aria-label")).toContain(text);
   expect(after.host.querySelector("button")).toBeNull();

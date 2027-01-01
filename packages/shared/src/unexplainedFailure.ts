@@ -21,9 +21,11 @@ export const agentDisplayName = ({
 export function unexplainedFailureWords(
   { saw, agentHasMessage }: Unexplained,
   agent: string | undefined,
+  /** Where the agent is set up, on a phone, whose settings can't do that. */
+  computer?: string,
 ): { readonly title: string; readonly message: string } {
   const name = agent ?? "The agent";
-  const check = `check ${agent ?? "the agent"} in Settings.`;
+  const check = `check ${agent ?? "the agent"} ${computer ? `on ${computer}` : "in Settings"}.`;
   const goOn = agentHasMessage ? 'Send "continue" to go on.' : "Send your message again.";
   switch (saw) {
     case "stopped":
@@ -52,11 +54,14 @@ export const failureLine = ({ failure, title }: Pick<ErrorTurnItem, "failure" | 
 export function unexplainedFailureHelp(
   { failure, completedAt }: Pick<ErrorTurnItem, "failure" | "completedAt">,
   providers: ReadonlyArray<ServerProvider>,
+  /** See `unexplainedFailureWords`. */
+  computer?: string,
 ): { readonly message: string; readonly button: string; readonly signedOut?: true } | null {
   const { unexplained } = failure;
   const agent = providers.find(({ instanceId }) => instanceId === unexplained?.agentInstanceId);
   if (!unexplained || unexplained.saw === "internal" || !agent) return null;
   const name = agentDisplayName(agent);
+  const there = computer ? ` on ${computer}` : "";
   const then = unexplained.agentHasMessage
     ? 'then send "continue".'
     : "then send your message again.";
@@ -66,14 +71,19 @@ export function unexplainedFailureHelp(
     Date.parse(agent.checkedAt) > completedAt.epochMilliseconds;
   if (checked && !agent.installed)
     return {
-      message: `${name} is not installed now. Install it, ${then}`,
+      message: `${name} is not installed now. Install it${there}, ${then}`,
       button: `Check ${name}`,
     };
   if (checked && agent.auth.status === "unauthenticated")
     return {
-      message: `${name} is signed out now. Sign in, ${then}`,
+      message: `${name} is signed out now. Sign in${there}, ${then}`,
       button: `Sign in to ${name}`,
       signedOut: true,
     };
-  return { message: failure.message, button: `Check ${name}` };
+  return {
+    message: computer
+      ? unexplainedFailureWords(unexplained, name, computer).message
+      : failure.message,
+    button: `Check ${name}`,
+  };
 }

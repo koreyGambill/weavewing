@@ -15,6 +15,7 @@ import { useWindowDimensions, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
+import { environmentLabelsAtom } from "../../state/environment-labels";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -72,9 +73,11 @@ export function WorkLogFailureRow(props: {
   const { failure, runId, threadId } = props.item;
   const timeBelow = useWindowDimensions().fontScale > TIME_BELOW_FONT_SCALE;
   const warning = failure.class === "usage_limit";
+  const computer = useAtomValue(environmentLabelsAtom).get(props.environmentId);
   const message = useAtomValue(
     serverEnvironment.providersValueAtom(props.environmentId),
-    (providers) => unexplainedFailureHelp(props.item, providers ?? [])?.message ?? failure.message,
+    (providers) =>
+      unexplainedFailureHelp(props.item, providers ?? [], computer)?.message ?? failure.message,
   );
   const timestamp = new Date(props.createdAt);
   // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
