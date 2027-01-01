@@ -79,7 +79,7 @@ import {
   encodeSettingsFile,
   foldProviderInstanceEnabledFlags,
   normalizeServerSettings,
-  refusedBySystem,
+  readProblem,
   strictSettings,
 } from "./settingsFile.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -1008,6 +1008,8 @@ function foldClaudeBuiltinTools(settings: ServerSettings): {
   };
 }
 
+const READ_AGAIN_AFTER = Duration.seconds(5);
+
 const make = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -1119,20 +1121,36 @@ const make = Effect.gen(function* () {
 
   /** What applied last. A slip in the file must not change that while the server runs. */
   let lastGood: ServerSettings | null = null;
+  /** Whether there has been a file. Without one, a missing file means a new installation. */
+  let hadFile = false;
+  /** What was last wrong with the file, so that a repair is told and the log isn't flooded. */
+  let problemSeen: string | null = null;
+  // A link that leads nowhere says that the settings are kept somewhere.
+  const isLink = fs.readLink(settingsPath).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
 
-    const settingsFileExists = yield* readConfigExists;
+    const settingsFileExists =
+      // In a folder that is closed to the server, reading says why.
+      (yield* readConfigExists.pipe(Effect.orElseSucceed(() => true))) ||
+      hadFile ||
+      (yield* isLink);
     /** The file stays as it is for the user to repair, so none of the moves below may write it. */
-    const unreadable = Effect.fnUntraced(function* (cause: Cause.Cause<unknown>) {
-      yield* Effect.logWarning("failed to read settings.json", {
-        path: settingsPath,
-        applies: lastGood === null ? "strict settings" : "the last ones that could be read",
-        issues: Cause.pretty(cause),
-        cause,
-      });
+    const unreadable = Effect.fnUntraced(function* (cause: Cause.Cause<unknown>, wasRead: boolean) {
+      const issues = Cause.pretty(cause);
+      if (problemSeen !== issues)
+        yield* Effect.logWarning("failed to read settings.json", {
+          path: settingsPath,
+          applies: lastGood === null ? "strict settings" : "the last ones that could be read",
+          issues,
+          cause,
+        });
+      problemSeen = issues;
       const mode = globalIdleCompaction(managed.defaults);
       const strict = strictSettings(withIdleCompaction(managed.defaults, mode));
       return {
@@ -1143,11 +1161,12 @@ const make = Effect.gen(function* () {
             ? strict
             : migrateLegacyProviderSettings(strict, legacyProviders, [])),
         parseFailure: Option.some(Cause.squash(cause)),
+        wasRead,
       };
     });
     if (settingsFileExists) {
       const read = yield* Effect.exit(readRawConfig);
-      if (Exit.isFailure(read)) return yield* unreadable(read.cause);
+      if (Exit.isFailure(read)) return yield* unreadable(read.cause, false);
       const raw = read.value;
       const decoded = decodeSettingsFile(raw, managed);
       const legacySettings = decodeLegacyProviderSettingsJsonExit(raw);
@@ -1160,7 +1179,7 @@ const make = Effect.gen(function* () {
       }
       if (decoded._tag === "Failure" || legacySettings._tag === "Failure") {
         const failure = decoded._tag === "Failure" ? decoded : legacySettings;
-        return yield* unreadable(failure._tag === "Failure" ? failure.cause : Cause.empty);
+        return yield* unreadable(failure._tag === "Failure" ? failure.cause : Cause.empty, true);
       }
       settings = decoded.value.settings;
     }
@@ -1281,17 +1300,29 @@ const make = Effect.gen(function* () {
       hasLegacySourceControl
     ) {
       yield* writeSettingsAtomically(migrated);
+      hadFile = true;
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
     lastGood = migrated;
-    return { settings: migrated, parseFailure: Option.none<unknown>() };
+    hadFile ||= settingsFileExists;
+    if (problemSeen !== null) {
+      problemSeen = null;
+      yield* emitChange(migrated);
+    }
+    return { settings: migrated, parseFailure: Option.none<unknown>(), wasRead: true };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
     capacity: 1,
-    timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    // What kept the file from being read can pass without an event, as when the disk was busy.
+    timeToLive: (exit) =>
+      !Exit.isSuccess(exit)
+        ? Duration.zero
+        : exit.value.wasRead
+          ? Duration.infinity
+          : READ_AGAIN_AFTER,
   });
 
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
@@ -1567,6 +1598,14 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** Editors and tools for dotfiles delete a file and write it anew, which is no reason to warn. */
+  const whileReplaced = Effect.gen(function* () {
+    for (let waits = 0; hadFile && waits < 10; waits++) {
+      if (yield* readConfigExists.pipe(Effect.orElseSucceed(() => true))) return;
+      yield* Effect.sleep("100 millis");
+    }
+  });
+
   const persistSettingsUpdate = Effect.fn("ServerSettings.persistSettingsUpdate")(function* <E>(
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
@@ -1642,8 +1681,13 @@ const make = Effect.gen(function* () {
         return materializedExit.value;
       }).pipe(Effect.ensuring(invalidateMaterialized)),
     );
-    yield* Cache.set(settingsCache, cacheKey, { settings: next, parseFailure: Option.none() });
+    yield* Cache.set(settingsCache, cacheKey, {
+      settings: next,
+      parseFailure: Option.none(),
+      wasRead: true,
+    });
     lastGood = next;
+    hadFile = true;
     const resolved = toEffective(materializedNext);
     materialized = { source: next, value: resolved };
     yield* emitChange(next);
@@ -1653,17 +1697,24 @@ const make = Effect.gen(function* () {
   const updateAndPersistSettings = <E>(
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
-  ) => writeSemaphore.withPermits(1)(persistSettingsUpdate(patch, update));
+  ) =>
+    whileReplaced.pipe(
+      Effect.andThen(writeSemaphore.withPermits(1)(persistSettingsUpdate(patch, update))),
+    );
 
   const withSettingsSnapshot = <A, E, R>(
     use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
   ) => writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
 
-  const revalidateAndEmit = writeSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      const { settings } = yield* reloadSettings;
-      yield* emitChange(settings);
-    }),
+  const revalidateAndEmit = whileReplaced.pipe(
+    Effect.andThen(
+      writeSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const { settings } = yield* reloadSettings;
+          yield* emitChange(settings);
+        }),
+      ),
+    ),
   );
 
   const watchFileChanges = (filePath: string) => {
@@ -1776,7 +1827,7 @@ const make = Effect.gen(function* () {
         : {
             path: settingsPath,
             isKept: lastGood !== null,
-            ...refusedBySystem(failure.value),
+            ...readProblem(failure.value),
           },
     ),
     reread: revalidateAndEmit,

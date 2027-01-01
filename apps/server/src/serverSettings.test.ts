@@ -34,6 +34,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
@@ -982,8 +983,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       yield* fileSystem.makeDirectory(serverConfig.settingsPath);
 
-      const error = yield* Effect.flip(serverSettings.settingsOfCaller);
-      assert.deepInclude(error, { _tag: "ServerSettingsError", operation: "read-file" });
+      const strict = yield* serverSettings.settingsOfCaller;
+      assert.equal(strict.defaultRuntimeMode, "approval-required");
 
       yield* fileSystem.remove(serverConfig.settingsPath, { recursive: true });
       yield* fileSystem.writeFileString(
@@ -991,6 +992,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         `{ "responseStreamingMode": "turn" }`,
       );
 
+      yield* TestClock.adjust("5 seconds");
       const settings = yield* serverSettings.settingsOfCaller;
       assert.equal(settings.responseStreamingMode, "turn");
     }).pipe(Effect.provide(layerServerSettings())),

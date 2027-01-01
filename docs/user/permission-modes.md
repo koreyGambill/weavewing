@@ -216,9 +216,11 @@ If you edit the server's `settings.json` by hand and make a mistake, Weavewing n
 desktop app shows one for every connected computer, such as WSL. The same happens when Weavewing
 isn't allowed to read the file.
 
-- While the server runs, your last settings keep applying, and no change to them can be saved.
+- While the server runs, your last settings keep applying, and no change to them can be saved. The
+  same goes if the file is deleted.
 - After a restart, new threads and automations start in **Supervised**, and agents can't use the
-  browser or devices. Existing threads, and automations that continue in them, keep their mode.
+  browser or devices. Existing threads, and automations that continue in them, keep their mode. All
+  other settings are at their defaults, so accounts you switched off can be used again.
 
-Repair the file and choose **Check again**. If the file is missing altogether, Weavewing starts with
-its defaults, as in a new installation.
+Repair the file, or put it back, and choose **Check again**. If there is no file when Weavewing
+starts, it uses its defaults, as in a new installation.

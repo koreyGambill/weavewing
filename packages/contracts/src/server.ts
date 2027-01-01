@@ -736,6 +736,8 @@ export const SettingsProblem = Schema.Struct({
   isKept: Schema.Boolean,
   /** The file may be whole, but the server has no permission to read it. */
   isForbidden: Schema.optionalKey(Schema.Literal(true)),
+  /** The file is gone. For `settings.json` only if it was there, or a link still names it. */
+  isMissing: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SettingsProblem = typeof SettingsProblem.Type;
 const SettingsProblems = Schema.optionalKey(Schema.Array(SettingsProblem));

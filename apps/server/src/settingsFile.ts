@@ -27,12 +27,14 @@ const encodeServerSettingsJson = Schema.encodeUnknownEffect(fromJsonStringPretty
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 
 const isSettingsError = Schema.is(ServerSettingsError);
-/** Says of a file that could not be read whether the system refused it. */
-export const refusedBySystem = (error: unknown): { readonly isForbidden?: true } => {
+/** Why a file could not be read, where it isn't simply damaged. */
+export const readProblem = (
+  error: unknown,
+): { readonly isForbidden?: true; readonly isMissing?: true } => {
   const cause = isSettingsError(error) ? error.cause : error;
-  return cause instanceof PlatformError.PlatformError && cause.reason._tag === "PermissionDenied"
-    ? { isForbidden: true }
-    : {};
+  if (!(cause instanceof PlatformError.PlatformError)) return {};
+  if (cause.reason._tag === "PermissionDenied") return { isForbidden: true };
+  return cause.reason._tag === "NotFound" ? { isMissing: true } : {};
 };
 
 /**

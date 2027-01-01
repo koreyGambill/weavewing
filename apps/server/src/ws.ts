@@ -1990,9 +1990,10 @@ export const layerWsRpc = (
 
       /** Every profile's settings, so that a switch in the app needs no request. */
       const settingsForApp = Effect.gen(function* () {
+        // First, because a file that reads well again changes what applies.
+        const settingsProblems = yield* serverSettings.settingsProblems;
         const first = yield* serverSettings.settingsOfHome({ homeProfileId: undefined });
         const further = Object.entries(yield* serverSettings.settingsOfFurtherProfiles);
-        const settingsProblems = yield* serverSettings.settingsProblems;
         return {
           settings: ServerSettings.redactServerSettingsForClient(first),
           ...(further.length === 0

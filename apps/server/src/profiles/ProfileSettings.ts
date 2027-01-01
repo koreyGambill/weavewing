@@ -30,7 +30,7 @@ import {
   decodeSettingsFile,
   encodeSettingsFile,
   normalizeServerSettings,
-  refusedBySystem,
+  readProblem,
   strictSettings,
 } from "../settingsFile.ts";
 import { isServerWork } from "./callerHome.ts";
@@ -408,7 +408,10 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
    */
   const asStored = Effect.fn("ProfileSettings.asStored")(function* (home: ProfileId | undefined) {
     if (home !== undefined && !(yield* isFirst(home)))
-      return (yield* read(fileOf(home)).pipe(Effect.tapError(() => computer.changed))).own;
+      return effective(
+        yield* computer.getSettings,
+        (yield* read(fileOf(home)).pipe(Effect.tapError(() => computer.changed))).own,
+      );
     if ((yield* computer.problem) !== null)
       return yield* new ServerSettingsError({ settingsPath, operation: "read-file" });
     return yield* computer.getSettings;
@@ -431,19 +434,27 @@ export const makeProfileSettings = Effect.fnUntraced(function* (computer: {
     ),
   );
 
+  /** Files that were damaged when somebody last looked. */
+  const damaged = new Set<ProfileId>();
   const problemOf = (id: ProfileId) =>
     read(fileOf(id)).pipe(
-      Effect.as<ReadonlyArray<SettingsProblem>>([]),
-      Effect.catch((error) =>
-        Effect.succeed([
+      Effect.map(({ own }): ReadonlyArray<SettingsProblem> => {
+        // Its settings apply as soon as the notice goes.
+        if (damaged.delete(id)) known.set(id, own);
+        return [];
+      }),
+      Effect.catch((error) => {
+        damaged.add(id);
+        return Effect.succeed([
           {
             path: fileOf(id),
             profileId: id,
             isKept: known.has(id),
-            ...refusedBySystem(error),
+            ...readProblem(error),
           } satisfies SettingsProblem,
-        ]),
-      ),
+        ]);
+      }),
+      oneAtATime.withPermit,
     );
   const settingsProblems = Effect.gen(function* () {
     const ofComputer = yield* computer.problem;

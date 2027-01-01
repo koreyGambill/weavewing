@@ -112,3 +112,21 @@ it("names no computer while there is one, and says when reading isn't allowed", 
     /^Weavewing isn't allowed to read the file\. Until you change that, new threads and automations ask/,
   );
 });
+
+it("says after a start that everything else is at its defaults, too", () => {
+  using app = setUp([[PC, pc([damaged])]]);
+  expect(app.notices()[0]!.description).toMatch(
+    /All other settings are at their defaults, so accounts you switched off can be used again\.$/,
+  );
+  app.set([[PC, pc([{ ...damaged, isKept: true }])]]);
+  expect(app.notices()[0]!.description).not.toContain("defaults");
+});
+
+it("says that a file is missing, and what a restart would do", () => {
+  using app = setUp([[PC, pc([{ ...damaged, isKept: true, isMissing: true }])]]);
+  expect(app.notices()[0]).toMatchObject({
+    editors: [],
+    description:
+      "The file is missing. Until you put it back, the last settings apply and no change can be saved. If it's still missing after a restart, the defaults apply.",
+  });
+});

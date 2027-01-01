@@ -29,11 +29,20 @@ function settingsProblemText(
   );
   const until = problem.isForbidden
     ? "Weavewing isn't allowed to read the file. Until you change that,"
-    : "Until you repair the file,";
+    : problem.isMissing
+      ? "The file is missing. Until you put it back,"
+      : "Until you repair the file,";
+  const ofComputer = problem.profileId === undefined;
   const applies = problem.isKept
-    ? "the last settings apply and no change can be saved."
-    : problem.profileId === undefined
-      ? "new threads and automations ask before they act, and agents can't use the browser or devices. Existing threads, and automations that go on in them, keep their permission."
+    ? `the last settings apply and no change can be saved.${
+        ofComputer && problem.isMissing
+          ? " If it's still missing after a restart, the defaults apply."
+          : ""
+      }`
+    : ofComputer
+      ? `new threads and automations ask before they act, and agents can't use the browser or devices. Existing threads, and automations that go on in them, keep their permission. All other settings are at their defaults${
+          profiles.length > 0 ? "" : ", so accounts you switched off can be used again"
+        }.`
       : `threads and automations of ${profile?.name ?? "this profile"} wait.`;
   const whose = profile ? `The settings of ${profile.name}` : "Weavewing's settings";
   return {
@@ -66,7 +75,8 @@ export const settingsNoticesAtom = Atom.make((get): ReadonlyArray<SettingsNotice
     return (serverConfig.settingsProblems ?? []).map((problem) => ({
       environmentId,
       path: problem.path,
-      editors: isHere && !problem.isForbidden ? serverConfig.availableEditors : [],
+      editors:
+        isHere && !problem.isForbidden && !problem.isMissing ? serverConfig.availableEditors : [],
       ...settingsProblemText(
         problem,
         enabled.length > 1 ? entry.target.label : null,
