@@ -298,7 +298,8 @@ export const layer: Layer.Layer<
       return {
         name: instance && agentDisplayName(yield* instance.snapshot.getSnapshot),
         known: {
-          agentHasMessage: turnItems.length > 0,
+          // Preparing the workspace also runs commands, but outside any turn of the agent.
+          agentHasMessage: turnItems.some((item) => item.providerTurnId !== null),
           agentInstanceId: input.providerInstanceId,
         },
       };
