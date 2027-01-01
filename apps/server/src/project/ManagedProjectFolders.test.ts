@@ -626,6 +626,45 @@ it.effect("removes the folder when the project create is rejected for another re
   ),
 );
 
+it.effect("keeps the folder when the create reports a failure after the project was saved", () =>
+  withScratch(
+    ({ baseDir }) =>
+      withGitEnv(
+        TEST_IDENTITY,
+        Effect.gen(function* () {
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+
+          const failure = yield* Effect.flip(folders.createNamedProject({ name: "Saved" }));
+
+          assert.equal(failure._tag, "NamedProjectCreateError");
+          assert.deepEqual(yield* fileSystem.readDirectory(path.resolve(baseDir, "projects")), [
+            "saved",
+          ]);
+        }),
+      ),
+    {
+      projects: (real) =>
+        ProjectService.ProjectService.of({
+          ...real,
+          create: (input) =>
+            real.create(input).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new ProjectService.ProjectOperationError({
+                    operation: "dispatch-project-command",
+                    projectId: input.projectId,
+                    cause: "the answer was lost",
+                  }),
+                ),
+              ),
+            ),
+        }),
+    },
+  ),
+);
+
 it.effect("removes the folder when the create is cancelled before the project exists", () =>
   Effect.gen(function* () {
     const scaffolding = yield* Deferred.make<void>();

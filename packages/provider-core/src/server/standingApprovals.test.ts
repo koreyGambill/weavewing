@@ -65,6 +65,13 @@ it("ends with a permission change, also when the change is taken back", () => {
   expect(approvals.of("lead", ask).allowedBy(command("npm test"))).toBeUndefined();
 });
 
+it("does not reach an agent that asks under other permissions before its next turn", () => {
+  const approvals = makeStandingApprovals();
+  approvals.of("helper", edits).remember(command("npm test"), "kind", first);
+  for (const policy of [ask, plan])
+    expect(approvals.of("helper", policy).allowedBy(command("npm test"))).toBeUndefined();
+});
+
 it("ends when the thread starts planning, for every agent of the process", () => {
   const approvals = makeStandingApprovals();
   for (const agent of ["lead", "helper"])

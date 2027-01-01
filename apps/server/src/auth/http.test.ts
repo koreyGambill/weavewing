@@ -605,6 +605,81 @@ it.live("records refused exchanges and scopes from the real routes without stori
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.live("hands out only access the asking device has, and lets only a manager withdraw it", () =>
+  Effect.gen(function* () {
+    const requestContext = Context.make(
+      SecureRandom.SecureRandom,
+      yield* SecureRandom.SecureRandom,
+    ).pipe(
+      Context.add(
+        ServerSecretStore.ServerSecretStore,
+        ServerSecretStore.ServerSecretStore.of({
+          get: () => Effect.succeedNone,
+          set: () => Effect.void,
+          create: () => Effect.void,
+          getOrCreateRandom: () => Effect.die("Not used by these routes."),
+          remove: () => Effect.void,
+        }),
+      ),
+    );
+    const auth = yield* Layer.build(layerEnvironmentAuth);
+    const serverAuth = Context.get(auth, EnvironmentAuth.EnvironmentAuth);
+    const manager = yield* serverAuth.issueSession({
+      scopes: [AuthAccessWriteScope, "orchestration:read"],
+    });
+    const reader = yield* serverAuth.issueSession({ scopes: ["orchestration:read"] });
+    const environment = yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          HttpApiBuilder.layer(AuthTestApi).pipe(
+            Layer.provide(AuthHttp.layer),
+            Layer.provide(AuthHttp.layerAuthenticatedAuth),
+            Layer.provide(Layer.succeedContext(auth)),
+            Layer.provideMerge(
+              HttpPlatform.layer.pipe(
+                Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+                Layer.provideMerge(Etag.layerWeak),
+              ),
+            ),
+          ),
+          { disableLogger: true },
+        ),
+      ),
+      (handler) => Effect.promise(() => handler.dispose()),
+    );
+    const send = (token: string, path: string, body: unknown) =>
+      Effect.promise(async () => {
+        const response = await environment.handler(
+          postJson(path, body, { authorization: `Bearer ${token}` }),
+          requestContext,
+        );
+        return [response.status, await response.json()] as const;
+      });
+
+    const beyond = yield* send(manager.token, "/api/auth/pairing-token", {
+      scopes: ["orchestration:read", "terminal:operate"],
+    });
+    expect(beyond).toMatchObject([403, { requiredPermission: "terminal:operate" }]);
+    expect(yield* serverAuth.listPairingLinks()).toEqual([]);
+
+    const [status] = yield* send(manager.token, "/api/auth/pairing-token", {
+      scopes: ["orchestration:read"],
+    });
+    expect(status).toBe(200);
+    const [link] = yield* serverAuth.listPairingLinks();
+    const withdraw = { id: link!.id };
+    expect(yield* send(reader.token, "/api/auth/pairing-links/revoke", withdraw)).toMatchObject([
+      403,
+      { requiredPermission: AuthAccessWriteScope },
+    ]);
+    expect(yield* serverAuth.listPairingLinks()).toHaveLength(1);
+    expect(yield* send(manager.token, "/api/auth/pairing-links/revoke", withdraw)).toEqual([
+      200,
+      { revoked: true },
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("holds off repeated failed sign-ins with 429 while a valid session still passes", () =>
   Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;

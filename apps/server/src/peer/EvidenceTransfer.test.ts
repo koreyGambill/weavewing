@@ -841,6 +841,32 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
       ),
     );
 
+    it.effect("keeps a file that appeared after the archive was checked", () =>
+      withHome(({ home, evidence, writeArchive, write }) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* write(".xwing/evidence/projects/weavewing/pc/first.md", "first\n");
+          const staged = yield* evidence.stage(
+            yield* writeArchive(archiveOf([["xwing/projects/weavewing/pc/README.md", "theirs\n"]])),
+          );
+          yield* write(".xwing/evidence/projects/weavewing/pc/README.md", "mine\n");
+
+          const published = yield* evidence.publish(staged);
+
+          assert.deepStrictEqual(published, {
+            merged: 0,
+            skipped: ["projects/weavewing/pc/README.md"],
+          });
+          const pc = path.join(home, ".xwing", "evidence", "projects", "weavewing", "pc");
+          assert.strictEqual(
+            yield* fileSystem.readFileString(path.join(pc, "README.md")),
+            "mine\n",
+          );
+        }),
+      ),
+    );
+
     it.effect("merges an archive framed with the Weave magic as well as the older T3 one", () =>
       withHome(({ home, evidence, writeArchive }) =>
         Effect.gen(function* () {

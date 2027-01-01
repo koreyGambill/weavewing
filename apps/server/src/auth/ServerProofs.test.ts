@@ -499,6 +499,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerProofs", (
     }).pipe(Effect.scoped),
   );
 
+  it.effect("takes no connection ticket as the token for web requests", () =>
+    Effect.gen(function* () {
+      const { sessions, tokenFor, webAccess } = yield* startServer();
+      const { sessionId, token } = yield* sessions.issue(paired);
+      for (const audience of ["rpc", "media", undefined] as const) {
+        const ticket = yield* sessions.issueWebSocketToken(
+          sessionId,
+          audience === undefined ? {} : { audience },
+        );
+        expect(yield* webAccess(ticket.token)).toBe("invalid_credential");
+      }
+      expect(yield* webAccess((yield* tokenFor(token)).accessToken)).toBe(sessionId);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("takes a media proof only on the route and query it was made for", () =>
     Effect.gen(function* () {
       const { sessions, askAbout, openSocket } = yield* startServer();
