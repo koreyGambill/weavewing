@@ -26,6 +26,7 @@ import "~/components/ChatView";
 // The diff panel loads lazily too, and its first transform has timed out the first test to open it.
 import "~/components/DiffPanel";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { startMainAppLocationTracking } from "~/components/sidebar/mainAppLocation";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { usePromptStashStore } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -987,6 +988,343 @@ it.each([
     await grow(20, 40, 60);
   },
 );
+
+/** Presses the fold, and runs `then` in the task in which it closes, before anything is laid out. */
+async function closeFold(fold: HTMLElement, then: () => void) {
+  const closed = new Promise<void>((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (fold.isConnected && fold.ariaExpanded === "true") return;
+      observer.disconnect();
+      then();
+      resolve();
+    });
+    observer.observe(timelineScroller(), { attributes: true, childList: true, subtree: true });
+  });
+  await act(() => {
+    fold.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+    fold.click();
+  });
+  await closed;
+}
+
+it.each(["before the fold has closed", "as the fold closes"])(
+  "follows an answer that has grown %s, so that no look at the list finds its end",
+  async (moment) => {
+    const name = /^Worked for/;
+    const thread = threadEndingInFolds(`fold-and-answer-${moment.replaceAll(" ", "-")}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    await page.elementLocator(lastFold(name)).click({ position: { x: 40, y: 8 } });
+    await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(100));
+
+    const active = runningRun(thread.id, `${thread.id}-new`, 7, `${thread.id}-new-user`);
+    const text = Array.from({ length: 60 }, (_, line) => `New line ${line}`).join("\n\n");
+    const payload = assistantItem(
+      thread.id,
+      active.id,
+      `${thread.id}-next-answer`,
+      100,
+      text,
+      true,
+    );
+    const question = userItem(thread.id, active.id, `${thread.id}-new-user`, 90, "And now?");
+    const answer = () => {
+      emitThreadEvent(thread.id, { type: "run.created", payload: active });
+      emitThreadEvent(thread.id, { type: "turn-item.updated", payload: question });
+      emitThreadEvent(thread.id, { type: "turn-item.updated", payload });
+    };
+    const fold = lastFold(name);
+    if (moment === "before the fold has closed") {
+      await act(() => {
+        fold.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+        fold.click();
+        answer();
+      });
+    } else await closeFold(fold, answer);
+    await expect.element(page.getByText("New line 59", { exact: true })).toBeInViewport();
+    await expectSettledAtEnd();
+  },
+);
+
+it.each(["was opened and closed", "was closed, opened and closed"])(
+  "follows an answer that unfolds the turn again right after it %s",
+  async (pressed) => {
+    const thread = threadEndingInFolds(`unfolds-again-${pressed.length}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    await page.elementLocator(lastFold(/^Worked for/)).click({ position: { x: 40, y: 8 } });
+    await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(100));
+    // Without a message from the reader, the new run counts to the turn before it.
+    const active = runningRun(thread.id, `${thread.id}-new`, 7, `${thread.id}-new-user`);
+    if (pressed.startsWith("was closed")) {
+      // Before a frame has passed in which the chat could follow again.
+      await closeFold(lastFold(/^Worked for/), () => lastFold(/^Worked for/).click());
+      await expect.poll(() => lastFold(/^Worked for/).ariaExpanded).toBe("true");
+    }
+    await closeFold(lastFold(/^Worked for/), () =>
+      emitThreadEvent(thread.id, { type: "run.created", payload: active }),
+    );
+    await (
+      await startAnswer(thread.id)
+    )(20, 40, 60);
+  },
+);
+
+/** Scrolls up by less than what still counts as being at the end, so only the movement tells. */
+function scrollUpALittle() {
+  const scroller = timelineScroller();
+  scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -30, bubbles: true }));
+  scroller.scrollTop -= 30;
+}
+
+it.each(["right after closing a turn", "without touching a fold"])(
+  "leaves a reader in place who scrolls up a little %s, and says that an answer grows below",
+  async (when) => {
+    const name = /^Worked for/;
+    const thread = threadEndingInFolds(`scroll-${when.replaceAll(" ", "-")}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    if (when === "right after closing a turn") {
+      await page.elementLocator(lastFold(name)).click({ position: { x: 40, y: 8 } });
+      await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(100));
+      await closeFold(lastFold(name), scrollUpALittle);
+    } else {
+      await expectSettledAtEnd();
+      await act(scrollUpALittle);
+    }
+    await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(40));
+    const { top } = lastFold(name).getBoundingClientRect();
+    const active = runningRun(thread.id, `${thread.id}-new`, 7, `${thread.id}-new-user`);
+    const text = Array.from({ length: 60 }, (_, line) => `New line ${line}`).join("\n\n");
+    await act(() => {
+      emitThreadEvent(thread.id, { type: "run.created", payload: active });
+      for (const payload of [
+        userItem(thread.id, active.id, `${thread.id}-new-user`, 90, "And now?"),
+        assistantItem(thread.id, active.id, `${thread.id}-next-answer`, 100, text, true),
+      ])
+        emitThreadEvent(thread.id, { type: "turn-item.updated", payload });
+    });
+    await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_000));
+    await expect.element(page.getByRole("button", { name: /^Scroll to end/ })).toBeEnabled();
+    expect(lastFold(name).getBoundingClientRect().top).toBeCloseTo(top, 0);
+  },
+);
+
+it("says that an answer grows below when a turn was opened at the end, and keeps the reader's place", async () => {
+  const thread = threadEndingInFolds("open-and-answer");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  await page.elementLocator(lastFold(/^Worked for/)).click({ position: { x: 40, y: 8 } });
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(100));
+  const fold = lastFold(/^Worked for/);
+  const { top } = fold.getBoundingClientRect();
+  const active = runningRun(thread.id, `${thread.id}-new`, 7, `${thread.id}-new-user`);
+  const text = Array.from({ length: 60 }, (_, line) => `New line ${line}`).join("\n\n");
+  await act(() => {
+    emitThreadEvent(thread.id, { type: "run.created", payload: active });
+    for (const payload of [
+      userItem(thread.id, active.id, `${thread.id}-new-user`, 90, "And now?"),
+      assistantItem(thread.id, active.id, `${thread.id}-next-answer`, 100, text, true),
+    ])
+      emitThreadEvent(thread.id, { type: "turn-item.updated", payload });
+  });
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_000));
+  const toEnd = page.getByRole("button", { name: /^Scroll to end/ });
+  await expect.element(toEnd).toBeVisible();
+  expect(lastFold(/^Worked for/).getBoundingClientRect().top).toBeCloseTo(top, 0);
+  await toEnd.click();
+  await expect.element(page.getByText("New line 59", { exact: true })).toBeInViewport();
+});
+
+it("follows again when the reader comes back to a thread in which they opened a turn", async () => {
+  const thread = threadEndingInFolds("open-and-return");
+  const other = threadEndingInLongMessage("open-and-return-other");
+  using _environment = installFakeEnvironment([thread, other]);
+  await using app = await openTimelineAtEnd([thread]);
+  using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(app.router) };
+  await act(() => app.router.invalidate());
+  await page.elementLocator(lastFold(/^Worked for/)).click({ position: { x: 40, y: 8 } });
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(100));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${other.id}` }));
+  await expectOpenedAtEnd(other.id);
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${thread.id}` }));
+  await expect.element(page.getByText(/open-and-return/).first()).toBeInTheDocument();
+  await expectSettledAtEnd();
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("follows a growing answer once the reader goes to the end from a turn they opened", async () => {
+  const thread = threadEndingInFolds("open-and-go-to-end");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  await page.elementLocator(lastFold(/^Worked for/)).click({ position: { x: 40, y: 8 } });
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(100));
+  const active = runningRun(thread.id, `${thread.id}-new`, 7, `${thread.id}-new-user`);
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: active }));
+  const answer = (lines: number) => {
+    const text = Array.from({ length: lines }, (_, line) => `New line ${line}`).join("\n\n");
+    return act(() =>
+      emitThreadEvent(thread.id, {
+        type: "turn-item.updated",
+        payload: assistantItem(thread.id, active.id, `${thread.id}-answer`, 100, text, true),
+      }),
+    );
+  };
+  await answer(20);
+  const toEnd = page.getByRole("button", { name: /^Scroll to end/ });
+  await expect.element(toEnd).toBeEnabled();
+  (toEnd.element() as HTMLElement).click();
+  for (let lines = 25; lines <= 100; lines += 5) await answer(lines);
+  await expect.element(page.getByText("New line 99", { exact: true })).toBeInViewport();
+});
+
+it("follows again after the scrollbar went to the bottom at once from a turn opened further up", async () => {
+  const thread = threadEndingInFolds("scrollbar-to-end");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const scroller = timelineScroller();
+  await act(() => {
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -300, bubbles: true }));
+    scroller.scrollTop -= 300;
+  });
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(200));
+  const before = scroller.scrollHeight;
+  await act(() => lastFold(/^Worked for/).click());
+  await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(before));
+  const { right, top } = scroller.getBoundingClientRect();
+  const bar = { bubbles: true, button: 0, pointerId: 1, clientX: right - 2, clientY: top + 300 };
+  await act(() => {
+    scroller.dispatchEvent(new PointerEvent("pointerdown", bar));
+    scroller.scrollTop = scroller.scrollHeight;
+  });
+  await act(() => window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 })));
+  await expectSettledAtEnd();
+  await (
+    await startAnswer(thread.id)
+  )(20, 40, 60);
+});
+
+it("leaves a reader alone who takes the scrollbar up while the list is behind a growing answer", async () => {
+  const thread = threadWithHistory("scrollbar-up", 6);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const active = runningRun(thread.id, `${thread.id}-new`, 7, `${thread.id}-new-user`);
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: active }));
+  const say = (lines: number) => {
+    const text = Array.from({ length: lines }, (_, line) => `New line ${line}`).join("\n\n");
+    const answer = assistantItem(thread.id, active.id, `${thread.id}-answer`, 100, text, true);
+    return act(() => emitThreadEvent(thread.id, { type: "turn-item.updated", payload: answer }));
+  };
+  await say(5);
+  await expectSettledAtEnd();
+  const scroller = timelineScroller();
+  const { right, top } = scroller.getBoundingClientRect();
+  const bar = { bubbles: true, button: 0, pointerId: 1, clientX: right - 2, clientY: top + 300 };
+  // In the task in which the answer has grown, before the list moves after it.
+  const behind = new Promise<number>((resolve) => {
+    const size = new ResizeObserver(() => {
+      if (timelineFromEnd() < 100) return;
+      size.disconnect();
+      resolve(timelineFromEnd());
+      scroller.dispatchEvent(new PointerEvent("pointerdown", bar));
+    });
+    size.observe(scroller.firstElementChild!);
+  });
+  await say(30);
+  expect(await behind).toBeGreaterThan(100);
+  await act(() => {
+    scroller.scrollTop -= 200;
+  });
+  await act(() => window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 })));
+  const place = scroller.scrollTop;
+  await say(50);
+  await say(70);
+  await expect.element(page.getByRole("button", { name: /^Scroll to end/ })).toBeEnabled();
+  expect(scroller.scrollTop).toBeCloseTo(place, -1);
+});
+
+it("keeps Scroll to end off while it follows a long answer on a slow computer", async () => {
+  const thread = threadEndingInFolds("slow-computer");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const active = runningRun(thread.id, `${thread.id}-new`, 7, `${thread.id}-new-user`);
+  await act(() => emitThreadEvent(thread.id, { type: "run.created", payload: active }));
+  const button = page.getByRole("button", { name: /^Scroll to end/ });
+  await expect.element(button).toBeDisabled();
+  let lit = 0;
+  const changes = new MutationObserver(() => {
+    const { disabled, ariaDisabled } = button.element() as HTMLButtonElement;
+    if (!disabled && ariaDisabled !== "true") lit += 1;
+  });
+  changes.observe(button.element(), { attributes: true });
+  for (let lines = 10; lines <= 120; lines += 10) {
+    const text = Array.from({ length: lines }, (_, line) => `New line ${line}`).join("\n\n");
+    const answer = assistantItem(thread.id, active.id, `${thread.id}-answer`, 100, text, true);
+    await act(() => emitThreadEvent(thread.id, { type: "turn-item.updated", payload: answer }));
+    // The page is busy before the list can move, for longer than a list that stopped gets.
+    // oxlint-disable-next-line weave/no-wall-clock-in-tests -- stalls the page on purpose; no result depends on the time
+    const began = performance.now();
+    // oxlint-disable-next-line weave/no-wall-clock-in-tests -- stalls the page on purpose; no result depends on the time
+    while (performance.now() - began < 300);
+  }
+  await expectSettledAtEnd();
+  changes.disconnect();
+  expect(lit).toBe(0);
+});
+
+/** Sends a question at the end of the thread; each call to `grow` lengthens its running answer. */
+async function askInThread(threadId: ThreadId) {
+  const send = async (text: string, nth: number) => {
+    await userEvent.click(page.getByTestId("composer-editor"));
+    await userEvent.keyboard(`${text}{Enter}`);
+    return vi.waitFor(() => {
+      const command = dispatchedCommands().filter(({ type }) => type === "message.dispatch")[nth];
+      if (command?.type !== "message.dispatch") throw new Error("No message was sent");
+      return command;
+    });
+  };
+  const first = await send("First question", 0);
+  const grow = await startAnswer(threadId, first.messageId);
+  const run = RunId.make(`${threadId}-new`);
+  const question = userItem(threadId, run, first.messageId, 90, "First question");
+  await act(() => emitThreadEvent(threadId, { type: "turn-item.updated", payload: question }));
+  return { send, grow };
+}
+
+it("goes on following an answer when an older turn is opened during it", async () => {
+  const thread = threadEndingInFolds("open-during-answer");
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  const { grow } = await askInThread(thread.id);
+  await grow(4);
+  await act(() => lastFold(/^Worked for/).click());
+  await expect.poll(() => lastFold(/^Worked for/).ariaExpanded).toBe("true");
+  await grow(20, 40, 60);
+});
+
+it("a message that waits for the answer leads back to the end from an older turn", async () => {
+  const thread = threadEndingInFolds("send-from-older-turn");
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await act(() =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      followUpBehavior: "queue",
+    }),
+  );
+  const { send, grow } = await askInThread(thread.id);
+  await grow(20, 40);
+  timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -900, bubbles: true }));
+  timelineScroller().scrollTop -= 900;
+  await expect.element(page.getByRole("button", { name: /^Scroll to end/ })).toBeEnabled();
+  await page.elementLocator(lastFold(/^Worked for/)).click({ position: { x: 40, y: 8 } });
+  await expect.poll(() => lastFold(/^Worked for/).ariaExpanded).toBe("true");
+  expect((await send("Second question", 1)).dispatchMode?.type).toBe("queue_after_active");
+  await expectSettledAtEnd();
+  await grow(60);
+});
 
 /** A running answer with messages waiting behind it, and a film of every frame drawn since. */
 async function answerWithWaitingMessages(name: string, waiting: number) {

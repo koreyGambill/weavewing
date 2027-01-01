@@ -522,7 +522,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
             e.preventDefault();
-            toggleExpanded();
+            // As a native button does, so that the timeline hears of it like of any press.
+            e.currentTarget.click();
           }
         },
       }

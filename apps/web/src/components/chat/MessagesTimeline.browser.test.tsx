@@ -1373,6 +1373,27 @@ describe("a jump into history that is not loaded", () => {
     expect(screen.text()).not.toContain("turns back");
   });
 
+  it("goes on when a turn is opened at the end", async () => {
+    const { props, entries, timeline } = historyScrollFixture();
+    const onFoldPress = vi.fn();
+    const onStopJump = vi.fn();
+    Object.assign(props, { liveFollowEnabled: true, onFoldPress });
+    const runId = RunId.make("opened-during-jump");
+    const items = [
+      ...entries,
+      ...retriedWork(runId),
+      message("Done", { role: "assistant", runId }, "final"),
+    ];
+    await using screen = await renderElement(
+      timeline({ items, history: { loading: true, jump, onStopJump } }),
+    );
+    await waitForHistoryListLoaded(props.listRef.current!.getScrollableNode()!);
+    await expect.element(screen.getByText("Going 1,430 turns back…")).toBeVisible();
+    await screen.getByRole("button", { name: /^Worked for/ }).click();
+    await vi.waitFor(() => expect(onFoldPress).toHaveBeenCalled());
+    expect(onStopJump).not.toHaveBeenCalled();
+  });
+
   it.each([
     { threads: "two threads", pane: (name: string) => name },
     { threads: "the same thread twice", pane: () => "same" },
@@ -2001,6 +2022,28 @@ describe("MessagesTimeline messages", () => {
       await act(() => jump.finish());
       await painted.next(12);
       expect(painted.frames.filter(({ fromEnd }) => fromEnd > 1)).toEqual([]);
+    });
+
+    it("stays at a turn that is opened by key", async () => {
+      const { props, entries, timeline, threadKey, jump } = leaveFarUp("opened-by-key");
+      // As in the app, which does not follow a thread that was left above its end.
+      Object.assign(props, { liveFollowEnabled: false });
+      const runId = RunId.make("opened-by-key");
+      const done = message("Done", { role: "assistant", runId }, "final");
+      const items = [...entries, ...retriedWork(runId), done];
+      await using screen = await renderElement(timeline({ threadKey, items }));
+      using painted = recordPaintedRows(props.listRef);
+      await painted.next(4);
+      const heading = screen.getByRole("button", { name: /^Worked for/ });
+      (heading.element() as HTMLElement).focus({ preventScroll: true });
+      await userEvent.keyboard("{Enter}");
+      await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+      expect(screen.text()).not.toContain("Going to");
+      const { top } = heading.element().getBoundingClientRect();
+      await screen.rerender(timeline({ threadKey, items: [...older, ...items] }));
+      await act(() => jump.finish());
+      await painted.next(12);
+      expect(heading.element().getBoundingClientRect().top).toBeCloseTo(top, 0);
     });
   });
 
