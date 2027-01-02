@@ -238,6 +238,13 @@ describe("VcsProcess.run", () => {
         "fatal: update_ref failed for ref 'refs/weave/checkpoints/x': cannot update ref 'refs/weave/checkpoints/x': couldn't write '/Volumes/share/.git/refs/weave/checkpoints/x.lock'",
       fsyncMethods: ["batch", "writeout-only"],
     },
+    {
+      // Git's batch fsync loses a streamed pack staged after a loose object, on any platform.
+      platform: "win32",
+      stderr:
+        "error: unable to write file .git/objects/pack/pack-3fd37e019c6b671849f30c97bca267d47f372271.pack: No such file or directory\nfatal: unable to rename temporary file to '.git/objects/pack/pack-3fd37e019c6b671849f30c97bca267d47f372271.pack'",
+      fsyncMethods: ["batch", "fsync"],
+    },
   ] as const)(
     "falls back to writeout-only only for unsupported flushes on macOS ($fsyncMethods): $stderr",
     ({ stderr, fsyncMethods, ...scenario }) =>
